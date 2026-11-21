@@ -1,0 +1,50 @@
+package org.hkijena.jipipe.desktop.app.chat;
+
+import org.hkijena.jipipe.api.acp.*;
+import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLog;
+import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpEntryType;
+import org.junit.jupiter.api.Test;
+import java.util.List;
+import static org.junit.jupiter.api.Assertions.*;
+
+class JIPipeDesktopAcpEntryMappingTest {
+    @Test
+    void mapsEngineEntriesToUiTypes() {
+        assertEquals(JIPipeDesktopAcpEntryType.USER, JIPipeDesktopAcpEntryType.from(
+                new AcpTranscriptEntry("e", "m", AcpTranscriptEntryType.USER_MESSAGE, "x", null, null, null, List.of(), null, null, null, null)));
+        assertEquals(JIPipeDesktopAcpEntryType.TOOL_CALL, JIPipeDesktopAcpEntryType.from(
+                new AcpTranscriptEntry("e", "m", AcpTranscriptEntryType.TOOL_CALL, "x", "tc1", "pending", "read_file", List.of(), null, null, null, null)));
+    }
+
+    @Test
+    void mapsEdgeCasesAndMergesStreamedChunksByMessageId() {
+        // USAGE renders as the UI-only STATUS line; the UI-only states exist
+        // for the panel to use; a null entry maps to a sane default (no crash).
+        assertEquals(JIPipeDesktopAcpEntryType.STATUS, JIPipeDesktopAcpEntryType.from(
+                new AcpTranscriptEntry("e", "m", AcpTranscriptEntryType.USAGE, null, null, null, null, List.of(), "1k", "tokens", "0.01", "USD")));
+        assertNotNull(JIPipeDesktopAcpEntryType.valueOf("STATUS"));
+        assertNotNull(JIPipeDesktopAcpEntryType.valueOf("ERROR"));
+        assertNotNull(JIPipeDesktopAcpEntryType.valueOf("COMPLETE"));
+        assertEquals(JIPipeDesktopAcpEntryType.STATUS, JIPipeDesktopAcpEntryType.from(null));
+
+        // The streaming merge: consecutive agent chunks that share a message
+        // id append to one row; a new id starts a row; a non-mergeable type
+        // always adds a row.
+        JIPipeDesktopAcpChatLog log = new JIPipeDesktopAcpChatLog();
+        log.appendStreaming(agentChunk("m1", "Hel"));
+        log.appendStreaming(agentChunk("m1", "lo "));
+        log.appendStreaming(agentChunk("m1", "world"));
+        assertEquals(1, log.size(), "same-message-id agent chunks must merge into one row");
+        assertEquals("Hello world", log.getLastEntry().getContent());
+        log.appendStreaming(agentChunk("m2", "Second"));
+        assertEquals(2, log.size());
+        log.appendStreaming(new AcpTranscriptEntry("e3", "m2", AcpTranscriptEntryType.TOOL_CALL, "read",
+                "tc", "done", "read_file", List.of(), null, null, null, null));
+        assertEquals(3, log.size(), "a non-mergeable type always adds a row");
+    }
+
+    private static AcpTranscriptEntry agentChunk(String messageId, String text) {
+        return new AcpTranscriptEntry("e", messageId, AcpTranscriptEntryType.AGENT_MESSAGE, text,
+                null, null, null, List.of(), null, null, null, null);
+    }
+}

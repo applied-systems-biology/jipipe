@@ -1,0 +1,230 @@
+/*
+ * Copyright by Zoltán Cseresnyés, Ruman Gerst
+ *
+ * Research Group Applied Systems Biology - Head: Prof. Dr. Marc Thilo Figge
+ * https://www.leibniz-hki.de/en/applied-systems-biology.html
+ * HKI-Center for Systems Biology of Infection
+ * Leibniz Institute for Natural Product Research and Infection Biology - Hans Knöll Institute (HKI)
+ * Adolf-Reichwein-Straße 23, 07745 Jena, Germany
+ *
+ * The project code is licensed under MIT.
+ * See the LICENSE file provided with the code for the full license.
+ */
+
+package org.hkijena.jipipe.desktop.app.chat.api;
+
+import org.hkijena.jipipe.api.acp.AcpTranscriptEntry;
+import org.hkijena.jipipe.api.acp.AcpTranscriptEntryType;
+
+/**
+ * One display entry of the ACP chat log. It is built from the engine's
+ * {@link AcpTranscriptEntry} (the engine type crosses the UI boundary; there
+ * is no parallel chat message model) and carries the fields the log UI
+ * renders: the display type, an optional title and secondary title, the
+ * icon, and the content.
+ * <p>
+ * {@link #messageId} is the engine entry's message id, kept so the log can
+ * merge streamed chunks that share it (see {@code JIPipeDesktopAcpChatLog#
+ * appendStreaming}). Entries created for UI-only states have a null message id.
+ * <p>
+ * Entries are mutable only through the streaming path ({@link #appendContent})
+ * and the setters the log UI uses; everything else is set once at construction.
+ */
+public class JIPipeDesktopAcpChatLogEntry {
+
+    private JIPipeDesktopAcpEntryType type;
+    private String title;
+    private String icon;
+    private String content;
+    private String secondaryTitle;
+    private String secondaryIcon;
+    private String messageId;
+
+    /**
+     * Creates an empty entry.
+     */
+    public JIPipeDesktopAcpChatLogEntry() {
+        this.messageId = null;
+    }
+
+    /**
+     * Creates an entry of a given type and content.
+     *
+     * @param type    the display type
+     * @param content the content, may be null
+     */
+    public JIPipeDesktopAcpChatLogEntry(JIPipeDesktopAcpEntryType type, String content) {
+        this.type = type;
+        this.content = content;
+        this.messageId = null;
+    }
+
+    /**
+     * Creates an entry of a given type and content with the given message id
+     * (the streaming merge key).
+     *
+     * @param type      the display type
+     * @param content   the content, may be null
+     * @param messageId the message id, may be null
+     */
+    public JIPipeDesktopAcpChatLogEntry(JIPipeDesktopAcpEntryType type, String content, String messageId) {
+        this.type = type;
+        this.content = content;
+        this.messageId = messageId;
+    }
+
+    /**
+     * @return the display type
+     */
+    public JIPipeDesktopAcpEntryType getType() {
+        return type;
+    }
+
+    public void setType(JIPipeDesktopAcpEntryType type) {
+        this.type = type;
+    }
+
+    /**
+     * @return the entry's message id (the engine entry's), or null for a
+     *         UI-only entry. Used by the streaming merge.
+     */
+    public String getMessageId() {
+        return messageId;
+    }
+
+    public String getTitle() {
+        return title;
+    }
+
+    public void setTitle(String title) {
+        this.title = title;
+    }
+
+    public String getIcon() {
+        return icon;
+    }
+
+    public void setIcon(String icon) {
+        this.icon = icon;
+    }
+
+    public String getContent() {
+        return content;
+    }
+
+    public void setContent(String content) {
+        this.content = content;
+    }
+
+    /**
+     * Appends streamed text to the content (the streaming merge path). Null
+     * and empty deltas are ignored; a null content becomes the delta.
+     *
+     * @param delta the text to append
+     */
+    public void appendContent(String delta) {
+        if (delta == null || delta.isEmpty()) {
+            return;
+        }
+        this.content = this.content == null ? delta : this.content + delta;
+    }
+
+    public String getSecondaryTitle() {
+        return secondaryTitle;
+    }
+
+    public void setSecondaryTitle(String secondaryTitle) {
+        this.secondaryTitle = secondaryTitle;
+    }
+
+    public String getSecondaryIcon() {
+        return secondaryIcon;
+    }
+
+    public void setSecondaryIcon(String secondaryIcon) {
+        this.secondaryIcon = secondaryIcon;
+    }
+
+    /**
+     * Builds a display entry from an engine transcript entry. The content is
+     * derived per engine type: plain text for most, a formatted line for a
+     * tool call (name, status, text), and a usage line for {@code USAGE}.
+     * The message id is carried for the streaming merge.
+     *
+     * @param entry the engine entry, may be null
+     * @return the display entry, never null (a null engine entry becomes an
+     *         empty {@link JIPipeDesktopAcpEntryType#STATUS} entry)
+     */
+    public static JIPipeDesktopAcpChatLogEntry from(AcpTranscriptEntry entry) {
+        JIPipeDesktopAcpEntryType type = JIPipeDesktopAcpEntryType.from(entry);
+        JIPipeDesktopAcpChatLogEntry result = new JIPipeDesktopAcpChatLogEntry();
+        result.type = type;
+        String messageId = entry == null ? null : entry.messageId();
+        result.messageId = messageId;
+        if (entry == null) {
+            return result;
+        }
+        String text = entry.text();
+        switch (type) {
+            case TOOL_CALL -> {
+                result.title = toolTitle(entry);
+                result.content = text;
+            }
+            case STATUS -> {
+                // USAGE entries render as a single status line.
+                if (entry.type() == AcpTranscriptEntryType.USAGE) {
+                    result.content = usageLine(entry);
+                } else {
+                    result.content = text;
+                }
+            }
+            default -> {
+                result.content = text;
+            }
+        }
+        return result;
+    }
+
+    /**
+     * @return a short title for a tool call: the tool name, or "Tool call"
+     *         when none is given
+     */
+    private static String toolTitle(AcpTranscriptEntry entry) {
+        String name = entry.toolName();
+        if (name != null && !name.isBlank()) {
+            String status = entry.toolCallStatus();
+            return status != null && !status.isBlank() ? name + " (" + status + ")" : name;
+        }
+        return "Tool call";
+    }
+
+    /**
+     * @return a single-line rendering of a usage entry (the parts that are
+     *         present, joined; empty when the entry carries no usage data)
+     */
+    private static String usageLine(AcpTranscriptEntry entry) {
+        StringBuilder sb = new StringBuilder();
+        appendPart(sb, entry.usageUsed(), entry.usageSize());
+        appendPart(sb, entry.costAmount(), entry.costCurrency());
+        if (entry.text() != null && !entry.text().isBlank()) {
+            if (sb.length() > 0) {
+                sb.append(" - ");
+            }
+            sb.append(entry.text());
+        }
+        return sb.toString();
+    }
+
+    private static void appendPart(StringBuilder sb, String value, String unit) {
+        if (value == null || value.isBlank()) {
+            return;
+        }
+        if (sb.length() > 0) {
+            sb.append(" ");
+        }
+        sb.append(value);
+        if (unit != null && !unit.isBlank()) {
+            sb.append(unit);
+        }
+    }
+}
