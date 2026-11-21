@@ -4,6 +4,7 @@ import com.agentclientprotocol.sdk.spec.AcpSchema;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -96,9 +97,13 @@ public final class AcpTranscriptRestore {
         }
         if (embeddedContextSupported) {
             String markdown = AcpTranscriptExport.toMarkdown(record, INLINE_MAX_UNITS);
+            // The URI must be well-formed: a workspace path with spaces or other
+            // URI-unsafe characters is encoded by Path.toUri(), and the synthetic
+            // id segment is percent-encoded the same way, so neither can break it.
             String uri = transcriptFile != null
-                    ? "file:" + transcriptFile.toAbsolutePath().toString()
-                    : "jipipe-acp://transcript/" + (record.getId() == null ? "session" : record.getId());
+                    ? transcriptFile.toAbsolutePath().toUri().toString()
+                    : "jipipe-acp://transcript/" + URLEncoder.encode(
+                            record.getId() == null ? "session" : record.getId(), StandardCharsets.UTF_8);
             AcpSchema.Resource resource = new AcpSchema.Resource("resource",
                     new AcpSchema.TextResourceContents(markdown, uri, "text/markdown"), null, null);
             return blocks -> blocks.add(0, resource);

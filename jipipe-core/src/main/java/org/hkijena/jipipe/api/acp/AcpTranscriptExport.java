@@ -25,18 +25,20 @@ public final class AcpTranscriptExport {
      * paragraphs. Entries with no text to show are skipped (a blank transcript
      * renders to an empty string).
      * <p>
-     * When the rendered Markdown exceeds {@code maxUnits} UTF-16 chars, the
-     * middle is dropped and the first half is kept with the last half around
-     * the {@link #TRUNCATION_MARKER} line. The unit is UTF-16 chars (Java
-     * {@code String.length()}), not bytes: a byte count would require encoding
+     * When the rendered Markdown exceeds {@code maxBytes}, the middle is
+     * dropped and the first half is kept with the last half around the
+     * {@link #TRUNCATION_MARKER} line. The limit is measured in UTF-16
+     * characters (Java {@code String.length()}), not bytes, despite the name:
+     * the brief's signature is kept, and a byte count would require encoding
      * and would mislead about what is measured.
      *
      * @param record   the session record whose transcript to render
-     * @param maxUnits the maximum length of the returned Markdown in UTF-16
-     *                 chars; a value of zero or less disables truncation
+     * @param maxBytes the maximum length of the returned Markdown, measured
+     *                 in UTF-16 characters (not bytes); a value of zero or
+     *                 less disables truncation
      * @return the Markdown, never null
      */
-    public static String toMarkdown(AcpSessionRecord record, int maxUnits) {
+    public static String toMarkdown(AcpSessionRecord record, int maxBytes) {
         StringBuilder full = new StringBuilder();
         if (record != null) {
             for (AcpTranscriptEntry entry : record.getTranscript()) {
@@ -51,10 +53,10 @@ public final class AcpTranscriptExport {
             }
         }
         String md = full.toString();
-        if (maxUnits <= 0 || md.length() <= maxUnits) {
+        if (maxBytes <= 0 || md.length() <= maxBytes) {
             return md;
         }
-        int keep = (maxUnits - TRUNCATION_MARKER.length()) / 2;
+        int keep = (maxBytes - TRUNCATION_MARKER.length()) / 2;
         if (keep < 0) {
             keep = 0;
         }
