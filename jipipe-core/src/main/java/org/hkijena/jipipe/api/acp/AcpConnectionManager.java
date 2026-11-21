@@ -199,13 +199,13 @@ public class AcpConnectionManager {
         connection.onTransportTerminated(cause -> {
             AcpConnection.State before = connection.getState();
             boolean wasAlive = before == AcpConnection.State.STARTING || before == AcpConnection.State.READY;
-            connection.markDied(cause);
             if (!wasAlive) {
-                // The connection was already failed or closed (for example, we
-                // closed it ourselves after a failed start): nothing to evict,
-                // the FAILED entry stays cached until an explicit remove.
+                // The connection was already failed (start() recorded the cause)
+                // or closed by us: nothing to evict, the entry stays cached
+                // until an explicit remove.
                 return;
             }
+            connection.markDied(cause);
             remove(connection.getLaunchConfigId());
             for (Consumer<AcpConnection> listener : diedListeners) {
                 try {
