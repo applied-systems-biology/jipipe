@@ -96,9 +96,13 @@ public class AcpSessionManager {
 
     /**
      * Registers a panel-level consumer that receives every transcript entry
-     * appended by any open session. The consumer runs on the SDK's update
-     * delivery thread: it must not block and must not call back into
-     * {@link #open} or {@link AcpSession#sendPrompt} from it.
+     * appended by any open session, exactly once: the agent's streamed updates,
+     * the user's messages, prompt-failure notices, and died-connection notices.
+     * It is the single panel sink for a session's transcript. The consumer runs
+     * on the SDK's update delivery thread (and on the transport-termination
+     * thread for died-connection notices), which is not the caller's thread: it
+     * must not block and must not call back into {@link #open} or
+     * {@link AcpSession#sendPrompt} from it.
      *
      * @param consumer the entry consumer
      */
@@ -137,21 +141,25 @@ public class AcpSessionManager {
         }
         AcpSyncClient client = connection.getClient();
 
+        // Normalize the working directory up front so a malformed or missing
+        // path fails here, before any server-side session is created.
+        Path cwd = cwdPath(record);
+
         Outcome outcome;
         if (record.getTranscript() == null || record.getTranscript().isEmpty()) {
-            outcome = fresh(client, record);
-        } else if (canAttemptNative(record, connection)) {
+            outcome = fresh(client, record, cwd);
+        } else if (canAttemptNative(record, connection, cwd)) {
             try {
                 String agentId = record.getAgentSideSessionId();
-                client.loadSession(new AcpSchema.LoadSessionRequest(agentId, record.getCwd(), List.of()));
+                client.loadSession(new AcpSchema.LoadSessionRequest(agentId, cwd.toString(), List.of()));
                 outcome = new Outcome(agentId, null, AcpRestoreResult.nativeResult());
             } catch (RuntimeException e) {
                 logger.warn("Native restore of session {} failed; falling back to reinject: {}",
                         record.getId(), e.toString(), e);
-                outcome = reinject(client, connection, record);
+                outcome = reinject(client, connection, record, cwd);
             }
         } else {
-            outcome = reinject(client, connection, record);
+            outcome = reinject(client, connection, record, cwd);
         }
 
         String sessionId = outcome.sessionId();
@@ -160,7 +168,7 @@ public class AcpSessionManager {
         // The session's file access is bounded by a sandbox rooted at its cwd
         // plus the record's additional directories (task 3's payoff).
         connection.registerSessionSandbox(sessionId, new AcpFileSystemSandbox(
-                Path.of(record.getCwd()), pathsOf(record.getAdditionalDirectories())));
+                cwd, pathsOf(record.getAdditionalDirectories())));
 
         // Stream this session's updates into the record's transcript. The
         // consumer is self-disarming: each one belongs to exactly this handle,
@@ -176,13 +184,13 @@ public class AcpSessionManager {
             onSessionUpdate(record, sessionId, notification);
         };
         // Reopening a record whose previous handle is still open replaces it:
-        // drop the old consumer first, or it would keep firing on the same
-        // record forever (the connection's multicast has no other removal
-        // trigger for it).
+        // close the old handle so its sandbox and wire state are cleaned and a
+        // stale UI reference cannot prompt. Closing it also removes its update
+        // consumer (otherwise it would keep firing on the same record forever,
+        // since the connection's multicast has no other removal trigger for it).
         AcpSession replaced = sessions.put(record.getId(), handle);
-        if (replaced != null && replaced.consumer != null) {
-            connection.removeSessionUpdateConsumer(replaced.consumer);
-            replaced.consumer = null;
+        if (replaced != null) {
+            replaced.close();
         }
         // The handle is published before its consumer registers, so an update
         // arriving as the consumer wires up always finds a live handle.
@@ -225,19 +233,18 @@ public class AcpSessionManager {
         }
     }
 
-    private static boolean canAttemptNative(AcpSessionRecord record, AcpConnection connection) {
+    private static boolean canAttemptNative(AcpSessionRecord record, AcpConnection connection, Path cwd) {
         return record.getAgentSideSessionId() != null
-                && record.getCwd() != null
-                && Files.exists(Path.of(record.getCwd()))
+                && Files.exists(cwd)
                 && connection.supportsLoadSession();
     }
 
-    private static Outcome fresh(AcpSyncClient client, AcpSessionRecord record) {
-        String sessionId = client.newSession(new AcpSchema.NewSessionRequest(record.getCwd(), List.of())).sessionId();
+    private static Outcome fresh(AcpSyncClient client, AcpSessionRecord record, Path cwd) {
+        String sessionId = client.newSession(new AcpSchema.NewSessionRequest(cwd.toString(), List.of())).sessionId();
         return new Outcome(sessionId, null, AcpRestoreResult.freshResult());
     }
 
-    private Outcome reinject(AcpSyncClient client, AcpConnection connection, AcpSessionRecord record) {
+    private Outcome reinject(AcpSyncClient client, AcpConnection connection, AcpSessionRecord record, Path cwd) {
         Path root = sessionRootProvider.apply(record.getLaunchConfigId());
         Path transcriptFile;
         try {
@@ -253,7 +260,7 @@ public class AcpSessionManager {
         // rather than failing the whole open.
         boolean embedded = connection.supportsEmbeddedContext() || transcriptFile == null;
         AcpPromptPrimer primer = AcpTranscriptRestore.primer(record, embedded, transcriptFile);
-        String sessionId = client.newSession(new AcpSchema.NewSessionRequest(record.getCwd(), List.of())).sessionId();
+        String sessionId = client.newSession(new AcpSchema.NewSessionRequest(cwd.toString(), List.of())).sessionId();
         return new Outcome(sessionId, primer, AcpRestoreResult.reinjectResult());
     }
 
@@ -271,15 +278,25 @@ public class AcpSessionManager {
         if (maybe.isEmpty()) {
             return;
         }
-        appendToRecord(record, maybe.get());
-        fanOut(maybe.get());
+        appendAndFanOut(record, maybe.get());
     }
 
-    private static void appendToRecord(AcpSessionRecord record, AcpTranscriptEntry entry) {
+    /**
+     * Appends one entry to the record's transcript atomically (synchronized on
+     * the record, with the update-time bump in the same critical section) and
+     * then fans the entry out to the panel-level consumers exactly once. Every
+     * transcript entry - streamed updates, the user's messages, prompt-failure
+     * notices, died-connection notices - goes through here, so {@code onUpdate}
+     * is the single sink and each entry is delivered once. The fan-out runs
+     * after the lock is released: it must not block, and a consumer that
+     * throws is logged and kept.
+     */
+    private void appendAndFanOut(AcpSessionRecord record, AcpTranscriptEntry entry) {
         synchronized (record) {
             record.getTranscript().add(entry);
             record.setUpdatedAtEpochMs(System.currentTimeMillis());
         }
+        fanOut(entry);
     }
 
     private void fanOut(AcpTranscriptEntry entry) {
@@ -292,15 +309,41 @@ public class AcpSessionManager {
         }
     }
 
+    /**
+     * Converts the record's additional-directory strings to paths, skipping
+     * null and blank entries (a malformed entry is not fatal: the sandbox
+     * simply does not allow that extra root).
+     */
     private static List<Path> pathsOf(List<String> dirs) {
         if (dirs == null) {
             return List.of();
         }
         List<Path> paths = new ArrayList<>(dirs.size());
         for (String dir : dirs) {
+            if (dir == null || dir.isBlank()) {
+                continue;
+            }
             paths.add(Path.of(dir));
         }
         return paths;
+    }
+
+    /**
+     * The record's working directory as a path, normalized so a missing or
+     * malformed value fails here with a clear message, before any server-side
+     * session is created.
+     */
+    private static Path cwdPath(AcpSessionRecord record) {
+        String cwd = record.getCwd();
+        if (cwd == null || cwd.isBlank()) {
+            throw new IllegalArgumentException("Session " + record.getId() + " has no working directory");
+        }
+        try {
+            return Path.of(cwd);
+        } catch (java.nio.file.InvalidPathException e) {
+            throw new IllegalArgumentException(
+                    "Session " + record.getId() + " has a malformed working directory: " + cwd, e);
+        }
     }
 
     /** The restore-ladder outcome for one open. */
@@ -390,13 +433,22 @@ public class AcpSessionManager {
             }
             blocks.add(new AcpSchema.TextContent("text", text, null, null));
 
-            appendToRecord(record, entry(null, AcpTranscriptEntryType.USER_MESSAGE, text));
+            appendAndFanOut(record, entry(null, AcpTranscriptEntryType.USER_MESSAGE, text));
+            AcpTranscriptEntry failure = null;
             try {
                 connection.getClient().prompt(new AcpSchema.PromptRequest(sessionId, blocks));
             } catch (RuntimeException e) {
-                AcpTranscriptEntry notice = entry(null, AcpTranscriptEntryType.NOTICE,
-                        "Prompt failed: " + e.getMessage());
-                appendToRecord(record, notice);
+                // The ask and its failure notice are each appended atomically.
+                // They cannot literally share one critical section because the
+                // blocking prompt() call sits between them, and holding the
+                // record lock across prompt() would deadlock: the SDK only
+                // returns from prompt() after draining prior session updates,
+                // which this same lock guards. Instead the prompt boundary is
+                // the serialization point - no other session's update can land
+                // between the ask and the notice, because updates drain before
+                // the prompt starts and only after it answers.
+                failure = entry(null, AcpTranscriptEntryType.NOTICE, "Prompt failed: " + e.getMessage());
+                appendAndFanOut(record, failure);
                 throw e;
             }
         }
@@ -436,8 +488,7 @@ public class AcpSessionManager {
                 return;
             }
             AcpTranscriptEntry notice = entry(null, AcpTranscriptEntryType.NOTICE, "Agent connection ended");
-            appendToRecord(record, notice);
-            fanOut(notice);
+            appendAndFanOut(record, notice);
         }
 
         private boolean close(boolean byDeath) {

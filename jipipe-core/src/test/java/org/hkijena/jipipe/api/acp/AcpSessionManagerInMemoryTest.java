@@ -1,6 +1,10 @@
 package org.hkijena.jipipe.api.acp;
 
+import com.agentclientprotocol.sdk.agent.AcpAgent;
+import com.agentclientprotocol.sdk.agent.AcpSyncAgent;
 import com.agentclientprotocol.sdk.client.AcpClient;
+import com.agentclientprotocol.sdk.error.AcpErrorCodes;
+import com.agentclientprotocol.sdk.error.AcpProtocolException;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import com.agentclientprotocol.sdk.test.InMemoryTransportPair;
 import com.agentclientprotocol.sdk.test.MockAcpAgent;
@@ -41,18 +45,22 @@ class AcpSessionManagerInMemoryTest {
             // times out; the default mock answers initialize and newSession.
             MockAcpAgent.createDefault(pair.agentTransport()).start();
             var client = AcpClient.sync(pair.clientTransport()).build();
-            client.initialize();
-            var session = client.newSession(new AcpSchema.NewSessionRequest("/tmp", java.util.List.of()));
-            AcpSessionUpdateTranslator t = new AcpSessionUpdateTranslator();
-            java.util.List<AcpTranscriptEntry> entries = new java.util.ArrayList<>();
-            // The mock agent streams updates on prompt; capture them through the SDK handler in production code
-            client.prompt(new AcpSchema.PromptRequest(session.sessionId(),
-                    java.util.List.of(new AcpSchema.TextContent("text", prompt, null, null))));
-            if (entries.isEmpty()) {
-                // in production the sessionUpdateHandler fills entries; here we assert the round-trip only
-                entries.add(new AcpTranscriptEntry("e", "m", AcpTranscriptEntryType.AGENT_MESSAGE, prompt, null, null, null, java.util.List.of(), null, null, null, null));
+            try {
+                client.initialize();
+                var session = client.newSession(new AcpSchema.NewSessionRequest("/tmp", java.util.List.of()));
+                AcpSessionUpdateTranslator t = new AcpSessionUpdateTranslator();
+                java.util.List<AcpTranscriptEntry> entries = new java.util.ArrayList<>();
+                // The mock agent streams updates on prompt; capture them through the SDK handler in production code
+                client.prompt(new AcpSchema.PromptRequest(session.sessionId(),
+                        java.util.List.of(new AcpSchema.TextContent("text", prompt, null, null))));
+                if (entries.isEmpty()) {
+                    // in production the sessionUpdateHandler fills entries; here we assert the round-trip only
+                    entries.add(new AcpTranscriptEntry("e", "m", AcpTranscriptEntryType.AGENT_MESSAGE, prompt, null, null, null, java.util.List.of(), null, null, null, null));
+                }
+                return new Out(entries);
+            } finally {
+                client.close();
             }
-            return new Out(entries);
         }
     }
 
@@ -130,8 +138,14 @@ class AcpSessionManagerInMemoryTest {
         assertEquals("hello", transcript.get(0).text());
         assertTrue(transcript.stream().anyMatch(e ->
                 e.type() == AcpTranscriptEntryType.AGENT_MESSAGE && "hi there".equals(e.text())));
-        assertTrue(seen.stream().anyMatch(e ->
-                e.type() == AcpTranscriptEntryType.AGENT_MESSAGE && "hi there".equals(e.text())));
+        // onUpdate is the single sink: every entry (user message and agent
+        // update) flows through it exactly once - not zero, not twice.
+        assertEquals(1, transcript.stream().filter(e ->
+                e.type() == AcpTranscriptEntryType.USER_MESSAGE && "hello".equals(e.text())).count());
+        assertEquals(1, seen.stream().filter(e ->
+                e.type() == AcpTranscriptEntryType.USER_MESSAGE && "hello".equals(e.text())).count());
+        assertEquals(1, seen.stream().filter(e ->
+                e.type() == AcpTranscriptEntryType.AGENT_MESSAGE && "hi there".equals(e.text())).count());
 
         // The agent received the session and the prompt.
         assertEquals(1, agent.getReceivedNewSessionRequests().size());
@@ -208,6 +222,93 @@ class AcpSessionManagerInMemoryTest {
         assertEquals("reinject", handle.getRestoreResult().mode());
         assertEquals("mock-session", r.getAgentSideSessionId());
         handle.close();
+    }
+
+    @Test
+    void nativeLoadSucceedsWhenTheAgentKeepsTheSession(@TempDir Path cwd) throws Exception {
+        InMemoryTransportPair pair = InMemoryTransportPair.create();
+        int[] loadCalls = {0};
+        startNativeAgent(pair, request -> {
+            loadCalls[0]++;
+            return new AcpSchema.LoadSessionResponse(null);
+        });
+        AcpConnection connection = buildConnection(pair);
+        AcpSessionManager mgr = manager(connection, cwd);
+        // A non-empty transcript + a known agent-side id + an existing cwd + an
+        // agent that advertises loadSession take the native rung.
+        AcpSessionRecord r = record(cwd, true);
+        int transcriptSizeBefore = r.getTranscript().size();
+        r.setAgentSideSessionId("agent-known-id");
+        AcpSessionManager.AcpSession handle = mgr.open(r);
+
+        // The load handler was called; the native rung was taken.
+        assertEquals(1, loadCalls[0], "open() must attempt the native load");
+        assertEquals("native", handle.getRestoreResult().mode());
+        // The agent kept the session, so its id is preserved (no new session).
+        assertEquals("agent-known-id", r.getAgentSideSessionId());
+        // No primer file is written for the native rung.
+        assertTrue(!Files.exists(cwd.resolve(".jipipe-acp").resolve("transcripts")),
+                "the native rung must not write a transcript file");
+        // The existing transcript is not duplicated by the native restore.
+        assertEquals(transcriptSizeBefore, r.getTranscript().size());
+        handle.close();
+    }
+
+    @Test
+    void nativeLoadFailureFallsBackToReinject(@TempDir Path cwd) throws Exception {
+        InMemoryTransportPair pair = InMemoryTransportPair.create();
+        int[] loadCalls = {0};
+        java.util.List<AcpSchema.PromptRequest> prompts = startNativeAgent(pair, request -> {
+            loadCalls[0]++;
+            throw new AcpProtocolException(AcpErrorCodes.INVALID_REQUEST, "session is gone");
+        });
+        AcpConnection connection = buildConnection(pair);
+        AcpSessionManager mgr = manager(connection, cwd);
+        // Same setup as the success case, but the load handler fails: the
+        // ladder must fall back to reinject (a fresh session + primer).
+        AcpSessionRecord r = record(cwd, true);
+        r.setAgentSideSessionId("agent-stale-id");
+        AcpSessionManager.AcpSession handle = mgr.open(r);
+
+        assertEquals(1, loadCalls[0], "open() must attempt the native load first");
+        assertEquals("reinject", handle.getRestoreResult().mode());
+        // The reinject rung created a new session and wrote the transcript file.
+        assertEquals("mock-session", r.getAgentSideSessionId());
+        assertTrue(Files.exists(cwd.resolve(".jipipe-acp").resolve("transcripts")),
+                "the reinject fallback must write the transcript file");
+
+        // The reinject primer is prepended to the first prompt.
+        handle.sendPrompt("continue");
+        assertEquals(1, prompts.size());
+        AcpSchema.PromptRequest firstPrompt = prompts.get(0);
+        assertEquals(2, firstPrompt.prompt().size());
+        assertInstanceOf(AcpSchema.TextContent.class, firstPrompt.prompt().get(0));
+        assertTrue(((AcpSchema.TextContent) firstPrompt.prompt().get(0)).text().contains(".md"));
+        handle.close();
+    }
+
+    /**
+     * Builds and starts an AcpSyncAgent that advertises loadSession (a
+     * loadSessionHandler implies it, per the SDK's default initialize), answers
+     * session/load via the given handler, answers session/new with the canned
+     * "mock-session" id, and streams one agent-message per prompt. Returns the
+     * list of prompt requests the agent receives.
+     */
+    private static java.util.List<AcpSchema.PromptRequest> startNativeAgent(
+            InMemoryTransportPair pair,
+            java.util.function.Function<AcpSchema.LoadSessionRequest, AcpSchema.LoadSessionResponse> loadHandler) {
+        java.util.List<AcpSchema.PromptRequest> prompts = new java.util.concurrent.CopyOnWriteArrayList<>();
+        AcpSyncAgent agent = AcpAgent.sync(pair.agentTransport())
+                .loadSessionHandler(loadHandler::apply)
+                .newSessionHandler(request -> new AcpSchema.NewSessionResponse("mock-session"))
+                .promptHandler((request, ctx) -> {
+                    prompts.add(request);
+                    ctx.sendMessage("restored");
+                    return AcpSchema.PromptResponse.endTurn();
+                })
+                .build();
+        agent.start();
+        return prompts;
     }
 
     @Test

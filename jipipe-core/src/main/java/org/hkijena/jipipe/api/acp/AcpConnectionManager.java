@@ -150,19 +150,33 @@ public class AcpConnectionManager {
      * spawning a process, and a caller that reopens a config after
      * {@link #remove(String)} can restore a connection it still holds. The
      * connection is used as is; its lifecycle (start, close) is not touched.
+     * The same termination subscription the normal path installs is added, so
+     * a connection registered through the seam also gets the died handler.
      *
-     * @param config     the launch config the connection belongs to
+     * @param config     the launch config the connection belongs to, with a
+     *                   non-null, non-blank id
      * @param connection the started connection to cache
+     * @throws IllegalArgumentException if the config or its id is null or blank
+     * @throws IllegalStateException if the config id already has a cached
+     *                               connection (it is not silently replaced)
      */
     public void registerExisting(AcpLaunchConfig config, AcpConnection connection) {
-        if (config == null || connection == null) {
-            return;
+        if (config == null) {
+            throw new IllegalArgumentException("Config must not be null");
+        }
+        if (connection == null) {
+            throw new IllegalArgumentException("Connection must not be null");
         }
         String id = config.getId();
         if (id == null || id.isBlank()) {
-            return;
+            throw new IllegalArgumentException("Config id must not be null or blank");
         }
-        connections.put(id, connection);
+        AcpConnection previous = connections.putIfAbsent(id, connection);
+        if (previous != null) {
+            throw new IllegalStateException(
+                    "A connection for " + id + " is already registered; remove it first");
+        }
+        subscribeToTermination(connection);
     }
 
     /**
@@ -204,7 +218,10 @@ public class AcpConnectionManager {
      * Registers a consumer called with a connection when it died on its own
      * (the agent process ended). The consumer runs on the SDK's transport
      * termination thread: it must not block and must not call back into
-     * {@code connectionFor} from it.
+     * {@code connectionFor} from it. Any work it triggers on that thread
+     * inherits the constraint, for example the session manager fanning a
+     * died-connection {@code NOTICE} out to its panel consumers, consistent
+     * with the live-update thread those same consumers run on.
      *
      * @param listener the listener
      */
