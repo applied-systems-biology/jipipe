@@ -258,7 +258,19 @@ public final class AcpAgentCatalog {
             if (parent != null) {
                 Files.createDirectories(parent);
             }
-            Files.writeString(cacheFile, response.body(), StandardCharsets.UTF_8);
+            // Atomic write: a temp file + atomic move, so a crash or two
+            // concurrent misses can never leave a torn cache behind (a torn
+            // cache would self-heal, but there is no reason to rely on it).
+            Path temp = cacheFile.resolveSibling(cacheFile.getFileName() + ".tmp-" + System.nanoTime());
+            Files.writeString(temp, response.body(), StandardCharsets.UTF_8);
+            try {
+                Files.move(temp, cacheFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.io.IOException e) {
+                // ATOMIC_MOVE across file systems is unsupported: fall back to
+                // a plain replace (same directory, so this is unlikely).
+                Files.move(temp, cacheFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
             log(progressInfo, "Cached ACP agent registry to " + cacheFile);
         }
         return entries;

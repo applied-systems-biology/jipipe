@@ -93,10 +93,20 @@ public final class AcpAgentInstaller {
         }
         progress.log("Installing ACP agent " + entry.id() + " (" + platformKey + ") ...");
 
+        // Refuse unsupported archive formats BEFORE downloading anything, so
+        // agents the installer cannot handle do not waste a (potentially
+        // large) fetch. Same check as extract()'s dispatch, applied early.
+        String sourceName = urlFilename(platformBinary.archiveUrl());
+        if (!sourceName.endsWith(".zip") && !sourceName.endsWith(".tar.gz") && !sourceName.endsWith(".tgz")) {
+            throw new IOException("Unsupported agent archive format: " + sourceName
+                    + " (only .zip and .tar.gz are supported)");
+        }
+        if (entry.version() == null || entry.version().isBlank()) {
+            throw new IOException("The agent entry '" + entry.id() + "' has no version to install");
+        }
         Path installRoot = userDir.resolve(INSTALL_DIR).resolve(entry.id()).resolve(entry.version());
         Files.createDirectories(installRoot);
         Path archive = download(URI.create(platformBinary.archiveUrl()), installRoot);
-        String sourceName = urlFilename(platformBinary.archiveUrl());
         try {
             verifySha256(archive, platformBinary.sha256());
             Path extracted = installRoot.resolve("extracted");
@@ -313,10 +323,15 @@ public final class AcpAgentInstaller {
     /**
      * Locates the {@code cmd} binary inside the extracted directory: a direct
      * child, or (when the archive is a single top-level folder) that folder's
-     * child.
+     * child. The name must be a bare file name: a registry {@code cmd} with a
+     * path separator or an absolute path is refused, so the executed binary
+     * can never resolve outside the extraction root.
      */
     private static Path locateCommand(Path extracted, String cmd) throws IOException {
         String name = stripDotSlash(cmd);
+        if (name.contains("/") || name.contains("\\") || Path.of(name).isAbsolute()) {
+            throw new IOException("The agent's cmd '" + cmd + "' must be a bare file name inside the archive");
+        }
         Path direct = extracted.resolve(name);
         if (Files.isRegularFile(direct)) {
             return direct;
@@ -338,6 +353,9 @@ public final class AcpAgentInstaller {
     /**
      * @param cmd the registry {@code cmd} (e.g. {@code ./amp-acp})
      * @return the bare file name (a leading {@code ./} stripped)
+     * @throws IllegalArgumentException when the cmd is blank (an
+     *                                  {@link IOException} is thrown by the caller for the
+     *                                  user-facing message)
      */
     static String stripDotSlash(String cmd) {
         if (cmd == null || cmd.isBlank()) {
