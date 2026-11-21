@@ -36,6 +36,12 @@ import java.util.List;
  * (different message id, non-mergeable type, or an empty log) adds a row.
  * This is what makes consecutive agent chunks share a message id read as one
  * growing message.
+ * <p>
+ * <b>Threading.</b> The model is not EDT-specific: its mutating methods may
+ * be called from any thread (in practice the SDK update-delivery thread via
+ * {@code AcpSessionManager.onUpdate}). They emit the entries event
+ * <em>synchronously on the calling thread</em>; the log UI is responsible
+ * for hopping to the EDT before rendering, so callers may stay off-EDT.
  */
 public class JIPipeDesktopAcpChatLog {
 
@@ -67,7 +73,8 @@ public class JIPipeDesktopAcpChatLog {
 
     /**
      * Replaces the whole log with the given entries (a history load) and
-     * emits a cleared event so the UI resets its rows first.
+     * emits a cleared event so the UI resets its rows first. May be called
+     * off the EDT; the log UI hops to the EDT for rendering.
      *
      * @param newEntries the entries to set, may be null (empties the log)
      */

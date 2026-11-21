@@ -29,6 +29,8 @@ import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
 import java.awt.*;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Renders the ACP chat log: one form row per {@link JIPipeDesktopAcpChatLogEntry}
@@ -45,6 +47,20 @@ import java.awt.*;
  * master), and the separate "active status" spinner (ACP streaming is handled
  * by the merge, not a progress preview) are not ported - content is rendered
  * inline.
+ * <p>
+ * <b>EDT contract.</b> The log's entries event is emitted synchronously on
+ * whichever thread mutates the log. This UI's feed is Task 7's
+ * {@code AcpSessionManager.onUpdate}, which fires on the SDK
+ * update-delivery thread (not the EDT), so {@link #onChatLogEntriesAdded}
+ * captures the event data it needs (the cleared flag and a copy of the
+ * entry list) and hops to the EDT via
+ * {@link SwingUtilities#invokeLater} before touching any Swing state. The
+ * entry objects themselves stay shared with the log: a merge mutates the
+ * last entry in place, so an in-flight hop renders the entry's content as
+ * it is at apply time (a superset of what it was at emit time) - the last
+ * hop always converges to the current state. The caller
+ * (e.g. {@code chatUI.append}) therefore stays free to run off-EDT; the
+ * hop is owned here, in the UI layer.
  */
 public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         implements JIPipeDesktopAcpChatLogEntriesAddedEventListener {
@@ -97,24 +113,52 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
 
     @Override
     public void onChatLogEntriesAdded(JIPipeDesktopAcpChatLogEntriesAddedEvent event) {
-        if (event.isCleared()) {
+        // The event is emitted synchronously on the thread that mutated the
+        // log - for this UI that is the SDK update-delivery thread via
+        // AcpSessionManager.onUpdate (Task 7), not the EDT. Capture what the
+        // apply needs (the cleared flag, a copy of the entry list) and hop
+        // to the EDT before touching Swing. The entry objects stay shared
+        // with the log (a merge mutates the last one in place), so the hop
+        // renders the entry's content at apply time; the last hop always
+        // converges to the current state.
+        final boolean cleared = event.isCleared();
+        final List<JIPipeDesktopAcpChatLogEntry> entries =
+                new ArrayList<>(event.getEntries());
+        SwingUtilities.invokeLater(() -> applyEntries(cleared, entries));
+    }
+
+    /**
+     * Applies an entries event on the EDT: a cleared log resets the rows and
+     * renders the new entries; otherwise a merged entry (same identity as the
+     * last rendered entry) updates the last row in place and a new entry
+     * renders a new row.
+     *
+     * @param cleared the event's cleared flag (a history load)
+     * @param entries a copy of the event's entry list, taken off the EDT
+     *                (the entry objects themselves are shared with the log)
+     */
+    private void applyEntries(boolean cleared, List<JIPipeDesktopAcpChatLogEntry> entries) {
+        if (cleared) {
             formPanel.clear();
             lastContentHolder = null;
             lastRenderedEntry = null;
-            for (JIPipeDesktopAcpChatLogEntry entry : event.getEntries()) {
+            for (JIPipeDesktopAcpChatLogEntry entry : entries) {
                 renderRow(entry);
             }
             return;
         }
-        JIPipeDesktopAcpChatLogEntry entry = event.getEntries().isEmpty()
-                ? null : event.getEntries().iterator().next();
-        if (entry == null) {
+        if (entries.isEmpty()) {
             return;
         }
+        JIPipeDesktopAcpChatLogEntry entry = entries.get(0);
         if (entry == lastRenderedEntry) {
             // A streamed merge updated the last row in place: re-render its
-            // content without adding a row.
+            // content without adding a row. Read the viewport position BEFORE
+            // growing the content (the on-screen state the user is looking at)
+            // and pin to the bottom only if already there: a user who scrolled
+            // up to read earlier messages is not yanked back down mid-stream.
             if (lastContentHolder != null) {
+                boolean pin = isNearBottom();
                 lastContentHolder.removeAll();
                 JComponent content = contentComponent(entry);
                 if (content != null) {
@@ -122,11 +166,16 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
                 }
                 lastContentHolder.revalidate();
                 lastContentHolder.repaint();
+                if (pin) {
+                    scrollToEnd();
+                }
             }
         } else {
+            // A genuinely new row: renderRow pins to the bottom even while
+            // scrolled up (a new message arriving is a fresh anchor). v1
+            // judgment call - keep pinning for new rows.
             renderRow(entry);
         }
-        scrollToEnd();
     }
 
     private void renderRow(JIPipeDesktopAcpChatLogEntry entry) {
@@ -212,5 +261,31 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
 
     private void scrollToEnd() {
         UIUtils.invokeScrollToBottom(formPanel.getScrollPane());
+    }
+
+    /**
+     * Tolerance for "near the bottom" when deciding whether a merge should
+     * keep the viewport pinned: a few dozen pixels absorbs fractional heights
+     * and a one-line scroll without yanking the user back down.
+     */
+    private static final int SCROLL_PIN_TOLERANCE_PX = 40;
+
+    /**
+     * @return whether the form's scroll viewport is at (or within
+     *         {@link #SCROLL_PIN_TOLERANCE_PX} of) the bottom. Read on the
+     *         EDT just before the merge re-render grows the content, so it
+     *         reflects the on-screen state the user is looking at; a null or
+     *         not-yet-realized scroll pane counts as "at the bottom"
+     *         (nothing to preserve).
+     */
+    private boolean isNearBottom() {
+        JViewport viewport = formPanel.getScrollPane().getViewport();
+        if (viewport.getView() == null) {
+            return true;
+        }
+        int max = viewport.getView().getPreferredSize().height;
+        int current = viewport.getViewPosition().y;
+        int visible = viewport.getSize().height;
+        return current + visible >= max - SCROLL_PIN_TOLERANCE_PX;
     }
 }

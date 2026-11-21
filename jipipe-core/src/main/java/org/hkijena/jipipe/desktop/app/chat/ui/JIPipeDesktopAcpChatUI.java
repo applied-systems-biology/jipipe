@@ -153,6 +153,12 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     /**
      * Appends one engine transcript entry to the log, honoring the streaming
      * merge (same message id + mergeable type appends to the last entry).
+     * <p>
+     * May be called off the EDT: the log emits its entries event synchronously
+     * on the calling thread, and the log UI hops to the EDT for rendering, so
+     * Task 12 can wire this straight to the session's
+     * {@code AcpSessionManager.onUpdate} (the SDK update-delivery thread)
+     * without guarding it.
      *
      * @param entry the engine entry
      */
@@ -163,6 +169,9 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     /**
      * Replaces the log's contents with the given display entries (a history
      * load) and re-renders.
+     * <p>
+     * May be called off the EDT: the log UI hops to the EDT for rendering
+     * (see {@link #append(AcpTranscriptEntry)}).
      *
      * @param entries the entries to show
      */
@@ -172,6 +181,9 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
 
     /**
      * Appends a UI-only state entry (the engine does not produce these).
+     * <p>
+     * May be called off the EDT: the log UI hops to the EDT for rendering
+     * (see {@link #append(AcpTranscriptEntry)}).
      *
      * @param type    the display type (e.g. {@code COMPLETE})
      * @param content the content, may be null
