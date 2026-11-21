@@ -467,6 +467,17 @@ public class AcpConnection {
     }
 
     /**
+     * Whether the agent said it serves {@code session/close} (the
+     * {@code sessionCapabilities.close} capability). The session manager (task 7)
+     * sends {@code session/close} on close only when this is true. False until
+     * the connection is READY.
+     */
+    public boolean supportsCloseSession() {
+        NegotiatedCapabilities caps = agentCapabilities;
+        return caps != null && caps.supportsCloseSession();
+    }
+
+    /**
      * Whether the agent said it can connect to MCP servers over HTTP.
      * False until the connection is READY.
      */

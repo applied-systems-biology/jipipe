@@ -144,6 +144,28 @@ public class AcpConnectionManager {
     }
 
     /**
+     * Registers an already-started connection under its config id without
+     * starting it. Test seam and re-registration path: the in-memory tests
+     * build a connection around a mock agent and hand it over instead of
+     * spawning a process, and a caller that reopens a config after
+     * {@link #remove(String)} can restore a connection it still holds. The
+     * connection is used as is; its lifecycle (start, close) is not touched.
+     *
+     * @param config     the launch config the connection belongs to
+     * @param connection the started connection to cache
+     */
+    public void registerExisting(AcpLaunchConfig config, AcpConnection connection) {
+        if (config == null || connection == null) {
+            return;
+        }
+        String id = config.getId();
+        if (id == null || id.isBlank()) {
+            return;
+        }
+        connections.put(id, connection);
+    }
+
+    /**
      * Removes the cached connection for a launch config so that the next
      * {@code connectionFor} starts a fresh one. It is a pure map operation
      * and does not close the connection: callers close the process through
