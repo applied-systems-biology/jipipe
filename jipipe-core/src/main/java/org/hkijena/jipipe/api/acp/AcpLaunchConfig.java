@@ -36,6 +36,11 @@ public class AcpLaunchConfig {
      * Creates a config from a whitespace-separated command line, e.g.
      * {@code "opencode --acp"} becomes command {@code opencode} with the
      * single argument {@code --acp}.
+     * <p>
+     * Limitation: the split is purely whitespace-based. Tokens that contain
+     * spaces or embedded quotes (e.g. a quoted path) are not supported by
+     * this factory; launch configs that need them must set command and args
+     * directly via the setters.
      *
      * @param commandLine the command line to parse
      * @return the parsed config
