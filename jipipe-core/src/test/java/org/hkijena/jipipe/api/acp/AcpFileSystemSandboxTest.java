@@ -64,4 +64,16 @@ class AcpFileSystemSandboxTest {
         assertTrue(box.isAllowed(extra.resolve("b.txt")));
         assertEquals("x\n", box.read(extra.resolve("b.txt"), null, null));
     }
+
+    @Test
+    void stringVariantToleratesMissingTargetWherePathVariantRefuses(@TempDir Path root) {
+        AcpFileSystemSandbox box = new AcpFileSystemSandbox(root, java.util.List.of());
+        Path missing = root.resolve("not-yet.txt");
+        // The write-tolerant String variant (the session guard predicate) accepts a
+        // not-yet-existing target inside a root; the Path variant requires existence.
+        assertTrue(box.isAllowed(missing.toString()));
+        assertFalse(box.isAllowed(missing));
+        // The same missing target spelled outside any root is refused by both.
+        assertFalse(box.isAllowed(root.resolve("..").resolve("elsewhere.txt").toString()));
+    }
 }

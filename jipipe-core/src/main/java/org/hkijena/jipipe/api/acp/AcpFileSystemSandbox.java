@@ -23,6 +23,12 @@ import java.util.List;
  * answered as a violation. The sandbox is immutable and thread-safe: the
  * roots are fixed at construction and the read/write methods are stateless.
  * <p>
+ * Residual race: a file inside a root that is swapped for a symbolic link
+ * between the resolution and the file operation could escape the root set.
+ * This window is not reachable by an agent through the exposed API (it
+ * cannot create links), and closing it entirely would need the file
+ * operation itself to be atomic with the check.
+ * <p>
  * This class is engine-pure: it has no dependency on the ACP SDK. Access it
  * through the {@code AcpConnection} file system handlers, which map
  * {@link SandboxViolationException} to the JSON-RPC invalid-params error.
