@@ -22,6 +22,8 @@ import org.hkijena.jipipe.api.service.JIPipeService;
 import org.hkijena.jipipe.api.shortcuts.JIPipeShortcutActions;
 import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopAppearanceSection;
 import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopRawSettingsSection;
+import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopSettingsTab;
+import org.hkijena.jipipe.desktop.app.settings.ai.JIPipeDesktopAISettingsStorePage;
 import org.hkijena.jipipe.plugins.JIPipePrepackagedDefaultJavaPlugin;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 import org.hkijena.jipipe.plugins.parameters.library.primitives.list.StringList;
@@ -117,6 +119,18 @@ public class StandardSettingsPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         // merged-section registration that replaces its form with the raw table.
         registerApplicationSettingsSheet(new JIPipeDesktopRawSettingsApplicationSettings());
         JIPipeDesktopRawSettingsSection.registerRawSection();
+
+        // AI (ACP client panel plan, Task 9): the AI store page gets its own
+        // category. The store is a seed-exempt placeholder sheet whose form is
+        // replaced by the merged store page; the AI feature sheet
+        // (org.hkijena.jipipe:ai) and the MCP server sheet
+        // (org.hkijena.jipipe:mcp) keep their own sections under the same
+        // category (their getCategory() was moved), so every existing MCP
+        // setting stays reachable and their deep links keep working. The
+        // store page does not own those sheets' knobs, so they are NOT
+        // absorbed (absorption would remove their tree entries).
+        registerApplicationSettingsSheet(new JIPipeDesktopAIStoreApplicationSettings());
+        JIPipeDesktopSettingsTab.registerMergedPage(JIPipeDesktopAIStoreApplicationSettings.ID, JIPipeDesktopAISettingsStorePage.PAGE_AI_STORE);
 
         // Data
         registerApplicationSettingsSheet(new JIPipeDefaultResultImporterApplicationSettings());

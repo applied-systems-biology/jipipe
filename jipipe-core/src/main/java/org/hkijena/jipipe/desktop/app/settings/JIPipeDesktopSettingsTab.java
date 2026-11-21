@@ -23,7 +23,7 @@ import org.hkijena.jipipe.api.settings.SettingsKind;
 import org.hkijena.jipipe.api.settings.SettingsScope;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchPanel;
-
+import org.hkijena.jipipe.desktop.app.settings.ai.JIPipeDesktopAISettingsStorePage;
 import org.hkijena.jipipe.desktop.commons.components.parameters.JIPipeDesktopParameterFormPanel;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopSegmentedButtonGroup;
 import org.hkijena.jipipe.desktop.commons.components.search.JIPipeDesktopSearchTextField;
@@ -815,6 +815,15 @@ public class JIPipeDesktopSettingsTab extends JIPipeDesktopWorkbenchPanel implem
                         new JIPipeDesktopKeyboardSection(getDesktopWorkbench(), this);
                 currentKeyboardSection = keyboardSection;
                 wrapper.add(keyboardSection, BorderLayout.CENTER);
+            } else if (JIPipeDesktopAISettingsStorePage.PAGE_AI_STORE.equals(mergedPage)) {
+                // The AI store page (ACP client panel plan, Task 9): hosted by
+                // the seed-exempt AI anchor sheet. It renders the capability
+                // cards and the agent list from the live capability registry,
+                // and owns no composed sheets, so the appearance section would
+                // only render an empty form.
+                JIPipeDesktopAISettingsStorePage aiStorePage =
+                        new JIPipeDesktopAISettingsStorePage(getDesktopWorkbench(), this);
+                wrapper.add(aiStorePage, BorderLayout.CENTER);
             } else {
                 // A merged section: render the composed content instead of a form.
                 JIPipeDesktopAppearanceSection section = new JIPipeDesktopAppearanceSection(getDesktopWorkbench(),

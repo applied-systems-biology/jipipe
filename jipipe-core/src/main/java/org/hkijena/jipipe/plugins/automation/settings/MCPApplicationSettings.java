@@ -6,6 +6,7 @@ import org.hkijena.jipipe.api.automation.permissions.AutomationPermissionState;
 import org.hkijena.jipipe.api.parameters.JIPipeParameter;
 import org.hkijena.jipipe.api.settings.JIPipeDefaultApplicationSettingsSheetCategory;
 import org.hkijena.jipipe.api.settings.JIPipeDefaultApplicationsSettingsSheet;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopAIStoreApplicationSettings;
 
 import javax.swing.*;
 
@@ -137,6 +138,18 @@ public class MCPApplicationSettings extends JIPipeDefaultApplicationsSettingsShe
     @Override
     public JIPipeDefaultApplicationSettingsSheetCategory getDefaultCategory() {
         return JIPipeDefaultApplicationSettingsSheetCategory.General;
+    }
+
+    @Override
+    public String getCategory() {
+        // The AI category of the settings tree (ACP client panel plan, Task 9):
+        // the MCP server is a section of the AI store, not a top-level category.
+        return JIPipeDesktopAIStoreApplicationSettings.CATEGORY;
+    }
+
+    @Override
+    public Icon getCategoryIcon() {
+        return JIPipe.RESOURCES.getIcon16("actions/ai.png");
     }
 
     @Override

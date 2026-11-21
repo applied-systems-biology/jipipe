@@ -1,0 +1,167 @@
+/*
+ * Copyright by Zoltán Cseresnyés, Ruman Gerst
+ *
+ * Research Group Applied Systems Biology - Head: Prof. Dr. Marc Thilo Figge
+ * https://www.leibniz-hki.de/en/applied-systems-biology.html
+ * HKI-Center for Systems Biology of Infection
+ * Leibniz Institute for Natural Product Research and Infection Biology - Hans Knöll Institute (HKI)
+ * Adolf-Reichwein-Straße 23, 07745 Jena, Germany
+ *
+ * The project code is licensed under MIT.
+ * See the LICENSE file provided with the code for the full license.
+ */
+
+package org.hkijena.jipipe.desktop.app.settings.ai;
+
+import org.hkijena.jipipe.utils.ThemeUtils;
+import org.hkijena.jipipe.utils.UIUtils;
+
+import javax.swing.*;
+import java.awt.*;
+
+/**
+ * One row of the AI store's agent list: the agent's name and meta line on the
+ * left, a status chip and an optional action button on the right.
+ * <p>
+ * The row is self-contained (its state, text and action are all plain values)
+ * so the same component is reused by the AI chat's agent picker (ACP client
+ * panel plan, Task 11). The four states are derived by the caller from the
+ * agent candidate's provider kind and installability:
+ * <ul>
+ * <li>{@link State#READY} (the provider is present)</li>
+ * <li>{@link State#SIGN_IN_REQUIRED} (present after the user's sign-in step;
+ *     an installable provider that still needs setup)</li>
+ * <li>{@link State#NOT_INSTALLED} (no provider, or an installable hint)</li>
+ * <li>{@link State#CUSTOM} (a user-defined launch config, not from the
+ *     catalog: a {@code custom:} provider kind)</li>
+ * </ul>
+ * <p>
+ * The chip is sized by its own text (measured through {@link FontMetrics}),
+ * so no text dimension is assumed.
+ */
+public class JIPipeDesktopAgentListItem extends JPanel {
+
+    /**
+     * The display states of an agent row. The chip colour is a theme
+     * semantic colour, read at paint time so a theme change repaints the row.
+     */
+    public enum State {
+        READY("Ready"),
+        SIGN_IN_REQUIRED("Sign-in required"),
+        NOT_INSTALLED("Not installed"),
+        CUSTOM("Custom");
+
+        private final String label;
+
+        State(String label) {
+            this.label = label;
+        }
+
+        /**
+         * @return the chip text for this state
+         */
+        public String getLabel() {
+            return label;
+        }
+
+        /**
+         * @return the chip's foreground (semantic) colour for the current theme
+         */
+        public Color getChipColor() {
+            switch (this) {
+                case READY:
+                    return ThemeUtils.getCurrentStyle().getSuccessColor();
+                case SIGN_IN_REQUIRED:
+                    return ThemeUtils.getCurrentStyle().getWarningColor();
+                case NOT_INSTALLED:
+                    return UIManager.getColor("Label.disabledForeground");
+                case CUSTOM:
+                default:
+                    return ThemeUtils.getCurrentStyle().getInfoColor();
+            }
+        }
+    }
+
+    private final JLabel name;
+    private final JLabel meta;
+    private final Chip chip;
+
+    /**
+     * Creates an agent row.
+     *
+     * @param name          the agent's display name
+     * @param meta          the meta line (vendor, "provides acp:agent", ...),
+     *                      may be null
+     * @param state         the row's display state (drives the chip)
+     * @param actionLabel   the action button's text, or null for no button
+     * @param action        the action button's handler, or null for no button
+     */
+    public JIPipeDesktopAgentListItem(String name, String meta, State state,
+                                      String actionLabel, Runnable action) {
+        super(new BorderLayout(8, 0));
+        setOpaque(false);
+        setBorder(UIUtils.createEmptyBorder(6));
+
+        this.name = new JLabel(name);
+        this.name.setFont(this.name.getFont().deriveFont(Font.BOLD));
+        this.meta = new JLabel(meta == null ? "" : meta);
+        this.meta.setForeground(UIManager.getColor("Label.disabledForeground"));
+        JPanel left = UIUtils.boxVertical(this.name, this.meta);
+        left.setOpaque(false);
+        add(left, BorderLayout.WEST);
+
+        this.chip = new Chip(state);
+        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        right.setOpaque(false);
+        right.add(chip);
+        if (actionLabel != null && action != null) {
+            right.add(UIUtils.createButton(actionLabel, null, action));
+        }
+        add(right, BorderLayout.EAST);
+    }
+
+    /**
+     * A measured status chip: the state's label on a soft background derived
+     * from its semantic colour. The background is measured to the text in
+     * {@link #paintComponent}, so the chip never assumes a text width.
+     */
+    private static final class Chip extends JComponent {
+        private final State state;
+        private final Color foreground;
+        private final Color background;
+
+        Chip(State state) {
+            this.state = state;
+            this.foreground = state.getChipColor();
+            this.background = JIPipeDesktopCapabilityCard.softChipBackground(foreground);
+            setToolTipText(state.getLabel());
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            FontMetrics fm = getFontMetrics(getFont());
+            int textWidth = fm.stringWidth(state.getLabel());
+            // Pure gaps around the measured text (no assumed text size): 8 px
+            // horizontal and 2 px vertical inset on each side.
+            int width = textWidth + 16;
+            int height = fm.getHeight() + 4;
+            return new Dimension(width, height);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(background);
+            int arc = getHeight() - 1;
+            g2.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, arc, arc);
+            g2.setColor(foreground);
+            g2.setFont(getFont());
+            FontMetrics fm = g2.getFontMetrics();
+            int textX = (getWidth() - fm.stringWidth(state.getLabel())) / 2;
+            int textY = (getHeight() - fm.getHeight()) / 2 + fm.getAscent();
+            g2.drawString(state.getLabel(), textX, textY);
+            g2.dispose();
+        }
+    }
+}

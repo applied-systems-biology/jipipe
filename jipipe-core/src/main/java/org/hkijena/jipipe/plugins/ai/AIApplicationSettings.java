@@ -8,6 +8,7 @@ import org.hkijena.jipipe.api.settings.JIPipeDefaultApplicationsSettingsSheet;
 import org.hkijena.jipipe.plugins.ai.environments.EmbeddingModelEnvironment;
 import org.hkijena.jipipe.plugins.ai.environments.OptionalEmbeddingModelEnvironment;
 import org.hkijena.jipipe.plugins.parameters.library.jipipe.JIPipeArtifactQueryParameter;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopAIStoreApplicationSettings;
 
 import javax.swing.*;
 
@@ -60,6 +61,18 @@ public class AIApplicationSettings extends JIPipeDefaultApplicationsSettingsShee
     @Override
     public JIPipeDefaultApplicationSettingsSheetCategory getDefaultCategory() {
         return JIPipeDefaultApplicationSettingsSheetCategory.General;
+    }
+
+    @Override
+    public String getCategory() {
+        // The AI category of the settings tree (ACP client panel plan, Task 9):
+        // the AI feature settings sit under the AI store page, not in General.
+        return JIPipeDesktopAIStoreApplicationSettings.CATEGORY;
+    }
+
+    @Override
+    public Icon getCategoryIcon() {
+        return JIPipe.RESOURCES.getIcon16("actions/ai.png");
     }
 
     @Override
