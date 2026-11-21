@@ -2,7 +2,6 @@ package org.hkijena.jipipe.api.acp;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -35,13 +34,14 @@ public record AcpTranscriptEntry(
 
     /**
      * Creates an entry, normalizing a null {@code locations} to an empty list
-     * and defensively copying a non-null one.
+     * and making a non-null one unmodifiable, so both branches yield an
+     * immutable list and the record is immutable all the way through.
      */
     public AcpTranscriptEntry {
         if (locations == null) {
             locations = List.of();
         } else {
-            locations = new ArrayList<>(locations);
+            locations = List.copyOf(locations);
         }
     }
 }
