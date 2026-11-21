@@ -203,6 +203,14 @@ public class AcpConnection {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
+        // Drop the termination subscription first, so a close-triggered
+        // termination signal cannot race this close. Disposable.dispose() is
+        // idempotent, and the closed flag above keeps this path once-only.
+        Disposable subscription = terminationSubscription;
+        if (subscription != null) {
+            terminationSubscription = null;
+            subscription.dispose();
+        }
         sessionPathGuards.clear();
         sessionUpdateConsumers.clear();
         State current = state.get();
@@ -241,8 +249,8 @@ public class AcpConnection {
 
     /**
      * Answers a permission request through the installed handler, or denies it when none
-     * is installed. A handler failure is answered as an internal error, which the SDK
-     * maps for the agent.
+     * is installed. A handler that throws, or returns null, is answered with a cancelled
+     * outcome as well, so a broken presenter can never allow a tool call.
      */
     private AcpSchema.RequestPermissionResponse handleRequestPermission(AcpSchema.RequestPermissionRequest request) {
         Function<AcpSchema.RequestPermissionRequest, AcpSchema.RequestPermissionResponse> handler = permissionHandler;
@@ -319,7 +327,8 @@ public class AcpConnection {
      * Adds a consumer of {@code session/update} notifications. The consumer is called
      * on the SDK's handler thread, in arrival order, and is kept until removed with
      * {@link #removeSessionUpdateConsumer(Consumer)} or the connection closes. A
-     * consumer that throws is logged and dropped, the stream continues.
+     * consumer that throws is logged, and it is kept for the next notification:
+     * silently dropping it would hide a persistent error.
      *
      * @param consumer the consumer to add
      */

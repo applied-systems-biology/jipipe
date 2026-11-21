@@ -23,20 +23,23 @@ import java.util.function.Consumer;
  * <li>No retry storm: a failed startup is cached as FAILED and returned as
  * is, until {@link #remove(String)} or {@link #shutdownAll()} drops it.</li>
  * <li>Dead connections are evicted: when the agent process ends on its own,
- * the connection is marked FAILED, removed from the map, and handed to the
- * {@link #onConnectionDied(Consumer) listeners}; the next
+ * the connection is marked FAILED, closed, removed from the map, and handed
+ * to the {@link #onConnectionDied(Consumer) listeners}; the next
  * {@code connectionFor} call starts a fresh one.</li>
- * <li>{@code connectionFor} itself never throws for a well-formed config:
- * a broken agent yields a FAILED connection whose
- * {@link AcpConnection#getLastError()} explains why. A config without an id
- * or without a command is a programmer error and throws
- * {@link IllegalArgumentException}.</li>
+ * <li>Connection failures do not throw: a broken agent yields a FAILED
+ * connection whose {@link AcpConnection#getLastError()} explains why. Only
+ * a missing config or config id is a programmer error
+ * ({@link IllegalArgumentException}), and an environment failure such as a
+ * missing SDK JSON mapper module may still throw from transport creation.</li>
  * </ul>
  * <p>
- * Note: {@code connectionFor} blocks until the connection it waits for has
- * finished starting, which can take as long as the agent's startup plus the
- * SDK's request timeout (60 seconds by default). Call it from a background
- * thread, not the event dispatch thread.
+ * Note: a caller that finds another thread still creating the connection
+ * waits for the map entry, not for the finished start, so the wait usually
+ * ends while the connection is still STARTING. The winner, however, blocks
+ * for the whole start, which can take as long as the agent's startup plus
+ * the SDK's request timeout (60 seconds by default). Call
+ * {@code connectionFor} from a background thread, not the event dispatch
+ * thread.
  * <p>
  * The manager is not a JIPipe plugin: the ACP plugin owns one instance for
  * the lifetime of the application and hands it to the session manager.
@@ -142,11 +145,10 @@ public class AcpConnectionManager {
 
     /**
      * Removes the cached connection for a launch config so that the next
-     * {@code connectionFor} starts a fresh one. It does not close the
-     * connection: on the died path the agent is already gone, and for a
-     * deliberate drop the caller is responsible for calling
-     * {@link AcpConnection#close()} on the returned instance if the process
-     * is still running.
+     * {@code connectionFor} starts a fresh one. It is a pure map operation
+     * and does not close the connection: callers close the process through
+     * {@link AcpConnection#close()} when it is still running (the died
+     * handler does this, and so must a deliberate drop).
      *
      * @param launchConfigId the config id to drop
      */
@@ -207,6 +209,11 @@ public class AcpConnectionManager {
             }
             connection.markDied(cause);
             remove(connection.getLaunchConfigId());
+            // The process is gone, but only closeGracefully() releases the
+            // transport's scheduler threads: close here, or every agent flap
+            // leaks them. Safe: stop() on an already-exited process returns
+            // at once, and close() is once-only.
+            connection.close();
             for (Consumer<AcpConnection> listener : diedListeners) {
                 try {
                     listener.accept(connection);
