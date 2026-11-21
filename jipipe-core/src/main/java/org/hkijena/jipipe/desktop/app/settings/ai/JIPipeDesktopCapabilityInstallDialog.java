@@ -280,6 +280,9 @@ public class JIPipeDesktopCapabilityInstallDialog extends JDialog {
             JButton rowInstall = UIUtils.createButton("Install",
                     JIPipe.RESOURCES.getIcon16("actions/download.png"), () -> installRow());
             rowInstall.setEnabled(remoteArtifact() != null);
+            // The chosen candidate decides whether an artifact install is even
+            // possible: keep the button honest when the selection changes.
+            combo.addActionListener(e -> rowInstall.setEnabled(remoteArtifact() != null));
             JButton rowCancel = UIUtils.createButton("Cancel",
                     JIPipe.RESOURCES.getIcon16("actions/dialog-cancel.png"), () -> removeRow());
             actions.add(rowInstall);

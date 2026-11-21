@@ -26,8 +26,11 @@ import javax.swing.*;
  * org.hkijena.jipipe.desktop.app.settings.ai.JIPipeDesktopAISettingsStorePage})
  * through {@code registerMergedPage}. It gives the AI store its own category
  * in the tree; the {@code org.hkijena.jipipe:ai} (AI features) and
- * {@code org.hkijena.jipipe:mcp} (MCP server) sheets are absorbed into the
- * category as regular sections, so their settings surface stays reachable.
+ * {@code org.hkijena.jipipe:mcp} (MCP server) sheets are moved into that
+ * category as regular tree sheets (deliberately NOT through
+ * {@code registerAbsorbedSheet}, which would remove their tree entries and
+ * break the deep links from the AI monitor, so their settings surface stays
+ * reachable).
  */
 public class JIPipeDesktopAIStoreApplicationSettings extends JIPipeDefaultApplicationsSettingsSheet {
 

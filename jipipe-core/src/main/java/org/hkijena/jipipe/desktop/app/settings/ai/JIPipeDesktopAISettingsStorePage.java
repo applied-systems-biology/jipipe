@@ -137,8 +137,8 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
         flow.setOpaque(false);
 
         List<JIPipeCapability> aiCapabilities = capabilitiesOfDomain("ai");
-        // Build the cards with an unconstrained width first, so the first
-        // card's preferred size is its natural (measured) width.
+        // Build the cards with an unconstrained width first, so each card's
+        // preferred size is its natural (measured) width.
         List<JIPipeDesktopCapabilityCard> cards = new ArrayList<>();
         for (JIPipeCapability capability : aiCapabilities) {
             JIPipeCapabilityQuery query = JIPipe.getCapabilities().query(capability.getId());
@@ -147,7 +147,12 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
         if (cards.isEmpty()) {
             return section;
         }
-        int cardWidth = cards.get(0).getPreferredSize().width;
+        // Uniform grid width: the WIDEST card's measured width, so a card
+        // with a long description never clips regardless of iteration order.
+        int cardWidth = 0;
+        for (JIPipeDesktopCapabilityCard card : cards) {
+            cardWidth = Math.max(cardWidth, card.getPreferredSize().width);
+        }
         for (JIPipeDesktopCapabilityCard card : cards) {
             card.setPreferredSize(new Dimension(cardWidth, card.getPreferredSize().height));
             flow.add(card);
