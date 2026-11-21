@@ -102,8 +102,25 @@ public class JIPipeLocalProjectWorkspace implements JIPipeProjectWorkspace {
         // a missing listed file means a corrupt container.
         Map<String, JsonNode> parts = JIPipeProjectParts.sliceParts(project);
         progressInfo.log("Materializing workspace parts ...");
+        // The container-level ai-sessions part is not a monolith slice: it is
+        // emitted only when the project holds AI sessions (v1 containers have
+        // no such part). It is written below with the part's own mapper, so it
+        // is excluded from the monolith `parts` map here.
+        boolean hasAiSessions = project.getAiSessions() != null && !project.getAiSessions().isEmpty();
         JIPipeXManifest newManifest = JIPipeXManifest.defaultManifest(JIPipe.getJIPipeVersion());
-        newManifest.getParts().entrySet().removeIf(e -> !parts.containsKey(e.getValue()));
+        // Rebuild the parts table in PART_KEYS write order, keeping only the
+        // parts that are actually present (the monolith slices plus the
+        // conditional ai-sessions part).
+        newManifest.getParts().clear();
+        for (String partKey : JIPipeProjectParts.PART_KEYS) {
+            if (partKey.equals(JIPipeAISessionsPart.PART_KEY)) {
+                if (hasAiSessions) {
+                    newManifest.getParts().put(defaultPartPath(partKey), partKey);
+                }
+            } else if (parts.containsKey(partKey)) {
+                newManifest.getParts().put(defaultPartPath(partKey), partKey);
+            }
+        }
         // Merge the unknown entries of the EXISTING manifest (spec §4:
         // "unknown parts are preserved verbatim on round-trip") - e.g. a
         // foreign/future .jipx that was extracted into this workspace
@@ -124,6 +141,15 @@ public class JIPipeLocalProjectWorkspace implements JIPipeProjectWorkspace {
             Path partFile = baseDirectory.resolve(defaultPartPath(entry.getKey()));
             PathUtils.createDirectories(partFile.getParent());
             mapper.writerWithDefaultPrettyPrinter().writeValue(partFile.toFile(), entry.getValue());
+        }
+
+        // The container-level ai-sessions part is written with its own mapper
+        // (the monolith mapper would drop the transcript), only when the
+        // project holds sessions.
+        if (hasAiSessions) {
+            Path aiSessionsFile = baseDirectory.resolve(defaultPartPath(JIPipeAISessionsPart.PART_KEY));
+            PathUtils.createDirectories(aiSessionsFile.getParent());
+            Files.write(aiSessionsFile, JIPipeAISessionsPart.write(project.getAiSessions()));
         }
 
         // Write the manifest

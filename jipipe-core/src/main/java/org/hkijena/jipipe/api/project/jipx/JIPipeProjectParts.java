@@ -45,11 +45,25 @@ import java.util.Map;
  * {@code jipipe:project-format-version}, and {@code jipipe:project-jipipe-version}
  * are also never sliced - they are derived values of the JIPX container
  * format, not project parts.
+ * <p>
+ * <b>Container-level parts:</b> {@code ai-sessions}
+ * ({@link JIPipeAISessionsPart#PART_KEY}) appears in {@link #PART_KEYS} to
+ * fix its write order but is never sliced or reassembled either: the legacy
+ * monolith has no {@code ai-sessions} field. It is written by
+ * {@link JIPipeLocalProjectWorkspace#materializeFromModel} (only when the
+ * project holds sessions) and read directly by the reader.
  */
 public final class JIPipeProjectParts {
 
     /**
-     * The 9 part keys in write order.
+     * The part keys in write order.
+     * <p>
+     * All keys except {@link JIPipeAISessionsPart#PART_KEY} are monolith
+     * slices written for every container. The {@code ai-sessions} part is a
+     * container-level part written only when the project holds AI sessions
+     * (see {@link JIPipeLocalProjectWorkspace#materializeFromModel}); its
+     * position here fixes its write order (after {@code compartments},
+     * before {@code jipipe:doc:parameters}).
      */
     public static final List<String> PART_KEYS = List.of(
             "metadata",
@@ -60,6 +74,7 @@ public final class JIPipeProjectParts {
             "additional-metadata",
             "graph",
             "compartments",
+            JIPipeAISessionsPart.PART_KEY,
             "jipipe:doc:parameters"
     );
 
@@ -114,6 +129,12 @@ public final class JIPipeProjectParts {
         tree.put("jipipe:project-format-version", 1);
         tree.put("jipipe:project-jipipe-version", jipipeVersion);
         for (String key : PART_KEYS) {
+            // The container-level ai-sessions part is never reassembled into
+            // the monolith (the reader reads it directly); skip it so no
+            // monolith field no monolith version ever had appears here.
+            if (key.equals(JIPipeAISessionsPart.PART_KEY)) {
+                continue;
+            }
             JsonNode part = parts.get(key);
             if (part != null) {
                 tree.set(key, part);

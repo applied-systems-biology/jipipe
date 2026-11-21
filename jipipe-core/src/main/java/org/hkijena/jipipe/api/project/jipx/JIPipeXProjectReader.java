@@ -131,6 +131,11 @@ public class JIPipeXProjectReader implements JIPipeProjectReader {
         // machinery applies).
         project.fromJson(JIPipeProjectParts.assembleParts(parts, manifest.getJipipeVersion()),
                 context, report, notifications, progressInfo);
+        // (e1) The container-level ai-sessions part is not in the monolith
+        // reassembly: read it straight from the parts map. v1 containers (and
+        // any container without the part) have no "ai-sessions" entry, so a
+        // missing part is tolerance for an empty list, never an error.
+        project.setAiSessions(JIPipeAISessionsPart.readFromNode(parts.get(JIPipeAISessionsPart.PART_KEY)));
         // (e2) Propagate the work directory into the nodes loaded by
         // fromJson. The setWorkDirectory call in (a) ran while the graph
         // was still empty, so without this call the loaded nodes keep
