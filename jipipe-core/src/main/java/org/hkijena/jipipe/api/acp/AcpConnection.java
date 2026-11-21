@@ -11,6 +11,9 @@ import org.hkijena.jipipe.JIPipe;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.nio.file.Path;
+
 import reactor.core.Disposable;
 
 import java.util.concurrent.ConcurrentHashMap;
@@ -44,10 +47,11 @@ import java.util.function.Predicate;
  * succeeded.
  * <p>
  * Fail-closed file access: the file system handlers only serve paths that a registered
- * per-session guard allows ({@link #registerSessionPathGuard(String, Predicate)});
- * a request for a session without a guard, or for a path the guard rejects, is
- * answered with JSON-RPC {@code -32602} (invalid params). The guards are installed
- * per session by the session manager once it knows each session's root set.
+ * per-session sandbox allows ({@link #registerSessionSandbox(String, AcpFileSystemSandbox)});
+ * a request for a session without a sandbox, or for a path the sandbox rejects, is
+ * answered with JSON-RPC {@code -32602} (invalid params). The session manager (task 7)
+ * registers one sandbox per session, built from the session's working directory and
+ * additional directories, once it knows each session's root set.
  * <p>
  * Permission requests are delegated to an injectable handler; when none is set the
  * connection answers {@code PermissionCancelled} (a safe deny), which matches the
@@ -85,6 +89,13 @@ public class AcpConnection {
      * whether a file path may be served. Absent entry: no session known, fail-closed.
      */
     private final ConcurrentHashMap<String, Predicate<String>> sessionPathGuards = new ConcurrentHashMap<>();
+
+    /**
+     * Per-session file system sandboxes: the session's id to the sandbox that bounds
+     * the paths the agent may read and write. Absent entry: the session is not
+     * sandbox-backed, fail-closed.
+     */
+    private final ConcurrentHashMap<String, AcpFileSystemSandbox> sessionSandboxes = new ConcurrentHashMap<>();
 
     /** Consumers of session update notifications; a consumer lives until removed. */
     private final CopyOnWriteArrayList<Consumer<AcpSchema.SessionNotification>> sessionUpdateConsumers = new CopyOnWriteArrayList<>();
@@ -212,6 +223,7 @@ public class AcpConnection {
             subscription.dispose();
         }
         sessionPathGuards.clear();
+        sessionSandboxes.clear();
         sessionUpdateConsumers.clear();
         State current = state.get();
         if (current != State.CLOSED && current != State.FAILED) {
@@ -232,19 +244,63 @@ public class AcpConnection {
     }
 
     private AcpSchema.ReadTextFileResponse handleReadTextFile(AcpSchema.ReadTextFileRequest request) {
-        guardPath(request.sessionId(), request.path());
-        // Fail-closed: no file content reaches the agent before the sandbox of
-        // task 3 is wired in. (Task 3 replaces this handler's body.)
-        throw new AcpProtocolException(AcpErrorCodes.INVALID_PARAMS,
-                "File system access is not available for this session yet");
+        try {
+            String content = readTextFile(request.sessionId(), request.path(), request.line(), request.limit());
+            return new AcpSchema.ReadTextFileResponse(content);
+        } catch (SandboxViolationException e) {
+            // The sandbox reports read I/O failures as violations too, so this
+            // is the only failure the read path can surface.
+            throw new AcpProtocolException(e.getCode(), e.getMessage());
+        }
     }
 
     private AcpSchema.WriteTextFileResponse handleWriteTextFile(AcpSchema.WriteTextFileRequest request) {
-        guardPath(request.sessionId(), request.path());
-        // Fail-closed: the file is never written before the sandbox of task 3
-        // is wired in. (Task 3 replaces this handler's body.)
-        throw new AcpProtocolException(AcpErrorCodes.INVALID_PARAMS,
-                "File system access is not available for this session yet");
+        try {
+            writeTextFile(request.sessionId(), request.path(), request.content());
+            return new AcpSchema.WriteTextFileResponse();
+        } catch (SandboxViolationException e) {
+            throw new AcpProtocolException(e.getCode(), e.getMessage());
+        } catch (IOException e) {
+            // The sandbox allowed the path; this is a real I/O failure the
+            // agent should see as an internal error, not an access violation.
+            String detail = e.getMessage() == null ? e.toString() : e.getMessage();
+            logger.warn("ACP fs write of '{}' failed: {}", request.path(), e.toString(), e);
+            throw new AcpProtocolException(AcpErrorCodes.INTERNAL_ERROR, "Writing the file failed: " + detail);
+        }
+    }
+
+    /**
+     * The fs/read_text_file decision and execution, exposed package-private so
+     * the wiring can be tested without a live agent. Throws
+     * {@link SandboxViolationException} (mapped to {@code -32602}) when the
+     * session has no sandbox registered, or when the guard or the sandbox
+     * rejects the path; otherwise executes {@link AcpFileSystemSandbox#read}.
+     */
+    String readTextFile(String sessionId, String path, Integer line, Integer limit) {
+        guardPath(sessionId, path);
+        AcpFileSystemSandbox sandbox = sessionId == null ? null : sessionSandboxes.get(sessionId);
+        if (sandbox == null) {
+            throw new SandboxViolationException(
+                    "File system access is not available for this session yet");
+        }
+        return sandbox.read(Path.of(path), line, limit);
+    }
+
+    /**
+     * The fs/write_text_file decision and execution, exposed package-private so
+     * the wiring can be tested without a live agent. Throws
+     * {@link SandboxViolationException} (mapped to {@code -32602}) when the
+     * session has no sandbox registered, or when the guard or the sandbox
+     * rejects the path; otherwise executes {@link AcpFileSystemSandbox#write}.
+     */
+    void writeTextFile(String sessionId, String path, String content) throws IOException {
+        guardPath(sessionId, path);
+        AcpFileSystemSandbox sandbox = sessionId == null ? null : sessionSandboxes.get(sessionId);
+        if (sandbox == null) {
+            throw new SandboxViolationException(
+                    "File system access is not available for this session yet");
+        }
+        sandbox.write(Path.of(path), content);
     }
 
     /**
@@ -315,12 +371,34 @@ public class AcpConnection {
     }
 
     /**
-     * Removes a session's path guard and its registration from the manager's view.
+     * Registers the file system sandbox for one session, called by the session
+     * manager (task 7) once it knows the session's root set (the record's
+     * working directory plus its additional directories). Storing the sandbox
+     * also installs {@code sandbox::isAllowed} as the session's path guard, so
+     * the {@code fs/*} handlers are immediately fail-closed and then serve
+     * exactly the paths the sandbox allows. Replaces a previous sandbox for
+     * the same session.
+     *
+     * @param sessionId the ACP session id
+     * @param sandbox   the sandbox that bounds the session's file access
+     */
+    public void registerSessionSandbox(String sessionId, AcpFileSystemSandbox sandbox) {
+        if (sessionId == null || sandbox == null) {
+            return;
+        }
+        sessionSandboxes.put(sessionId, sandbox);
+        registerSessionPathGuard(sessionId, sandbox::isAllowed);
+    }
+
+    /**
+     * Removes a session's path guard and sandbox and its registration from the
+     * manager's view.
      *
      * @param sessionId the ACP session id
      */
     public void unregisterSession(String sessionId) {
         sessionPathGuards.remove(sessionId);
+        sessionSandboxes.remove(sessionId);
     }
 
     /**

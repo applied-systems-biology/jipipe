@@ -85,6 +85,42 @@ public class AcpFileSystemSandbox {
         } catch (Exception e) {
             return false;
         }
+        return isAllowedResolved(real);
+    }
+
+    /**
+     * Whether the path, as an ACP session supplies it (as a string), is inside the
+     * sandbox, allowing for a file that does not exist yet. This is the predicate
+     * the {@code AcpConnection} installs as a session's path guard, so it must accept
+     * a not-yet-existing write target: the target's existing prefix is resolved to
+     * its real location and checked, and the missing tail is allowed because it
+     * cannot point outside the roots (it does not exist yet). A path whose whole
+     * existing ancestor does not resolve is refused.
+     *
+     * @param path the path, as spelled in the ACP request
+     * @return true only when the path, or its existing prefix, is inside a root
+     */
+    public boolean isAllowed(String path) {
+        if (path == null || realRoots.isEmpty()) {
+            return false;
+        }
+        java.nio.file.Path candidate;
+        try {
+            candidate = Path.of(path);
+        } catch (java.nio.file.InvalidPathException e) {
+            return false;
+        }
+        try {
+            return isAllowedResolved(resolveRealForWrite(candidate));
+        } catch (SandboxViolationException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether an already-resolved real path is at or below one of the roots.
+     */
+    private boolean isAllowedResolved(Path real) {
         for (Path root : realRoots) {
             if (real.startsWith(root)) {
                 return true;
@@ -122,17 +158,19 @@ public class AcpFileSystemSandbox {
     }
 
     /**
-     * Writes a text file, truncating it if it exists and creating it (and
-     * any missing parent files' siblings, but not parent directories) if it
-     * does not. The path must be allowed; the file is written at its
-     * resolved real location. A not-yet-existing file is checked by
-     * resolving its existing prefix to its real path: the missing tail
-     * cannot point outside the roots, because it does not exist yet.
+     * Writes a text file, truncating it if it exists and creating it if it
+     * does not. It does not create missing parent directories: if a parent
+     * directory is absent the write fails with {@link IOException}. The path
+     * must be allowed; the file is written at its resolved real location. A
+     * not-yet-existing file is checked by resolving its existing prefix to
+     * its real path: the missing tail cannot point outside the roots, because
+     * it does not exist yet.
      *
      * @param absolutePath the file to write
      * @param content      the full new content of the file
      * @throws SandboxViolationException if the path is not allowed or cannot be resolved
-     * @throws IOException               if the file cannot be written
+     * @throws IOException               if the file cannot be written, for example
+     *                                   because a parent directory does not exist
      */
     public void write(Path absolutePath, String content) throws IOException {
         Path real = resolveRealForWrite(absolutePath);
