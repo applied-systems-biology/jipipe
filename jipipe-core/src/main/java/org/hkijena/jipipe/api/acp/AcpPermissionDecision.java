@@ -32,7 +32,12 @@ public final class AcpPermissionDecision {
      * @return true for {@code allow_always} and {@code reject_always}
      */
     public static boolean allowAlwaysWritesBack(AcpSchema.PermissionOptionKind kind) {
-        return kind == AcpSchema.PermissionOptionKind.ALLOW_ALWAYS
-                || kind == AcpSchema.PermissionOptionKind.REJECT_ALWAYS;
+        if (kind == null) {
+            return false;
+        }
+        // Compare on the wire value, not object identity: a kind may arrive as a
+        // freshly constructed instance, and the SDK's own idiom is value comparison.
+        String value = kind.value();
+        return "allow_always".equals(value) || "reject_always".equals(value);
     }
 }
