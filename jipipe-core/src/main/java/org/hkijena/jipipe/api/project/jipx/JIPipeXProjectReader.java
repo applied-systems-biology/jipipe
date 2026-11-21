@@ -26,6 +26,7 @@ import org.hkijena.jipipe.utils.ArchiveUtils;
 import org.hkijena.jipipe.utils.PathUtils;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -134,8 +135,18 @@ public class JIPipeXProjectReader implements JIPipeProjectReader {
         // (e1) The container-level ai-sessions part is not in the monolith
         // reassembly: read it straight from the parts map. v1 containers (and
         // any container without the part) have no "ai-sessions" entry, so a
-        // missing part is tolerance for an empty list, never an error.
-        project.setAiSessions(JIPipeAISessionsPart.readFromNode(parts.get(JIPipeAISessionsPart.PART_KEY)));
+        // missing part is tolerance for an empty list, never an error. A part
+        // that is present but malformed is corruption, not tolerance: it gets
+        // the same user-facing context as the other corruption errors.
+        try {
+            project.setAiSessions(JIPipeAISessionsPart.readFromNode(parts.get(JIPipeAISessionsPart.PART_KEY)));
+        } catch (UncheckedIOException | IllegalArgumentException e) {
+            throw new JIPipeValidationRuntimeException(e,
+                    "Invalid JIPipe project crate",
+                    "The '" + JIPipeAISessionsPart.PART_KEY + "' part of '" + path + "' could not be read: " + e.getMessage(),
+                    "The container may be corrupt or was written by an incompatible tool. " +
+                            "Please check the file or re-save the project.");
+        }
         // (e2) Propagate the work directory into the nodes loaded by
         // fromJson. The setWorkDirectory call in (a) ran while the graph
         // was still empty, so without this call the loaded nodes keep
