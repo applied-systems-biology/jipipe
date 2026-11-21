@@ -338,6 +338,26 @@
                 </exclusion>
             </exclusions>
         </dependency>
+        <!-- ACP (Agent Client Protocol) SDK: the AcpClient.sync(...) API and the stdio
+             transport used by the ACP client layer (work item #1376). The JSON module
+             acp-json-jackson3 provides the SDK's wire-protocol mapper (Jackson 3); JIPipe's
+             own Jackson 2 stack serializes the launch config independently. -->
+        <dependency>
+            <groupId>com.agentclientprotocol</groupId>
+            <artifactId>acp-core</artifactId>
+            <version>0.81.0</version>
+        </dependency>
+        <dependency>
+            <groupId>com.agentclientprotocol</groupId>
+            <artifactId>acp-json-jackson3</artifactId>
+            <version>0.81.0</version>
+        </dependency>
+        <dependency>
+            <groupId>com.agentclientprotocol</groupId>
+            <artifactId>acp-test</artifactId>
+            <version>0.81.0</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.eclipse.jetty</groupId>
             <artifactId>jetty-server</artifactId>

@@ -129,6 +129,26 @@ See the LICENSE file provided with this code for the full license.
                 <artifactId>jackson-dataformat-yaml</artifactId>
                 <version>2.19.2</version>
             </dependency>
+            <!-- The ACP SDK (acp-json-jackson3 / acp-core) is declared alongside the MCP
+                 SDK and would otherwise win transitive version mediation by nearest-wins:
+                 reactor-core 3.9.0-RC1 -> 3.8.7 and tools.jackson 3.1.8 -> 3.1.7. Pin the
+                 MCP versions so the Jackson 3 stack (and reactor) resolves to one set of
+                 jars; both SDKs are source/binary compatible within the same minor. -->
+            <dependency>
+                <groupId>io.projectreactor</groupId>
+                <artifactId>reactor-core</artifactId>
+                <version>3.9.0-RC1</version>
+            </dependency>
+            <dependency>
+                <groupId>tools.jackson.core</groupId>
+                <artifactId>jackson-core</artifactId>
+                <version>3.1.8</version>
+            </dependency>
+            <dependency>
+                <groupId>tools.jackson.core</groupId>
+                <artifactId>jackson-databind</artifactId>
+                <version>3.1.8</version>
+            </dependency>
             <dependency>
                 <groupId>org.slf4j</groupId>
                 <artifactId>slf4j-api</artifactId>

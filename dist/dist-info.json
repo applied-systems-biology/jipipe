@@ -58,6 +58,7 @@
     "LICENSE_Reflections.txt": "https://raw.githubusercontent.com/ronmamo/reflections/master/COPYING.txt",
     "LICENSE_mslinks.txt": "https://raw.githubusercontent.com/DmitriiShamrikov/mslinks/master/LICENSE",
     "LICENSE_OrientationJ.txt": "https://raw.githubusercontent.com/Biomedical-Imaging-Group/OrientationJ/master/LICENSE",
+    "LICENSE_ACP.txt": "https://raw.githubusercontent.com/agentclientprotocol/java-sdk/main/LICENSE",
     "mcp-2.2.0.jar": "https://repo1.maven.org/maven2/io/modelcontextprotocol/sdk/mcp/2.2.0/mcp-2.2.0.jar",
     "mcp-core-2.2.0.jar": "https://repo1.maven.org/maven2/io/modelcontextprotocol/sdk/mcp-core/2.2.0/mcp-core-2.2.0.jar",
     "mcp-json-jackson3-2.2.0.jar": "https://repo1.maven.org/maven2/io/modelcontextprotocol/sdk/mcp-json-jackson3/2.2.0/mcp-json-jackson3-2.2.0.jar",
@@ -74,7 +75,10 @@
     "reactive-streams-1.0.4.jar": "https://repo1.maven.org/maven2/org/reactivestreams/reactive-streams/1.0.4/reactive-streams-1.0.4.jar",
     "jackson-core-3.1.8.jar": "https://repo1.maven.org/maven2/tools/jackson/core/jackson-core/3.1.8/jackson-core-3.1.8.jar",
     "jackson-databind-3.1.8.jar": "https://repo1.maven.org/maven2/tools/jackson/core/jackson-databind/3.1.8/jackson-databind-3.1.8.jar",
-    "jackson-annotations-2.21.jar": "https://repo1.maven.org/maven2/com/fasterxml/jackson/core/jackson-annotations/2.21/jackson-annotations-2.21.jar"
+    "jackson-annotations-2.21.jar": "https://repo1.maven.org/maven2/com/fasterxml/jackson/core/jackson-annotations/2.21/jackson-annotations-2.21.jar",
+    "acp-annotations-0.81.0.jar": "https://repo1.maven.org/maven2/com/agentclientprotocol/acp-annotations/0.81.0/acp-annotations-0.81.0.jar",
+    "acp-core-0.81.0.jar": "https://repo1.maven.org/maven2/com/agentclientprotocol/acp-core/0.81.0/acp-core-0.81.0.jar",
+    "acp-json-jackson3-0.81.0.jar": "https://repo1.maven.org/maven2/com/agentclientprotocol/acp-json-jackson3/0.81.0/acp-json-jackson3-0.81.0.jar"
   },
   "contrib-dependencies": [
     "jipipe-ro-crate-java-2.1.0"
