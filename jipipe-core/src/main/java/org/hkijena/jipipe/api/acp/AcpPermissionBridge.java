@@ -94,6 +94,7 @@ public final class AcpPermissionBridge {
                     request.sessionId(),
                     request.toolCall(),
                     request.options(),
+                    request.meta(),
                     response -> {
                         // First answer wins; a null answer is ignored (not a
                         // valid response) and a late duplicate is a no-op.

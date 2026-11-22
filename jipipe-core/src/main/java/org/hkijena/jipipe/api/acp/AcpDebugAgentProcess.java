@@ -88,11 +88,16 @@ public class AcpDebugAgentProcess {
                 dispatchRequest(message);
             } else if (message.has("method")) {
                 handleNotification(message);
-            } else if (message.has("id") && message.has("result")) {
+            } else if (message.has("id") && (message.has("result") || message.has("error"))) {
                 // A response to one of OUR requests: currently the permission ask.
+                // An error response (the client refused the request) ends the ask
+                // as a cancellation instead of hanging out the full bound.
                 if (outstandingPermissionRequestId != 0
                         && message.get("id").asInt() == outstandingPermissionRequestId) {
-                    permissionAnswers.offer(message.path("result"));
+                    outstandingPermissionRequestId = 0;
+                    permissionAnswers.offer(message.has("error")
+                            ? cancelledOutcome()
+                            : message.path("result"));
                 }
             }
         }
@@ -310,24 +315,35 @@ public class AcpDebugAgentProcess {
     private void runPermissionFlow() throws InterruptedException {
         sendUpdate(toolCallUpdate("tc-permission", "write_file (test.txt)", "edit", "pending"));
         sleepUnchecked(400);
-        JsonNode outcome = askPermission("tc-permission", "write_file (test.txt)", List.of(
+        JsonNode outcome = askPermission("tc-permission", "write_file (test.txt)", null, List.of(
                 optionEntryLike("optionId", "allow-once", "name", "Allow once", "kind", "allow_once"),
                 optionEntryLike("optionId", "allow-always", "name", "Allow always", "kind", "allow_always"),
                 optionEntryLike("optionId", "reject-once", "name", "Reject once", "kind", "reject_once")));
-        String kind = outcome.path("outcome").asText("cancelled");
-        String optionId = outcome.path("optionId").asText(null);
+        // The client's response nests the decision: {"outcome": {"outcome":
+        // "...", "optionId": "..."}}. Reading the top level yields an object
+        // node whose asText() falls back to the default - which made every
+        // answer look like a cancellation.
+        JsonNode decision = outcome.path("outcome");
+        String kind = decision.path("outcome").asText("cancelled");
+        String optionId = decision.path("optionId").asText(null);
         streamChunks(new String[]{"Permission ended: " + kind + (optionId != null ? " (" + optionId + ")" : "")});
         sendUpdate(toolCallUpdate("tc-permission", null, null,
                 "cancelled".equals(kind) ? "failed" : "completed"));
     }
 
     private void runChoiceFlow() throws InterruptedException {
-        JsonNode outcome = askPermission("tc-choice", "pick an option", List.of(
-                optionEntryLike("optionId", "opt-a", "name", "Option A", "kind", "allow_once"),
-                optionEntryLike("optionId", "opt-b", "name", "Option B", "kind", "allow_always"),
-                optionEntryLike("optionId", "opt-c", "name", "Option C", "kind", "reject_once")));
-        String kind = outcome.path("outcome").asText("cancelled");
-        String optionId = outcome.path("optionId").asText(null);
+        // The ask is marked as a question through the request's _meta (the
+        // client may render it differently from a tool permission); the
+        // options still carry kinds, which the schema requires.
+        JsonNode outcome = askPermission("tc-choice", "Pick an option",
+                mapper.createObjectNode().put("jipipe:ask", "question"), List.of(
+                        choiceOption("opt-a", "Option A", "The first choice", "allow_once"),
+                        choiceOption("opt-b", "Option B", "The second choice", "allow_always"),
+                        choiceOption("opt-c", "Option C", "The third choice", "reject_once")));
+        // Same nested shape as runPermissionFlow (see the note there).
+        JsonNode decision = outcome.path("outcome");
+        String kind = decision.path("outcome").asText("cancelled");
+        String optionId = decision.path("optionId").asText(null);
         if ("cancelled".equals(kind) || optionId == null) {
             streamChunks(new String[]{"You cancelled the choice."});
         } else {
@@ -501,13 +517,17 @@ public class AcpDebugAgentProcess {
     /**
      * Sends {@code session/request_permission} and blocks until the client
      * answers or the ask is cancelled (the prompt's cancel flag, or the bound).
+     * An error response to the request (for example the client SDK rejecting
+     * the params) also ends the ask at once, as a cancellation - the agent
+     * must not hang out its whole bound on a request the client refused.
      *
      * @param toolCallId the tool call the ask belongs to
      * @param title      the tool call title
+     * @param meta       the request's {@code _meta} extension map, or null
      * @param options    the option objects (optionId, name, kind)
      * @return the outcome object ({@code outcome}, optional {@code optionId})
      */
-    private JsonNode askPermission(String toolCallId, String title, List<JsonNode> options)
+    private JsonNode askPermission(String toolCallId, String title, JsonNode meta, List<JsonNode> options)
             throws InterruptedException {
         int requestId = nextRequestId.incrementAndGet();
         outstandingPermissionRequestId = requestId;
@@ -523,6 +543,9 @@ public class AcpDebugAgentProcess {
         toolCall.put("kind", "edit");
         toolCall.put("status", "pending");
         params.set("options", mapper.createArrayNode().addAll(options));
+        if (meta != null && meta.size() > 0) {
+            params.set("_meta", meta);
+        }
         send(request);
 
         long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(PERMISSION_TIMEOUT_SECONDS);
@@ -608,6 +631,20 @@ public class AcpDebugAgentProcess {
         option.put(key1, value1);
         option.put(key2, value2);
         option.put(key3, value3);
+        return option;
+    }
+
+    /**
+     * One option of a choice question ({@code /choice}): the schema requires
+     * a kind on every option, and the description rides as a {@code _meta}
+     * display hint the client may show under the option's name.
+     */
+    private JsonNode choiceOption(String id, String name, String description, String kind) {
+        ObjectNode option = mapper.createObjectNode();
+        option.put("optionId", id);
+        option.put("name", name);
+        option.put("kind", kind);
+        option.putObject("_meta").put("jipipe:description", description);
         return option;
     }
 

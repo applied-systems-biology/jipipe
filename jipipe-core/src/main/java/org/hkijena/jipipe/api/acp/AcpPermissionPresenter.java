@@ -7,6 +7,7 @@ import com.agentclientprotocol.sdk.spec.AcpSchema.RequestPermissionResponse;
 import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallUpdate;
 
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 /**
@@ -39,12 +40,15 @@ public interface AcpPermissionPresenter {
      * @param sessionId the ACP session that owns the request
      * @param toolCall  the tool call the agent wants to run (name, kind, title)
      * @param options   the answer options the agent offers
+     * @param meta      the request's {@code _meta} extension map (client-side
+     *                  display hints, for example the ask kind), or null
      * @param answer    the completion callback: invoke exactly once with the
      *                  user's {@link com.agentclientprotocol.sdk.spec.AcpSchema.PermissionSelected}
      *                  outcome (or a cancelled outcome if the ask is superseded)
      */
     void askPermission(String sessionId, ToolCallUpdate toolCall,
-                       List<PermissionOption> options, Consumer<RequestPermissionResponse> answer);
+                       List<PermissionOption> options, Map<String, Object> meta,
+                       Consumer<RequestPermissionResponse> answer);
 
     /**
      * Supersedes every pending ask of one session: each must be answered with a

@@ -55,8 +55,10 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.UUID;
@@ -148,6 +150,15 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     private final AtomicInteger openGeneration = new AtomicInteger();
     /** True while a prompt turn is in flight (drives the chat busy state). */
     private final AtomicBoolean promptInFlight = new AtomicBoolean(false);
+
+    /**
+     * Messages confirmed in the permission card's free-text row while a turn
+     * was in flight (the ask's answer cannot carry text, so the ask ends
+     * cancelled and the text follows as the user's next prompt). Delivered
+     * one per ended turn from the turn's EDT completion callback; cleared
+     * when the user cancels the running turn.
+     */
+    private final ArrayDeque<String> pendingAfterTurn = new ArrayDeque<>();
     /**
      * The number of opens currently in flight (the blocking restore ladder,
      * on the background job). Non-zero means the chat input stays disabled
@@ -544,8 +555,13 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                     }
                     // Re-arm the chat UI's busy supplier (it re-evaluates
                     // isBusy) so the input re-enables immediately when the
-                    // turn ends and no open is in flight.
-                    SwingUtilities.invokeLater(() -> chatUI.setBusySupplier(JIPipeDesktopAIAssistantPanel.this::isBusy));
+                    // turn ends and no open is in flight. A free-text answer
+                    // queued during the turn is delivered right after (same
+                    // EDT pass, so the input flips busy again for its turn).
+                    SwingUtilities.invokeLater(() -> {
+                        chatUI.setBusySupplier(JIPipeDesktopAIAssistantPanel.this::isBusy);
+                        deliverAfterTurn();
+                    });
                 }
             }
         };
@@ -559,6 +575,9 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     public void cancelPrompt() {
         AcpSessionManager.AcpSession handle = activeHandle.get();
         if (handle != null) {
+            // A queued free-text answer belongs to the turn the user just
+            // stopped: dropping it is the stop's intent, not a silent loss.
+            pendingAfterTurn.clear();
             handle.cancel();
         }
     }
@@ -727,7 +746,8 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
 
     @Override
     public boolean tryPresent(JIPipeDesktopAcpPermissionPresenter.PendingAskView ask,
-                              ToolCallUpdate toolCall, List<PermissionOption> options) {
+                              ToolCallUpdate toolCall, List<PermissionOption> options,
+                              Map<String, Object> meta) {
         AcpSessionRecord record = activeRecord;
         if (record == null || ask.isFinished()) {
             return false;
@@ -739,8 +759,9 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         }
         shownAskSessionId = ask.sessionId();
         chatUI.showPermissionCard(new JIPipeDesktopAcpPermissionCard(
-                JIPipeDesktopAcpPermissionPresenter.toolCallLabel(toolCall),
+                toolCall,
                 JIPipeDesktopAcpPermissionPresenter.byKind(options),
+                meta,
                 option -> {
                     // Answered: the card goes away; the agent's
                     // tool_call_update row records the outcome in the
@@ -749,15 +770,62 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                     shownAskSessionId = null;
                     ask.choose(option);
                 },
+                text -> answerWithFreeText(ask, text),
                 () -> {
-                    // Explicit deny without an option (only reachable when
-                    // the agent offered no options): the ask ends cancelled
-                    // and the card goes away.
+                    // Discard (or, with no options offered, the only action):
+                    // the ask ends cancelled and the card goes away.
                     chatUI.clearPermissionCard();
                     shownAskSessionId = null;
                     ask.cancel();
                 }));
         return true;
+    }
+
+    /**
+     * The card's "Other" answer: the protocol's selected outcome must name
+     * one of the agent's option ids, so free text cannot travel inside the
+     * permission answer. The ask ends cancelled - the agent's turn continues
+     * or ends on its own - and the text is sent as the user's next prompt,
+     * which the agent reads as a fresh message. Queued while a turn (or an
+     * open) is still in flight and delivered the moment it ends, so the busy
+     * guard never silently drops it.
+     *
+     * @param ask  the pending ask the free text answers (ends cancelled)
+     * @param text the user's own answer (non-blank, checked by the card)
+     */
+    private void answerWithFreeText(JIPipeDesktopAcpPermissionPresenter.PendingAskView ask, String text) {
+        chatUI.clearPermissionCard();
+        shownAskSessionId = null;
+        ask.cancel();
+        enqueueOrSendAfterTurn(text);
+    }
+
+    /**
+     * Sends a message that arrived while a turn was in flight (the card's
+     * free-text answer): delivered on the EDT once the turn ends.
+     */
+    private void enqueueOrSendAfterTurn(String text) {
+        if (!isBusy()) {
+            sendPrompt(text);
+            return;
+        }
+        pendingAfterTurn.add(text);
+    }
+
+    /**
+     * Delivers the queued after-turn messages (one per ended turn). Runs on
+     * the EDT from the prompt turn's completion callback; the send goes to
+     * the session that is active at delivery time (a switched-away session's
+     * answer follows the user).
+     */
+    private void deliverAfterTurn() {
+        if (isBusy() || activeHandle.get() == null) {
+            return;
+        }
+        String text = pendingAfterTurn.poll();
+        if (text != null) {
+            sendPrompt(text);
+        }
     }
 
     @Override

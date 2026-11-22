@@ -141,10 +141,16 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
      */
     public interface AskSink {
         /**
+         * @param ask      the pending ask (answered through choose/cancel)
+         * @param toolCall the tool call the agent wants to run
+         * @param options  the offered options (already kind-ordered)
+         * @param meta     the request's {@code _meta} extension map (client
+         *                 display hints), or null
          * @return true when the ask was rendered inline (the sink owns it
-         * now); false falls back to the floating dialog
+         *         now); false falls back to the floating dialog
          */
-        boolean tryPresent(PendingAskView ask, ToolCallUpdate toolCall, List<PermissionOption> options);
+        boolean tryPresent(PendingAskView ask, ToolCallUpdate toolCall,
+                           List<PermissionOption> options, Map<String, Object> meta);
 
         /**
          * Drops the inline card of the given session (the ask was answered
@@ -163,7 +169,8 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
 
     @Override
     public void askPermission(String sessionId, ToolCallUpdate toolCall,
-                              List<PermissionOption> options, Consumer<RequestPermissionResponse> answer) {
+                              List<PermissionOption> options, Map<String, Object> meta,
+                              Consumer<RequestPermissionResponse> answer) {
         if (sessionId == null) {
             answer.accept(AcpPermissionBridge.cancelled());
             return;
@@ -177,17 +184,17 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
         }
         // The SDK delivery thread must not build Swing: the presentation is
         // created and shown on the EDT. The active AI panel renders the ask
-        // inline in the chat (RooCode-style); the dialog is the fallback for
-        // asks of sessions no panel currently shows.
+        // inline in the chat; the dialog is the fallback for asks of sessions
+        // no panel currently shows.
         SwingUtilities.invokeLater(() -> {
             if (ask.isFinished()) {
                 return; // cancelled or disposed while the hop was queued
             }
             AskSink sink = askSink;
-            if (sink != null && sink.tryPresent(ask, toolCall, options)) {
+            if (sink != null && sink.tryPresent(ask, toolCall, options, meta)) {
                 return;
             }
-            presentDialogOnEdt(ask, toolCall, options);
+            presentDialogOnEdt(ask, toolCall, options, meta);
         });
     }
 
@@ -235,54 +242,31 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
     }
 
     /** Builds and shows one ask's dialog on the EDT (the fallback path). */
-    private void presentDialogOnEdt(PendingAsk ask, ToolCallUpdate toolCall, List<PermissionOption> options) {
+    private void presentDialogOnEdt(PendingAsk ask, ToolCallUpdate toolCall,
+                                    List<PermissionOption> options, Map<String, Object> meta) {
         Window window = getDesktopProjectWorkbench().getWindow();
         Frame frame = window instanceof Frame frameWindow ? frameWindow : null;
         JDialog dialog = new JDialog(frame, "Agent permission request", false);
         dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
-
-        JPanel content = new JPanel(new GridBagLayout());
-        content.setBorder(UIUtils.createEmptyBorder(10));
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.gridx = 0;
-        gbc.gridy = 0;
-        gbc.anchor = GridBagConstraints.WEST;
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        content.add(toolCallLabel(toolCall), gbc);
-
-        if (options == null || options.isEmpty()) {
-            // The agent offered no options: the only possible answer is a
-            // cancellation (a plain selected needs an option id to name).
-            gbc.gridy++;
-            gbc.insets = new Insets(8, 0, 0, 0);
-            JButton cancel = UIUtils.createButton("Cancel", null,
-                    () -> ask.finish(AcpPermissionBridge.cancelled()));
-            content.add(cancel, gbc);
-        } else {
-            gbc.gridy++;
-            gbc.insets = new Insets(10, 0, 0, 0);
-            gbc.weightx = 1.0;
-            gbc.fill = GridBagConstraints.HORIZONTAL;
-            JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-            buttons.setOpaque(false);
-            for (PermissionOption option : options == null ? List.<PermissionOption>of() : byKind(options)) {
-                JButton button = UIUtils.createButton(
-                        option.name() != null ? option.name() : option.optionId(), null,
-                        () -> {
-                            // Only the finishing call may write back: if the ask was
-                            // already finished (cancelAll, dispose, or the bridge's
-                            // timeout answered cancelled), the agent never receives
-                            // this selection, so no standing decision is recorded.
-                            if (ask.finish(AcpPermissionBridge.selected(option.optionId()))) {
-                                writeBack(option, toolCall);
-                            }
-                        });
-                buttons.add(button);
-            }
-            content.add(buttons, gbc);
-        }
-
-        dialog.getContentPane().add(content, BorderLayout.CENTER);
+        // The same card the inline path uses (the ask is a first-class box
+        // either way). The dialog cannot deliver a free-text prompt (it has
+        // no panel), so it passes null and the card hides the "Other" row.
+        JIPipeDesktopAcpPermissionCard card = new JIPipeDesktopAcpPermissionCard(
+                toolCall,
+                byKind(options),
+                meta,
+                option -> {
+                    // Only the finishing call may write back: if the ask was
+                    // already finished (cancelAll, dispose, or the bridge's
+                    // timeout answered cancelled), the agent never receives
+                    // this selection, so no standing decision is recorded.
+                    if (ask.finish(AcpPermissionBridge.selected(option.optionId()))) {
+                        writeBack(option, toolCall);
+                    }
+                },
+                null,
+                () -> ask.finish(AcpPermissionBridge.cancelled()));
+        dialog.getContentPane().add(card, BorderLayout.CENTER);
         dialog.pack();
         // The dialog never grows beyond the window: a long list of options
         // scrolls inside the content instead.
@@ -432,8 +416,10 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
     /** Orders the options by kind: allow always, reject always, allow once, reject once, rest. */
     static List<PermissionOption> byKind(List<PermissionOption> options) {
         List<PermissionOption> sorted = new ArrayList<>(options);
-        sorted.sort(Comparator.comparingInt((PermissionOption option) -> kindRank(option.kind()))
-                .thenComparing(option -> option.optionId() == null ? "" : option.optionId()));
+        // A stable sort: options of the same rank keep the agent's order (a
+        // neutral question's options are all the same rank, so they stay in
+        // the sent order).
+        sorted.sort(Comparator.comparingInt((PermissionOption option) -> kindRank(option.kind())));
         return sorted;
     }
 
@@ -454,28 +440,5 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
             default:
                 return 4;
         }
-    }
-
-    /**
-     * The tool call line of the dialog: the tool name (the agent-specific id,
-     * the one the write-back matches against) with the kind as a hint, and the
-     * title. Wraps long text by measurement (no assumed text width).
-     */
-    static JComponent toolCallLabel(ToolCallUpdate toolCall) {
-        String name = toolCall != null && toolCall.name() != null ? toolCall.name() : "(unnamed tool)";
-        String kind = toolCall != null && toolCall.kind() != null ? toolCall.kind().value() : null;
-        String title = toolCall != null ? toolCall.title() : null;
-        String text = name + (kind != null ? " (" + kind + ")" : "");
-        if (title != null && !title.isBlank()) {
-            text = text + " - " + title;
-        }
-        JLabel heading = new JLabel("<html>" + escapeHtml(text) + "</html>");
-        heading.setFont(heading.getFont().deriveFont(Font.BOLD));
-        return heading;
-    }
-
-    /** Escapes the HTML entities that would change the displayed text. */
-    private static String escapeHtml(String text) {
-        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 }

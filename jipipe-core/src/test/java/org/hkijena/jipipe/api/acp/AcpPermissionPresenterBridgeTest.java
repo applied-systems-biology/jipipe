@@ -63,7 +63,7 @@ class AcpPermissionPresenterBridgeTest {
 
         @Override
         public void askPermission(String sessionId, ToolCallUpdate toolCall,
-                                  List<PermissionOption> options,
+                                  List<PermissionOption> options, java.util.Map<String, Object> meta,
                                   Consumer<RequestPermissionResponse> answer) {
             this.answerConsumer.set(answer);
             if (throwOnAsk) {

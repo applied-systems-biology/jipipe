@@ -4,6 +4,7 @@ import com.agentclientprotocol.sdk.spec.AcpSchema;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -18,13 +19,7 @@ class AcpDebugAgentSdkChainTest {
 
     @Test
     void realAgentOpensAndAnswersPrompt(@TempDir Path tempUserDir) throws Exception {
-        AcpLaunchConfig config = AcpDebugAgent.launchConfig(tempUserDir);
-        if (Boolean.getBoolean("sdkChain.wrap")) {
-            // Route the child through a tee wrapper so the wire is visible.
-            String argFile = config.getArgs().get(0);
-            config.setCommand("/bin/bash");
-            config.setArgs(java.util.List.of("/tmp/agent-wrapper.sh", argFile));
-        }
+        AcpLaunchConfig config = possiblyWrappedLaunchConfig(tempUserDir);
         AcpConnection connection = new AcpConnection("acp:debug-agent", AcpTransportFactory.create(config));
         long start = System.currentTimeMillis();
         connection.start();
@@ -84,5 +79,73 @@ class AcpDebugAgentSdkChainTest {
         assertTrue(received.toString().contains("Available commands"), "the /help answer must arrive");
         handle.close();
         connection.close();
+    }
+
+    /**
+     * The launch config, routed through the tee wrapper when debugging:
+     * {@code sdkChain.wrap=true} (system property) or {@code
+     * JIPIPE_SDK_CHAIN_WRAP=true} (environment; reaches surefire forks
+     * reliably). The wrapper receives the original command and its arguments
+     * and tees both wire directions under {@code /tmp/agent-wire}.
+     */
+    private static AcpLaunchConfig possiblyWrappedLaunchConfig(Path tempUserDir) throws IOException {
+        AcpLaunchConfig config = AcpDebugAgent.launchConfig(tempUserDir);
+        boolean wrap = Boolean.getBoolean("sdkChain.wrap")
+                || Boolean.parseBoolean(System.getenv("JIPIPE_SDK_CHAIN_WRAP"));
+        if (wrap) {
+            config.setCommand("/bin/bash");
+            config.setArgs(java.util.List.of("/tmp/agent-wrapper.sh",
+                    AcpDebugAgent.launchConfig(tempUserDir).getCommand(),
+                    config.getArgs().get(0)));
+        }
+        return config;
+    }
+
+    /**
+     * The permission round-trip gate: the client's {@code session/request_permission}
+     * answer must reach the agent as the selected option (the debug agent's
+     * flows read the NESTED outcome object; a flat read made every answer
+     * look like a cancellation). Drives the real SDK chain with a headless
+     * presenter that always selects option B.
+     */
+    @Test
+    void permissionAnswerReachesAgentAsSelection(@TempDir Path tempUserDir) throws Exception {
+        AcpLaunchConfig config = possiblyWrappedLaunchConfig(tempUserDir);
+        AcpConnectionManager connectionManager = new AcpConnectionManager();
+        AcpSessionManager manager = new AcpSessionManager(connectionManager, id -> config, id -> tempUserDir);
+        // The headless presenter: select the second option of every ask (the
+        // bridge wraps this into the SDK's synchronous handler).
+        connectionManager.setPermissionPresenter(new AcpPermissionPresenter() {
+            @Override
+            public void askPermission(String sessionId, AcpSchema.ToolCallUpdate toolCall,
+                                      List<AcpSchema.PermissionOption> options,
+                                      java.util.Map<String, Object> meta,
+                                      java.util.function.Consumer<AcpSchema.RequestPermissionResponse> answer) {
+                answer.accept(AcpPermissionBridge.selected("opt-b"));
+            }
+
+            @Override
+            public void cancelAll(String sessionId) {
+            }
+        });
+
+        AcpSessionRecord record = AcpSessionRecord.create("probe-permission", "New session", config.getId(),
+                tempUserDir.toString());
+        AcpSessionManager.AcpSession handle = manager.open(record);
+        assertNotNull(handle);
+
+        StringBuilder received = new StringBuilder();
+        manager.onUpdate(entry -> received.append(entry.type()).append(":").append(entry.text()));
+
+        handle.sendPrompt("/choice");
+        assertTrue(received.toString().contains("You selected: opt-b"),
+                "the choice answer must arrive as the selection: " + received);
+
+        received.setLength(0);
+        handle.sendPrompt("/permission");
+        assertTrue(received.toString().contains("Permission ended: selected (opt-b)"),
+                "the permission answer must arrive as the selection: " + received);
+
+        handle.close();
     }
 }
