@@ -6,10 +6,10 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /**
@@ -35,8 +35,13 @@ import java.util.function.Supplier;
  * owns its own agent processes and sessions (sessions are per project, the
  * records live in the project model).
  * <p>
- * The config cache is a simple memoization: configs are immutable once
- * built, so a cached config for an id never needs to be invalidated.
+ * The config cache is a simple memoization of RESOLVED configs (they are
+ * immutable once built). A failed resolution (null) is NOT memoized: the
+ * concurrent map cannot cache nulls, and re-resolving a missing agent is
+ * cheap (one catalog file read, no network) and only happens at session
+ * open time. The cache is a {@link ConcurrentHashMap}: it is written from
+ * the runtime's executor thread (a session open resolving its config) and
+ * the EDT (the picker invalidating a config after an install).
  */
 public final class AcpAgentRuntime {
 
@@ -59,7 +64,7 @@ public final class AcpAgentRuntime {
             new JIPipeQueuedRunnableExecutor("ACP client");
 
     /** launchConfigId -> the resolved launch config (immutable once built). */
-    private final Map<String, AcpLaunchConfig> configCache = new HashMap<>();
+    private final Map<String, AcpLaunchConfig> configCache = new ConcurrentHashMap<>();
 
     /**
      * @param userDir     the JIPipe user directory (catalog cache + installs live under it)

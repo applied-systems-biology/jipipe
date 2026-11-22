@@ -20,7 +20,6 @@ import org.hkijena.jipipe.api.acp.AcpAgentInstaller;
 import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
 import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
-import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
 import org.hkijena.jipipe.api.run.JIPipeRunnable;
 import org.hkijena.jipipe.api.settings.SettingsScope;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
@@ -63,7 +62,10 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
     private final CardLayout cards = new CardLayout();
     private final JPanel listCard = new JPanel(new BorderLayout());
     private final JPanel rows = new JPanel();
+    private final JToolBar toolBar = new JToolBar();
     private final JLabel statusLabel = new JLabel();
+    /** The maximum number of rows the hosting dialog shows before it scrolls. */
+    private static final int MAX_VISIBLE_ROWS = 8;
 
     private Consumer<AcpLaunchConfig> configSelectedCallback;
     /**
@@ -190,7 +192,11 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
                 }
             }
         };
-        JIPipeQueuedRunnableExecutor.getInstance().enqueue(runnable);
+        // The fetch goes to the workbench runtime's dedicated "ACP client"
+        // executor, NOT the global single-worker JIPipeQueuedRunnableExecutor:
+        // the catalog fetch can take up to 15 s of network time, and pipeline
+        // runs must not be starved by it (and vice versa).
+        runtime.getExecutor().enqueue(runnable);
     }
 
     private Path cacheFile() {
@@ -325,13 +331,41 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
                 }
             }
         };
-        JIPipeQueuedRunnableExecutor.getInstance().enqueue(runnable);
+        // The install (download + extract, potentially hundreds of MB) goes to
+        // the workbench runtime's dedicated "ACP client" executor, NOT the
+        // global single-worker JIPipeQueuedRunnableExecutor: a long install
+        // must not starve the pipeline runs (and vice versa).
+        runtime.getExecutor().enqueue(runnable);
+    }
+
+    /**
+     * The hosting dialog's preferred size, derived entirely from measurement
+     * (no fixed text dimensions): the width is the measured toolbar/content
+     * preferred width (the rows' labels measure themselves to the text), and
+     * the height caps the list at {@link #MAX_VISIBLE_ROWS} measured rows -
+     * a longer catalog scrolls inside the list, it does not grow the dialog
+     * (and in the empty state the dialog sizes to the empty card's content).
+     *
+     * @return the dialog content's preferred (and maximum) size
+     */
+    public Dimension getMeasuredDialogSize() {
+        Dimension toolbar = toolBar.getPreferredSize();
+        Dimension content = cardPanel.getPreferredSize();
+        int rowHeight = rows.getComponentCount() > 0
+                ? rows.getComponent(0).getPreferredSize().height
+                : 0;
+        int contentHeight = content.height;
+        if (rowHeight > 0 && contentHeight > rowHeight * MAX_VISIBLE_ROWS) {
+            contentHeight = rowHeight * MAX_VISIBLE_ROWS;
+        }
+        return new Dimension(
+                Math.max(toolbar.width, content.width),
+                toolbar.height + contentHeight);
     }
 
     private void initialize() {
         setLayout(new BorderLayout());
 
-        JToolBar toolBar = new JToolBar();
         toolBar.setFloatable(false);
         toolBar.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0,
                 ThemeUtils.getCurrentStyle().getBorderColor()));

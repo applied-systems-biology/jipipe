@@ -357,33 +357,47 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
             return;
         }
         // Only the active session's entries are rendered (the chat log shows
-        // one session at a time). The entry's owning record is identified by
-        // the record's live transcript: the session manager appends the
-        // entry to exactly one record before fanning it out, so the entry is
-        // "active" when it is contained in the active record's transcript
-        // (entries are immutable records, identity == value). The read is
-        // synchronized on the record: the manager appends under that lock
-        // (a concurrent add is never seen as a torn/partial list). The chat
-        // UI's append is off-EDT-safe (it hops to the EDT itself).
+        // one session at a time). The entry's owning record is identified
+        // O(1) by the tail identity: the session manager appends the entry to
+        // exactly one record and fans it out, synchronously on the same
+        // delivery thread (appendAndFanOut), so by the time this sink runs
+        // the entry is always that record's transcript's LAST element.
+        // Identity (==) is exact here: the entries are immutable and each is
+        // delivered once, so identity == value equality (their ids are UUIDs).
+        // The read is synchronized on the record: the manager appends under
+        // that lock (a concurrent add is never seen as a torn/partial list).
+        // The append is deferred to the EDT and RE-CHECKED there (finding: a
+        // session switch landing between this decision and the EDT hop must
+        // not land this entry into the NEW session's log).
+        final AcpSessionRecord decisionRecord = record;
         boolean isEntryOfActiveRecord;
         synchronized (record) {
-            isEntryOfActiveRecord = record.getTranscript().contains(entry);
+            List<AcpTranscriptEntry> transcript = record.getTranscript();
+            isEntryOfActiveRecord = !transcript.isEmpty() && transcript.get(transcript.size() - 1) == entry;
         }
         if (isEntryOfActiveRecord) {
-            chatUI.append(entry);
+            // The decision (this entry belongs to decisionRecord) was made
+            // here; verify decisionRecord is still the active record at apply
+            // time. The chat UI's log is owned by this panel for its whole
+            // life (a session switch replaces its ENTRIES via setEntries, not
+            // the log), so a stale hop would otherwise append into the new
+            // session's log.
+            SwingUtilities.invokeLater(() -> {
+                if (activeRecord == decisionRecord) {
+                    chatUI.append(entry);
+                }
+            });
         }
     }
 
     /**
-     * Closes the panel: detaches this panel's update sink from the workbench's
-     * shared session manager and closes the active handle. Idempotent. Must be
-     * called on the EDT.
-     * <p>
-     * The workbench's shared ACP runtime is NOT torn down here: it is owned
-     * by the workbench (see {@link JIPipeDesktopProjectWorkbench#dispose()})
-     * and outlives individual editors, so closing one AI panel does not kill
-     * the agent processes that another open panel (or the session list) still
-     * uses.
+     * Closes the panel: detaches this panel's update sink from the
+     * workbench's shared session manager and releases the panel's reference
+     * to the active handle (the handle itself is NOT closed: the workbench's
+     * shared ACP runtime owns handle and process lifetime and outlives
+     * individual editors, so closing one AI panel does not kill the agent
+     * sessions another open panel - or the session list - still uses).
+     * Idempotent. Must be called on the EDT.
      */
     public void dispose() {
         workbench.removeAcpSessionListener(transcriptSink);
@@ -605,15 +619,29 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
      * appends to the last entry) is applied: a reloaded session shows one
      * merged agent row, exactly as the live stream rendered it, not one row
      * per chunk.
+     * <p>
+     * The transcript list is SNAPSHOT under the record lock first: a session
+     * that is mid-turn keeps its handle alive (the switch design), so the
+     * manager can be appending to the live list on the SDK delivery thread
+     * while this runs on the EDT. Iterating the list without the snapshot
+     * would throw ConcurrentModificationException mid-openSession, and the
+     * chat card would be shown with no entries while {@code openCount} stayed
+     * incremented (the open job's finally-decrement then runs after the
+     * failure, but the render never happens). The list returned by
+     * {@link AcpSessionRecord#getTranscript()} is never null (the record
+     * normalizes it).
      */
     private static List<JIPipeDesktopAcpChatLogEntry> transcriptEntries(AcpSessionRecord record) {
-        List<AcpTranscriptEntry> transcript = record.getTranscript();
-        if (transcript == null || transcript.isEmpty()) {
+        List<AcpTranscriptEntry> snapshot;
+        synchronized (record) {
+            snapshot = new ArrayList<>(record.getTranscript());
+        }
+        if (snapshot.isEmpty()) {
             return List.of();
         }
         org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLog mergeLog =
                 new org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLog();
-        for (AcpTranscriptEntry entry : transcript) {
+        for (AcpTranscriptEntry entry : snapshot) {
             mergeLog.appendStreaming(entry);
         }
         return new ArrayList<>(mergeLog.getEntries());
@@ -621,15 +649,21 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
 
     /**
      * Shows a component in a modal dialog centered on the workbench's window.
+     * The dialog is sized from the picker's MEASURED preferred size (the
+     * content's own preferred width, capped at a measured number of rows for
+     * the list) - no fixed text dimensions are assumed, so long agent names
+     * are not truncated (see {@link JIPipeDesktopAgentPickerPanel#getMeasuredDialogSize()}).
      */
     private void showComponentInDialog(JComponent component) {
         Window window = getDesktopProjectWorkbench().getWindow();
         Frame frame = window instanceof Frame frameWindow ? frameWindow : null;
         JDialog dialog = new JDialog(frame, "Choose an agent", true);
-        component.setPreferredSize(new Dimension(420, 320));
-        component.setMaximumSize(new Dimension(420, 600));
+        Dimension measured;
         if (component instanceof JIPipeDesktopAgentPickerPanel picker) {
             picker.setHostDialog(dialog);
+            measured = picker.getMeasuredDialogSize();
+            component.setPreferredSize(measured);
+            component.setMaximumSize(measured);
         }
         JScrollPane scroll = new JScrollPane(component,
                 JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
