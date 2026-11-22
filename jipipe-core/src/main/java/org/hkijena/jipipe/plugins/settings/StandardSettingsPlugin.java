@@ -184,14 +184,16 @@ public class StandardSettingsPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerCapabilityDomain(new JIPipeCapabilityDomain("ai", "AI", "AI capabilities and helper services", "actions/ai.png"));
         registerCapabilityDomain(new JIPipeCapabilityDomain("acp", "Agents", "External AI agents connected through ACP", "actions/ai.png"));
 
+        // Distinct, existing 32 px icons per capability (the shared
+        // actions/ai.png has no 32 px variant and read as a "?" placeholder).
         registerCapability(new JIPipeCapability("ai:embedding", "ai", "Embedding",
-                "Embedding model for semantic search", "actions/ai.png", List.of()));
+                "Embedding model for semantic search", "actions/brain.png", List.of()));
         registerCapability(new JIPipeCapability("ai:mcp", "ai", "MCP",
-                "MCP service exposing JIPipe operations to agents", "actions/ai.png", List.of("ai:embedding")));
+                "MCP service exposing JIPipe operations to agents", "actions/connector-orthogonal.png", List.of("ai:embedding")));
         registerCapability(new JIPipeCapability("ai:acp-client", "ai", "ACP client",
-                "JIPipe acting as an ACP client for external agents", "actions/ai.png", List.of("ai:mcp")));
+                "JIPipe acting as an ACP client for external agents", "actions/comments.png", List.of("ai:mcp")));
         registerCapability(new JIPipeCapability("acp:agent", "acp", "Agent",
-                "An external AI agent connected through ACP", "actions/ai.png", List.of()));
+                "An external AI agent connected through ACP", "actions/comments.png", List.of()));
     }
 
     @Override

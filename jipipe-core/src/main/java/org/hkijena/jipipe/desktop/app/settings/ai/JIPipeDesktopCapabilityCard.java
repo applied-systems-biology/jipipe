@@ -77,30 +77,37 @@ public class JIPipeDesktopCapabilityCard extends JPanel {
                 UIUtils.createEmptyBorder(10)));
 
         int row = 0;
-        add(iconTile(capability), rowConstraint(row++, 4));
+        // Row 1: the icon tile and the bold name side by side (a compact
+        // header instead of a full-height icon row).
+        JPanel nameRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        nameRow.setOpaque(false);
+        nameRow.setAlignmentX(LEFT_ALIGNMENT);
+        nameRow.add(iconTile(capability));
         JLabel name = new JLabel(capability.getName());
         name.setFont(name.getFont().deriveFont(Font.BOLD));
         name.setForeground(UIManager.getColor("Label.foreground"));
-        add(name, rowConstraint(row++, 2));
+        nameRow.add(Box.createHorizontalStrut(4));
+        nameRow.add(name);
+        add(nameRow, rowConstraint(row++, 4));
         String description = capability.getDescription() == null ? "" : capability.getDescription();
         JLabel desc = new JLabel(description);
+        desc.setAlignmentX(LEFT_ALIGNMENT);
         desc.setForeground(UIManager.getColor("Label.disabledForeground"));
         add(desc, rowConstraint(row++, 6));
 
+        // Row 3: the status chip and, when present, the action button on one
+        // line (the former provides/requires mono line is gone).
         JIPipeCapabilityStatus.State state = query.status().state();
         Chip chip = new Chip(statusLabel(state), statusColor(state));
-        add(chip, rowConstraint(row++, 0));
-
-        add(monoLine(capability), rowConstraint(row++, 8));
-
+        JPanel statusRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        statusRow.setOpaque(false);
+        statusRow.setAlignmentX(LEFT_ALIGNMENT);
+        statusRow.add(chip);
         JButton action = createAction(workbench, capability.getId(), state, afterInstall);
         if (action != null) {
-            JPanel buttonRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-            buttonRow.setOpaque(false);
-            buttonRow.add(action);
-            add(buttonRow, rowConstraint(row, 0));
-            row++;
+            statusRow.add(action);
         }
+        add(statusRow, rowConstraint(row++, 0));
         // The MCP card additionally offers copyable "add the server" prompts
         // for AI agents (task 14): the streamable-HTTP prompt (preferred) and
         // the stdio-proxy fallback. The other cards carry no such actions.
@@ -111,6 +118,7 @@ public class JIPipeDesktopCapabilityCard extends JPanel {
         if ("ai:mcp".equals(capability.getId()) && state == JIPipeCapabilityStatus.State.AVAILABLE) {
             JPanel copyRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
             copyRow.setOpaque(false);
+            copyRow.setAlignmentX(LEFT_ALIGNMENT);
             copyRow.add(UIUtils.createButton("Copy instructions for agent", null,
                     this::copyHttpPrompt));
             copyRow.add(UIUtils.createButton("Copy stdio fallback instructions", null,
@@ -260,21 +268,6 @@ public class JIPipeDesktopCapabilityCard extends JPanel {
         tile.add(label);
         tile.setAlignmentX(LEFT_ALIGNMENT);
         return tile;
-    }
-
-    /**
-     * The {@code requires}/{@code provides} line in a monospaced font.
-     */
-    private static JLabel monoLine(JIPipeCapability capability) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("provides ").append(capability.getId());
-        if (capability.getRequires() != null && !capability.getRequires().isEmpty()) {
-            sb.append("  ·  requires ").append(String.join(", ", capability.getRequires()));
-        }
-        JLabel label = new JLabel(sb.toString());
-        label.setFont(new Font(Font.MONOSPACED, label.getFont().getStyle(), label.getFont().getSize()));
-        label.setForeground(UIManager.getColor("Label.disabledForeground"));
-        return label;
     }
 
     /**
