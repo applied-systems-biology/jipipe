@@ -108,8 +108,14 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         ((CardLayout) cardPanel.getLayout()).show(cardPanel, name);
     }
 
-    private final JLabel capabilityChip = new JLabel();
-    private final JLabel activeSessionTitle = new JLabel("", SwingConstants.CENTER);
+    /** The chat card's title line (the session title, bold). */
+    private final JLabel activeSessionTitle = new JLabel("", SwingConstants.LEFT);
+    /** The chat card's meta line (agent display name + restore badge, gray). */
+    private final JLabel activeSessionMeta = new JLabel("", SwingConstants.LEFT);
+    /** The header's title line ("AI sessions" on the list card, the title in chat). */
+    private final JLabel headerTitle = new JLabel("", SwingConstants.LEFT);
+    /** The header's meta line (the session count on the list card, agent + badge in chat). */
+    private final JLabel headerMeta = new JLabel("", SwingConstants.LEFT);
     private final JButton backToSessionListButton;
 
     /**
@@ -317,7 +323,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         AIApplicationSettings.getInstance().setLastAcpAgent(config.getId());
         AcpSessionRecord record = AcpSessionRecord.create(
                 UUID.randomUUID().toString(),
-                config.getName() != null ? config.getName() : config.getId(),
+                "New session",
                 config.getId(),
                 cwd().toString());
         getProject().getAiSessions().add(record);
@@ -355,6 +361,17 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         }
         if (!promptInFlight.compareAndSet(false, true)) {
             return; // a turn is already in flight; the input is disabled anyway
+        }
+        // A fresh session's title derives from its first prompt (the session
+        // list is title-first; "New session" is only the pre-first-turn state).
+        if (activeRecord.getTitle() == null || activeRecord.getTitle().isBlank()
+                || "New session".equals(activeRecord.getTitle())) {
+            String derived = AcpSessionRecord.deriveTitle(text);
+            if (derived != null) {
+                activeRecord.setTitle(derived);
+                getDesktopProjectWorkbench().setProjectModified(true);
+                sessionListPanel.refresh();
+            }
         }
         // The input is disabled from the moment the prompt is sent (including
         // the queue wait), not only once the job thread starts running.
@@ -556,21 +573,26 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     private void initialize() {
         setLayout(new BorderLayout());
 
-        // Header: the ACP capability chip + the "Open AI settings" deep link.
+        // The single header row of both cards: back button, title block, and
+        // the "Open AI settings" gear. No capability chip: the ACP state lives
+        // in the AI settings, not as a permanently visible label.
         JPanel header = new JPanel(new BorderLayout(8, 0));
         header.setOpaque(false);
         header.setBorder(UIUtils.createEmptyBorder(6));
-        capabilityChip.setForeground(UIManager.getColor("Label.foreground"));
-        capabilityChip.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(ThemeUtils.getCurrentStyle().getBorderColor(), 1),
-                UIUtils.createEmptyBorder(3)));
-        header.add(capabilityChip, BorderLayout.WEST);
+        header.add(backToSessionListButton, BorderLayout.WEST);
+        JPanel titleBlock = new JPanel();
+        titleBlock.setOpaque(false);
+        titleBlock.setLayout(new BoxLayout(titleBlock, BoxLayout.Y_AXIS));
+        headerTitle.setFont(headerTitle.getFont().deriveFont(Font.BOLD));
+        headerMeta.setForeground(UIManager.getColor("Label.disabledForeground"));
+        titleBlock.add(headerTitle);
+        titleBlock.add(headerMeta);
+        header.add(titleBlock, BorderLayout.CENTER);
         JButton openSettingsButton = UIUtils.createIconOnlyButton("Open AI settings",
                 JIPipe.RESOURCES.getIcon16("actions/configure.png"), () ->
                         getDesktopProjectWorkbench().openSettingsSection(
                                 SettingsScope.APPLICATION, "org.hkijena.jipipe:ai-store"));
         header.add(openSettingsButton, BorderLayout.EAST);
-        refreshCapabilityChip();
         add(header, BorderLayout.NORTH);
 
         // Session list card
@@ -579,31 +601,15 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         sessionListPanel.setChooseAgentCallback(this::startNewSessionWithPicker);
         cardPanel.add(sessionListPanel, CARD_LIST);
 
-        // Chat card
+        // Chat card (the header row above is shared; no second chat header)
         JPanel chatCard = new JPanel(new BorderLayout(8, 8));
         chatCard.setOpaque(false);
         chatCard.setBorder(UIUtils.createEmptyBorder(6));
-        activeSessionTitle.setFont(activeSessionTitle.getFont().deriveFont(Font.BOLD));
-        JPanel chatHeader = new JPanel(new BorderLayout(8, 0));
-        chatHeader.setOpaque(false);
-        chatHeader.add(activeSessionTitle, BorderLayout.CENTER);
-        chatHeader.add(backToSessionListButton, BorderLayout.WEST);
-        chatCard.add(chatHeader, BorderLayout.NORTH);
         chatUI.setSendCallback(this::sendPrompt);
         chatUI.setCancelCallback(v -> cancelPrompt());
         chatCard.add(chatUI, BorderLayout.CENTER);
         cardPanel.add(chatCard, CARD_CHAT);
         add(cardPanel, BorderLayout.CENTER);
-
-        // The chip re-reads the live registry on resize (cheap) so a
-        // capability change while the dock is visible is reflected without a
-        // panel rebuild.
-        addComponentListener(new ComponentAdapter() {
-            @Override
-            public void componentResized(ComponentEvent e) {
-                refreshCapabilityChip();
-            }
-        });
 
         // Start on the session list, with the project's sessions loaded.
         sessionListPanel.refresh();
@@ -624,6 +630,9 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         chatUI.setBusySupplier(this::isBusy);
         openGeneration.incrementAndGet();
         backToSessionListButton.setVisible(false);
+        headerTitle.setText("AI sessions");
+        int count = getProject().getAiSessions() != null ? getProject().getAiSessions().size() : 0;
+        headerMeta.setText(count + (count == 1 ? " session" : " sessions"));
         sessionListPanel.refresh();
         showCard(CARD_LIST);
     }
@@ -716,9 +725,24 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         String base = record.getTitle() != null && !record.getTitle().isBlank()
                 ? record.getTitle()
                 : record.getId();
-        String time = TIME_FORMAT.format(Instant.ofEpochMilli(record.getUpdatedAtEpochMs()));
         String badge = restore == null ? "" : "  [" + badgeLabel(restore) + "]";
-        activeSessionTitle.setText(base + "  (" + time + ")" + badge);
+        headerTitle.setText(base);
+        headerMeta.setText(agentNameOf(record) + badge);
+        // The chat card has no header row of its own; the fields stay for the
+        // future in-chat title editing.
+        activeSessionTitle.setText(base);
+        activeSessionMeta.setText(agentNameOf(record) + badge);
+    }
+
+    /**
+     * The display name of the agent the record runs on (resolved from the
+     * runtime's cached catalog).
+     */
+    private String agentNameOf(AcpSessionRecord record) {
+        List<org.hkijena.jipipe.api.acp.AcpAgentCatalogEntry> cachedEntries =
+                org.hkijena.jipipe.api.acp.AcpAgentCatalog.loadCached(
+                        ensureRuntime().getUserDir().resolve("ai/acp-registry.json"));
+        return JIPipeDesktopAcpSessionListPanel.agentDisplayName(cachedEntries, record.getLaunchConfigId());
     }
 
     /**
@@ -731,36 +755,6 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
             case AcpRestoreResult.MODE_NATIVE -> "restored";
             case AcpRestoreResult.MODE_REINJECT -> "history re-injected";
             default -> "new session";
-        };
-    }
-
-    private void refreshCapabilityChip() {
-        JIPipeCapability acpClient = null;
-        for (JIPipeCapability capability : JIPipe.getCapabilities().getCapabilities()) {
-            if ("ai:acp-client".equals(capability.getId())) {
-                acpClient = capability;
-                break;
-            }
-        }
-        if (acpClient == null) {
-            capabilityChip.setText("AI");
-            return;
-        }
-        JIPipeCapabilityQuery query = JIPipe.getCapabilities().query(acpClient.getId());
-        JIPipeCapabilityStatus.State state = query.status().state();
-        capabilityChip.setText("ACP client: " + stateLabel(state));
-        capabilityChip.setToolTipText(query.status().blockedBy().isEmpty()
-                ? null
-                : "Blocked by: " + String.join(", ", query.status().blockedBy()));
-    }
-
-    private static String stateLabel(JIPipeCapabilityStatus.State state) {
-        return switch (state) {
-            case AVAILABLE -> "available";
-            case NEEDS_SETUP -> "needs setup";
-            case BLOCKED -> "blocked";
-            case MISSING -> "missing";
-            case UNAVAILABLE -> "unavailable";
         };
     }
 

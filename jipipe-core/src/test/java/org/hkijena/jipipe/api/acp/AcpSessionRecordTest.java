@@ -30,4 +30,30 @@ class AcpSessionRecordTest {
         assertTrue(r.getTranscript().isEmpty());
         assertTrue(r.getAdditionalDirectories().isEmpty());
     }
+
+    @Test
+    void deriveTitleUsesFirstLine() {
+        assertEquals("first line only", AcpSessionRecord.deriveTitle("first line only\nsecond line\nthird"));
+    }
+
+    @Test
+    void deriveTitleCollapsesWhitespace() {
+        assertEquals("a b c", AcpSessionRecord.deriveTitle("  a \t b   c\t\nsecond line"));
+    }
+
+    @Test
+    void deriveTitleTruncatesAt48Chars() {
+        String longLine = "x".repeat(60);
+        String title = AcpSessionRecord.deriveTitle(longLine);
+        assertEquals(49, title.length());
+        assertTrue(title.endsWith("\u2026"));
+        assertEquals("x".repeat(48) + "\u2026", title);
+    }
+
+    @Test
+    void deriveTitleNullAndBlankYieldNull() {
+        assertNull(AcpSessionRecord.deriveTitle(null));
+        assertNull(AcpSessionRecord.deriveTitle(""));
+        assertNull(AcpSessionRecord.deriveTitle("   \n  \t "));
+    }
 }

@@ -14,6 +14,10 @@
 package org.hkijena.jipipe.desktop.app.ai.assistant;
 
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.acp.AcpAgentCatalog;
+import org.hkijena.jipipe.api.acp.AcpAgentCatalogEntry;
+import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
+import org.hkijena.jipipe.api.acp.AcpDebugAgent;
 import org.hkijena.jipipe.api.acp.AcpSessionRecord;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
@@ -57,6 +61,8 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
     private Consumer<AcpSessionRecord> sessionSelectedCallback;
     private Runnable newSessionDefaultCallback;
     private Runnable chooseAgentCallback;
+    /** The agent display names of the last refresh, by record identity. */
+    private final java.util.Map<AcpSessionRecord, String> agentNames = new java.util.IdentityHashMap<>();
 
     /**
      * @param workbench the hosting workbench
@@ -97,10 +103,49 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
     }
 
     /**
-     * Re-reads the project's session list and rebuilds the rows.
+     * The display name of the agent a session record was opened with: the
+     * built-in debug agent's name, a cached catalog entry's name, or the
+     * stripped launch config id (never null; the raw prefixed id is never
+     * shown).
+     *
+     * @param cachedEntries  the cached catalog entries (may be null or empty)
+     * @param launchConfigId the record's launch config id, may be null
+     * @return the agent's display name, never null
+     */
+    public static String agentDisplayName(List<AcpAgentCatalogEntry> cachedEntries, String launchConfigId) {
+        if (launchConfigId == null || launchConfigId.isBlank()) {
+            return "";
+        }
+        if (AcpDebugAgent.LAUNCH_CONFIG_ID.equals(launchConfigId)) {
+            return AcpDebugAgent.AGENT_NAME;
+        }
+        String registryId = launchConfigId.startsWith("acp:agent:")
+                ? launchConfigId.substring("acp:agent:".length())
+                : launchConfigId;
+        if (cachedEntries != null) {
+            for (AcpAgentCatalogEntry entry : cachedEntries) {
+                if (entry.id().equals(registryId)) {
+                    return entry.name() != null && !entry.name().isBlank() ? entry.name() : registryId;
+                }
+            }
+        }
+        return registryId;
+    }
+
+    /**
+     * Re-reads the project's session list and rebuilds the rows. The agent
+     * display names resolve once per refresh against the runtime's cached
+     * catalog (a file read, no network).
      */
     public void refresh() {
         List<AcpSessionRecord> sessions = getProject().getAiSessions();
+        List<AcpAgentCatalogEntry> cachedEntries = AcpAgentCatalog.loadCached(
+                getDesktopProjectWorkbench().getAcpAgentRuntime().getUserDir()
+                        .resolve("ai/acp-registry.json"));
+        agentNames.clear();
+        for (AcpSessionRecord session : sessions) {
+            agentNames.put(session, agentDisplayName(cachedEntries, session.getLaunchConfigId()));
+        }
         listModel.removeAllElements();
         if (sessions == null || sessions.isEmpty()) {
             showCard(CARD_EMPTY);
@@ -188,9 +233,11 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
 
     /**
      * A row of the session list: the session title (or its truncated id) and
-     * its update time, with the agent's launch config id as the meta line.
+     * its update time, with the agent's display name as the meta line. An
+     * inner (non-static) class: it reads the refresh-time agent names of its
+     * owning panel.
      */
-    private static final class SessionListCellRenderer extends JPanel implements ListCellRenderer<AcpSessionRecord> {
+    private final class SessionListCellRenderer extends JPanel implements ListCellRenderer<AcpSessionRecord> {
         private final JLabel title = new JLabel();
         private final JLabel meta = new JLabel();
 
@@ -228,8 +275,9 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
                     titleText = titleText.substring(0, 37) + "...";
                 }
                 title.setText(titleText);
-                meta.setText(timeOf(value) + (value.getLaunchConfigId() != null
-                        ? "  |  " + value.getLaunchConfigId() : ""));
+                // The agent is secondary info; the internal id is not shown.
+                String agent = agentNames.getOrDefault(value, "");
+                meta.setText(agent + (agent.isEmpty() ? "" : "  |  ") + timeOf(value));
             }
             return this;
         }

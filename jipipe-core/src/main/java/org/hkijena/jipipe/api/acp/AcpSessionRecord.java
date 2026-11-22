@@ -183,6 +183,39 @@ public class AcpSessionRecord {
         return transcript;
     }
 
+    /**
+     * Derives a session title from the first user prompt: the first non-blank
+     * line, whitespace-collapsed, truncated to 48 characters (an ellipsis is
+     * appended when cut). Null or blank prompts yield null (the caller keeps
+     * the current title).
+     *
+     * @param prompt the user's prompt text, may be null
+     * @return the derived title, or null
+     */
+    public static String deriveTitle(String prompt) {
+        if (prompt == null || prompt.isBlank()) {
+            return null;
+        }
+        String firstLine = null;
+        for (String line : prompt.split("\n", -1)) {
+            if (!line.isBlank()) {
+                firstLine = line;
+                break;
+            }
+        }
+        if (firstLine == null) {
+            return null;
+        }
+        String collapsed = firstLine.strip().replaceAll("\\s+", " ");
+        if (collapsed.isEmpty()) {
+            return null;
+        }
+        if (collapsed.length() <= 48) {
+            return collapsed;
+        }
+        return collapsed.substring(0, 48) + "\u2026";
+    }
+
     @JsonSetter("transcript")
     public void setTranscript(List<AcpTranscriptEntry> transcript) {
         this.transcript = transcript == null ? new ArrayList<>() : new ArrayList<>(transcript);
