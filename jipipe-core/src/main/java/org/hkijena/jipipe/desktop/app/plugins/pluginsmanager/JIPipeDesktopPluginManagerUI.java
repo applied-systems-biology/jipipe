@@ -20,6 +20,8 @@ import org.hkijena.jipipe.JIPipePlugin;
 import org.hkijena.jipipe.api.metadata.JIPipeAuthorMetadata;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
 import org.hkijena.jipipe.api.run.JIPipeRunnable;
+import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWindow;
+import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchPanel;
 import org.hkijena.jipipe.desktop.app.plugins.artifactsmanager.JIPipeDesktopApplyPluginManagerRun;
@@ -32,6 +34,8 @@ import org.hkijena.jipipe.desktop.commons.components.validation.JIPipeDesktopMes
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.parameters.library.markup.MarkdownText;
 import org.hkijena.jipipe.utils.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.swing.*;
 import java.awt.*;
@@ -45,6 +49,16 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class JIPipeDesktopPluginManagerUI extends JIPipeDesktopWorkbenchPanel implements JIPipeRunnable.FinishedEventListener, JIPipeRunnable.InterruptedEventListener {
+
+    private static final Logger logger = LoggerFactory.getLogger(JIPipeDesktopPluginManagerUI.class);
+
+    /**
+     * The bounded wait (ms) an orderly app-exit gives each project workbench's
+     * ACP shutdown (off-EDT daemon thread) before continuing to the JVM halt.
+     * Long enough for a mid-turn agent's SDK close to finish; short enough not
+     * to hold the exit hostage to a wedged shutdown (the halt is the backstop).
+     */
+    private static final long EXIT_ACP_SHUTDOWN_JOIN_MILLIS = 2000L;
 
     private static JFrame CURRENT_WINDOW = null;
     private static boolean SHOW_RESTART_PROMPT;
@@ -269,7 +283,51 @@ public class JIPipeDesktopPluginManagerUI extends JIPipeDesktopWorkbenchPanel im
     private void closeImageJ() {
         if (JIPipeDesktopDialogs.confirm(this, "Close ImageJ/JIPipe", "Do you really want to close ImageJ/JIPipe?\n" +
                 "Please check if there are no running calculations and unsaved changes.")) {
+            disposeProjectWindowsForExit();
             JIPipe.exitLater(0);
+        }
+    }
+
+    /**
+     * Disposes every open project workbench BEFORE the app exits, so the ACP
+     * client's agent processes (owned per workbench, one per project window)
+     * are shut down through the workbench dispose path and are not orphaned.
+     * <p>
+     * This runs on the EDT (the plugin manager's "Close JIPipe" is a button
+     * action), so {@link JIPipeDesktopProjectWorkbench#dispose()} runs
+     * synchronously. Its ACP shutdown is handed to a short-lived DAEMON thread
+     * (off-EDT, so it cannot block the EDT), and this method then joins each
+     * shutdown thread with a bounded wait so the agent processes are reaped
+     * BEFORE {@link JIPipe#exitLater} schedules the JVM halt (the halt backstop
+     * would otherwise cut a mid-turn agent's shutdown short, since the halt
+     * timer is only 500 ms). The wait is bounded: a wedged shutdown gives up
+     * after the bound and the halt is the backstop.
+     */
+    private void disposeProjectWindowsForExit() {
+        for (JIPipeDesktopProjectWindow window : new ArrayList<>(JIPipeDesktopProjectWindow.getOpenWindows())) {
+            JIPipeDesktopProjectWorkbench workbench = window.getProjectWorkbench();
+            if (workbench == null) {
+                continue;
+            }
+            try {
+                workbench.dispose();
+            } catch (RuntimeException e) {
+                logger.warn("Disposing project workbench on exit failed: {}", e.toString(), e);
+                continue;
+            }
+            // Join the workbench's ACP shutdown (off-EDT daemon thread) with a
+            // bounded wait so the agent processes are reaped before the exit
+            // halts the JVM. A mid-turn agent's SDK close can take a few
+            // seconds; give it up to ~2 s, then continue (the halt is the
+            // backstop).
+            Thread shutdown = workbench.getAcpShutdownThread();
+            if (shutdown != null) {
+                try {
+                    shutdown.join(EXIT_ACP_SHUTDOWN_JOIN_MILLIS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
     }
 

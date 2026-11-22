@@ -17,7 +17,6 @@ import net.imagej.ui.swing.updater.ImageJUpdater;
 import net.java.balloontip.BalloonTip;
 import net.java.balloontip.styles.EdgedBalloonStyle;
 import org.hkijena.jipipe.JIPipe;
-import org.hkijena.jipipe.api.DefaultJIPipeRunnable;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.JIPipeWorkbench;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
@@ -222,6 +221,13 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
      * manager; disposed in {@link #dispose()} with the runtime.
      */
     private JIPipeDesktopAcpPermissionPresenter acpPermissionPresenter;
+    /**
+     * The short-lived daemon thread running this workbench's ACP runtime
+     * shutdown (set by {@link #dispose()}). Exposed so an orderly app-exit
+     * path can join it with a bounded wait (the shutdown is off-EDT, so the
+     * exit must not halt the JVM before the agent processes are reaped).
+     */
+    private volatile Thread acpShutdownThread;
     /**
      * The AI panels' update sinks of this workbench, fanned out by the one
      * session-manager {@code onUpdate} subscription (each panel filters by its
@@ -1930,8 +1936,12 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
             // runtime is a workbench field (not a panel), so this is the
             // single owner that releases it. The shutdown is BLOCKING (it
             // closes SDK clients and terminates the agent processes), so it
-            // runs on a throwaway background queue, not the EDT (the same
-            // pattern the window's "Project cleanup" close run uses).
+            // runs on a short-lived DAEMON thread, not the EDT (the same
+            // pattern the window's "Project cleanup" close run uses). A daemon
+            // thread is used instead of a new JIPipeQueuedRunnableExecutor
+            // because that executor's SwingWorker pool is non-daemon and would
+            // never be shut down, leaking a live thread per window close; and
+            // a daemon cannot hold the JVM open during app exit.
             AcpAgentRuntime runtime = acpAgentRuntime;
             acpAgentRuntime = null;
             acpSessionListeners.clear();
@@ -1944,29 +1954,28 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
                 acpPermissionPresenter.dispose();
                 acpPermissionPresenter = null;
             }
-            JIPipeQueuedRunnableExecutor queue = new JIPipeQueuedRunnableExecutor("ACP shutdown");
-            DefaultJIPipeRunnable shutdown = new DefaultJIPipeRunnable() {
-                @Override
-                public String getTaskLabel() {
-                    return "Shutting down ACP agents";
-                }
-
-                @Override
-                public boolean isLogSilent() {
-                    return true;
-                }
-
-                @Override
-                public void run() {
-                    runtime.shutdown();
-                }
-            };
-            queue.setSilent(true);
-            queue.enqueue(shutdown);
+            Thread shutdown = new Thread(() -> runtime.shutdown(), "ACP shutdown");
+            shutdown.setDaemon(true);
+            acpShutdownThread = shutdown;
+            shutdown.start();
         }
         if (documentTabPane != null) {
             documentTabPane.dispose();
         }
+    }
+
+    /**
+     * The daemon thread running this workbench's ACP runtime shutdown, or null
+     * when there is no pending shutdown (the runtime was never created, or the
+     * shutdown thread has already been joined / finished). An orderly
+     * app-exit path uses this to join the shutdown with a bounded wait so the
+     * agent processes are reaped before the JVM halts (the shutdown is
+     * off-EDT and must not be cut off by the exit).
+     *
+     * @return the shutdown thread, or null
+     */
+    public Thread getAcpShutdownThread() {
+        return acpShutdownThread;
     }
 
     public static class ProjectSavingEventEmitter extends JIPipeEventEmitter<ProjectSavingEvent, ProjectSavingEventListener> {

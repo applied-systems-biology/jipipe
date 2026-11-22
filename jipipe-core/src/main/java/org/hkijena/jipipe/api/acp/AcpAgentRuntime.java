@@ -82,6 +82,34 @@ public final class AcpAgentRuntime {
                 connections,
                 this::resolveConfig,
                 configId -> cwdSupplier.get());
+        // Backstop for orderly JVM exit: if the workbench that owns this
+        // runtime is not disposed first (an exit path that bypasses window
+        // teardown), the shutdown hook still shuts the agent connections down.
+        // Registered once per runtime (the constructor runs once). The hook is
+        // idempotent with the workbench dispose path: AcpConnectionManager
+        // .shutdownAll / AcpConnection.close are once-only (a closed or
+        // already-FAILED connection is skipped), so running the hook after the
+        // dispose is a no-op, and the two cannot deadlock (shutdownAll does not
+        // take any lock the dispose holds). NOTE: this covers orderly exits only.
+        // JIPipe exits through Runtime.halt(), which SKIPS shutdown hooks, and a
+        // SIGKILL never runs them either: in both cases the child agents are
+        // left to their stdin-EOF behavior (a well-behaved ACP agent exits when
+        // its stdin closes, which happens when the JVM process is gone).
+        Runtime.getRuntime().addShutdownHook(new Thread(this::shutdownConnectionsOnExit,
+                "ACP shutdown hook"));
+    }
+
+    /**
+     * The shutdown-hook body: shuts the agent connections down so an orderly
+     * exit that bypassed the workbench dispose does not orphan the spawned
+     * agent CLIs. Bounded by the SDK's close semantics (idempotent, once-only).
+     */
+    private void shutdownConnectionsOnExit() {
+        try {
+            connections.shutdownAll();
+        } catch (Throwable e) {
+            logger.warn("ACP shutdown hook failed to close connections: {}", e.toString(), e);
+        }
     }
 
     /**
@@ -184,20 +212,37 @@ public final class AcpAgentRuntime {
 
     /**
      * Closes every open session and shuts down every agent connection.
-     * Idempotent. Queued (not yet started) AI jobs are cancelled; a job that
-     * is already running fails fast against the closed runtime (its error
-     * handling is best-effort on a tearing-down UI).
+     * Idempotent.
+     * <p>
+     * The order matters and is deliberate:
+     * <ol>
+     * <li>{@link AcpSessionManager#closeAll()} FIRST: each session close answers
+     *     its pending permission asks via the connection manager's
+     *     {@code cancelAsks} (task 13), which releases any bridge latch that is
+     *     blocked waiting on the EDT presenter. This must run before the jobs are
+     *     cancelled, or a blocked prompt would not be interrupted and a pending
+     *     ask would never be answered.</li>
+     * <li>{@link #aiExecutor}.cancelAll() SECOND: interrupts any AI job still
+     *     queued. (A prompt already mid-flight in the SDK is not interruptible;
+     *     its handle is closed by step 1, and the SDK's own close bound applies.)</li>
+     * <li>{@link AcpConnectionManager#shutdownAll()} LAST: the SIGTERM path that
+     *     terminates the agent processes. Running it last means the sessions are
+     *     already torn down, so the connections are free to close.</li>
+     * </ol>
+     * This cannot deadlock: {@code closeAll()} does not need the executor, and
+     * the bridge latch it releases is the very thing that would otherwise hold
+     * a presentation thread.
      */
     public void shutdown() {
-        try {
-            aiExecutor.cancelAll();
-        } catch (Throwable e) {
-            logger.warn("Cancelling ACP jobs failed: {}", e.toString(), e);
-        }
         try {
             sessions.closeAll();
         } catch (Throwable e) {
             logger.warn("Closing ACP sessions failed: {}", e.toString(), e);
+        }
+        try {
+            aiExecutor.cancelAll();
+        } catch (Throwable e) {
+            logger.warn("Cancelling ACP jobs failed: {}", e.toString(), e);
         }
         try {
             connections.shutdownAll();
