@@ -14,6 +14,7 @@
 package org.hkijena.jipipe.desktop.app.settings.ai;
 
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.acp.AcpMcpPromptGenerator;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapability;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityQuery;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityStatus;
@@ -22,6 +23,7 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.api.settings.SettingsScope;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.plugins.automation.settings.MCPApplicationSettings;
+import org.hkijena.jipipe.servers.mcp.MCPStdioProxyMain;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
@@ -38,6 +40,10 @@ import java.awt.*;
  * resolved status. A not-available capability offers "Set up", which opens
  * {@link JIPipeDesktopCapabilityInstallDialog} for that capability; an
  * available one offers "Configure", which deep-links the AI settings section.
+ * The MCP card additionally offers two copy buttons (task 14): "Copy
+ * instructions for agent" (the streamable-HTTP prompt) and "Copy stdio
+ * fallback instructions" (the proxy command), built from the current MCP
+ * settings so no values are invented.
  * <p>
  * The card's width is not assumed: the store page measures the first card's
  * own preferred size and uses it for every card, so this component only
@@ -89,7 +95,104 @@ public class JIPipeDesktopCapabilityCard extends JPanel {
             buttonRow.setOpaque(false);
             buttonRow.add(action);
             add(buttonRow, rowConstraint(row, 0));
+            row++;
         }
+        // The MCP card additionally offers copyable "add the server" prompts
+        // for AI agents (task 14): the streamable-HTTP prompt (preferred) and
+        // the stdio-proxy fallback. The other cards carry no such actions.
+        if ("ai:mcp".equals(capability.getId())) {
+            JPanel copyRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+            copyRow.setOpaque(false);
+            copyRow.add(UIUtils.createButton("Copy instructions for agent", null,
+                    this::copyHttpPrompt));
+            copyRow.add(UIUtils.createButton("Copy stdio fallback instructions", null,
+                    this::copyStdioPrompt));
+            add(copyRow, rowConstraint(row, 8));
+        }
+    }
+
+    /**
+     * Copies the streamable-HTTP "add JIPipe's MCP server" prompt for an AI
+     * agent, built from the CURRENT MCP settings (the port, and the bearer
+     * token only when require-token is on, read from the shared token file).
+     * No values are invented: a missing token file degrades to a tokenless
+     * prompt.
+     */
+    private void copyHttpPrompt() {
+        try {
+            String url = mcpEndpointUrl();
+            UIUtils.copyToClipboard(AcpMcpPromptGenerator.http(url, mcpTokenOrNull()));
+        } catch (RuntimeException e) {
+            // A copy failure (settings or file read) must not crash the card:
+            // log it and leave the clipboard untouched.
+            org.slf4j.LoggerFactory.getLogger(JIPipeDesktopCapabilityCard.class)
+                    .warn("Copying the MCP HTTP prompt failed: {}", e.toString(), e);
+        }
+    }
+
+    /**
+     * Copies the stdio-fallback prompt (the proxy launch command as a JSON
+     * command/args object, plus the token file when require-token is on and
+     * the file exists). The proxy command is built by
+     * {@link MCPStdioProxyMain#buildLaunchCommand} so the prompt always
+     * describes a runnable command.
+     */
+    private void copyStdioPrompt() {
+        try {
+            String url = mcpEndpointUrl();
+            UIUtils.copyToClipboard(
+                    AcpMcpPromptGenerator.stdio(MCPStdioProxyMain.buildLaunchCommand(url), mcpTokenFilePathOrNull()));
+        } catch (RuntimeException e) {
+            org.slf4j.LoggerFactory.getLogger(JIPipeDesktopCapabilityCard.class)
+                    .warn("Copying the MCP stdio prompt failed: {}", e.toString(), e);
+        }
+    }
+
+    /** The local MCP endpoint URL from the current port setting. */
+    private static String mcpEndpointUrl() {
+        MCPApplicationSettings settings = MCPApplicationSettings.getInstance();
+        // The port always has a persisted value (default 8781); a null
+        // settings (which should not happen at runtime) degrades to the
+        // default rather than crashing the copy action.
+        int port = settings != null ? settings.getPort() : 8781;
+        return "http://127.0.0.1:" + port + "/mcp";
+    }
+
+    /** The shared token file path ({@code <JIPipe user dir>/mcp/token}). */
+    private static java.nio.file.Path mcpTokenFile() {
+        return org.hkijena.jipipe.utils.PathUtils.getJIPipeUserDir().resolve("mcp").resolve("token");
+    }
+
+    /**
+     * The bearer token as a string, or null: only when require-token is on AND
+     * the token file exists (never invented).
+     */
+    private static String mcpTokenOrNull() {
+        String path = mcpTokenFilePathOrNull();
+        if (path == null) {
+            return null;
+        }
+        try {
+            String token = java.nio.file.Files.readString(java.nio.file.Path.of(path)).trim();
+            return token.isEmpty() ? null : token;
+        } catch (java.io.IOException e) {
+            return null;
+        }
+    }
+
+    /**
+     * The token file path to offer, or null: only when require-token is on AND
+     * the token file exists.
+     */
+    private static String mcpTokenFilePathOrNull() {
+        MCPApplicationSettings settings = MCPApplicationSettings.getInstance();
+        if (settings != null && settings.isRequireToken()) {
+            java.nio.file.Path file = mcpTokenFile();
+            if (java.nio.file.Files.isRegularFile(file)) {
+                return file.toString();
+            }
+        }
+        return null;
     }
 
     /**
