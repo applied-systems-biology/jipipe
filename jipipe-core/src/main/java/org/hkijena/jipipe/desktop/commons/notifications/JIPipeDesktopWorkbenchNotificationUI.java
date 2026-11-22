@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.desktop.commons.notifications;
 
+import org.hkijena.jipipe.api.acp.AcpAttachment;
+import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.notifications.JIPipeNotification;
 import org.hkijena.jipipe.api.notifications.JIPipeNotificationAction;
@@ -89,6 +91,23 @@ public class JIPipeDesktopWorkbenchNotificationUI extends JIPipeDesktopWorkbench
                 dismissButton.setToolTipText("Dismisses this notification");
                 dismissButton.addActionListener(e -> notification.dismiss());
                 headerPanel.add(dismissButton);
+
+                // Attach to AI chat: the notification (id, heading, text)
+                // rides along with the next prompt, so the agent knows what
+                // the user is looking at.
+                if (getDesktopWorkbench() instanceof JIPipeDesktopProjectWorkbench projectWorkbench) {
+                    JButton attachButton = new JButton(JIPipe.RESOURCES.getIcon16("actions/attach-path.png"));
+                    UIUtils.makeButtonFlat25x25(attachButton);
+                    attachButton.setToolTipText("Attach this notification to the AI chat");
+                    attachButton.addActionListener(e -> projectWorkbench.getAcpAttachmentTray().add(
+                            AcpAttachment.of(AcpAttachment.Kind.Notification,
+                                    notification.getHeading(),
+                                    notification.getId(),
+                                    notification.getDescription() != null
+                                            ? new MarkdownText(notification.getDescription()).getMarkdown()
+                                            : null)));
+                    headerPanel.add(attachButton);
+                }
             }
         }
 

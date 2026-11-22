@@ -33,6 +33,8 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLogEntry;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpEntryType;
+import org.hkijena.jipipe.api.acp.AcpAttachment;
+import org.hkijena.jipipe.desktop.app.chat.api.AcpChatContext;
 import org.hkijena.jipipe.desktop.app.chat.ui.JIPipeDesktopAcpChatUI;
 import org.hkijena.jipipe.desktop.app.chat.ui.JIPipeDesktopChatUsage;
 import org.hkijena.jipipe.desktop.commons.dialogs.Button;
@@ -120,6 +122,10 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     private final JLabel headerMeta = new JLabel("", SwingConstants.LEFT);
     /** The header's "New" action (session list only). */
     private JButton newSessionButton;
+    /** The editor whose selection feeds the context label, or null. */
+    private org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI contextEditorUI;
+    /** The selection listener while subscribed (see addNotify/dispose). */
+    private org.hkijena.jipipe.desktop.app.grapheditor.commons.canvas.events.JIPipeDesktopGraphCanvasUINodeSelectionChangedEventListener contextSelectionListener;
     private final JButton backToSessionListButton;
 
     /**
@@ -181,6 +187,8 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         this.chatUI = new JIPipeDesktopAcpChatUI(workbench);
         this.chatUI.setOffEDTRunner(this::runOffEDT);
         this.chatUI.setHandOverCallback(this::openHandOverPicker);
+        this.chatUI.setAttachmentTray(workbench.getAcpAttachmentTray());
+        this.chatUI.setContextProvider(this::buildChatContext);
         this.backToSessionListButton = UIUtils.createIconOnlyButton("Back to session list",
                 JIPipe.RESOURCES.getIcon16("actions/arrow-left.png"), this::showSessionList);
         this.backToSessionListButton.setVisible(false);
@@ -351,6 +359,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         chatUI.setBusySupplier(this::isBusy);
         showCard(CARD_CHAT);
         backToSessionListButton.setVisible(true);
+        refreshContextLabel();
         chatUI.getChatLog().setEntries(transcriptEntries(record));
         // The context indicator reflects the last usage the record saw
         // (usage updates are not transcript rows; see update()).
@@ -576,8 +585,107 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
      * sessions another open panel - or the session list - still uses).
      * Idempotent. Must be called on the EDT.
      */
+    /**
+     * Builds the "chat sees what user sees" context: the project, the
+     * hosting editor (compartment), and the current graph selection. The
+     * selection also becomes the "Current selection" attachment payload.
+     */
+    private AcpChatContext buildChatContext() {
+        String projectName = null;
+        if (getProject() != null && getProject().getProjectFile() != null) {
+            projectName = getProject().getProjectFile().getFileName().toString();
+        } else if (getProject() != null) {
+            projectName = "(unsaved project)";
+        }
+        String location = null;
+        String selectionText = null;
+        AcpAttachment selectionAttachment = null;
+        Component editorComponent = SwingUtilities.getAncestorOfClass(
+                org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI.class, this);
+        if (editorComponent instanceof org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI editorUI) {
+            location = describeEditor(editorUI);
+            List<String> names = new ArrayList<>();
+            for (org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphInteractiveObjectUI selected
+                    : editorUI.getSelectionManager().getSelection()) {
+                if (selected instanceof org.hkijena.jipipe.desktop.app.grapheditor.commons.nodeui.JIPipeDesktopGraphNodeUI nodeUI) {
+                    names.add(nodeUI.getNode().getDisplayName());
+                }
+            }
+            if (!names.isEmpty()) {
+                selectionText = names.size() + (names.size() == 1 ? " node: " : " nodes: ")
+                        + String.join(", ", names);
+                selectionAttachment = AcpAttachment.of(AcpAttachment.Kind.Selection,
+                        "Current selection", null, String.join("\n", names));
+            }
+        }
+        return new AcpChatContext(projectName, location, selectionText, selectionAttachment);
+    }
+
+    /**
+     * @param editorUI the hosting editor
+     * @return the human-readable location (compartment name for a pipeline
+     *         editor, the project graph for the compartments editor)
+     */
+    private String describeEditor(org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI editorUI) {
+        if (editorUI instanceof org.hkijena.jipipe.desktop.app.grapheditor.flavors.compartments.JIPipeDesktopCompartmentsGraphEditorUI) {
+            return "Compartments editor (project graph)";
+        }
+        if (getProject() != null && editorUI.getCompartment() != null) {
+            try {
+                org.hkijena.jipipe.api.nodes.JIPipeGraphNode node =
+                        getProject().getGraph().getNodeByUUID(editorUI.getCompartment());
+                if (node != null) {
+                    return "Compartment pipeline: " + node.getDisplayName();
+                }
+            } catch (Exception ignored) {
+                // The compartment no longer exists; the generic label below
+                // still tells the agent which editor is open.
+            }
+        }
+        return "Pipeline editor";
+    }
+
+    /** Refreshes the chat UI's "chat sees" label from the current context. */
+    private void refreshContextLabel() {
+        chatUI.showContext(buildChatContext());
+    }
+
+    @Override
+    public void addNotify() {
+        super.addNotify();
+        // The editor ancestor is realized by the time this runs (the AI panel
+        // is a dock of the editor); defer one hop to be safe.
+        SwingUtilities.invokeLater(this::subscribeSelectionListener);
+    }
+
+    /** Subscribes the selection listener of the hosting editor (once). */
+    private void subscribeSelectionListener() {
+        if (contextSelectionListener != null || !isDisplayable()) {
+            return;
+        }
+        Component editorComponent = SwingUtilities.getAncestorOfClass(
+                org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI.class, this);
+        if (editorComponent instanceof org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI editorUI) {
+            contextEditorUI = editorUI;
+            contextSelectionListener = event -> refreshContextLabel();
+            editorUI.getSelectionManager().getNodeSelectionChangedEventEmitter().subscribe(contextSelectionListener);
+            refreshContextLabel();
+        }
+    }
+
+    /** Unsubscribes the selection listener (dispose). */
+    private void unsubscribeSelectionListener() {
+        if (contextSelectionListener != null && contextEditorUI != null) {
+            contextEditorUI.getSelectionManager().getNodeSelectionChangedEventEmitter()
+                    .unsubscribe(contextSelectionListener);
+        }
+        contextSelectionListener = null;
+        contextEditorUI = null;
+    }
+
     public void dispose() {
         workbench.removeAcpSessionListener(transcriptSink);
+        unsubscribeSelectionListener();
         JIPipeDesktopAcpPermissionPresenter presenter = workbench.getAcpPermissionPresenter();
         if (presenter != null) {
             presenter.setAskSink(null);

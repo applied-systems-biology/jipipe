@@ -24,6 +24,7 @@ import org.hkijena.jipipe.desktop.app.chat.content.JIPipeDesktopAcpTextContentUI
 import org.hkijena.jipipe.desktop.app.chat.events.JIPipeDesktopAcpChatLogEntriesAddedEvent;
 import org.hkijena.jipipe.desktop.app.chat.events.JIPipeDesktopAcpChatLogEntriesAddedEventListener;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
+import org.hkijena.jipipe.utils.CustomStateLessToggleButton;
 import org.hkijena.jipipe.utils.StringUtils;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
@@ -201,6 +202,16 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         }
         lastRenderedEntry = entry;
 
+        // A non-thought entry ends the open thinking phase (the header flips
+        // to "Thought (x s)"). TOOL_CALL_UPDATEs belong to an already-open
+        // tool group and do not end it.
+        if (currentThinkingRow != null
+                && entry.getType() != JIPipeDesktopAcpEntryType.AGENT_THOUGHT
+                && !(entry.getType() == JIPipeDesktopAcpEntryType.TOOL_CALL && entry.isToolCallUpdate())) {
+            currentThinkingRow.markFinished();
+            currentThinkingRow = null;
+        }
+
         // Consecutive tool calls collapse into one group row (OpenCode
         // v2-style): an agent turn easily performs a dozen tool executions,
         // and a transcript that grows one plain row per execution pushes the
@@ -241,7 +252,7 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         if (entry.getType() == JIPipeDesktopAcpEntryType.AGENT_THOUGHT) {
             if (currentThinkingRow == null) {
                 currentThinkingRow = new ThinkingRow();
-                formPanel.addToForm(currentThinkingRow.header, currentThinkingRow.chevron);
+                formPanel.addToForm(currentThinkingRow.header, currentThinkingRow.toggle);
                 formPanel.addToForm(currentThinkingRow, null);
             }
             currentThinkingRow.appendThought(entry);
@@ -497,22 +508,34 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
      * One collapsible thinking block: the row the OpenChamber reference
      * renders for an agent's reasoning. Collapsed it shows "Thinking ..."
      * (the default - the text is the agent's intermediate reasoning, not the
-     * answer); a click expands the accumulated thought text. Consecutive
-     * AGENT_THOUGHT entries with one message id stream into this row's body.
+     * answer); the toggle button (caret) expands the accumulated thought
+     * text. Consecutive AGENT_THOUGHT entries with one message id stream
+     * into this row's body; the first non-thought entry flips the header to
+     * "Thought (x s)".
      */
     private class ThinkingRow extends JPanel {
 
         private final JPanel header = new JPanel(new BorderLayout(8, 0));
-        private final JLabel chevron = new JLabel("\u25B8");
+        private final CustomStateLessToggleButton toggle = new CustomStateLessToggleButton("",
+                JIPipe.RESOURCES.getIcon16("actions/caret-right.png"),
+                "",
+                JIPipe.RESOURCES.getIcon16("actions/caret-down.png"),
+                false);
         private final JLabel headerTitle = new JLabel("Thinking ...");
         private final JTextArea body = new JTextArea();
         private final JScrollPane bodyScroll;
         private final StringBuilder text = new StringBuilder();
+        private final long createdNanos = System.nanoTime();
         private boolean expanded;
 
         ThinkingRow() {
             super(new BorderLayout());
             setOpaque(false);
+            UIUtils.makeButtonFlat25x25(toggle);
+            toggle.setOpaque(false);
+            toggle.setFocusPainted(false);
+            toggle.setToolTipText("Expand");
+            toggle.addActionListener(e -> setExpanded(!expanded));
 
             body.setEditable(false);
             body.setLineWrap(true);
@@ -532,24 +555,23 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
             header.setOpaque(false);
             headerTitle.setForeground(ThemeUtils.getCurrentStyle().getTextMuted());
             headerTitle.setFont(headerTitle.getFont().deriveFont(Font.ITALIC));
-            chevron.setForeground(ThemeUtils.getCurrentStyle().getTextMuted());
-            chevron.setFont(chevron.getFont().deriveFont(Font.BOLD, chevron.getFont().getSize2D() * 0.75f));
-            chevron.setPreferredSize(new Dimension(16, 16));
-            chevron.setVerticalAlignment(SwingConstants.CENTER);
             JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
             left.setOpaque(false);
             left.add(headerTitle);
             header.add(left, BorderLayout.WEST);
-            header.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            header.addMouseListener(new MouseAdapter() {
-                @Override
-                public void mouseClicked(MouseEvent e) {
-                    setExpanded(!expanded);
-                }
-            });
             // The header is NOT added here: like ToolGroupRow, the form panel
-            // owns it (the chevron sits in its leading label column), and the
-            // body row follows as the next form row.
+            // owns it (the toggle sits in its leading label column), and the
+            // body row follows as the next form row. Only the toggle expands
+            // (no full-row click handler: the row is not a button).
+        }
+
+        /**
+         * The thinking phase is over (the first non-thought entry arrived):
+         * the header becomes "Thought (x s)" and stays expandable.
+         */
+        void markFinished() {
+            long seconds = (System.nanoTime() - createdNanos) / 1_000_000_000L;
+            headerTitle.setText("Thought (" + seconds + " s)");
         }
 
         /**
@@ -570,7 +592,9 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         private void setExpanded(boolean value) {
             expanded = value;
             bodyScroll.setVisible(value);
-            chevron.setText(value ? "\u25BE" : "\u25B8");
+            toggle.setState(value);
+            toggle.updateState();
+            toggle.setToolTipText(value ? "Collapse" : "Expand");
             revalidate();
             repaint();
         }

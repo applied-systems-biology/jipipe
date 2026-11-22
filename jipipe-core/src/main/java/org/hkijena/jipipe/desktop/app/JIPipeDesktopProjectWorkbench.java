@@ -60,6 +60,7 @@ import org.hkijena.jipipe.desktop.app.customizer.JIPipeDesktopThemeManager;
 import org.hkijena.jipipe.desktop.app.documentation.JIPipeDataTypeCompendiumUI;
 import org.hkijena.jipipe.desktop.app.documentation.JIPipeDesktopAlgorithmCompendiumUI;
 import org.hkijena.jipipe.desktop.app.documentation.JIPipeDesktopWelcomePanel;
+import org.hkijena.jipipe.desktop.app.ai.assistant.AcpAttachmentTray;
 import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAIAssistantPanel;
 import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAcpPermissionPresenter;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI;
@@ -214,6 +215,8 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
      * shut down in {@link #dispose()}.
      */
     private AcpAgentRuntime acpAgentRuntime;
+    /** The pending AI chat attachments (one tray per project window). */
+    private AcpAttachmentTray acpAttachmentTray;
     /**
      * The desktop permission presenter of this workbench (task 13): the UI that
      * shows the agent's permission requests. Created together with the ACP
@@ -777,6 +780,21 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
             }
             aiStatusBarItem = null;
         }
+    }
+
+    /**
+     * The pending attachments of this project's AI chats. Any UI can attach
+     * (the chat's attach menu, drag & drop into the chat, and the "Attach to
+     * AI chat" entry points in results, logs, and errors); the AI panels
+     * observe the tray and send its contents with the next prompt.
+     *
+     * @return the tray, never null
+     */
+    public AcpAttachmentTray getAcpAttachmentTray() {
+        if (acpAttachmentTray == null) {
+            acpAttachmentTray = new AcpAttachmentTray();
+        }
+        return acpAttachmentTray;
     }
 
     /**

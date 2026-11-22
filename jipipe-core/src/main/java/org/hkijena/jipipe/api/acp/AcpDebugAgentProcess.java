@@ -17,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -472,6 +473,22 @@ public class AcpDebugAgentProcess {
         streamChunks(new String[]{"Mode: " + currentMode + ", model: " + currentModel
                 + ". Hello from the debug agent! Send /help for commands."});
     }
+
+    /**
+     * The command registry: command id -> one-line description. The chat
+     * input's completion is fed from here; the agent's /help documents the
+     * same commands in prose.
+     */
+    public static final Map<String, String> COMMANDS = Map.ofEntries(
+            Map.entry("/help", "Show available commands"),
+            Map.entry("/permission", "Run a tool that asks for your approval"),
+            Map.entry("/choice", "Ask you to pick one of three options"),
+            Map.entry("/multi", "Three consecutive tool calls (one collapsed group)"),
+            Map.entry("/slow", "Stream one chunk per second (watch busy state and cancel)"),
+            Map.entry("/long", "Stream 30 chunks (streaming merge stress)"),
+            Map.entry("/usage", "Send a context usage update (shows in the toolbar)"),
+            Map.entry("/mcp", "Call the JIPipe MCP broker (tools/list)"),
+            Map.entry("/think", "Stream thought chunks (collapsible Thinking block)"));
 
     /**
      * Sends {@code session/request_permission} and blocks until the client
