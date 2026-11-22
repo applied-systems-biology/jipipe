@@ -99,7 +99,10 @@ public class AcpDebugAgentProcess {
 
     private void dispatchRequest(JsonNode message) {
         String method = message.path("method").asText();
-        int id = message.get("id").asInt();
+        // The id is echoed VERBATIM (number or string): the SDK correlates
+        // responses by exact id, and a string id collapsed through asInt()
+        // made every answer unmatchable (the agent looked dead).
+        JsonNode id = message.get("id");
         JsonNode params = message.path("params");
         // Requests that may block (prompt, load) run on workers so the reader
         // stays free; the rest answer inline.
@@ -122,7 +125,7 @@ public class AcpDebugAgentProcess {
         }
     }
 
-    private void handleRequest(String method, int id, JsonNode params) {
+    private void handleRequest(String method, JsonNode id, JsonNode params) {
         switch (method) {
             case "initialize" -> sendResult(id, initializeResult(params));
             case "session/new" -> sendResult(id, newSessionResult());
@@ -222,7 +225,7 @@ public class AcpDebugAgentProcess {
         return option;
     }
 
-    private void handlePrompt(int id, JsonNode params) {
+    private void handlePrompt(JsonNode id, JsonNode params) {
         cancelled = false;
         StringBuilder text = new StringBuilder();
         for (JsonNode block : params.path("prompt")) {
@@ -562,18 +565,18 @@ public class AcpDebugAgentProcess {
         send(notification);
     }
 
-    private void sendResult(int id, JsonNode result) {
+    private void sendResult(JsonNode id, JsonNode result) {
         ObjectNode response = mapper.createObjectNode();
         response.put("jsonrpc", "2.0");
-        response.put("id", id);
+        response.set("id", id);
         response.set("result", result);
         send(response);
     }
 
-    private void sendError(int id, int code, String message) {
+    private void sendError(JsonNode id, int code, String message) {
         ObjectNode response = mapper.createObjectNode();
         response.put("jsonrpc", "2.0");
-        response.put("id", id);
+        response.set("id", id);
         ObjectNode error = response.putObject("error");
         error.put("code", code);
         error.put("message", message);

@@ -46,28 +46,8 @@ class AcpDebugAgentTest {
      */
     @Test
     void debugAgentAnswersInitializeNewSessionAndPrompt(@TempDir Path userDir) throws Exception {
-        AcpLaunchConfig config = AcpDebugAgent.launchConfig(userDir);
-        List<String> command = new ArrayList<>();
-        command.add(config.getCommand());
-        command.addAll(config.getArgs());
-
-        Process process = new ProcessBuilder(command)
-                .redirectError(ProcessBuilder.Redirect.INHERIT)
-                .start();
-        ObjectMapper mapper = new ObjectMapper();
-        BlockingQueue<String> lines = new LinkedBlockingQueue<>();
-        Thread reader = new Thread(() -> {
-            try (BufferedReader in = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                String line;
-                while ((line = in.readLine()) != null) {
-                    lines.put(line);
-                }
-            } catch (IOException | InterruptedException ignored) {
-                // The process was destroyed; the queue drains no further.
-            }
-        }, "debug-agent-reader");
-        reader.setDaemon(true);
-        reader.start();
+        Process process = spawnAgent(userDir);
+        BlockingQueue<String> lines = readLines(process);
         try {
             BufferedWriter out = new BufferedWriter(new OutputStreamWriter(process.getOutputStream()));
 
@@ -108,6 +88,86 @@ class AcpDebugAgentTest {
         }
     }
 
+    /**
+     * The SDK regression pin: the SDK sends STRING request ids
+     * ({@code "27ae020b-0"}); the agent must echo every id VERBATIM. Collapsing
+     * a string id through {@code asInt()} answered {@code id: 0}, which the SDK
+     * cannot correlate - every session hung for its full 60 second request
+     * timeout (the "debug agent does nothing" defect).
+     */
+    @Test
+    void debugAgentEchoesStringRequestIdsVerbatim(@TempDir Path userDir) throws Exception {
+        Process process = spawnAgent(userDir);
+        BlockingQueue<String> lines = readLines(process);
+        try {
+            BufferedWriter out = new BufferedWriter(new OutputStreamWriter(process.getOutputStream()));
+
+            out.write("{\"jsonrpc\":\"2.0\",\"id\":\"sdk-init-1\",\"method\":\"initialize\","
+                    + "\"params\":{\"protocolVersion\":1}}");
+            out.newLine();
+            out.flush();
+            JsonNode init = nextStringResult(lines, "sdk-init-1");
+            assertTrue(init.path("agentCapabilities").path("loadSession").asBoolean(false),
+                    "the agent advertises loadSession");
+
+            out.write("{\"jsonrpc\":\"2.0\",\"id\":\"sdk-new-2\",\"method\":\"session/new\","
+                    + "\"params\":{\"cwd\":\"" + userDir + "\"}}");
+            out.newLine();
+            out.flush();
+            JsonNode newSession = nextStringResult(lines, "sdk-new-2");
+            String sessionId = newSession.path("sessionId").asText("");
+
+            out.write("{\"jsonrpc\":\"2.0\",\"id\":\"sdk-prompt-3\",\"method\":\"session/prompt\","
+                    + "\"params\":{\"sessionId\":\"" + sessionId
+                    + "\",\"prompt\":[{\"type\":\"text\",\"text\":\"/help\"}]}}");
+            out.newLine();
+            out.flush();
+            List<JsonNode> updates = new ArrayList<>();
+            JsonNode promptResult = nextStringResultDrainingUpdates(lines, "sdk-prompt-3", updates);
+            assertEquals("end_turn", promptResult.path("stopReason").asText(""));
+            assertTrue(updates.stream().anyMatch(u ->
+                            u.path("content").path("text").asText().contains("Available commands")),
+                    "the /help answer arrives");
+        } finally {
+            process.destroy();
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS), "the agent process exits");
+        }
+    }
+
+    /**
+     * Spawns the agent process the way the launch config describes it.
+     */
+    private static Process spawnAgent(Path userDir) throws IOException {
+        AcpLaunchConfig config = AcpDebugAgent.launchConfig(userDir);
+        List<String> command = new ArrayList<>();
+        command.add(config.getCommand());
+        command.addAll(config.getArgs());
+        return new ProcessBuilder(command)
+                .redirectError(ProcessBuilder.Redirect.INHERIT)
+                .start();
+    }
+
+    /**
+     * Starts the daemon reader that funnels the agent's stdout lines into the
+     * queue.
+     */
+    private static BlockingQueue<String> readLines(Process process) {
+        BlockingQueue<String> lines = new LinkedBlockingQueue<>();
+        Thread reader = new Thread(() -> {
+            try (BufferedReader in = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                String line;
+                while ((line = in.readLine()) != null) {
+                    lines.put(line);
+                }
+            } catch (IOException | InterruptedException ignored) {
+                // The process was destroyed; the queue drains no further.
+            }
+        }, "debug-agent-reader");
+        reader.setDaemon(true);
+        reader.start();
+        return lines;
+    }
+
     private static JsonNode nextResult(BlockingQueue<String> lines, int id) throws InterruptedException, IOException {
         ObjectMapper mapper = new ObjectMapper();
         long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(TIMEOUT_SECONDS);
@@ -144,5 +204,52 @@ class AcpDebugAgentTest {
             assertFalse(node.has("error"), "agent answered an error: " + line);
         }
         throw new AssertionError("timed out waiting for the result of request " + id);
+    }
+
+    private static JsonNode nextStringResult(BlockingQueue<String> lines, String id)
+            throws InterruptedException, IOException {
+        ObjectMapper mapper = new ObjectMapper();
+        long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(TIMEOUT_SECONDS);
+        while (System.currentTimeMillis() < deadline) {
+            String line = lines.poll(1, TimeUnit.SECONDS);
+            if (line == null) {
+                continue;
+            }
+            JsonNode node = mapper.readTree(line);
+            JsonNode nodeId = node.get("id");
+            // The pin: the id must come back as the SAME JSON node (a string
+            // here), not as a coerced number.
+            if (nodeId != null && nodeId.isTextual() && nodeId.asText().equals(id) && node.has("result")) {
+                return node.get("result");
+            }
+            assertFalse(node.has("error"), "agent answered an error: " + line);
+            if (nodeId != null && !nodeId.isTextual()) {
+                fail("the agent answered a string id as " + nodeId + " (ids must be echoed verbatim): " + line);
+            }
+        }
+        throw new AssertionError("timed out waiting for the result of request '" + id + "'");
+    }
+
+    private static JsonNode nextStringResultDrainingUpdates(BlockingQueue<String> lines, String id,
+                                                           List<JsonNode> updates)
+            throws InterruptedException, IOException {
+        ObjectMapper mapper = new ObjectMapper();
+        long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(TIMEOUT_SECONDS);
+        while (System.currentTimeMillis() < deadline) {
+            String line = lines.poll(1, TimeUnit.SECONDS);
+            if (line == null) {
+                continue;
+            }
+            JsonNode node = mapper.readTree(line);
+            JsonNode nodeId = node.get("id");
+            if (nodeId != null && nodeId.isTextual() && nodeId.asText().equals(id) && node.has("result")) {
+                return node.get("result");
+            }
+            if (node.has("method") && node.path("method").asText().equals("session/update")) {
+                updates.add(node.path("params").path("update"));
+            }
+            assertFalse(node.has("error"), "agent answered an error: " + line);
+        }
+        throw new AssertionError("timed out waiting for the result of request '" + id + "'");
     }
 }
