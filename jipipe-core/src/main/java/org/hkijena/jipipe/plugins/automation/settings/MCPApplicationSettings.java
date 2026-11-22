@@ -164,7 +164,7 @@ public class MCPApplicationSettings extends JIPipeDefaultApplicationsSettingsShe
 
     @Override
     public String getName() {
-        return "MCP server";
+        return "MCP";
     }
 
     @Override

@@ -22,6 +22,7 @@ import org.hkijena.jipipe.api.servers.JIPipeServerLease;
 import org.hkijena.jipipe.api.service.JIPipeService;
 import org.hkijena.jipipe.api.service.JIPipeServiceComponent;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
+import org.hkijena.jipipe.plugins.ai.EmbeddingApplicationSettings;
 import org.hkijena.jipipe.plugins.ai.EmbeddingModelType;
 import org.hkijena.jipipe.plugins.ai.environments.EmbeddingModelEnvironment;
 import org.hkijena.jipipe.plugins.embeddingserver.EmbeddingServerInstance;
@@ -286,7 +287,7 @@ public class JIPipeAIServiceComponent extends JIPipeServiceComponent {
      * @return true if the model can be started
      */
     public boolean hasConfiguredAndReadyEmbeddingModel() {
-        AIApplicationSettings settings = AIApplicationSettings.getInstance();
+        EmbeddingApplicationSettings settings = EmbeddingApplicationSettings.getInstance();
         EmbeddingModelEnvironment environment = settings.getEmbeddingModelEnvironment();
         if (environment.isLoadFromArtifact()) {
             // Resolve the artifact and check if it's downloaded
@@ -364,7 +365,7 @@ public class JIPipeAIServiceComponent extends JIPipeServiceComponent {
         protected void onStart() throws Exception {
             embeddingProgressInfo.log("Starting embedding model ...");
 
-            AIApplicationSettings settings = AIApplicationSettings.getInstance();
+            EmbeddingApplicationSettings settings = EmbeddingApplicationSettings.getInstance();
             EmbeddingModelEnvironment environment = settings.getEmbeddingModelEnvironment();
             embeddingModelError = null;
 

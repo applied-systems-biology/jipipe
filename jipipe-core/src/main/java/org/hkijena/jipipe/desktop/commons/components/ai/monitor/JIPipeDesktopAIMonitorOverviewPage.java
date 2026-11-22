@@ -22,6 +22,7 @@ import org.hkijena.jipipe.desktop.commons.components.ai.JIPipeDesktopAISetupDial
 import org.hkijena.jipipe.desktop.commons.components.ai.statusbar.JIPipeDesktopAIStatusGraph;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
+import org.hkijena.jipipe.plugins.ai.EmbeddingApplicationSettings;
 import org.hkijena.jipipe.plugins.ai.environments.EmbeddingModelEnvironment;
 import org.hkijena.jipipe.utils.UIUtils;
 
@@ -137,7 +138,7 @@ public class JIPipeDesktopAIMonitorOverviewPage extends JIPipeDesktopAIMonitorPa
             embeddingSection.statusLabel.setText(renderStatus(status, detail));
 
             // Update model type
-            AIApplicationSettings settings = AIApplicationSettings.getInstance();
+            EmbeddingApplicationSettings settings = EmbeddingApplicationSettings.getInstance();
             EmbeddingModelEnvironment environment = settings.getEmbeddingModelEnvironment();
             embeddingSection.modelTypeLabel.setText(environment.getInfo());
 

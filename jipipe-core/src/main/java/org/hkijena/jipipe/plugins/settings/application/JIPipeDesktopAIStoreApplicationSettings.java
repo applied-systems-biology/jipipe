@@ -56,7 +56,8 @@ public class JIPipeDesktopAIStoreApplicationSettings extends JIPipeDefaultApplic
 
     @Override
     public String getName() {
-        return "AI";
+        // The tree shows "AI" > "Setup" and "MCP" (the merged AI store page).
+        return "Setup";
     }
 
     @Override

@@ -10,6 +10,7 @@ import org.hkijena.jipipe.desktop.commons.components.ai.setup.ModelConfiguration
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
+import org.hkijena.jipipe.plugins.ai.EmbeddingApplicationSettings;
 import org.hkijena.jipipe.plugins.ai.environments.EmbeddingModelEnvironment;
 import org.hkijena.jipipe.plugins.ai.environments.OptionalEmbeddingModelEnvironment;
 import org.hkijena.jipipe.utils.ThemeUtils;
@@ -32,7 +33,7 @@ public class JIPipeDesktopAISetupDialog extends JDialog {
         super(workbench.getWindow());
         this.workbench = workbench;
         this.termsCheckBox = new JCheckBox("I understand that AI models can make mistakes and will carefully check what they suggest");
-        this.embeddingModelConfigurationComponent = new ModelConfigurationComponent(AIApplicationSettings.getInstance().getEmbeddingModelEnvironment(), workbench);
+        this.embeddingModelConfigurationComponent = new ModelConfigurationComponent(EmbeddingApplicationSettings.getInstance().getEmbeddingModelEnvironment(), workbench);
         initialize();
         updateOkButton();
     }
@@ -111,7 +112,7 @@ public class JIPipeDesktopAISetupDialog extends JDialog {
         }
 
         // Update the global settings
-        AIApplicationSettings settings = AIApplicationSettings.getInstance();
+        EmbeddingApplicationSettings settings = EmbeddingApplicationSettings.getInstance();
         settings.setOverrideEmbeddingModelEnvironment(new OptionalEmbeddingModelEnvironment(embeddingModelEnvironment, true));
 
         JIPipe.getSettings().saveLater();

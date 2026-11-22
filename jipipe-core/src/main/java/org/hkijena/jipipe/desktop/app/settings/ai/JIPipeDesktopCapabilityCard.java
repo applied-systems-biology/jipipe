@@ -24,6 +24,7 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.api.settings.SettingsScope;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.plugins.automation.settings.MCPApplicationSettings;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopAIStoreApplicationSettings;
 import org.hkijena.jipipe.servers.mcp.MCPStdioProxyMain;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
@@ -288,11 +289,12 @@ public class JIPipeDesktopCapabilityCard extends JPanel {
             return UIUtils.createButton("Configure", null, () -> {
                 if (workbench instanceof JIPipeDesktopProjectWorkbench projectWorkbench) {
                     // Each capability configures the sheet that owns it: the
-                    // MCP card opens the MCP server section, the others the
-                    // AI feature section.
+                    // MCP card opens the MCP section, the others the AI Setup
+                    // page (the org.hkijena.jipipe:ai sheet is absorbed, so
+                    // its id is no longer a legal deep-link target).
                     String sheetId = "ai:mcp".equals(capabilityId)
                             ? MCPApplicationSettings.ID
-                            : AIApplicationSettings.ID;
+                            : JIPipeDesktopAIStoreApplicationSettings.ID;
                     projectWorkbench.openSettingsSection(SettingsScope.APPLICATION, sheetId);
                 }
             });

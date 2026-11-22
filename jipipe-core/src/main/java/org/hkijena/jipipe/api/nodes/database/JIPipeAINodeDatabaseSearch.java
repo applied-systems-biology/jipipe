@@ -24,6 +24,7 @@ import org.hkijena.jipipe.api.nodes.database.embeddings.JIPipeEmbeddingDatabase;
 import org.hkijena.jipipe.api.nodes.database.embeddings.JIPipeGlobalEmbeddingSearch;
 import org.hkijena.jipipe.api.service.components.JIPipeAIServiceComponent;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
+import org.hkijena.jipipe.plugins.ai.EmbeddingApplicationSettings;
 import org.hkijena.jipipe.plugins.ai.environments.EmbeddingModelEnvironment;
 import org.hkijena.jipipe.utils.ReflectionUtils;
 import org.hkijena.jipipe.utils.StringUtils;
@@ -475,7 +476,7 @@ public class JIPipeAINodeDatabaseSearch implements JIPipeNodeDatabaseSearch {
             }
 
             // Model not loaded - derive the ID from settings without starting the model
-            AIApplicationSettings settings = AIApplicationSettings.getInstance();
+            EmbeddingApplicationSettings settings = EmbeddingApplicationSettings.getInstance();
             EmbeddingModelEnvironment environment = settings.getEmbeddingModelEnvironment();
             return environment.deriveModelId();
         } catch (Exception e) {

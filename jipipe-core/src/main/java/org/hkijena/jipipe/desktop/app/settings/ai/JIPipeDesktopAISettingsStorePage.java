@@ -24,6 +24,7 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopSettingsTab;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
+import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
@@ -112,7 +113,9 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
     }
 
     /**
-     * The page header: the section title and subtitle.
+     * The page header: the section title and subtitle, plus the always-present
+     * "Enable AI functionality" toggle (the former AI feature sheet's knob;
+     * written directly to the settings like every page-level control).
      */
     private JComponent pageHeader() {
         JLabel title = new JLabel("AI");
@@ -124,6 +127,12 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
         header.setOpaque(false);
         header.add(title, BorderLayout.WEST);
         header.add(subtitle, BorderLayout.CENTER);
+
+        JCheckBox enableAi = new JCheckBox("Enable AI functionality");
+        enableAi.setSelected(AIApplicationSettings.getInstance().isEnableAI());
+        enableAi.addActionListener(e -> AIApplicationSettings.getInstance()
+                .setEnableAI(enableAi.isSelected()));
+        header.add(enableAi, BorderLayout.EAST);
         return header;
     }
 

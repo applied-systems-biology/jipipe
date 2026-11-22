@@ -5,19 +5,21 @@ import org.hkijena.jipipe.api.SetJIPipeDocumentation;
 import org.hkijena.jipipe.api.parameters.JIPipeParameter;
 import org.hkijena.jipipe.api.settings.JIPipeDefaultApplicationSettingsSheetCategory;
 import org.hkijena.jipipe.api.settings.JIPipeDefaultApplicationsSettingsSheet;
-import org.hkijena.jipipe.plugins.ai.environments.EmbeddingModelEnvironment;
-import org.hkijena.jipipe.plugins.ai.environments.OptionalEmbeddingModelEnvironment;
-import org.hkijena.jipipe.plugins.parameters.library.jipipe.JIPipeArtifactQueryParameter;
-import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopAIStoreApplicationSettings;
 
 import javax.swing.*;
 
+/**
+ * The persistence holder of the AI feature switches: whether AI functionality
+ * is enabled, and which ACP agent a new session defaults to. The sheet has no
+ * tree entry of its own (it is absorbed by the AI "Setup" page, which renders
+ * the enable-AI toggle); the embedding model override lives in the dedicated
+ * "Embedding" sheet ({@link EmbeddingApplicationSettings}).
+ */
 public class AIApplicationSettings extends JIPipeDefaultApplicationsSettingsSheet {
 
     public static final String ID = "org.hkijena.jipipe:ai";
     private boolean enableAI = true;
     private String lastAcpAgent = "";
-    private OptionalEmbeddingModelEnvironment overrideEmbeddingModelEnvironment = new OptionalEmbeddingModelEnvironment();
 
     public AIApplicationSettings() {
     }
@@ -49,28 +51,6 @@ public class AIApplicationSettings extends JIPipeDefaultApplicationsSettingsShee
         this.lastAcpAgent = lastAcpAgent;
     }
 
-    @SetJIPipeDocumentation(name = "Override embedding model", description = "Allows to overwrite the embedding model (semantic search etc.)")
-    @JIPipeParameter("embedding-model")
-    public OptionalEmbeddingModelEnvironment getOverrideEmbeddingModelEnvironment() {
-        return overrideEmbeddingModelEnvironment;
-    }
-
-    @JIPipeParameter("embedding-model")
-    public void setOverrideEmbeddingModelEnvironment(OptionalEmbeddingModelEnvironment overrideEmbeddingModelEnvironment) {
-        this.overrideEmbeddingModelEnvironment = overrideEmbeddingModelEnvironment;
-    }
-
-    public EmbeddingModelEnvironment getEmbeddingModelEnvironment() {
-        if (overrideEmbeddingModelEnvironment.isEnabled() && overrideEmbeddingModelEnvironment.getContent().isValid()) {
-            return new EmbeddingModelEnvironment(overrideEmbeddingModelEnvironment.getContent());
-        } else {
-            EmbeddingModelEnvironment environment = new EmbeddingModelEnvironment();
-            environment.setLoadFromArtifact(true);
-            environment.setArtifactQuery(new JIPipeArtifactQueryParameter(AIPlugin.DEFAULT_EMBEDDING_ARTIFACT));
-            return environment;
-        }
-    }
-
     @Override
     public JIPipeDefaultApplicationSettingsSheetCategory getDefaultCategory() {
         return JIPipeDefaultApplicationSettingsSheetCategory.General;
@@ -80,7 +60,7 @@ public class AIApplicationSettings extends JIPipeDefaultApplicationsSettingsShee
     public String getCategory() {
         // The AI category of the settings tree (ACP client panel plan, Task 9):
         // the AI feature settings sit under the AI store page, not in General.
-        return JIPipeDesktopAIStoreApplicationSettings.CATEGORY;
+        return org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopAIStoreApplicationSettings.CATEGORY;
     }
 
     @Override

@@ -27,6 +27,8 @@ import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopSettingsTab;
 import org.hkijena.jipipe.desktop.app.settings.ai.JIPipeDesktopAISettingsStorePage;
 import org.hkijena.jipipe.api.environments.JIPipeEnvironmentArchetype;
 import org.hkijena.jipipe.plugins.JIPipePrepackagedDefaultJavaPlugin;
+import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
+import org.hkijena.jipipe.plugins.ai.EmbeddingApplicationSettings;
 import org.hkijena.jipipe.plugins.nodejs.NodeJsEnvironment;
 import org.hkijena.jipipe.plugins.nodejs.NodeJsEnvironmentList;
 import org.hkijena.jipipe.plugins.nodejs.OptionalNodeJsEnvironment;
@@ -144,10 +146,15 @@ public class StandardSettingsPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         // (org.hkijena.jipipe:mcp) keep their own sections under the same
         // category (their getCategory() was moved), so every existing MCP
         // setting stays reachable and their deep links keep working. The
-        // store page does not own those sheets' knobs, so they are NOT
-        // absorbed (absorption would remove their tree entries).
+        // store page does not own the MCP sheet's knobs, so it is NOT
+        // absorbed (absorption would remove its tree entry). The AI feature
+        // sheet IS absorbed: its enable-AI knob renders on the Setup page
+        // and the embedding override moved to the dedicated Embedding sheet.
         registerApplicationSettingsSheet(new JIPipeDesktopAIStoreApplicationSettings());
         JIPipeDesktopSettingsTab.registerMergedPage(JIPipeDesktopAIStoreApplicationSettings.ID, JIPipeDesktopAISettingsStorePage.PAGE_AI_STORE);
+        registerApplicationSettingsSheet(new AIApplicationSettings());
+        JIPipeDesktopSettingsTab.registerAbsorbedSheet(AIApplicationSettings.ID);
+        registerApplicationSettingsSheet(new EmbeddingApplicationSettings());
 
         // Data
         registerApplicationSettingsSheet(new JIPipeDefaultResultImporterApplicationSettings());
