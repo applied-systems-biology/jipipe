@@ -98,7 +98,7 @@ public class JIPipeDesktopCapabilityCard extends JPanel {
         // Row 3: the status chip and, when present, the action button on one
         // line (the former provides/requires mono line is gone).
         JIPipeCapabilityStatus.State state = query.status().state();
-        Chip chip = new Chip(statusLabel(state), statusColor(state));
+        Chip chip = new Chip(statusLabel(state), statusColor(state), statusBackground(state));
         JPanel statusRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         statusRow.setOpaque(false);
         statusRow.setAlignmentX(LEFT_ALIGNMENT);
@@ -253,21 +253,15 @@ public class JIPipeDesktopCapabilityCard extends JPanel {
     }
 
     /**
-     * The icon on a soft tile. The tile is the icon's own size (a non-text
-     * dimension), so no text measurement is involved.
+     * The capability's standard icon, shown as-is (no tile or backdrop).
      */
     private static JComponent iconTile(JIPipeCapability capability) {
         Icon icon = capability.getIconPath() != null
                 ? JIPipe.RESOURCES.getIcon32(capability.getIconPath())
                 : JIPipe.RESOURCES.getIcon32("actions/ai.png");
-        JPanel tile = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
-        tile.setOpaque(false);
         JLabel label = new JLabel(icon);
-        label.setOpaque(true);
-        label.setBackground(JIPipeDesktopCapabilityCard.softChipBackground(ThemeUtils.getCurrentStyle().getInfoColor()));
-        tile.add(label);
-        tile.setAlignmentX(LEFT_ALIGNMENT);
-        return tile;
+        label.setAlignmentX(LEFT_ALIGNMENT);
+        return label;
     }
 
     /**
@@ -302,20 +296,6 @@ public class JIPipeDesktopCapabilityCard extends JPanel {
     }
 
     /**
-     * A soft background tinted from a semantic foreground colour: the colour
-     * blended 85% toward white, so chips read as pale badges in any theme.
-     *
-     * @param foreground the semantic colour to tint from
-     * @return a pale version of it
-     */
-    public static Color softChipBackground(Color foreground) {
-        return new Color(
-                (int) (foreground.getRed() + (255 - foreground.getRed()) * 0.85),
-                (int) (foreground.getGreen() + (255 - foreground.getGreen()) * 0.85),
-                (int) (foreground.getBlue() + (255 - foreground.getBlue()) * 0.85));
-    }
-
-    /**
      * The chip's text for a status state.
      */
     private static String statusLabel(JIPipeCapabilityStatus.State state) {
@@ -344,6 +324,7 @@ public class JIPipeDesktopCapabilityCard extends JPanel {
             case NEEDS_SETUP:
                 return ThemeUtils.getCurrentStyle().getInfoColor();
             case BLOCKED:
+                return ThemeUtils.getCurrentStyle().getWarningColor();
             case MISSING:
             case UNAVAILABLE:
             default:
@@ -352,19 +333,39 @@ public class JIPipeDesktopCapabilityCard extends JPanel {
     }
 
     /**
+     * The chip's background: the theme's semantic background for the state's
+     * color (a neutral disabled tint for the gray states). Never derived from
+     * the foreground: the theme defines the pair.
+     */
+    private static Color statusBackground(JIPipeCapabilityStatus.State state) {
+        switch (state) {
+            case AVAILABLE:
+                return ThemeUtils.getCurrentStyle().getSuccessBackground();
+            case NEEDS_SETUP:
+                return ThemeUtils.getCurrentStyle().getInfoBackground();
+            case BLOCKED:
+                return ThemeUtils.getCurrentStyle().getWarningBackground();
+            case MISSING:
+            case UNAVAILABLE:
+            default:
+                return ThemeUtils.getCurrentStyle().getButtonDisabledBackground();
+        }
+    }
+
+    /**
      * A measured status chip, shared in shape with the agent list's chip: the
-     * label on a soft background, sized from {@link FontMetrics} so no text
-     * width is assumed.
+     * label on the theme's semantic background, sized from
+     * {@link FontMetrics} so no text width is assumed.
      */
     private static final class Chip extends JComponent {
         private final String text;
         private final Color foreground;
         private final Color background;
 
-        Chip(String text, Color foreground) {
+        Chip(String text, Color foreground, Color background) {
             this.text = text;
             this.foreground = foreground;
-            this.background = softChipBackground(foreground);
+            this.background = background;
             setAlignmentX(LEFT_ALIGNMENT);
         }
 

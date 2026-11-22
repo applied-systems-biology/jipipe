@@ -118,6 +118,8 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     private final JLabel headerTitle = new JLabel("", SwingConstants.LEFT);
     /** The header's meta line (the session count on the list card, agent + badge in chat). */
     private final JLabel headerMeta = new JLabel("", SwingConstants.LEFT);
+    /** The header's "New" action (session list only). */
+    private JButton newSessionButton;
     private final JButton backToSessionListButton;
 
     /**
@@ -238,8 +240,8 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     }
 
     /**
-     * Opens the agent chooser dialog unconditionally (the split button's
-     * "Choose agent..." item): the picker is modal, so the current view
+     * Opens the agent chooser dialog unconditionally (the public entry point
+     * for an explicit agent choice): the picker is modal, so the current view
      * (session list or an open chat) stays put and is left unchanged when the
      * picker is cancelled; the chosen agent's launch config goes through
      * {@link #startNewSession(AcpLaunchConfig)}.
@@ -302,6 +304,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         chatUI.setBusySupplier(this::isBusy);
         showCard(CARD_CHAT);
         backToSessionListButton.setVisible(true);
+        newSessionButton.setVisible(false);
         chatUI.getChatLog().setEntries(transcriptEntries(record));
         // The context indicator reflects the last usage the record saw
         // (usage updates are not transcript rows; see update()).
@@ -618,13 +621,22 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                 JIPipe.RESOURCES.getIcon16("actions/configure.png"), () ->
                         getDesktopProjectWorkbench().openSettingsSection(
                                 SettingsScope.APPLICATION, "org.hkijena.jipipe:ai-store"));
-        header.add(openSettingsButton, BorderLayout.EAST);
+        // The new-session action lives here, next to Configure: the session
+        // list needs no toolbar of its own. Hidden in the chat card (a
+        // session is already open there).
+        this.newSessionButton = UIUtils.createButton("New",
+                JIPipe.RESOURCES.getIcon16("actions/document-new.png"),
+                this::startNewSessionDefault);
+        newSessionButton.setVisible(false);
+        JPanel headerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
+        headerActions.setOpaque(false);
+        headerActions.add(newSessionButton);
+        headerActions.add(openSettingsButton);
+        header.add(headerActions, BorderLayout.EAST);
         add(header, BorderLayout.NORTH);
 
         // Session list card
         sessionListPanel.setSessionSelectedCallback(this::openSession);
-        sessionListPanel.setNewSessionDefaultCallback(this::startNewSessionDefault);
-        sessionListPanel.setChooseAgentCallback(this::startNewSessionWithPicker);
         cardPanel.add(sessionListPanel, CARD_LIST);
 
         // Chat card (the header row above is shared; no second chat header)
@@ -700,6 +712,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         chatUI.setSessionControls(null);
         sessionListPanel.refresh();
         showCard(CARD_LIST);
+        newSessionButton.setVisible(true);
     }
 
     /**

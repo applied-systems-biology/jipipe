@@ -42,8 +42,9 @@ import java.awt.*;
 public class JIPipeDesktopAgentListItem extends JPanel {
 
     /**
-     * The display states of an agent row. The chip colour is a theme
-     * semantic colour, read at paint time so a theme change repaints the row.
+     * The display states of an agent row. The chip color is a theme
+     * semantic color pair (foreground + background, both from the style),
+     * read at paint time so a theme change repaints the row.
      */
     public enum State {
         READY("Ready"),
@@ -65,7 +66,7 @@ public class JIPipeDesktopAgentListItem extends JPanel {
         }
 
         /**
-         * @return the chip's foreground (semantic) colour for the current theme
+         * @return the chip's foreground (semantic) color for the current theme
          */
         public Color getChipColor() {
             switch (this) {
@@ -80,10 +81,29 @@ public class JIPipeDesktopAgentListItem extends JPanel {
                     return ThemeUtils.getCurrentStyle().getInfoColor();
             }
         }
+
+        /**
+         * @return the chip's background: the theme's semantic background for
+         *         this state (a neutral disabled tint for the gray states)
+         */
+        public Color getChipBackground() {
+            switch (this) {
+                case READY:
+                    return ThemeUtils.getCurrentStyle().getSuccessBackground();
+                case SIGN_IN_REQUIRED:
+                    return ThemeUtils.getCurrentStyle().getWarningBackground();
+                case NOT_INSTALLED:
+                    return ThemeUtils.getCurrentStyle().getButtonDisabledBackground();
+                case CUSTOM:
+                default:
+                    return ThemeUtils.getCurrentStyle().getInfoBackground();
+            }
+        }
     }
 
     private final JLabel name;
     private final JLabel meta;
+    /** The status chip, or null when the row shows its state through the button only. */
     private final Chip chip;
 
     /**
@@ -98,6 +118,24 @@ public class JIPipeDesktopAgentListItem extends JPanel {
      */
     public JIPipeDesktopAgentListItem(String name, String meta, State state,
                                       String actionLabel, Runnable action) {
+        this(name, meta, state, actionLabel, action, true);
+    }
+
+    /**
+     * Creates an agent row with or without the status chip. A row whose
+     * action button already states the situation (Uninstall, Install,
+     * Unavailable) passes false: the chip would repeat the button.
+     *
+     * @param name          the agent's display name
+     * @param meta          the meta line (vendor, "provides acp:agent", ...),
+     *                      may be null
+     * @param state         the row's display state (drives the chip when shown)
+     * @param actionLabel   the action button's text, or null for no button
+     * @param action        the action button's handler, or null for no button
+     * @param showChip      whether to render the status chip
+     */
+    public JIPipeDesktopAgentListItem(String name, String meta, State state,
+                                      String actionLabel, Runnable action, boolean showChip) {
         super(new BorderLayout(8, 0));
         setOpaque(false);
         setBorder(UIUtils.createEmptyBorder(6));
@@ -110,10 +148,16 @@ public class JIPipeDesktopAgentListItem extends JPanel {
         left.setOpaque(false);
         add(left, BorderLayout.WEST);
 
-        this.chip = new Chip(state);
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         right.setOpaque(false);
-        right.add(chip);
+        if (showChip) {
+            this.chip = new Chip(state);
+            right.add(chip);
+        } else {
+            // The button alone carries the row's state (the store page's
+            // Uninstall/Install/Unavailable); a chip would repeat it.
+            this.chip = null;
+        }
         if (actionLabel != null) {
             // A null action renders a DISABLED button with the label: the row
             // states its situation ("Unavailable") without offering a dead
@@ -127,9 +171,9 @@ public class JIPipeDesktopAgentListItem extends JPanel {
     }
 
     /**
-     * A measured status chip: the state's label on a soft background derived
-     * from its semantic colour. The background is measured to the text in
-     * {@link #paintComponent}, so the chip never assumes a text width.
+     * A measured status chip: the state's label on the theme's semantic
+     * background for that state. The chip is measured to the text in
+     * {@link #paintComponent}, so it never assumes a text width.
      */
     private static final class Chip extends JComponent {
         private final State state;
@@ -139,7 +183,7 @@ public class JIPipeDesktopAgentListItem extends JPanel {
         Chip(State state) {
             this.state = state;
             this.foreground = state.getChipColor();
-            this.background = JIPipeDesktopCapabilityCard.softChipBackground(foreground);
+            this.background = state.getChipBackground();
             setToolTipText(state.getLabel());
         }
 

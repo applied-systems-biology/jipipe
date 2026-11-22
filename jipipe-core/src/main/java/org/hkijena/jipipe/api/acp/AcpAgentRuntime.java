@@ -204,16 +204,57 @@ public final class AcpAgentRuntime {
     }
 
     /**
-     * @return whether a binary catalog entry has an install distribution for
-     *         the current platform (i.e. the "Install" action is available)
+     * @return whether a catalog entry has an install distribution this machine
+     *         can use (a binary for the current platform, or a package
+     *         distribution whose launcher - npx/uvx - is resolvable), i.e.
+     *         the "Install" action is available
      */
     public boolean isInstallable(AcpAgentCatalogEntry entry) {
         if (entry == null) {
             return false;
         }
         AcpAgentDistribution binary = entry.distribution("binary");
-        return binary != null
-                && binary.platforms().get(AcpAgentInstaller.currentPlatformKey()) != null;
+        if (binary != null && binary.platforms().get(AcpAgentInstaller.currentPlatformKey()) != null) {
+            return true;
+        }
+        return preferredPackageLauncher(entry) != null;
+    }
+
+    /**
+     * @return whether the entry's files exist under the JIPipe install
+     *         directory. This - not "a launch config resolves" - is the
+     *         installed test: an npx package agent resolves a launch config
+     *         whenever Node exists, without ever being installed here.
+     */
+    public boolean isInstalled(AcpAgentCatalogEntry entry) {
+        if (entry == null) {
+            return false;
+        }
+        Path agentRoot = userDir.resolve(AcpAgentInstaller.INSTALL_DIR).resolve(entry.id());
+        if (!Files.isDirectory(agentRoot)) {
+            return false;
+        }
+        try (var children = Files.list(agentRoot)) {
+            return children.findAny().isPresent();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * @return the resolved package launcher (npx, then uvx) for the entry's
+     *         package distribution, or null when the entry has no package
+     *         distribution or its launcher is not on the PATH
+     */
+    private Path preferredPackageLauncher(AcpAgentCatalogEntry entry) {
+        String kind = entry.distributionKind();
+        if (!"npx".equals(kind) && !"uvx".equals(kind)) {
+            return null;
+        }
+        String executable = "npx".equals(kind) ? "npx" : "uvx";
+        return AcpAgentInstaller.cliAvailable(executable)
+                ? Path.of(executable)
+                : null;
     }
 
     /**

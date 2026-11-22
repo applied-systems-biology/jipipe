@@ -17,8 +17,6 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.acp.AcpAgentCatalog;
 import org.hkijena.jipipe.api.acp.AcpAgentCatalogEntry;
 import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
-import org.hkijena.jipipe.api.acp.AcpDebugAgent;
-import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapability;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityQuery;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
@@ -178,11 +176,12 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
 
     /**
      * The agents section: one {@link JIPipeDesktopAgentListItem} per agent of
-     * the ACP catalog cache (the runtime's cached registry), with per-state
-     * actions and installed-first order:
+     * the ACP catalog cache (the runtime's cached registry). Sessions start
+     * from the AI panel's picker, so this section only manages installs; the
+     * action button carries the state (no status chip), in installed-first
+     * order:
      * <ul>
-     * <li>the built-in debug agent row first (state READY, "Chat");</li>
-     * <li>installed agents (name order): "Chat" and "Uninstall";</li>
+     * <li>installed agents (name order): "Uninstall";</li>
      * <li>installable-but-not-installed agents (name order): "Install";</li>
      * <li>agents with no usable distribution (name order): a disabled
      * "Unavailable" button (never a dead action).</li>
@@ -220,20 +219,15 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
         rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
         rows.setOpaque(false);
 
-        // The built-in debug agent: always present, first.
-        AcpLaunchConfig debugConfig = runtime.resolveConfig(AcpDebugAgent.LAUNCH_CONFIG_ID);
-        if (debugConfig != null) {
-            rows.add(new JIPipeDesktopAgentListItem(
-                    AcpDebugAgent.AGENT_NAME, "built-in",
-                    JIPipeDesktopAgentListItem.State.READY, "Chat", () ->
-                    projectWorkbench.startAIChatSession(debugConfig)));
-        }
-
+        // One row per catalog agent: the button carries the state, so no
+        // status chip. Installed = files exist under the JIPipe install
+        // directory (NOT "a launch config resolves": an npx agent resolves
+        // whenever Node exists, which marked every package agent installed).
         List<AcpAgentCatalogEntry> installed = new ArrayList<>();
         List<AcpAgentCatalogEntry> installable = new ArrayList<>();
         List<AcpAgentCatalogEntry> unavailable = new ArrayList<>();
         for (AcpAgentCatalogEntry entry : entries) {
-            if (runtime.launchConfigFor(entry) != null) {
+            if (runtime.isInstalled(entry)) {
                 installed.add(entry);
             } else if (runtime.isInstallable(entry)) {
                 installable.add(entry);
@@ -250,27 +244,7 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
         for (AcpAgentCatalogEntry entry : installed) {
             String name = entry.name() != null ? entry.name() : entry.id();
             rows.add(new JIPipeDesktopAgentListItem(
-                    name, entry.version(), JIPipeDesktopAgentListItem.State.READY, "Chat", () -> {
-                        // Re-resolve at click time: a stale row after another
-                        // install would otherwise launch a just-invalidated
-                        // config.
-                        AcpLaunchConfig config = runtime.launchConfigFor(entry);
-                        if (config != null) {
-                            projectWorkbench.startAIChatSession(config);
-                        } else {
-                            // The row said Chat, so the agent was installed when
-                            // the page rendered; if it vanished since (uninstall,
-                            // cache rewrite), say so instead of dropping the
-                            // click silently.
-                            JIPipeDesktopDialogs.message(this,
-                                    "Agent not installed",
-                                    "The agent '" + name + "' is no longer installed. "
-                                            + "Install it again from this page to chat with it.");
-                        }
-                    }));
-            rows.add(new JIPipeDesktopAgentListItem(
-                    name, "installed" + (entry.version() != null ? " " + entry.version() : ""),
-                    JIPipeDesktopAgentListItem.State.READY, "Uninstall", () -> {
+                    name, entry.version(), JIPipeDesktopAgentListItem.State.READY, "Uninstall", () -> {
                         if (!JIPipeDesktopDialogs.confirm(this, "Uninstall agent",
                                 "Remove the installed files of '" + name + "'?")) {
                             return;
@@ -281,7 +255,7 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
                                         afterInstall.run();
                                     }
                                 });
-                    }));
+                    }, false));
         }
         for (AcpAgentCatalogEntry entry : installable) {
             final Runnable refresh = afterInstall;
@@ -294,14 +268,14 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
                                     refresh.run();
                                 }
                             },
-                            null)));
+                            null), false));
         }
         for (AcpAgentCatalogEntry entry : unavailable) {
             // No usable distribution on this machine: a disabled button states
             // the row's situation (never a dead action, never nothing).
             rows.add(new JIPipeDesktopAgentListItem(
                     entry.name() != null ? entry.name() : entry.id(), entry.version(),
-                    JIPipeDesktopAgentListItem.State.NOT_INSTALLED, "Unavailable", null));
+                    JIPipeDesktopAgentListItem.State.NOT_INSTALLED, "Unavailable", null, false));
         }
         section.add(rows, BorderLayout.CENTER);
         return section;
