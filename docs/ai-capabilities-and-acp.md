@@ -271,7 +271,8 @@ The `.jipx` container format bumped to `format-version: 2`
 ### 4.2 Example excerpt
 
 The part document is a JSON array of session records. With one session holding
-one transcript entry (a user message), the part reads (fields shown in the
+one transcript entry (a user message), the part reads like this (example;
+fields shown in the
 serialized order, including the nulls a plain mapper emits):
 
 ```json
