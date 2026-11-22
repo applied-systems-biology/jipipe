@@ -89,7 +89,10 @@ public enum JIPipeDesktopAcpEntryType {
      *         (the streamed {@code AGENT_MESSAGE}/{@code USER_MESSAGE} cases)
      */
     public boolean isMergeable() {
-        return this == USER || this == AGENT;
+        // AGENT_THOUGHT merges like AGENT: a thinking phase streams several
+        // chunks with one message id, and the log renders the phase as one
+        // collapsible "Thinking" block.
+        return this == USER || this == AGENT || this == AGENT_THOUGHT;
     }
 
     /**

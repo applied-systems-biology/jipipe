@@ -180,6 +180,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         this.sessionListPanel = new JIPipeDesktopAcpSessionListPanel(workbench);
         this.chatUI = new JIPipeDesktopAcpChatUI(workbench);
         this.chatUI.setOffEDTRunner(this::runOffEDT);
+        this.chatUI.setHandOverCallback(this::openHandOverPicker);
         this.backToSessionListButton = UIUtils.createIconOnlyButton("Back to session list",
                 JIPipe.RESOURCES.getIcon16("actions/arrow-left.png"), this::showSessionList);
         this.backToSessionListButton.setVisible(false);
@@ -253,6 +254,52 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                 new JIPipeDesktopAgentPickerPanel(getDesktopProjectWorkbench(), ensureRuntime());
         picker.setConfigSelectedCallback(this::startNewSession);
         showComponentInDialog(picker);
+    }
+
+    /**
+     * Opens the agent picker for a HAND-OVER: the current conversation moves
+     * to the chosen agent (a new session whose transcript is the current
+     * one; the restore ladder's reinject primer carries it into the new
+     * agent). No active session makes the control a no-op.
+     * <p>
+     * Must be called on the EDT.
+     */
+    private void openHandOverPicker() {
+        if (activeRecord == null) {
+            return;
+        }
+        JIPipeDesktopAgentPickerPanel picker =
+                new JIPipeDesktopAgentPickerPanel(getDesktopProjectWorkbench(), ensureRuntime());
+        picker.setConfigSelectedCallback(this::handOverTo);
+        showComponentInDialog(picker);
+    }
+
+    /**
+     * Hands the current conversation over to the agent of {@code config}: a
+     * new session record that carries the current transcript (the new agent
+     * is primed with it), opened like any other session. The old session
+     * stays in the list, unchanged and closed.
+     *
+     * @param config the chosen agent's launch config (never null)
+     */
+    private void handOverTo(AcpLaunchConfig config) {
+        if (config == null || config.getId() == null || config.getId().isBlank()) {
+            return;
+        }
+        AIApplicationSettings.getInstance().setLastAcpAgent(config.getId());
+        AcpSessionRecord previous = activeRecord;
+        AcpSessionRecord record = AcpSessionRecord.create(
+                UUID.randomUUID().toString(),
+                "New session",
+                config.getId(),
+                cwd().toString());
+        if (previous != null && previous.getTranscript() != null && !previous.getTranscript().isEmpty()) {
+            record.setTranscript(previous.getTranscript());
+        }
+        getProject().getAiSessions().add(record);
+        getDesktopProjectWorkbench().setProjectModified(true);
+        sessionListPanel.refresh();
+        openSession(record);
     }
 
     /**
@@ -710,6 +757,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         int count = getProject().getAiSessions() != null ? getProject().getAiSessions().size() : 0;
         headerMeta.setText(count + (count == 1 ? " session" : " sessions"));
         chatUI.setSessionControls(null);
+        chatUI.setAgentName(null);
         sessionListPanel.refresh();
         showCard(CARD_LIST);
         newSessionButton.setVisible(true);
@@ -848,6 +896,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         String badge = restore == null ? "" : "  [" + badgeLabel(restore) + "]";
         headerTitle.setText(base);
         headerMeta.setText(agentNameOf(record) + badge);
+        chatUI.setAgentName(agentNameOf(record));
         // The chat card has no header row of its own; the fields stay for the
         // future in-chat title editing.
         activeSessionTitle.setText(base);

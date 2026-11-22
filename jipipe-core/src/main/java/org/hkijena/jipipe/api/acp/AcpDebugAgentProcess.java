@@ -241,6 +241,7 @@ public class AcpDebugAgentProcess {
                 case "/permission" -> runPermissionFlow();
                 case "/choice" -> runChoiceFlow();
                 case "/multi" -> runMulti();
+                case "/think" -> runThink();
                 case "/slow" -> runStreaming(List.of("slow ", "chunk ", "one ", "by ", "one."), 1000);
                 case "/long" -> {
                     List<String> chunks = new ArrayList<>();
@@ -272,9 +273,28 @@ public class AcpDebugAgentProcess {
                         + "- /long: streams 30 chunks (streaming merge stress).\n"
                         + "- /usage: sends a context usage update (shows in the toolbar).\n"
                         + "- /mcp: calls the JIPipe MCP broker (tools/list) and lists its tools.\n"
+                        + "- /think: streams thought chunks (renders as a collapsible \"Thinking ...\" block).\n"
                         + "- Plain text is echoed back.\n"
                         + "Modes and the model selector in the input toolbar are live: switch them and ask again "
                         + "to see the change."
+        });
+    }
+
+    /**
+     * Streams thought chunks ({@code agent_thought_chunk}, one message id)
+     * followed by a short answer: exercises the chat's collapsible
+     * "Thinking ..." block end to end.
+     */
+    private void runThink() {
+        String messageId = "t-" + System.nanoTime();
+        streamThoughtChunks(new String[]{
+                "The user wants to see the thinking block. ",
+                "I will reason step by step: first recall the request, ",
+                "then check which UI element renders it, ",
+                "then confirm the answer."
+        }, messageId);
+        streamChunks(new String[]{
+                "I thought about it: the collapsible block above holds this reasoning."
         });
     }
 
@@ -521,6 +541,30 @@ public class AcpDebugAgentProcess {
         }
         update.put("status", status);
         return update;
+    }
+
+    /**
+     * One {@code agent_thought_chunk} update: the same shape as a message
+     * chunk with the thought discriminator, sharing the message id of its
+     * thinking phase.
+     */
+    private JsonNode thoughtChunk(String text, String messageId) {
+        ObjectNode update = mapper.createObjectNode();
+        update.put("sessionUpdate", "agent_thought_chunk");
+        ObjectNode content = update.putObject("content");
+        content.put("type", "text");
+        content.put("text", text);
+        update.put("messageId", messageId);
+        return update;
+    }
+
+    /**
+     * Streams thought chunks (one message id): the thinking phase of a turn.
+     */
+    private void streamThoughtChunks(String[] parts, String messageId) {
+        for (String part : parts) {
+            sendUpdate(thoughtChunk(part, messageId));
+        }
     }
 
     private JsonNode messageChunk(String text, String messageId) {

@@ -26,6 +26,9 @@ import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.awt.*;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
@@ -53,15 +56,26 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     private final JButton stopButton;
     private final JToolBar chatToolBar;
     private final JPanel permissionCardSlot = new JPanel(new BorderLayout());
-    /** The left-side session controls (mode and model selectors), before the glue. */
+    /** The input row: attach on the left, the mode/model/agent controls and send on the right. */
     private final JPanel sessionControlsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-    private final JComboBox<String> modeSelector = new JComboBox<>();
-    private final JComboBox<String> modelSelector = new JComboBox<>();
+    /** The attach (+) action: picks files whose paths ride along with the next prompt. */
+    private final JButton attachButton;
+    /** The mode control (OpenChamber-style flat button with a popup menu). */
+    private final JButton modeButton = new JButton();
+    /** The model control (the agent's model picker). */
+    private final JButton modelButton = new JButton();
+    /** The agent hand-over control (shows the current agent, opens the picker). */
+    private final JButton agentButton = new JButton();
+    /** The chips of the attached files, above the input. */
+    private final JPanel attachmentsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+    private final List<Path> attachedFiles = new ArrayList<>();
     private final JLabel usageLabel = new JLabel("");
-    /** The session the selectors currently drive, or null. */
+    /** The session the controls currently drive, or null. */
     private AcpSessionManager.AcpSession sessionControlsHandle;
     /** Runs a blocking session call off the EDT (set by the owning panel). */
     private Consumer<Runnable> offEDTRunner;
+    /** The agent hand-over action (set by the owning panel; opens the picker). */
+    private Runnable handOverCallback;
 
     private Consumer<String> sendCallback;
     private Consumer<Void> cancelCallback;
@@ -80,6 +94,8 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         this.stopButton = UIUtils.createIconOnlyButton("Stop",
                 JIPipe.RESOURCES.getIcon16("actions/media-playback-stop.png"), this::stopRequested);
         this.stopButton.setVisible(false);
+        this.attachButton = UIUtils.createIconOnlyButton("Attach files",
+                JIPipe.RESOURCES.getIcon16("actions/list-add.png"), this::chooseAttachments);
         this.chatToolBar = new JToolBar();
         initialize();
     }
@@ -158,27 +174,35 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
                 ThemeUtils.getCurrentStyle().getBorderColor()));
         // The session controls live on the left side of the toolbar: the mode
         // and model selectors plus the context usage label.
+        // The attachments row sits between the transcript and the input: a
+        // chip per attached file (removed with its x). Hidden when empty.
+        attachmentsPanel.setOpaque(false);
+        attachmentsPanel.setVisible(false);
+        chatPanel.add(attachmentsPanel, BorderLayout.NORTH);
+
         sessionControlsPanel.setOpaque(false);
-        modeSelector.setToolTipText("Session mode");
-        modeSelector.setVisible(false);
-        modeSelector.addActionListener(e -> {
-            if (modeSelector.isPopupVisible() || modeSelector.getSelectedIndex() < 0) {
-                applyModeSelection();
-            }
-        });
-        modelSelector.setToolTipText("Model the agent uses");
-        modelSelector.setVisible(false);
-        modelSelector.addActionListener(e -> {
-            if (modelSelector.isPopupVisible() || modelSelector.getSelectedIndex() < 0) {
-                applyModelSelection();
+        UIUtils.makeButtonFlat(modeButton);
+        modeButton.setVisible(false);
+        modeButton.addActionListener(e -> showModeMenu());
+        UIUtils.makeButtonFlat(modelButton);
+        modelButton.setVisible(false);
+        modelButton.addActionListener(e -> showModelMenu());
+        UIUtils.makeButtonFlat(agentButton);
+        agentButton.setVisible(false);
+        agentButton.addActionListener(e -> {
+            if (handOverCallback != null) {
+                handOverCallback.run();
             }
         });
         usageLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
         usageLabel.setVisible(false);
-        sessionControlsPanel.add(modeSelector);
-        sessionControlsPanel.add(modelSelector);
+        sessionControlsPanel.add(attachButton);
+        sessionControlsPanel.add(Box.createHorizontalStrut(4));
+        sessionControlsPanel.add(modeButton);
+        sessionControlsPanel.add(modelButton);
+        sessionControlsPanel.add(agentButton);
         sessionControlsPanel.add(usageLabel);
-        sessionControlsPanel.setVisible(false);
+        sessionControlsPanel.setVisible(true);
         chatToolBar.add(sessionControlsPanel);
         chatToolBar.add(Box.createHorizontalGlue());
         UIUtils.makeButtonFlat25x25(stopButton);
@@ -188,6 +212,90 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         chatPanel.add(chatToolBar, BorderLayout.SOUTH);
 
         add(chatPanel, BorderLayout.SOUTH);
+    }
+
+    /**
+     * Opens the file chooser for the attach (+) action and adds the picked
+     * files as chips. The paths ride along with the next prompt (as a
+     * leading text block), so agents with file access read them.
+     */
+    private void chooseAttachments() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setMultiSelectionEnabled(true);
+        chooser.setDialogTitle("Attach files");
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        for (java.io.File file : chooser.getSelectedFiles()) {
+            attachedFiles.add(file.toPath());
+        }
+        refreshAttachments();
+    }
+
+    /** Rebuilds the attachment chips from the current file list. */
+    private void refreshAttachments() {
+        attachmentsPanel.removeAll();
+        for (Path file : attachedFiles) {
+            JPanel chip = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+            chip.setOpaque(false);
+            JLabel label = new JLabel(file.toString());
+            label.setForeground(ThemeUtils.getCurrentStyle().getTextMuted());
+            JButton remove = UIUtils.createIconOnlyButton("Remove attachment",
+                    JIPipe.RESOURCES.getIcon16("actions/dialog-close.png"), () -> {
+                        attachedFiles.remove(file);
+                        refreshAttachments();
+                    });
+            UIUtils.makeButtonFlat25x25(remove);
+            chip.add(label);
+            chip.add(remove);
+            attachmentsPanel.add(chip);
+        }
+        attachmentsPanel.setVisible(!attachedFiles.isEmpty());
+        attachmentsPanel.revalidate();
+        attachmentsPanel.repaint();
+    }
+
+    /**
+     * The mode control's popup: one item per available mode, the current one
+     * checked. Empty (hidden button) when the agent offers no modes.
+     */
+    private void showModeMenu() {
+        AcpSessionManager.AcpSession handle = sessionControlsHandle;
+        if (handle == null || handle.getModes() == null) {
+            return;
+        }
+        JPopupMenu menu = new JPopupMenu();
+        String current = handle.getModes().currentModeId();
+        for (AcpSchema.SessionMode mode : handle.getModes().availableModes()) {
+            String name = mode.name() != null ? mode.name() : mode.id();
+            JCheckBoxMenuItem item = new JCheckBoxMenuItem(name, mode.id().equals(current));
+            item.addActionListener(e -> applyMode(mode.id()));
+            menu.add(item);
+        }
+        menu.show(modeButton, 0, modeButton.getHeight());
+    }
+
+    /**
+     * The model control's popup: one item per option of the agent's model
+     * config select, the current value checked.
+     */
+    private void showModelMenu() {
+        AcpSessionManager.AcpSession handle = sessionControlsHandle;
+        if (handle == null) {
+            return;
+        }
+        AcpSchema.SessionConfigOption option = AcpSessionManager.modelOptionOf(handle.getConfigOptions());
+        if (!(option instanceof AcpSchema.SessionConfigSelect select)) {
+            return;
+        }
+        JPopupMenu menu = new JPopupMenu();
+        for (AcpSchema.SessionConfigSelectOption entry : select.options().allOptions()) {
+            String name = entry.name() != null ? entry.name() : entry.value();
+            JCheckBoxMenuItem item = new JCheckBoxMenuItem(name, entry.value().equals(select.currentValue()));
+            item.addActionListener(e -> applyModel(select.id(), entry.value()));
+            menu.add(item);
+        }
+        menu.show(modelButton, 0, modelButton.getHeight());
     }
 
     /**
@@ -213,67 +321,67 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
      */
     public void setSessionControls(AcpSessionManager.AcpSession handle) {
         sessionControlsHandle = handle;
-        modeSelector.removeAllItems();
-        modelSelector.removeAllItems();
         boolean hasControls = false;
         if (handle != null) {
             AcpSchema.SessionModeState modes = handle.getModes();
             if (modes != null && modes.availableModes() != null && !modes.availableModes().isEmpty()) {
-                for (AcpSchema.SessionMode mode : modes.availableModes()) {
-                    modeSelector.addItem(mode.name() != null ? mode.name() : mode.id());
-                }
-                String current = modes.currentModeId();
-                for (int i = 0; i < modes.availableModes().size(); i++) {
-                    if (modes.availableModes().get(i).id().equals(current)) {
-                        modeSelector.setSelectedIndex(i);
-                        break;
-                    }
-                }
-                modeSelector.setVisible(true);
+                modeButton.setText(currentModeName(modes));
+                modeButton.setVisible(true);
                 hasControls = true;
             } else {
-                modeSelector.setVisible(false);
+                modeButton.setVisible(false);
             }
             AcpSchema.SessionConfigOption modelOption = AcpSessionManager.modelOptionOf(handle.getConfigOptions());
             if (modelOption instanceof AcpSchema.SessionConfigSelect select) {
-                for (AcpSchema.SessionConfigSelectOption option : select.options().allOptions()) {
-                    modelSelector.addItem(option.name() != null ? option.name() : option.value());
-                }
-                for (int i = 0; i < select.options().allOptions().size(); i++) {
-                    if (select.options().allOptions().get(i).value().equals(select.currentValue())) {
-                        modelSelector.setSelectedIndex(i);
-                        break;
-                    }
-                }
-                modelSelector.setVisible(true);
+                modelButton.setText(currentModelName(select));
+                modelButton.setVisible(true);
                 hasControls = true;
             } else {
-                modelSelector.setVisible(false);
+                modelButton.setVisible(false);
             }
         } else {
-            modeSelector.setVisible(false);
-            modelSelector.setVisible(false);
+            modeButton.setVisible(false);
+            modelButton.setVisible(false);
         }
-        sessionControlsPanel.setVisible(hasControls);
         sessionControlsPanel.revalidate();
         sessionControlsPanel.repaint();
         refreshBusyState();
     }
 
     /**
+     * @return the current mode's display name, or null (no modes)
+     */
+    private static String currentModeName(AcpSchema.SessionModeState modes) {
+        String current = modes.currentModeId();
+        for (AcpSchema.SessionMode mode : modes.availableModes()) {
+            if (mode.id().equals(current)) {
+                return mode.name() != null ? mode.name() : mode.id();
+            }
+        }
+        return current;
+    }
+
+    /**
+     * @return the current value's display name of the model select, or null
+     */
+    private static String currentModelName(AcpSchema.SessionConfigSelect select) {
+        for (AcpSchema.SessionConfigSelectOption option : select.options().allOptions()) {
+            if (option.value().equals(select.currentValue())) {
+                return option.name() != null ? option.name() : option.value();
+            }
+        }
+        return select.currentValue();
+    }
+
+    /**
      * The mode selector's action: hands the blocking {@code setMode} to the
      * off-EDT runner, then re-syncs the selector from the handle on the EDT.
      */
-    private void applyModeSelection() {
+    private void applyMode(String modeId) {
         AcpSessionManager.AcpSession handle = sessionControlsHandle;
         if (handle == null || handle.getModes() == null) {
             return;
         }
-        int index = modeSelector.getSelectedIndex();
-        if (index < 0 || index >= handle.getModes().availableModes().size()) {
-            return;
-        }
-        String modeId = handle.getModes().availableModes().get(index).id();
         if (modeId.equals(handle.getModes().currentModeId())) {
             return;
         }
@@ -285,27 +393,14 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
      * {@code setConfigOption} to the off-EDT runner, then re-syncs the
      * selector from the handle on the EDT.
      */
-    private void applyModelSelection() {
+    private void applyModel(String configId, String value) {
         AcpSessionManager.AcpSession handle = sessionControlsHandle;
         if (handle == null) {
             return;
         }
-        AcpSchema.SessionConfigOption option = AcpSessionManager.modelOptionOf(handle.getConfigOptions());
-        if (!(option instanceof AcpSchema.SessionConfigSelect select)) {
-            return;
-        }
-        java.util.List<AcpSchema.SessionConfigSelectOption> options = select.options().allOptions();
-        int index = modelSelector.getSelectedIndex();
-        if (index < 0 || index >= options.size()) {
-            return;
-        }
-        String value = options.get(index).value();
-        if (value.equals(select.currentValue())) {
-            return;
-        }
         runOffEDT(() -> {
-            handle.setConfigOption(select.id(), value);
-            // Re-sync the selector from the answer's option list.
+            handle.setConfigOption(configId, value);
+            // Re-sync the controls from the answer's option list.
             SwingUtilities.invokeLater(() -> setSessionControls(handle));
         });
     }
@@ -332,6 +427,30 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     }
 
     /**
+     * Sets the agent hand-over action: invoked when the agent control is
+     * clicked (the owning panel opens the picker and hands the conversation
+     * over to the chosen agent).
+     *
+     * @param callback the action, may be null (the control then does nothing)
+     */
+    public void setHandOverCallback(Runnable callback) {
+        this.handOverCallback = callback;
+    }
+
+    /**
+     * Shows the current session's agent name on the hand-over control; a
+     * null or empty name hides the control (no session open).
+     *
+     * @param name the agent's display name, or null/empty to hide
+     */
+    public void setAgentName(String name) {
+        agentButton.setText(name != null && !name.isEmpty() ? name : "");
+        agentButton.setVisible(name != null && !name.isEmpty());
+        sessionControlsPanel.revalidate();
+        sessionControlsPanel.repaint();
+    }
+
+    /**
      * Shows the context usage (tokens used vs. window size) in the toolbar;
      * an empty text hides the label.
      *
@@ -353,8 +472,21 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         if (textMessage != null) {
             textMessage = textMessage.trim();
         }
-        if (textMessage.isEmpty()) {
+        if (textMessage.isEmpty() && attachedFiles.isEmpty()) {
             return;
+        }
+        // Attached files ride along as a leading text block: their paths, so
+        // an agent with file access reads them (the ACP prompt is text).
+        if (!attachedFiles.isEmpty()) {
+            StringBuilder paths = new StringBuilder("Attached files:");
+            for (Path file : attachedFiles) {
+                paths.append("\n").append(file.toAbsolutePath());
+            }
+            textMessage = textMessage == null || textMessage.isEmpty()
+                    ? paths.toString()
+                    : paths + "\n\n" + textMessage;
+            attachedFiles.clear();
+            refreshAttachments();
         }
         chatInput.setText("");
         if (sendCallback != null) {
@@ -464,8 +596,10 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         sendButton.setVisible(!busy);
         // The session selectors mirror the input's enabled state: a switch
         // mid-turn is not meaningful.
-        modeSelector.setEnabled(!busy);
-        modelSelector.setEnabled(!busy);
+        modeButton.setEnabled(!busy);
+        modelButton.setEnabled(!busy);
+        agentButton.setEnabled(!busy);
+        attachButton.setEnabled(!busy);
     }
 
     /**

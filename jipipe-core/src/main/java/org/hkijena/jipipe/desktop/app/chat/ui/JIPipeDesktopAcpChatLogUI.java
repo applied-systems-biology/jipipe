@@ -88,6 +88,8 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
      * entry closes the group.
      */
     private ToolGroupRow currentToolGroup;
+    /** The open thinking block (consecutive AGENT_THOUGHT entries), or null. */
+    private ThinkingRow currentThinkingRow;
 
     public JIPipeDesktopAcpChatLogUI(JIPipeDesktopWorkbench workbench) {
         super(workbench);
@@ -118,6 +120,7 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         lastContentHolder = null;
         lastRenderedEntry = null;
         currentToolGroup = null;
+        currentThinkingRow = null;
         for (JIPipeDesktopAcpChatLogEntry entry : chatLog.getEntries()) {
             renderRow(entry);
         }
@@ -155,6 +158,7 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
             lastContentHolder = null;
             lastRenderedEntry = null;
             currentToolGroup = null;
+        currentThinkingRow = null;
             for (JIPipeDesktopAcpChatLogEntry entry : entries) {
                 renderRow(entry);
             }
@@ -233,6 +237,21 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
             return;
         }
         currentToolGroup = null;
+        currentThinkingRow = null;
+        if (entry.getType() == JIPipeDesktopAcpEntryType.AGENT_THOUGHT) {
+            if (currentThinkingRow == null) {
+                currentThinkingRow = new ThinkingRow();
+                formPanel.addToForm(currentThinkingRow.header, currentThinkingRow.chevron);
+                formPanel.addToForm(currentThinkingRow, null);
+            }
+            currentThinkingRow.appendThought(entry);
+            if (isNearBottom()) {
+                scrollToEnd();
+            }
+            lastContentHolder = null;
+            return;
+        }
+        currentThinkingRow = null;
         renderPlainRow(entry);
     }
 
@@ -474,4 +493,87 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
             }
         }
     }
+    /**
+     * One collapsible thinking block: the row the OpenChamber reference
+     * renders for an agent's reasoning. Collapsed it shows "Thinking ..."
+     * (the default - the text is the agent's intermediate reasoning, not the
+     * answer); a click expands the accumulated thought text. Consecutive
+     * AGENT_THOUGHT entries with one message id stream into this row's body.
+     */
+    private class ThinkingRow extends JPanel {
+
+        private final JPanel header = new JPanel(new BorderLayout(8, 0));
+        private final JLabel chevron = new JLabel("\u25B8");
+        private final JLabel headerTitle = new JLabel("Thinking ...");
+        private final JTextArea body = new JTextArea();
+        private final JScrollPane bodyScroll;
+        private final StringBuilder text = new StringBuilder();
+        private boolean expanded;
+
+        ThinkingRow() {
+            super(new BorderLayout());
+            setOpaque(false);
+
+            body.setEditable(false);
+            body.setLineWrap(true);
+            body.setWrapStyleWord(true);
+            body.setOpaque(false);
+            body.setBorder(BorderFactory.createEmptyBorder(2, 24, 2, 4));
+            body.setForeground(ThemeUtils.getCurrentStyle().getTextMuted());
+            body.setFont(body.getFont().deriveFont(Font.ITALIC));
+            bodyScroll = new JScrollPane(body);
+            bodyScroll.setBorder(BorderFactory.createEmptyBorder());
+            bodyScroll.setOpaque(false);
+            bodyScroll.getViewport().setOpaque(false);
+            bodyScroll.setVisible(false);
+            bodyScroll.setPreferredSize(new Dimension(100, 120));
+            add(bodyScroll, BorderLayout.CENTER);
+
+            header.setOpaque(false);
+            headerTitle.setForeground(ThemeUtils.getCurrentStyle().getTextMuted());
+            headerTitle.setFont(headerTitle.getFont().deriveFont(Font.ITALIC));
+            chevron.setForeground(ThemeUtils.getCurrentStyle().getTextMuted());
+            chevron.setFont(chevron.getFont().deriveFont(Font.BOLD, chevron.getFont().getSize2D() * 0.75f));
+            chevron.setPreferredSize(new Dimension(16, 16));
+            chevron.setVerticalAlignment(SwingConstants.CENTER);
+            JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+            left.setOpaque(false);
+            left.add(headerTitle);
+            header.add(left, BorderLayout.WEST);
+            header.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            header.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    setExpanded(!expanded);
+                }
+            });
+            // The header is NOT added here: like ToolGroupRow, the form panel
+            // owns it (the chevron sits in its leading label column), and the
+            // body row follows as the next form row.
+        }
+
+        /**
+         * Appends one thought chunk (a merged AGENT_THOUGHT entry's text).
+         * An expanded block grows live; a collapsed one only accumulates.
+         */
+        void appendThought(JIPipeDesktopAcpChatLogEntry entry) {
+            if (text.length() > 0) {
+                text.append('\n');
+            }
+            text.append(entry.getContent() != null ? entry.getContent() : "");
+            body.setText(text.toString());
+            body.setCaretPosition(body.getDocument().getLength());
+            revalidate();
+            repaint();
+        }
+
+        private void setExpanded(boolean value) {
+            expanded = value;
+            bodyScroll.setVisible(value);
+            chevron.setText(value ? "\u25BE" : "\u25B8");
+            revalidate();
+            repaint();
+        }
+    }
+
 }

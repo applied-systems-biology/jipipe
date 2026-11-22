@@ -135,6 +135,54 @@ class AcpDebugAgentTest {
     }
 
     /**
+     * The {@code /think} command streams thought chunks (the wire shape the
+     * chat's collapsible "Thinking ..." block consumes): every chunk is an
+     * {@code agent_thought_chunk} update sharing one message id, followed by
+     * the normal answer chunks.
+     */
+    @Test
+    void debugAgentThinkStreamsThoughtChunks(@TempDir Path userDir) throws Exception {
+        Process process = spawnAgent(userDir);
+        BlockingQueue<String> lines = readLines(process);
+        try {
+            BufferedWriter out = new BufferedWriter(new OutputStreamWriter(process.getOutputStream()));
+
+            out.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1}}");
+            out.newLine();
+            out.flush();
+            nextResult(lines, 1);
+
+            out.write("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":\""
+                    + userDir + "\"}}");
+            out.newLine();
+            out.flush();
+            String sessionId = nextResult(lines, 2).path("sessionId").asText("");
+
+            out.write("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\""
+                    + sessionId + "\",\"prompt\":[{\"type\":\"text\",\"text\":\"/think\"}]}}");
+            out.newLine();
+            out.flush();
+            List<JsonNode> updates = new ArrayList<>();
+            JsonNode promptResult = nextResultDrainingUpdates(lines, 3, updates);
+            assertEquals("end_turn", promptResult.path("stopReason").asText(""));
+
+            List<String> thoughtMessageIds = updates.stream()
+                    .filter(u -> "agent_thought_chunk".equals(u.path("sessionUpdate").asText()))
+                    .map(u -> u.path("messageId").asText())
+                    .toList();
+            assertFalse(thoughtMessageIds.isEmpty(), "the /think turn streams thought chunks");
+            assertEquals(1, thoughtMessageIds.stream().distinct().count(),
+                    "the thought chunks share one message id (one thinking phase)");
+            assertTrue(updates.stream().anyMatch(u ->
+                            "agent_message_chunk".equals(u.path("sessionUpdate").asText())),
+                    "the /think turn ends with the answer");
+        } finally {
+            process.destroy();
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS), "the agent process exits");
+        }
+    }
+
+    /**
      * Spawns the agent process the way the launch config describes it.
      */
     private static Process spawnAgent(Path userDir) throws IOException {
