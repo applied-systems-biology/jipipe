@@ -325,9 +325,14 @@ public final class MCPStdioProxyMain {
         if (errorBody != null && !errorBody.isBlank()) {
             try {
                 JsonNode parsed = JsonUtils.getObjectMapper().readTree(errorBody);
+                // The forwarded body must stay ONE stdout line: a pretty-printed
+                // multi-line JSON-RPC error would break the agent's line protocol.
+                // (JIPipe's own broker writes compact single-line errors; this
+                // also guards a foreign endpoint.)
                 if (parsed != null && parsed.isObject()
-                        && parsed.has("id") && parsed.has("error")) {
-                    return errorBody;
+                        && parsed.has("id") && parsed.has("error")
+                        && errorBody.indexOf('\n') < 0 && errorBody.indexOf('\r') < 0) {
+                    return errorBody.trim();
                 }
             } catch (Exception e) {
                 // Not parseable JSON: fall through to the generic substitution.
