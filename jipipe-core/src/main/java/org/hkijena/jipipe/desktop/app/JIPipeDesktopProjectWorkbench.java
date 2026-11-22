@@ -17,6 +17,7 @@ import net.imagej.ui.swing.updater.ImageJUpdater;
 import net.java.balloontip.BalloonTip;
 import net.java.balloontip.styles.EdgedBalloonStyle;
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.DefaultJIPipeRunnable;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.JIPipeWorkbench;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
@@ -34,7 +35,11 @@ import org.hkijena.jipipe.api.parameters.JIPipeParameterCollection;
 import org.hkijena.jipipe.api.project.JIPipeArchiveProjectToDirectoryRun;
 import org.hkijena.jipipe.api.project.JIPipeArchiveProjectToZIPRun;
 import org.hkijena.jipipe.api.project.JIPipeProject;
+import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
+import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
+import org.hkijena.jipipe.api.acp.AcpTranscriptEntry;
 import org.hkijena.jipipe.api.project.jipx.JIPipeProjectFairCheck;
+import org.hkijena.jipipe.api.project.jipx.JIPipeProjectWorkspace;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
 import org.hkijena.jipipe.api.service.events.JIPipePluginRegisteredEvent;
 import org.hkijena.jipipe.api.service.events.JIPipePluginRegisteredEventListener;
@@ -56,6 +61,8 @@ import org.hkijena.jipipe.desktop.app.customizer.JIPipeDesktopThemeManager;
 import org.hkijena.jipipe.desktop.app.documentation.JIPipeDataTypeCompendiumUI;
 import org.hkijena.jipipe.desktop.app.documentation.JIPipeDesktopAlgorithmCompendiumUI;
 import org.hkijena.jipipe.desktop.app.documentation.JIPipeDesktopWelcomePanel;
+import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAIAssistantPanel;
+import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.flavors.compartments.JIPipeDesktopCompartmentsGraphEditorUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.flavors.pipeline.JIPipeDesktopPipelineGraphEditorUI;
 import org.hkijena.jipipe.desktop.app.plugins.JIPipeDesktopPluginValidityCheckerPanel;
@@ -198,6 +205,23 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
      * anchor keeps the item order stable across live add/remove cycles.
      */
     private JIPipeDesktopMemoryManager aiStatusBarItemAnchor;
+    /**
+     * The ACP agent runtime of this workbench (one shared {@code AcpConnectionManager}
+     * + {@code AcpSessionManager} per project window, so every AI panel of the
+     * workbench - pipeline editor, compartments editor, project overview - opens
+     * sessions on the SAME shared connections and the transcript is not appended
+     * twice). Created lazily on first use (the EDT, from an AI panel) and
+     * shut down in {@link #dispose()}.
+     */
+    private AcpAgentRuntime acpAgentRuntime;
+    /**
+     * The AI panels' update sinks of this workbench, fanned out by the one
+     * session-manager {@code onUpdate} subscription (each panel filters by its
+     * own active session record). A workbench can host several AI panels
+     * simultaneously, so the list is copy-on-write (no external locking).
+     */
+    private final java.util.concurrent.CopyOnWriteArrayList<Consumer<AcpTranscriptEntry>> acpSessionListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
     /**
      * The live "Enable AI functionality" toggle listener. The settings sheet is a
      * global singleton that outlives every workbench, so the subscription must be
@@ -740,6 +764,166 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
             aiStatusBarItem = null;
         }
     }
+
+    /**
+     * The ACP agent runtime shared by every AI panel of this workbench
+     * (pipeline editor, compartments editor, project overview). One
+     * {@code AcpConnectionManager} + {@code AcpSessionManager} per project
+     * window: the session manager's {@code onUpdate} sink is wired ONCE here
+     * (not per panel) and fanned out to the panels' update consumers, so a
+     * transcript entry is never appended twice when two panels are open.
+     * <p>
+     * Created lazily on the EDT (from an AI panel); the project's cwd is
+     * resolved through a supplier so it follows the project's work directory.
+     *
+     * @return the runtime, never null
+     */
+    public AcpAgentRuntime getAcpAgentRuntime() {
+        if (acpAgentRuntime == null) {
+            acpAgentRuntime = new AcpAgentRuntime(
+                    JIPipe.getJIPipeUserDir(false),
+                    this::resolveAcpCwd);
+            acpAgentRuntime.getSessions().onUpdate(entry -> {
+                for (Consumer<AcpTranscriptEntry> listener : acpSessionListeners) {
+                    try {
+                        listener.accept(entry);
+                    } catch (RuntimeException e) {
+                        // One panel's sink failing must not stop the others.
+                        logger.warn("ACP session listener failed: {}", e.toString(), e);
+                    }
+                }
+            });
+        }
+        return acpAgentRuntime;
+    }
+
+    /**
+     * The working directory for new ACP sessions: the project's workspace
+     * base directory when available, else the project's temporary base
+     * directory.
+     */
+    private Path resolveAcpCwd() {
+        JIPipeProjectWorkspace workspace = getProject().getWorkspace();
+        if (workspace != null && workspace.getBaseDirectory() != null) {
+            return workspace.getBaseDirectory();
+        }
+        return getProject().getTemporaryBaseDirectory();
+    }
+
+    /**
+     * Registers an AI panel's transcript-entry sink with this workbench's
+     * shared session manager (see {@link #getAcpAgentRuntime()}).
+     *
+     * @param listener the sink, called on the SDK update-delivery thread
+     */
+    public void addAcpSessionListener(Consumer<AcpTranscriptEntry> listener) {
+        getAcpAgentRuntime();
+        acpSessionListeners.addIfAbsent(listener);
+    }
+
+    /**
+     * Unregisters an AI panel's transcript-entry sink.
+     *
+     * @param listener the sink
+     */
+    public void removeAcpSessionListener(Consumer<AcpTranscriptEntry> listener) {
+        acpSessionListeners.remove(listener);
+    }
+
+    /**
+     * Routes to this workbench's AI assistant panel, reveals its dock, and
+     * starts a new session with the given agent. This is the workbench-level
+     * entry point the brief names ({@code startAIChatSession}).
+     * <p>
+     * <b>Brief deviation:</b> the brief's signature is
+     * {@code startAIChatSession(AcpLaunchConfig, String projectWindowId)}. The
+     * {@code projectWindowId} parameter is dropped: a
+     * {@code JIPipeDesktopProjectWorkbench} IS one project window, and the
+     * ACP runtime is per-workbench (see {@link #getAcpAgentRuntime()}), so a
+     * separate window id would be redundant. The method is called on the
+     * workbench that should host the session.
+     *
+     * @param config the agent's launch config (from the agent picker)
+     *
+     * <p>Must be called on the EDT (it activates dock tabs and panel cards).
+     */
+    public void startAIChatSession(AcpLaunchConfig config) {
+        JIPipeDesktopAIAssistantPanel panel = routeToAIAssistantPanel();
+        if (panel != null) {
+            panel.startNewSession(config);
+        }
+    }
+
+    /**
+     * Sends a prompt to the workbench's active AI session (the workbench-level
+     * "send to AI" entry point the brief names). Routes to the AI panel and
+     * reveals its dock; the prompt is delivered only when a session is active
+     * in that panel (a panel on the session list is left unchanged).
+     *
+     * @param text the user's message
+     *
+     * <p>Must be called on the EDT (it activates dock tabs and panel cards).
+     */
+    public void sendToAI(String text) {
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        JIPipeDesktopAIAssistantPanel panel = routeToAIAssistantPanel();
+        if (panel != null) {
+            panel.sendPrompt(text);
+        }
+    }
+
+    /**
+     * Routes to this workbench's AI assistant panel: switches to the tab that
+     * hosts the AI dock (the current graph editor first, then any graph
+     * editor, then the project overview as the fallback view) and activates
+     * the AI dock.
+     *
+     * @return the AI panel, or null when no host with an AI dock is available
+     *         (the AI feature is disabled)
+     */
+    private JIPipeDesktopAIAssistantPanel routeToAIAssistantPanel() {
+        JIPipeDesktopTabPane.DocumentTab target = null;
+        // 1. The current graph editor, when it hosts the AI dock (avoids an
+        //    unnecessary tab jump).
+        Component current = documentTabPane.getCurrentContent();
+        if (current instanceof JIPipeDesktopGraphEditorUI editor
+                && editor.getDockPanel().containsPanel(JIPipeDesktopGraphEditorUI.DOCK_AI_ASSISTANT)) {
+            target = documentTabPane.getTabContainingContent(current);
+        }
+        // 2. Any graph-editor tab that hosts the AI dock.
+        if (target == null) {
+            for (JIPipeDesktopTabPane.DocumentTab tab : documentTabPane.getTabs()) {
+                Component content = tab.getContent();
+                if (content instanceof JIPipeDesktopGraphEditorUI editor
+                        && editor.getDockPanel().containsPanel(JIPipeDesktopGraphEditorUI.DOCK_AI_ASSISTANT)) {
+                    target = tab;
+                    break;
+                }
+            }
+        }
+        if (target != null) {
+            documentTabPane.switchToContent(target.getContent());
+            if (target.getContent() instanceof JIPipeDesktopGraphEditorUI editor) {
+                editor.getDockPanel().activatePanel(JIPipeDesktopGraphEditorUI.DOCK_AI_ASSISTANT, true);
+                return editor.getDockPanel().getPanelComponent(
+                        JIPipeDesktopGraphEditorUI.DOCK_AI_ASSISTANT, JIPipeDesktopAIAssistantPanel.class);
+            }
+        }
+        // 3. Fallback: the project overview (the AI view when no editor is
+        //    open).
+        documentTabPane.selectSingletonTab(TAB_PROJECT_OVERVIEW);
+        Component overviewContent = documentTabPane.getCurrentContent();
+        if (overviewContent instanceof JIPipeDesktopProjectOverviewUI overview
+                && overview.getDockPanel().containsPanel(JIPipeDesktopGraphEditorUI.DOCK_AI_ASSISTANT)) {
+            overview.getDockPanel().activatePanel(JIPipeDesktopGraphEditorUI.DOCK_AI_ASSISTANT, true);
+            return overview.getDockPanel().getPanelComponent(
+                    JIPipeDesktopGraphEditorUI.DOCK_AI_ASSISTANT, JIPipeDesktopAIAssistantPanel.class);
+        }
+        return null;
+    }
+
 
     /**
      * Sends a text to the status bar
@@ -1711,6 +1895,37 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
             JIPipeDesktopShortcutDispatcher.setStatusTextSink(null);
         }
         shortcutStatusSink = null;
+        if (acpAgentRuntime != null) {
+            // Shut down the workbench's ACP agent processes + sessions so a
+            // closed window does not leave spawned agent CLIs running. The
+            // runtime is a workbench field (not a panel), so this is the
+            // single owner that releases it. The shutdown is BLOCKING (it
+            // closes SDK clients and terminates the agent processes), so it
+            // runs on a throwaway background queue, not the EDT (the same
+            // pattern the window's "Project cleanup" close run uses).
+            AcpAgentRuntime runtime = acpAgentRuntime;
+            acpAgentRuntime = null;
+            acpSessionListeners.clear();
+            JIPipeQueuedRunnableExecutor queue = new JIPipeQueuedRunnableExecutor("ACP shutdown");
+            DefaultJIPipeRunnable shutdown = new DefaultJIPipeRunnable() {
+                @Override
+                public String getTaskLabel() {
+                    return "Shutting down ACP agents";
+                }
+
+                @Override
+                public boolean isLogSilent() {
+                    return true;
+                }
+
+                @Override
+                public void run() {
+                    runtime.shutdown();
+                }
+            };
+            queue.setSilent(true);
+            queue.enqueue(shutdown);
+        }
         if (documentTabPane != null) {
             documentTabPane.dispose();
         }

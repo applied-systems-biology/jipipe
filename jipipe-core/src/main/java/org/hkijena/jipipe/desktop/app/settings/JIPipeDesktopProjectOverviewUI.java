@@ -26,6 +26,9 @@ import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterAccess;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterTree;
 import org.hkijena.jipipe.api.project.JIPipeProjectRunSetsConfiguration;
+import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAIAssistantPanel;
+import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
+import org.scijava.Disposable;
 import org.hkijena.jipipe.api.project.JIPipeProjectUserPaths;
 import org.hkijena.jipipe.api.run.JIPipeProjectRunSet;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
@@ -77,7 +80,17 @@ import static org.hkijena.jipipe.desktop.app.grapheditor.flavors.pipeline.JIPipe
 /**
  * UI that gives an overview of a pipeline (shows parameters, etc.)
  */
-public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenchPanel implements JIPipeRunnable.FinishedEventListener, JIPipeRunnable.InterruptedEventListener, JIPipeProjectRunSetsConfiguration.RunSetsModifiedEventListener {
+public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenchPanel implements JIPipeRunnable.FinishedEventListener, JIPipeRunnable.InterruptedEventListener, JIPipeProjectRunSetsConfiguration.RunSetsModifiedEventListener, Disposable {
+
+    /**
+     * The AI assistant panel, held so {@link #dispose()} can release this
+     * overview's AI session listener with the tab (the panel's update sink is
+     * registered on the workbench's shared ACP runtime, which outlives
+     * individual tabs).
+     */
+    private JIPipeDesktopAIAssistantPanel aiAssistantPanel;
+    /** Whether {@link #dispose()} already ran (it is idempotent). */
+    private boolean disposed;
 
     private final JIPipeDesktopFormPanel centerPanel;
     private final JTextPane descriptionReader;
@@ -131,6 +144,25 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
 
         JIPipeQueuedRunnableExecutor.getInstance().getFinishedEventEmitter().subscribe(this);
         JIPipeQueuedRunnableExecutor.getInstance().getInterruptedEventEmitter().subscribe(this);
+    }
+
+    /**
+     * Releases this overview's subscriptions and the AI panel (which detaches
+     * its session-listener from the workbench's shared ACP runtime). Called by
+     * the tab pane's teardown and by {@code forceCloseTab}; idempotent.
+     */
+    @Override
+    public void dispose() {
+        if (disposed) {
+            return;
+        }
+        disposed = true;
+        if (aiAssistantPanel != null) {
+            aiAssistantPanel.dispose();
+            aiAssistantPanel = null;
+        }
+        JIPipeQueuedRunnableExecutor.getInstance().getFinishedEventEmitter().unsubscribe(this);
+        JIPipeQueuedRunnableExecutor.getInstance().getInterruptedEventEmitter().unsubscribe(this);
     }
 
     public JIPipeDesktopDockPanel getDockPanel() {
@@ -795,6 +827,19 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
         userParametersPanel.getContextHelpEventEmitter().subscribeLambda((source, event) -> {
             dockPanel.activatePanel(DOCK_NODE_CONTEXT_HELP, true);
         });
+
+        // The AI assistant dock (same guard and location as the graph editors).
+        // The overview is the AI fallback view when no graph editor is open.
+        if (AIApplicationSettings.getInstance().isEnableAI()) {
+            aiAssistantPanel = new JIPipeDesktopAIAssistantPanel(getDesktopProjectWorkbench());
+            dockPanel.addDockPanel(JIPipeDesktopGraphEditorUI.DOCK_AI_ASSISTANT,
+                    "AI",
+                    JIPipe.RESOURCES.getIcon24("actions/ai.png"),
+                    JIPipeDesktopDockPanel.PanelLocation.TopRight,
+                    false,
+                    1,
+                    aiAssistantPanel);
+        }
 
         dockPanel.setMainComponent(centerPanel);
         add(dockPanel, BorderLayout.CENTER);

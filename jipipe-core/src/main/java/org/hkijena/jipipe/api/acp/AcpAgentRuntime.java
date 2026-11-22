@@ -1,0 +1,287 @@
+package org.hkijena.jipipe.api.acp;
+
+import org.slf4j.Logger;
+import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
+import org.slf4j.LoggerFactory;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Supplier;
+
+/**
+ * The per-project-workbench runtime of the ACP client: one shared
+ * {@link AcpConnectionManager} (the agent processes) plus one
+ * {@link AcpSessionManager} (the sessions on those processes), created lazily
+ * on first use.
+ * <p>
+ * The runtime owns the two resolvers the session manager needs:
+ * <ul>
+ * <li>the <b>config resolver</b> maps a record's {@code acp:agent:<id>} launch
+ * config id to its {@link AcpLaunchConfig} (the catalog's
+ * {@link AcpAgentInstaller#launchConfigFor} for binary agents, using the
+ * installed command resolved from the JIPipe user dir);</li>
+ * <li>the <b>session root provider</b> maps a launch config id to the
+ * transcript root directory, which is the project's workspace directory
+ * (the directory that owns the project's JIPX workspace, i.e. the folder of
+ * an open project or the project's temporary base for untitled ones).</li>
+ * </ul>
+ * <p>
+ * The runtime is engine-level (no Swing): it is created by the UI layer when
+ * a project workbench is built and disposed with it, so every project window
+ * owns its own agent processes and sessions (sessions are per project, the
+ * records live in the project model).
+ * <p>
+ * The config cache is a simple memoization: configs are immutable once
+ * built, so a cached config for an id never needs to be invalidated.
+ */
+public final class AcpAgentRuntime {
+
+    private static final Logger logger = LoggerFactory.getLogger(AcpAgentRuntime.class);
+
+    private final Path userDir;
+    private final Supplier<Path> cwdSupplier;
+
+    private final AcpConnectionManager connections;
+    private final AcpSessionManager sessions;
+
+    /**
+     * A dedicated executor for the blocking ACP jobs (the restore-ladder open
+     * and the prompt turns). The global {@code JIPipeQueuedRunnableExecutor}
+     * instance is single-worker and drives pipeline runs; a long agent turn
+     * must not starve it, so the AI jobs run on their own queue (the same
+     * pattern the publish assistant uses for its runs).
+     */
+    private final JIPipeQueuedRunnableExecutor aiExecutor =
+            new JIPipeQueuedRunnableExecutor("ACP client");
+
+    /** launchConfigId -> the resolved launch config (immutable once built). */
+    private final Map<String, AcpLaunchConfig> configCache = new HashMap<>();
+
+    /**
+     * @param userDir     the JIPipe user directory (catalog cache + installs live under it)
+     * @param cwdSupplier resolves the project's working directory for NEW sessions
+     *                    (the workspace directory the sessions are rooted at). A
+     *                    supplier so the directory follows the project across
+     *                    save-as / work-directory changes; an existing session
+     *                    record keeps the cwd it was created with.
+     */
+    public AcpAgentRuntime(Path userDir, Supplier<Path> cwdSupplier) {
+        this.userDir = Objects.requireNonNull(userDir, "userDir");
+        this.cwdSupplier = Objects.requireNonNull(cwdSupplier, "cwdSupplier");
+        this.connections = new AcpConnectionManager();
+        this.sessions = new AcpSessionManager(
+                connections,
+                this::resolveConfig,
+                configId -> cwdSupplier.get());
+    }
+
+    /**
+     * @return the project's current working directory, resolved through the
+     *         supplier and normalized to an absolute path.
+     */
+    public Path cwd() {
+        return cwdSupplier.get();
+    }
+
+    /**
+     * @return the shared connection manager (one connection per launch config)
+     */
+    public AcpConnectionManager getConnections() {
+        return connections;
+    }
+
+    /**
+     * @return the session manager (the panel's update sink + the open/close owner)
+     */
+    public AcpSessionManager getSessions() {
+        return sessions;
+    }
+
+    /**
+     * @return the dedicated executor the blocking ACP jobs (open, prompt) run
+     *         on, so a long agent turn does not starve the global runnable
+     *         queue that drives pipeline runs
+     */
+    public JIPipeQueuedRunnableExecutor getExecutor() {
+        return aiExecutor;
+    }
+
+    /**
+     * Resolves a launch config id to its launch config. Catalog ids follow
+     * the {@link AcpAgentInstaller#LAUNCH_CONFIG_ID_PREFIX} pattern and are
+     * resolved through the catalog (cached, no network on a cache hit); any
+     * other id is null (no launch config registered for it).
+     *
+     * @param launchConfigId the id to resolve, may be null
+     * @return the launch config, or null
+     */
+    public AcpLaunchConfig resolveConfig(String launchConfigId) {
+        if (launchConfigId == null) {
+            return null;
+        }
+        return configCache.computeIfAbsent(launchConfigId, this::resolveConfigFresh);
+    }
+
+    /**
+     * @return the JIPipe user directory this runtime's installs and cache live under
+     */
+    public Path getUserDir() {
+        return userDir;
+    }
+
+    /**
+     * Invalidates the cached launch config of one launch config id: after a
+     * binary agent is installed, the previously resolved null config must not
+     * be memoized forever (the picker resolves launch configs per row, and a
+     * row that was "Not installed" becomes "Start"able only when this cache
+     * entry is dropped).
+     *
+     * @param launchConfigId the id to invalidate
+     */
+    public void invalidateConfig(String launchConfigId) {
+        if (launchConfigId != null) {
+            configCache.remove(launchConfigId);
+        }
+    }
+
+    /**
+     * Resolves the launch config for one catalog entry, using the installed
+     * command for binary agents.
+     *
+     * @param entry the catalog entry
+     * @return the launch config, or null when the entry has no usable
+     *         distribution (binary not installed, or a package distribution
+     *         whose CLI - Node/uv - is missing)
+     */
+    public AcpLaunchConfig launchConfigFor(AcpAgentCatalogEntry entry) {
+        if (entry == null) {
+            return null;
+        }
+        return AcpAgentInstaller.launchConfigFor(entry, installedCommand(entry));
+    }
+
+    /**
+     * @return whether a binary catalog entry has an install distribution for
+     *         the current platform (i.e. the "Install" action is available)
+     */
+    public boolean isInstallable(AcpAgentCatalogEntry entry) {
+        if (entry == null) {
+            return false;
+        }
+        AcpAgentDistribution binary = entry.distribution("binary");
+        return binary != null
+                && binary.platforms().get(AcpAgentInstaller.currentPlatformKey()) != null;
+    }
+
+    /**
+     * Closes every open session and shuts down every agent connection.
+     * Idempotent. Queued (not yet started) AI jobs are cancelled; a job that
+     * is already running fails fast against the closed runtime (its error
+     * handling is best-effort on a tearing-down UI).
+     */
+    public void shutdown() {
+        try {
+            aiExecutor.cancelAll();
+        } catch (Throwable e) {
+            logger.warn("Cancelling ACP jobs failed: {}", e.toString(), e);
+        }
+        try {
+            sessions.closeAll();
+        } catch (Throwable e) {
+            logger.warn("Closing ACP sessions failed: {}", e.toString(), e);
+        }
+        try {
+            connections.shutdownAll();
+        } catch (Throwable e) {
+            logger.warn("Shutting down ACP connections failed: {}", e.toString(), e);
+        }
+    }
+
+    private AcpLaunchConfig resolveConfigFresh(String launchConfigId) {
+        if (!launchConfigId.startsWith(AcpAgentInstaller.LAUNCH_CONFIG_ID_PREFIX)) {
+            return null;
+        }
+        String registryId = launchConfigId.substring(AcpAgentInstaller.LAUNCH_CONFIG_ID_PREFIX.length());
+        try {
+            // Cache first: a hit is a file read, no network.
+            Map<String, AcpAgentCatalogEntry> catalog = catalogById();
+            AcpAgentCatalogEntry entry = catalog.get(registryId);
+            if (entry == null) {
+                return null;
+            }
+            return AcpAgentInstaller.launchConfigFor(entry, installedCommand(entry));
+        } catch (RuntimeException e) {
+            logger.warn("Resolving launch config '{}' failed: {}", launchConfigId, e.toString(), e);
+            return null;
+        }
+    }
+
+    /**
+     * @return the catalog entries by registry id (cache-first, fetched when
+     *         the cache is missing; a fetch failure is a catalog that has no
+     *         entries - the launch config is then null and the session open
+     *         fails with a clear message)
+     */
+    private Map<String, AcpAgentCatalogEntry> catalogById() {
+        Path cacheFile = userDir.resolve("ai/acp-registry.json");
+        try {
+            java.util.List<AcpAgentCatalogEntry> entries = AcpAgentCatalog.loadOrFetch(
+                    cacheFile, AcpAgentCatalog.REGISTRY_URI, AcpAgentCatalog.DEFAULT_TIMEOUT, null);
+            Map<String, AcpAgentCatalogEntry> byId = new LinkedHashMap<>();
+            for (AcpAgentCatalogEntry entry : entries) {
+                byId.put(entry.id(), entry);
+            }
+            return byId;
+        } catch (Exception e) {
+            logger.warn("Loading the ACP agent catalog failed: {}", e.toString(), e);
+            return Map.of();
+        }
+    }
+
+    /**
+     * @return the installed command of a binary catalog entry, or null when
+     *         the entry is not a binary distribution or the install is not
+     *         (yet) present. The install layout is the installer's
+     *         {@code <userDir>/ai/acp-agents/<id>/<version>/extracted/<cmd>}
+     *         (with the single top-level directory fallback, mirroring
+     *         {@code AcpAgentInstaller.locateCommand}).
+     */
+    private Path installedCommand(AcpAgentCatalogEntry entry) {
+        AcpAgentDistribution binary = entry.distribution("binary");
+        if (binary == null) {
+            return null;
+        }
+        AcpAgentBinary platformBinary = binary.platforms().get(AcpAgentInstaller.currentPlatformKey());
+        if (platformBinary == null || platformBinary.cmd() == null) {
+            return null;
+        }
+        String cmd = AcpAgentInstaller.stripDotSlash(platformBinary.cmd());
+        Path extracted = userDir
+                .resolve(AcpAgentInstaller.INSTALL_DIR)
+                .resolve(entry.id())
+                .resolve(entry.version())
+                .resolve("extracted");
+        try {
+            Path direct = extracted.resolve(cmd);
+            if (Files.isRegularFile(direct)) {
+                return direct;
+            }
+            try (var children = Files.list(extracted)) {
+                for (Path dir : children.filter(Files::isDirectory).toList()) {
+                    Path nested = dir.resolve(cmd);
+                    if (Files.isRegularFile(nested)) {
+                        return nested;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            logger.warn("Locating the installed command of agent '{}' failed: {}",
+                    entry.id(), e.toString(), e);
+        }
+        return null;
+    }
+}

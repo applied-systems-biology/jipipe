@@ -1,0 +1,651 @@
+/*
+ * Copyright by Zoltán Cseresnyés, Ruman Gerst
+ *
+ * Research Group Applied Systems Biology - Head: Prof. Dr. Marc Thilo Figge
+ * https://www.leibniz-hki.de/en/applied-systems-biology.html
+ * HKI-Center for Systems Biology of Infection
+ * Leibniz Institute for Natural Product Research and Infection Biology - Hans Knöll Institute (HKI)
+ * Adolf-Reichwein-Straße 23, 07745 Jena, Germany
+ *
+ * The project code is licensed under MIT.
+ * See the LICENSE file provided with the code for the full license.
+ */
+
+package org.hkijena.jipipe.desktop.app.ai.assistant;
+
+import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.JIPipeProgressInfo;
+import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
+import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
+import org.hkijena.jipipe.api.acp.AcpRestoreResult;
+import org.hkijena.jipipe.api.acp.AcpSessionManager;
+import org.hkijena.jipipe.api.acp.AcpSessionRecord;
+import org.hkijena.jipipe.api.acp.AcpTranscriptEntry;
+import org.hkijena.jipipe.api.capabilities.JIPipeCapability;
+import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityQuery;
+import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityStatus;
+import org.hkijena.jipipe.api.run.JIPipeRunnable;
+import org.hkijena.jipipe.api.run.JIPipeRunnableExecutor;
+import org.hkijena.jipipe.api.settings.SettingsScope;
+import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
+import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
+import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLogEntry;
+import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpEntryType;
+import org.hkijena.jipipe.desktop.app.chat.ui.JIPipeDesktopAcpChatUI;
+import org.hkijena.jipipe.utils.ThemeUtils;
+import org.hkijena.jipipe.utils.UIUtils;
+
+import javax.swing.*;
+import java.awt.*;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * The AI assistant dock panel: a card layout with the session list card (the
+ * starting view, including the agent picker for a new session) and the chat
+ * card (the active conversation, backed by the
+ * {@link JIPipeDesktopAcpChatUI}). The ACP capability's state is shown as a
+ * compact chip in the header with an "Open AI settings" deep link.
+ * <p>
+ * <b>Session lifecycle.</b> Starting a session creates an
+ * {@link AcpSessionRecord} (cwd = the project's workspace directory), adds it
+ * to {@code project.getAiSessions()} (persisted as the JIPX {@code ai-sessions}
+ * part on save), and opens it on the workbench's {@link AcpAgentRuntime}
+ * (blocking, on a background job). Sending a prompt runs the handle's
+ * blocking {@code sendPrompt} on a background job with the chat input
+ * disabled while the turn is in flight (the busy supplier); the session
+ * manager's {@code onUpdate} sink appends every transcript entry to the chat
+ * UI (the chat UI hops to the EDT for rendering itself). Switching sessions
+ * loads the record's transcript into the chat log (on the EDT) and re-opens
+ * the record (which runs the restore ladder).
+ * <p>
+ * <b>Threading.</b> Every public entry point of this panel must be called on
+ * the EDT except {@link #update(AcpTranscriptEntry)} (the session manager's
+ * update sink, which runs on the SDK update-delivery thread and only touches
+ * the chat UI's off-EDT-safe {@code append} API and the chat log model).
+ * {@code setChatLog} / {@code reloadChatLog} of the chat log UI mutate Swing
+ * synchronously, so they are only called on the EDT (here).
+ */
+public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbenchPanel {
+
+    private static final String CARD_LIST = "list";
+    private static final String CARD_CHAT = "chat";
+    private static final DateTimeFormatter TIME_FORMAT =
+            DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault());
+
+    private final JIPipeDesktopAcpSessionListPanel sessionListPanel;
+    private final JIPipeDesktopAcpChatUI chatUI;
+    private final JPanel cardPanel = new JPanel(new CardLayout());
+    private final CardLayout cards = new CardLayout();
+
+    private final JLabel capabilityChip = new JLabel();
+    private final JLabel activeSessionTitle = new JLabel("", SwingConstants.CENTER);
+    private final JButton backToSessionListButton;
+
+    /**
+     * The hosting workbench, held so the panel can reach the workbench's
+     * SHARED ACP runtime (every AI panel of a workbench opens sessions on the
+     * same agent connections; see
+     * {@link JIPipeDesktopProjectWorkbench#getAcpAgentRuntime()}).
+     */
+    private final JIPipeDesktopProjectWorkbench workbench;
+    /**
+     * The record currently shown in the chat card, or null on the list card.
+     * Volatile: written on the EDT (openSession / showSessionList) and read on
+     * the SDK update-delivery thread (the {@link #update} sink).
+     */
+    private volatile AcpSessionRecord activeRecord;
+    /**
+     * Bumped on every new/switched session: an open job that finishes after
+     * the switch compares its captured generation with the current one and
+     * drops its UI effects (a restore for the OLD session must not badge the
+     * NEW session's title).
+     */
+    private final AtomicInteger openGeneration = new AtomicInteger();
+    /** True while a prompt turn is in flight (drives the chat busy state). */
+    private final AtomicBoolean promptInFlight = new AtomicBoolean(false);
+    /**
+     * The number of opens currently in flight (the blocking restore ladder,
+     * on the background job). Non-zero means the chat input stays disabled
+     * until a handle exists, so a prompt cannot race the open. A counter
+     * (not a boolean) so overlapping opens (switching to session B while A's
+     * open is still running) each increment/decrement independently.
+     */
+    private final AtomicInteger openCount = new AtomicInteger(0);
+    /** The active handle's session id, for the busy supplier and the title. */
+    private final AtomicReference<AcpSessionManager.AcpSession> activeHandle = new AtomicReference<>();
+    /**
+     * This panel's transcript sink, registered on the workbench's shared
+     * session manager. Held as a stable object so the add (constructor) and
+     * remove ({@link #dispose()}) use the SAME reference - a fresh
+     * {@code this::update} method reference each call would not match the
+     * registered one (lambda identity) and the listener would leak.
+     */
+    private final Consumer<AcpTranscriptEntry> transcriptSink = this::update;
+
+    /**
+     * @param workbench the hosting workbench
+     */
+    public JIPipeDesktopAIAssistantPanel(JIPipeDesktopProjectWorkbench workbench) {
+        super(workbench);
+        this.workbench = workbench;
+        this.sessionListPanel = new JIPipeDesktopAcpSessionListPanel(workbench);
+        this.chatUI = new JIPipeDesktopAcpChatUI(workbench);
+        this.backToSessionListButton = UIUtils.createIconOnlyButton("Back to session list",
+                JIPipe.RESOURCES.getIcon16("actions/arrow-left.png"), this::showSessionList);
+        this.backToSessionListButton.setVisible(false);
+        initialize();
+        // This panel's transcript sink: the workbench's shared session manager
+        // fans every entry out to the registered panel sinks; this panel
+        // filters by its own active record (see update). The same reference is
+        // removed in dispose().
+        workbench.addAcpSessionListener(transcriptSink);
+    }
+
+    /**
+     * Starts a new session through the agent picker dialog: the picker is
+     * modal, so the current view (session list or an open chat) stays put
+     * and is left unchanged when the picker is cancelled; the chosen
+     * agent's launch config goes through {@link #startNewSession(AcpLaunchConfig)}.
+     * This is the entry point of the {@code ai.new-session} shortcut action as
+     * well.
+     * <p>
+     * Must be called on the EDT.
+     */
+    public void startNewSessionWithPicker() {
+        JIPipeDesktopAgentPickerPanel picker =
+                new JIPipeDesktopAgentPickerPanel(getDesktopProjectWorkbench(), ensureRuntime());
+        picker.setConfigSelectedCallback(this::startNewSession);
+        showComponentInDialog(picker);
+    }
+
+    /**
+     * The chat's busy state: true while a prompt turn is in flight, or while
+     * the active session is still being opened (the handle does not exist
+     * yet, so a prompt cannot be sent).
+     */
+    private boolean isBusy() {
+        return promptInFlight.get() || openCount.get() > 0;
+    }
+
+    /**
+     * Opens the chat card for the given existing session record: loads its
+     * transcript into the chat log (on the EDT) and re-opens the record on
+     * the runtime (the restore ladder applies, on a background job). The
+     * session manager's restore result is shown as a badge in the title.
+     * <p>
+     * Must be called on the EDT.
+     *
+     * @param record the session to open, may be null (shows the list instead)
+     */
+    public void openSession(AcpSessionRecord record) {
+        if (record == null) {
+            showSessionList();
+            return;
+        }
+        activeRecord = record;
+        // The previous handle stops being promptable immediately: a prompt
+        // sent while the new open job is in flight would otherwise reach the
+        // OLD session while the chat shows the new one. The handle itself
+        // stays open (its in-flight turn, if any, keeps streaming into the
+        // record); only the panel's prompt target and busy state move.
+        activeHandle.set(null);
+        promptInFlight.set(false);
+        // The input stays disabled while the (blocking) restore ladder runs.
+        openCount.incrementAndGet();
+        chatUI.setBusySupplier(this::isBusy);
+        cards.show(this, CARD_CHAT);
+        backToSessionListButton.setVisible(true);
+        chatUI.getChatLog().setEntries(transcriptEntries(record));
+        updateActiveTitle(record, null);
+        int generation = openGeneration.incrementAndGet();
+        startOpenJob(record, generation);
+    }
+
+    /**
+     * Starts a new session with the given agent launch config: creates the
+     * record, adds it to the project (persisted with the project), and opens
+     * it (blocking, on a background job).
+     * <p>
+     * Must be called on the EDT.
+     *
+     * @param config the agent's launch config (from the agent picker), may be
+     *               null (the session list is shown instead)
+     */
+    public void startNewSession(AcpLaunchConfig config) {
+        if (config == null || config.getId() == null || config.getId().isBlank()) {
+            showSessionList();
+            return;
+        }
+        AcpSessionRecord record = AcpSessionRecord.create(
+                UUID.randomUUID().toString(),
+                config.getName() != null ? config.getName() : config.getId(),
+                config.getId(),
+                cwd().toString());
+        getProject().getAiSessions().add(record);
+        getDesktopProjectWorkbench().setProjectModified(true);
+        sessionListPanel.refresh();
+        openSession(record);
+    }
+
+    /**
+     * Sends a prompt to the active session: runs the handle's blocking
+     * {@code sendPrompt} on a background job, with the chat input disabled
+     * while the turn is in flight (the busy supplier). A null active handle
+     * (the session is not open yet, or open failed) appends an error line to
+     * the chat instead of silently dropping the prompt.
+     * <p>
+     * Must be called on the EDT.
+     *
+     * @param text the user's message
+     */
+    public void sendPrompt(String text) {
+        if (text == null || text.isBlank() || activeRecord == null) {
+            return;
+        }
+        AcpSessionManager.AcpSession handle = activeHandle.get();
+        if (handle == null) {
+            // No live handle: either the session is still opening (the input
+            // is disabled while the restore ladder runs, so this is a no-op,
+            // not an error) or the open failed / was never opened (show the
+            // failure in the chat, the prompt is not dropped).
+            if (openCount.get() == 0) {
+                chatUI.appendUiEntry(JIPipeDesktopAcpEntryType.ERROR,
+                        "The session is not open. Select the session again or start a new one.");
+            }
+            return;
+        }
+        if (!promptInFlight.compareAndSet(false, true)) {
+            return; // a turn is already in flight; the input is disabled anyway
+        }
+        // The input is disabled from the moment the prompt is sent (including
+        // the queue wait), not only once the job thread starts running.
+        chatUI.setBusySupplier(this::isBusy);
+        JIPipeRunnableExecutor executor = ensureRuntime().getExecutor();
+        JIPipeRunnable runnable = new JIPipeRunnable() {
+            private final UUID uuid = UUID.randomUUID();
+            private JIPipeProgressInfo progressInfo = new JIPipeProgressInfo();
+
+            @Override
+            public UUID getRunUUID() {
+                return uuid;
+            }
+
+            @Override
+            public JIPipeProgressInfo getProgressInfo() {
+                return progressInfo;
+            }
+
+            @Override
+            public String getTaskLabel() {
+                return "AI prompt turn";
+            }
+
+            @Override
+            public void setProgressInfo(JIPipeProgressInfo progressInfo) {
+                this.progressInfo = progressInfo;
+            }
+
+            @Override
+            public void run() {
+                try {
+                    // A closed handle (its connection died) throws
+                    // IllegalStateException, caught and logged below.
+                    handle.sendPrompt(text);
+                } catch (RuntimeException e) {
+                    // The session manager appends a NOTICE with the error to
+                    // the transcript (and the chat UI shows it); the exception
+                    // is not rethrown (a prompt failure dialog would be
+                    // redundant with the chat line).
+                    progressInfo.log("AI prompt failed: " + e.getMessage());
+                } finally {
+                    // Only clear the busy state when THIS session is still
+                    // the active one: if the user switched away mid-turn, the
+                    // turn keeps streaming into the old record in the
+                    // background, but the chat view (now showing the new
+                    // session) is already un-busy from the switch.
+                    if (activeHandle.get() == handle) {
+                        promptInFlight.set(false);
+                    }
+                    // Re-arm the chat UI's busy supplier (it re-evaluates
+                    // isBusy) so the input re-enables immediately when the
+                    // turn ends and no open is in flight.
+                    SwingUtilities.invokeLater(() -> chatUI.setBusySupplier(JIPipeDesktopAIAssistantPanel.this::isBusy));
+                }
+            }
+        };
+        executor.enqueue(runnable);
+    }
+
+    /**
+     * Cancels the running prompt turn of the active session (the stop button).
+     * Must be called on the EDT.
+     */
+    public void cancelPrompt() {
+        AcpSessionManager.AcpSession handle = activeHandle.get();
+        if (handle != null) {
+            handle.cancel();
+        }
+    }
+
+    /**
+     * The chat UI's update sink: the session manager fires every transcript
+     * entry of every open session here, exactly once, on the SDK update
+     * delivery thread (not the EDT). Only entries of the ACTIVE record are
+     * rendered (the chat log shows one session at a time); the record's
+     * transcript itself is updated by the session manager independently of
+     * this sink, so no data is lost for non-active sessions.
+     *
+     * @param entry the transcript entry (any open session)
+     */
+    public void update(AcpTranscriptEntry entry) {
+        AcpSessionRecord record = activeRecord;
+        if (entry == null || record == null) {
+            return;
+        }
+        // Only the active session's entries are rendered (the chat log shows
+        // one session at a time). The entry's owning record is identified by
+        // the record's live transcript: the session manager appends the
+        // entry to exactly one record before fanning it out, so the entry is
+        // "active" when it is contained in the active record's transcript
+        // (entries are immutable records, identity == value). The read is
+        // synchronized on the record: the manager appends under that lock
+        // (a concurrent add is never seen as a torn/partial list). The chat
+        // UI's append is off-EDT-safe (it hops to the EDT itself).
+        boolean isEntryOfActiveRecord;
+        synchronized (record) {
+            isEntryOfActiveRecord = record.getTranscript().contains(entry);
+        }
+        if (isEntryOfActiveRecord) {
+            chatUI.append(entry);
+        }
+    }
+
+    /**
+     * Closes the panel: detaches this panel's update sink from the workbench's
+     * shared session manager and closes the active handle. Idempotent. Must be
+     * called on the EDT.
+     * <p>
+     * The workbench's shared ACP runtime is NOT torn down here: it is owned
+     * by the workbench (see {@link JIPipeDesktopProjectWorkbench#dispose()})
+     * and outlives individual editors, so closing one AI panel does not kill
+     * the agent processes that another open panel (or the session list) still
+     * uses.
+     */
+    public void dispose() {
+        workbench.removeAcpSessionListener(transcriptSink);
+        activeHandle.set(null);
+    }
+
+    private void initialize() {
+        setLayout(new BorderLayout());
+
+        // Header: the ACP capability chip + the "Open AI settings" deep link.
+        JPanel header = new JPanel(new BorderLayout(8, 0));
+        header.setOpaque(false);
+        header.setBorder(UIUtils.createEmptyBorder(6));
+        capabilityChip.setForeground(UIManager.getColor("Label.foreground"));
+        capabilityChip.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(ThemeUtils.getCurrentStyle().getBorderColor(), 1),
+                UIUtils.createEmptyBorder(3)));
+        header.add(capabilityChip, BorderLayout.WEST);
+        JButton openSettingsButton = UIUtils.createIconOnlyButton("Open AI settings",
+                JIPipe.RESOURCES.getIcon16("actions/configure.png"), () ->
+                        getDesktopProjectWorkbench().openSettingsSection(
+                                SettingsScope.APPLICATION, "org.hkijena.jipipe:ai-store"));
+        header.add(openSettingsButton, BorderLayout.EAST);
+        refreshCapabilityChip();
+        add(header, BorderLayout.NORTH);
+
+        // Session list card
+        sessionListPanel.setSessionSelectedCallback(this::openSession);
+        sessionListPanel.setNewSessionCallback(this::startNewSessionWithPicker);
+        cardPanel.add(sessionListPanel, CARD_LIST);
+
+        // Chat card
+        JPanel chatCard = new JPanel(new BorderLayout(8, 8));
+        chatCard.setOpaque(false);
+        chatCard.setBorder(UIUtils.createEmptyBorder(6));
+        activeSessionTitle.setFont(activeSessionTitle.getFont().deriveFont(Font.BOLD));
+        JPanel chatHeader = new JPanel(new BorderLayout(8, 0));
+        chatHeader.setOpaque(false);
+        chatHeader.add(activeSessionTitle, BorderLayout.CENTER);
+        chatHeader.add(backToSessionListButton, BorderLayout.WEST);
+        chatCard.add(chatHeader, BorderLayout.NORTH);
+        chatUI.setSendCallback(this::sendPrompt);
+        chatUI.setCancelCallback(v -> cancelPrompt());
+        chatCard.add(chatUI, BorderLayout.CENTER);
+        cardPanel.add(chatCard, CARD_CHAT);
+        cardPanel.setLayout(cards);
+        add(cardPanel, BorderLayout.CENTER);
+
+        // The chip re-reads the live registry on resize (cheap) so a
+        // capability change while the dock is visible is reflected without a
+        // panel rebuild.
+        addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                refreshCapabilityChip();
+            }
+        });
+
+        // Start on the session list, with the project's sessions loaded.
+        sessionListPanel.refresh();
+        cards.show(this, CARD_LIST);
+    }
+
+    private void showSessionList() {
+        activeRecord = null;
+        activeHandle.set(null);
+        // The chat input is hidden on the list card; reset the per-session
+        // prompt flag so reopening a session starts from a clean busy state.
+        // (A turn in flight on the previous handle finishes in the
+        // background; its finally block only clears the flag when that handle
+        // is still the active one, which it no longer is.)
+        promptInFlight.set(false);
+        chatUI.setBusySupplier(this::isBusy);
+        openGeneration.incrementAndGet();
+        backToSessionListButton.setVisible(false);
+        sessionListPanel.refresh();
+        cards.show(this, CARD_LIST);
+    }
+
+    /**
+     * @return the working directory for a new session: the workbench's shared
+     *         ACP runtime resolves it from the project (the JIPX workspace's
+     *         base directory when available, else the project's temporary
+     *         base directory). Never null.
+     */
+    private Path cwd() {
+        return ensureRuntime().cwd();
+    }
+
+    private AcpAgentRuntime ensureRuntime() {
+        return workbench.getAcpAgentRuntime();
+    }
+
+    /**
+     * The blocking open (restore ladder) of a record, on a background job.
+     * The result badges the active session title; a failed open (e.g. the
+     * agent could not start) shows an error line in the chat instead of
+     * failing silently.
+     */
+    private void startOpenJob(AcpSessionRecord record, int generation) {
+        AcpAgentRuntime rt = ensureRuntime();
+        JIPipeRunnable runnable = new JIPipeRunnable() {
+            private final UUID uuid = UUID.randomUUID();
+            private JIPipeProgressInfo progressInfo = new JIPipeProgressInfo();
+
+            @Override
+            public UUID getRunUUID() {
+                return uuid;
+            }
+
+            @Override
+            public JIPipeProgressInfo getProgressInfo() {
+                return progressInfo;
+            }
+
+            @Override
+            public String getTaskLabel() {
+                return "Opening AI session";
+            }
+
+            @Override
+            public void setProgressInfo(JIPipeProgressInfo progressInfo) {
+                this.progressInfo = progressInfo;
+            }
+
+            @Override
+            public void run() {
+                try {
+                    AcpSessionManager.AcpSession handle = rt.getSessions().open(record);
+                    if (openGeneration.get() != generation) {
+                        // The user switched to (or started) another session
+                        // while this open was in flight: do not adopt this
+                        // handle. Close it so it does not linger; the
+                        // manager's open() may have already closed it if the
+                        // newer open reused the same record (close is
+                        // idempotent).
+                        handle.close();
+                        return;
+                    }
+                    activeHandle.set(handle);
+                    SwingUtilities.invokeLater(() ->
+                            updateActiveTitle(record, handle.getRestoreResult()));
+                } catch (RuntimeException e) {
+                    if (openGeneration.get() != generation) {
+                        return;
+                    }
+                    progressInfo.log("Opening the AI session failed: " + e.getMessage());
+                    SwingUtilities.invokeLater(() -> chatUI.appendUiEntry(
+                            JIPipeDesktopAcpEntryType.ERROR,
+                            "Could not open the AI session: " + e.getMessage()));
+                } finally {
+                    // Release this open's hold on the busy state (exactly
+                    // once, on every path), and re-arm the chat UI so it
+                    // re-evaluates isBusy() (e.g. re-enables the input once
+                    // no opens are in flight).
+                    openCount.decrementAndGet();
+                    SwingUtilities.invokeLater(() -> chatUI.setBusySupplier(JIPipeDesktopAIAssistantPanel.this::isBusy));
+                }
+            }
+        };
+        rt.getExecutor().enqueue(runnable);
+    }
+
+    private void updateActiveTitle(AcpSessionRecord record, AcpRestoreResult restore) {
+        String base = record.getTitle() != null && !record.getTitle().isBlank()
+                ? record.getTitle()
+                : record.getId();
+        String time = TIME_FORMAT.format(Instant.ofEpochMilli(record.getUpdatedAtEpochMs()));
+        String badge = restore == null ? "" : "  [" + badgeLabel(restore) + "]";
+        activeSessionTitle.setText(base + "  (" + time + ")" + badge);
+    }
+
+    /**
+     * The human-readable label of a restore rung (the AcpRestoreResult's
+     * badge keys are i18n placeholders not registered with any resource
+     * bundle, so the panel renders the rung directly).
+     */
+    private static String badgeLabel(AcpRestoreResult restore) {
+        return switch (restore.mode()) {
+            case AcpRestoreResult.MODE_NATIVE -> "restored";
+            case AcpRestoreResult.MODE_REINJECT -> "history re-injected";
+            default -> "new session";
+        };
+    }
+
+    private void refreshCapabilityChip() {
+        JIPipeCapability acpClient = null;
+        for (JIPipeCapability capability : JIPipe.getCapabilities().getCapabilities()) {
+            if ("ai:acp-client".equals(capability.getId())) {
+                acpClient = capability;
+                break;
+            }
+        }
+        if (acpClient == null) {
+            capabilityChip.setText("AI");
+            return;
+        }
+        JIPipeCapabilityQuery query = JIPipe.getCapabilities().query(acpClient.getId());
+        JIPipeCapabilityStatus.State state = query.status().state();
+        capabilityChip.setText("ACP client: " + stateLabel(state));
+        capabilityChip.setToolTipText(query.status().blockedBy().isEmpty()
+                ? null
+                : "Blocked by: " + String.join(", ", query.status().blockedBy()));
+    }
+
+    private static String stateLabel(JIPipeCapabilityStatus.State state) {
+        return switch (state) {
+            case AVAILABLE -> "available";
+            case NEEDS_SETUP -> "needs setup";
+            case BLOCKED -> "blocked";
+            case MISSING -> "missing";
+            case UNAVAILABLE -> "unavailable";
+        };
+    }
+
+    /**
+     * The record's transcript as chat log display entries. Replayed through a
+     * throwaway log so the streaming merge (same message id + mergeable type
+     * appends to the last entry) is applied: a reloaded session shows one
+     * merged agent row, exactly as the live stream rendered it, not one row
+     * per chunk.
+     */
+    private static List<JIPipeDesktopAcpChatLogEntry> transcriptEntries(AcpSessionRecord record) {
+        List<AcpTranscriptEntry> transcript = record.getTranscript();
+        if (transcript == null || transcript.isEmpty()) {
+            return List.of();
+        }
+        org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLog mergeLog =
+                new org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLog();
+        for (AcpTranscriptEntry entry : transcript) {
+            mergeLog.appendStreaming(entry);
+        }
+        return new ArrayList<>(mergeLog.getEntries());
+    }
+
+    /**
+     * Shows a component in a modal dialog centered on the workbench's window.
+     */
+    private void showComponentInDialog(JComponent component) {
+        Window window = getDesktopProjectWorkbench().getWindow();
+        Frame frame = window instanceof Frame frameWindow ? frameWindow : null;
+        JDialog dialog = new JDialog(frame, "Choose an agent", true);
+        component.setPreferredSize(new Dimension(420, 320));
+        component.setMaximumSize(new Dimension(420, 600));
+        if (component instanceof JIPipeDesktopAgentPickerPanel picker) {
+            picker.setHostDialog(dialog);
+        }
+        JScrollPane scroll = new JScrollPane(component,
+                JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        dialog.getContentPane().add(scroll, BorderLayout.CENTER);
+        dialog.pack();
+        dialog.setLocationRelativeTo(getDesktopProjectWorkbench().getWindow());
+        UIUtils.addEscapeListener(dialog);
+        // The picker is opened repeatedly (one dialog per "New session");
+        // dispose on close so hidden dialogs do not accumulate.
+        dialog.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosed(WindowEvent e) {
+                dialog.dispose();
+            }
+        });
+        dialog.setVisible(true);
+    }
+}

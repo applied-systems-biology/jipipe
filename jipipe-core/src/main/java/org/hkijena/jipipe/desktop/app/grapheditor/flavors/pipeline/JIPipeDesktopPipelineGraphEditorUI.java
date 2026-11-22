@@ -28,6 +28,7 @@ import org.hkijena.jipipe.api.settings.JIPipeSettingKey;
 import org.hkijena.jipipe.api.settings.SettingsBinding;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
+import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAIAssistantPanel;
 import org.hkijena.jipipe.desktop.app.batchassistant.JIPipeDesktopDataBatchAssistantUI;
 import org.hkijena.jipipe.desktop.app.cache.JIPipeDesktopAlgorithmCacheBrowserUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.addnodepanel.JIPipeDesktopNodeBrowser;
@@ -81,6 +82,7 @@ import org.hkijena.jipipe.desktop.commons.components.parameters.JIPipeDesktopPar
 import org.hkijena.jipipe.desktop.commons.components.tools.JIPipeDesktopExpressionCalculatorUI;
 import org.hkijena.jipipe.plugins.parameters.library.pairs.StringAndStringPairParameterList;
 import org.hkijena.jipipe.plugins.parameters.ui.api.JIPipeDesktopScriptParameterEditorUI;
+import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.plugins.settings.SettingsKeys;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeGeneralUIApplicationSettings;
 import org.hkijena.jipipe.utils.DocumentationUtils;
@@ -107,6 +109,14 @@ public class JIPipeDesktopPipelineGraphEditorUI extends JIPipeDesktopGraphEditor
     public static final String DOCK_NODE_CONTEXT_INPUT_MANAGER = "_INPUT_MANAGER";
     public static final String DOCK_NODE_CONTEXT_RESULTS = "_RESULTS";
     public static final String DOCK_QUICK_GUIDE = "QUICK_GUIDE";
+
+    /**
+     * The AI assistant panel, held so {@link #dispose()} can release this
+     * editor's AI session listener with the editor (the panel's update sink is
+     * registered on the workbench's shared ACP runtime, which outlives
+     * individual editor tabs).
+     */
+    private JIPipeDesktopAIAssistantPanel aiAssistantPanel;
 
     /**
      * The live binding to {@link SettingsKeys#PIPELINE_DOCK_STATE}. Created
@@ -310,6 +320,26 @@ public class JIPipeDesktopPipelineGraphEditorUI extends JIPipeDesktopGraphEditor
                 false,
                 0,
                 new JIPipeDesktopPipelineCodePanel(this));
+
+        // The AI assistant dock: registered only when the AI feature is
+        // enabled AND this editor is hosted on a project workbench (the panel
+        // needs a project). The enable guard is applied at BUILD time only:
+        // a live "enable-ai" toggle while this editor is open does not add or
+        // remove the dock (the workbench's own listener rebuilds the status
+        // bar item, not the docks). A user who toggles AI live must open a
+        // fresh editor tab (or restart) to pick up the dock change - the dock
+        // state is re-derived from the setting on every editor build.
+        if (AIApplicationSettings.getInstance().isEnableAI()
+                && getDesktopWorkbench() instanceof JIPipeDesktopProjectWorkbench projectWorkbench) {
+            aiAssistantPanel = new JIPipeDesktopAIAssistantPanel(projectWorkbench);
+            getDockPanel().addDockPanel(DOCK_AI_ASSISTANT,
+                    "AI",
+                    JIPipe.RESOURCES.getIcon24("actions/ai.png"),
+                    JIPipeDesktopDockPanel.PanelLocation.TopRight,
+                    false,
+                    1,
+                    aiAssistantPanel);
+        }
     }
 
     @Override
@@ -588,6 +618,10 @@ public class JIPipeDesktopPipelineGraphEditorUI extends JIPipeDesktopGraphEditor
 
     @Override
     public void dispose() {
+        if (aiAssistantPanel != null) {
+            aiAssistantPanel.dispose();
+            aiAssistantPanel = null;
+        }
         if (nodeBrowser != null) {
             nodeBrowser.dispose();
             nodeBrowser = null;
@@ -614,6 +648,10 @@ public class JIPipeDesktopPipelineGraphEditorUI extends JIPipeDesktopGraphEditor
         state.put(DOCK_NODE_CONTEXT_INPUT_MANAGER, false, JIPipeDesktopDockPanel.PanelLocation.TopRight);
         state.put(DOCK_NODE_CONTEXT_RESULTS, false, JIPipeDesktopDockPanel.PanelLocation.TopRight);
         state.put(DOCK_NODE_CONTEXT_HELP, true, JIPipeDesktopDockPanel.PanelLocation.BottomRight);
+
+        if (AIApplicationSettings.getInstance().isEnableAI()) {
+            state.put(DOCK_AI_ASSISTANT, false, JIPipeDesktopDockPanel.PanelLocation.TopRight);
+        }
 
         state.getPins().put("right", JIPipeDesktopGraphEditorUI.DOCK_CONTEXT_PANEL);
 

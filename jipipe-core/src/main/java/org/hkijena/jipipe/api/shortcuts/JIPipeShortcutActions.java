@@ -253,6 +253,29 @@ public final class JIPipeShortcutActions {
                             List.of(stroke("control shift pressed P"))))
                     .build();
 
+    // ==================== AI ====================
+    // category "AI"; FAMILY_PROJECT; unassigned by default (the command bar
+    // lists them; a binding can be added in the keyboard settings)
+
+    /**
+     * Opens the AI assistant panel (the "AI" dock) of the current view.
+     */
+    public static final JIPipeShortcutAction AI_OPEN_PANEL =
+            JIPipeShortcutAction.builder("org.hkijena.jipipe:ai.open-panel", "AI: open panel", "AI")
+                    .description("Opens the AI assistant panel (the AI dock) of the current view")
+                    .scopeFamily(JIPipeShortcutAction.FAMILY_PROJECT)
+                    .textInputSafe(true)
+                    .build();
+    /**
+     * Starts a new AI session (agent picker first).
+     */
+    public static final JIPipeShortcutAction AI_NEW_SESSION =
+            JIPipeShortcutAction.builder("org.hkijena.jipipe:ai.new-session", "AI: new session", "AI")
+                    .description("Starts a new AI session (opens the agent picker)")
+                    .scopeFamily(JIPipeShortcutAction.FAMILY_PROJECT)
+                    .textInputSafe(true)
+                    .build();
+
     // ==================== Context actions: selection ====================
 
     /**
@@ -693,6 +716,8 @@ public final class JIPipeShortcutActions {
             EDITOR_MOVE_SELECTION_LEFT, EDITOR_MOVE_SELECTION_RIGHT, EDITOR_MOVE_SELECTION_UP, EDITOR_MOVE_SELECTION_DOWN,
             // Menus
             PROJECT_NEW, PROJECT_OPEN, PROJECT_SAVE, PROJECT_SAVE_AS, COMMAND_BAR_OPEN,
+            // AI
+            AI_OPEN_PANEL, AI_NEW_SESSION,
             // Selection
             NODE_SELECT_ALL, NODE_SELECT_AND_MOVE_HERE, NODE_ISOLATE,
             NODE_COPY, EDGE_COPY, NODE_CUT, NODE_PASTE, NODE_DUPLICATE, NODE_DUPLICATE_WITH_INPUTS,

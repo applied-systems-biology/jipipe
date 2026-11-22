@@ -20,6 +20,7 @@ import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.settings.JIPipeSettingKey;
 import org.hkijena.jipipe.api.settings.SettingsBinding;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
+import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAIAssistantPanel;
 import org.hkijena.jipipe.desktop.app.grapheditor.addnodepanel.JIPipeDesktopNodeBrowser;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorLogPanel;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI;
@@ -67,6 +68,7 @@ import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopRunSetsListEditor;
 import org.hkijena.jipipe.desktop.commons.components.tools.JIPipeDesktopExpressionCalculatorUI;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.parameters.library.pairs.StringAndStringPairParameterList;
+import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.plugins.settings.SettingsKeys;
 import org.hkijena.jipipe.utils.json.JsonUtils;
 import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
@@ -101,6 +103,13 @@ public class JIPipeDesktopCompartmentsGraphEditorUI extends JIPipeDesktopGraphEd
      * pinned-ids binding with the editor.
      */
     private JIPipeDesktopNodeBrowser nodeBrowser;
+    /**
+     * The AI assistant panel, held so {@link #dispose()} can release this
+     * editor's AI session listener with the editor (the panel's update sink is
+     * registered on the workbench's shared ACP runtime, which outlives
+     * individual editor tabs).
+     */
+    private JIPipeDesktopAIAssistantPanel aiAssistantPanel;
 
     /**
      * @param workbenchUI The workbench UI
@@ -212,6 +221,20 @@ public class JIPipeDesktopCompartmentsGraphEditorUI extends JIPipeDesktopGraphEd
                 JIPipeDesktopDockPanel.PanelLocation.BottomRight,
                 false,
                 0, new JIPipeDesktopGraphEditorErrorPanel(getDesktopWorkbench(), this));
+
+        // The AI assistant dock (same guard and location as the pipeline
+        // editor; the compartments editor is always hosted on a project
+        // workbench, so no instanceof check is needed here).
+        if (AIApplicationSettings.getInstance().isEnableAI()) {
+            aiAssistantPanel = new JIPipeDesktopAIAssistantPanel(getProjectWorkbench());
+            getDockPanel().addDockPanel(DOCK_AI_ASSISTANT,
+                    "AI",
+                    JIPipe.RESOURCES.getIcon24("actions/ai.png"),
+                    JIPipeDesktopDockPanel.PanelLocation.TopRight,
+                    false,
+                    1,
+                    aiAssistantPanel);
+        }
     }
 
 
@@ -435,6 +458,10 @@ public class JIPipeDesktopCompartmentsGraphEditorUI extends JIPipeDesktopGraphEd
 
     @Override
     public void dispose() {
+        if (aiAssistantPanel != null) {
+            aiAssistantPanel.dispose();
+            aiAssistantPanel = null;
+        }
         if (nodeBrowser != null) {
             nodeBrowser.dispose();
             nodeBrowser = null;
@@ -460,6 +487,11 @@ public class JIPipeDesktopCompartmentsGraphEditorUI extends JIPipeDesktopGraphEd
         state.put(DOCK_NODE_CONTEXT_PARAMETERS, true, JIPipeDesktopDockPanel.PanelLocation.TopRight);
         state.put(DOCK_NODE_CONTEXT_SLOT_MANAGER, false, JIPipeDesktopDockPanel.PanelLocation.TopRight);
         state.put(DOCK_NODE_CONTEXT_RESULTS, false, JIPipeDesktopDockPanel.PanelLocation.TopRight);
+
+        if (AIApplicationSettings.getInstance().isEnableAI()) {
+            state.put(DOCK_AI_ASSISTANT, false,
+                    JIPipeDesktopDockPanel.PanelLocation.TopRight);
+        }
 
         state.getPins().put("right", JIPipeDesktopGraphEditorUI.DOCK_CONTEXT_PANEL);
 

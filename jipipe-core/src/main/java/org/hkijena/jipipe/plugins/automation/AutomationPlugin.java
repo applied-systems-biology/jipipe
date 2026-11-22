@@ -11,6 +11,7 @@ import org.hkijena.jipipe.api.parameters.JIPipeParameterArchetype;
 import org.hkijena.jipipe.desktop.app.automation.JIPipeDesktopMCPPermissionsEditorUI;
 import org.hkijena.jipipe.plugins.automation.settings.MCPApplicationSettings;
 import org.hkijena.jipipe.plugins.automation.settings.MCPPermissionStates;
+import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.api.service.JIPipeService;
 import org.hkijena.jipipe.plugins.JIPipePrepackagedDefaultJavaPlugin;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
@@ -209,14 +210,19 @@ public class AutomationPlugin extends JIPipePrepackagedDefaultJavaPlugin {
     }
 
     /**
-     * Presence probe for the {@code ai:acp-client} capability. The ACP client
-     * layer is not implemented yet, so the probe is a constant-unavailable
-     * placeholder; the ACP client plan (#1376, companion plan
-     * 2026-11-21-acp-client-panel) flips it to a real availability check when
-     * the client lands.
+     * Presence probe for the {@code ai:acp-client} capability: the ACP client
+     * layer (JIPipe acting as an ACP client) is available when the AI feature
+     * is enabled, mirroring the {@code ai:mcp} probe. Whether at least one
+     * external agent is actually launchable is the separate {@code acp:agent}
+     * capability (its probe is wired in the ACP client plan, Task 15).
      */
     private static Supplier<JIPipeCapabilityStatus.State> acpClientServiceProbe() {
-        return () -> JIPipeCapabilityStatus.State.UNAVAILABLE;
+        return () -> {
+            AIApplicationSettings settings = AIApplicationSettings.getInstance();
+            return settings != null && settings.isEnableAI()
+                    ? JIPipeCapabilityStatus.State.AVAILABLE
+                    : JIPipeCapabilityStatus.State.UNAVAILABLE;
+        };
     }
 
     @Override

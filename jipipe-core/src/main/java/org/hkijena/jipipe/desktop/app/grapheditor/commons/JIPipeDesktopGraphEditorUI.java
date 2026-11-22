@@ -38,6 +38,7 @@ import org.hkijena.jipipe.api.shortcuts.JIPipeShortcutSettings;
 import org.hkijena.jipipe.api.shortcuts.KeymapSettings;
 import org.hkijena.jipipe.desktop.JIPipeDesktop;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
+import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAIAssistantPanel;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchPanel;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.canvas.JIPipeDesktopGraphCanvasGrid;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.canvas.events.JIPipeDesktopGraphCanvasUINodeSelectedEvent;
@@ -105,6 +106,13 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
     public static final String DOCK_CONTEXT_PANEL = "CONTEXT_PANEL";
     public static final String DOCK_FIND = "FIND";
     public static final String DOCK_RELATIONS = "RELATIONS";
+    /**
+     * The AI assistant dock. Shared by the pipeline and compartments editors
+     * (and the project overview), registered when the AI feature is enabled,
+     * and answered by the editor's shortcut scope for the {@code ai.open-panel}
+     * / {@code ai.new-session} actions.
+     */
+    public static final String DOCK_AI_ASSISTANT = "AI_ASSISTANT";
 
     /**
      * Maps the graph editor tool classes to the ids of the shortcut actions
@@ -475,6 +483,26 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
                 return () -> canvasUI.moveSelection(0, -1, false);
             } else if (JIPipeShortcutActions.EDITOR_MOVE_SELECTION_DOWN.id().equals(actionId)) {
                 return () -> canvasUI.moveSelection(0, 1, false);
+            } else if (JIPipeShortcutActions.AI_OPEN_PANEL.id().equals(actionId)) {
+                // The AI dock: activate the panel when this editor holds one
+                // (it is registered only when the AI feature is enabled AND
+                // this editor is hosted on a project workbench). A non-project
+                // editor (a bare graph tab) declines, so the action stays
+                // listed in the command bar but unresolvable there.
+                if (getDockPanel().containsPanel(DOCK_AI_ASSISTANT)) {
+                    return () -> getDockPanel().activatePanel(DOCK_AI_ASSISTANT, true);
+                }
+                return null;
+            } else if (JIPipeShortcutActions.AI_NEW_SESSION.id().equals(actionId)) {
+                // A new AI session: the panel shows the agent picker. The
+                // panel is reached through the dock component; a missing
+                // panel (AI disabled) declines the action.
+                JIPipeDesktopAIAssistantPanel panel = getDockPanel().getPanelComponent(DOCK_AI_ASSISTANT,
+                        JIPipeDesktopAIAssistantPanel.class);
+                if (panel != null) {
+                    return panel::startNewSessionWithPicker;
+                }
+                return null;
             } else {
                 return null;
             }
