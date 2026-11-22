@@ -221,6 +221,16 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
                     AcpLaunchConfig config = runtime.launchConfigFor(entry);
                     if (config != null) {
                         projectWorkbench.startAIChatSession(config);
+                    } else {
+                        // The row said Chat, so the agent was installed when the
+                        // page rendered; if it vanished since (uninstall, cache
+                        // rewrite), say so instead of dropping the click silently.
+                        JOptionPane.showMessageDialog(this,
+                                "The agent '" + (entry.name() != null ? entry.name() : entry.id())
+                                        + "' is no longer installed. "
+                                        + "Install it again from this page to chat with it.",
+                                "Agent not installed",
+                                JOptionPane.WARNING_MESSAGE);
                     }
                 };
             } else if ("Install".equals(row.actionLabel())) {

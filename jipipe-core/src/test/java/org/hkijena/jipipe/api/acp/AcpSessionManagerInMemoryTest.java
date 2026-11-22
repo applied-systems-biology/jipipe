@@ -24,9 +24,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * the manager drives the real connection lifecycle (open, prompt, restore
  * ladder, close, connection death), and the assertions check the session
  * record's transcript, the ACP requests the agent received, and the restore
- * rung. The first test is the plan's scaffold (a raw round-trip through the
- * in-memory pair, plus the one-line agent start that makes initialize()
- * answer); the rest drive the session manager.
+ * rung. One test pins the in-memory transport path itself (a client built on
+ * the pair, prompt echoed by the agent, updates captured by a session update
+ * handler); the rest drive the session manager.
  */
 class AcpSessionManagerInMemoryTest {
     /**
