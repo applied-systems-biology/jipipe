@@ -24,6 +24,7 @@ import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPan
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.plugins.ai.EmbeddingApplicationSettings;
 import org.hkijena.jipipe.plugins.ai.environments.EmbeddingModelEnvironment;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopAIStoreApplicationSettings;
 import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
@@ -120,7 +121,11 @@ public class JIPipeDesktopAIMonitorOverviewPage extends JIPipeDesktopAIMonitorPa
 
     private void openAIConfig() {
         if (getDesktopWorkbench() instanceof JIPipeDesktopProjectWorkbench projectWorkbench) {
-            projectWorkbench.openSettingsSection(SettingsScope.APPLICATION, "org.hkijena.jipipe:ai");
+            // The AI Setup page (the capability cards). The org.hkijena.jipipe:ai
+            // sheet is absorbed: deep links to it fall back to the default
+            // selection with only a log warning.
+            projectWorkbench.openSettingsSection(SettingsScope.APPLICATION,
+                    JIPipeDesktopAIStoreApplicationSettings.ID);
         }
     }
 
