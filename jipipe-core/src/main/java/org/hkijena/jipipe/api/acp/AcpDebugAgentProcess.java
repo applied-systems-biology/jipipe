@@ -1,0 +1,593 @@
+package org.hkijena.jipipe.api.acp;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * The debug agent process: a wire-level ACP agent over stdio (one NDJSON
+ * JSON-RPC message per line) that exists to exercise the AI panel's client
+ * implementation without any external tooling. Started as a child JVM through
+ * the launch config of {@link AcpDebugAgent} (the same JVM spawn pattern as the
+ * MCP broker).
+ * <p>
+ * <b>Wire discipline:</b> every outgoing message is written under the write
+ * lock and flushed immediately, so updates and responses never interleave
+ * mid-line. Requests are dispatched to worker threads (a turn can block on a
+ * permission answer while the reader keeps consuming stdin); responses and
+ * notifications are handled inline on the reader thread.
+ * <p>
+ * <b>Slash commands</b> (the first token of the prompt decides, case
+ * insensitive): {@code /help}, {@code /permission}, {@code /choice},
+ * {@code /multi}, {@code /slow}, {@code /long}, {@code /usage}, and
+ * {@code /mcp} (a real call against the JIPipe MCP broker discovered under
+ * {@code JIPIPE_USER_DIR}). Plain text gets the mode/model-prefixed greeting.
+ */
+public class AcpDebugAgentProcess {
+
+    private static final long PERMISSION_TIMEOUT_SECONDS = 280;
+
+    private final ObjectMapper mapper = new ObjectMapper();
+    private final Object writeLock = new Object();
+    private final AtomicInteger nextRequestId = new AtomicInteger(9000);
+    private final AtomicInteger nextSessionNumber = new AtomicInteger(0);
+
+    private volatile String sessionId = "";
+    private volatile String currentMode = "chat";
+    private volatile String currentModel = "mock-small";
+    private volatile boolean cancelled = false;
+    /** The id of the outstanding {@code session/request_permission} request, or 0. */
+    private volatile int outstandingPermissionRequestId = 0;
+    /** Completes when the outstanding permission ask is answered or cancelled. */
+    private final BlockingQueue<JsonNode> permissionAnswers = new LinkedBlockingQueue<>();
+
+    /**
+     * Runs the agent loop on the process's stdio.
+     *
+     * @param args ignored (the agent needs no arguments)
+     * @throws IOException on a stdio failure
+     */
+    public static void main(String[] args) throws IOException {
+        new AcpDebugAgentProcess().run();
+    }
+
+    private void run() throws IOException {
+        BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        String line;
+        while ((line = in.readLine()) != null) {
+            line = line.strip();
+            if (line.isEmpty()) {
+                continue;
+            }
+            JsonNode message;
+            try {
+                message = mapper.readTree(line);
+            } catch (IOException e) {
+                continue; // A malformed line is skipped, not fatal.
+            }
+            if (message.has("method") && message.has("id")) {
+                dispatchRequest(message);
+            } else if (message.has("method")) {
+                handleNotification(message);
+            } else if (message.has("id") && message.has("result")) {
+                // A response to one of OUR requests: currently the permission ask.
+                if (outstandingPermissionRequestId != 0
+                        && message.get("id").asInt() == outstandingPermissionRequestId) {
+                    permissionAnswers.offer(message.path("result"));
+                }
+            }
+        }
+    }
+
+    private void dispatchRequest(JsonNode message) {
+        String method = message.path("method").asText();
+        int id = message.get("id").asInt();
+        JsonNode params = message.path("params");
+        // Requests that may block (prompt, load) run on workers so the reader
+        // stays free; the rest answer inline.
+        if ("session/prompt".equals(method) || "session/load".equals(method)) {
+            Thread worker = new Thread(() -> {
+                try {
+                    handleRequest(method, id, params);
+                } catch (RuntimeException e) {
+                    sendError(id, -32603, "Internal error: " + e.getMessage());
+                }
+            }, "debug-agent-request");
+            worker.setDaemon(true);
+            worker.start();
+        } else {
+            try {
+                handleRequest(method, id, params);
+            } catch (RuntimeException e) {
+                sendError(id, -32603, "Internal error: " + e.getMessage());
+            }
+        }
+    }
+
+    private void handleRequest(String method, int id, JsonNode params) {
+        switch (method) {
+            case "initialize" -> sendResult(id, initializeResult(params));
+            case "session/new" -> sendResult(id, newSessionResult());
+            case "session/load" -> {
+                sessionId = params.path("sessionId").asText(sessionId);
+                sendResult(id, mapper.createObjectNode());
+            }
+            case "session/prompt" -> handlePrompt(id, params);
+            case "session/set_mode" -> {
+                String modeId = params.path("modeId").asText(currentMode);
+                if ("chat".equals(modeId) || "plan".equals(modeId)) {
+                    currentMode = modeId;
+                }
+                sendResult(id, mapper.createObjectNode());
+            }
+            case "session/set_config_option" -> {
+                String configId = params.path("configId").asText();
+                String value = params.path("value").asText();
+                if ("model".equals(configId) && ("mock-small".equals(value) || "mock-large".equals(value))) {
+                    currentModel = value;
+                }
+                sendResult(id, configOptionsResult());
+            }
+            case "session/request_permission" ->
+                    // We are the agent; a client asking us for permission is out of contract.
+                    sendResult(id, permissionResult("cancelled", null));
+            case "fs/read_text_file", "fs/write_text_file", "terminal/create" ->
+                    sendError(id, -32602, "The debug agent does not use client file access");
+            default -> sendError(id, -32601, "Method not found: " + method);
+        }
+    }
+
+    private void handleNotification(JsonNode message) {
+        String method = message.path("method").asText();
+        if ("session/cancel".equals(method)) {
+            cancelled = true;
+            permissionAnswers.clear();
+            permissionAnswers.offer(cancelledOutcome());
+        }
+    }
+
+    private JsonNode initializeResult(JsonNode params) {
+        ObjectNode result = mapper.createObjectNode();
+        result.put("protocolVersion", params.path("protocolVersion").asInt(1));
+        ObjectNode capabilities = result.putObject("agentCapabilities");
+        capabilities.put("loadSession", true);
+        result.putArray("authMethods");
+        return result;
+    }
+
+    private JsonNode newSessionResult() {
+        sessionId = "debug-agent-session-" + nextSessionNumber.incrementAndGet();
+        ObjectNode result = mapper.createObjectNode();
+        result.put("sessionId", sessionId);
+
+        ObjectNode modes = result.putObject("modes");
+        modes.put("currentModeId", currentMode);
+        ArrayNode availableModes = modes.putArray("availableModes");
+        availableModes.add(modeEntry("chat", "Chat"));
+        availableModes.add(modeEntry("plan", "Plan"));
+
+        result.set("configOptions", configOptionsArray());
+        return result;
+    }
+
+    private JsonNode modeEntry(String id, String name) {
+        ObjectNode mode = mapper.createObjectNode();
+        mode.put("id", id);
+        mode.put("name", name);
+        return mode;
+    }
+
+    private ArrayNode configOptionsArray() {
+        ArrayNode configOptions = mapper.createArrayNode();
+        ObjectNode model = configOptions.addObject();
+        model.put("type", "select");
+        model.put("id", "model");
+        model.put("name", "Model");
+        model.put("category", "model");
+        model.put("currentValue", currentModel);
+        ArrayNode options = model.putArray("options");
+        options.add(optionEntry("mock-small", "Mock Small"));
+        options.add(optionEntry("mock-large", "Mock Large"));
+        return configOptions;
+    }
+
+    private JsonNode configOptionsResult() {
+        ObjectNode result = mapper.createObjectNode();
+        result.set("configOptions", configOptionsArray());
+        return result;
+    }
+
+    private JsonNode optionEntry(String value, String name) {
+        ObjectNode option = mapper.createObjectNode();
+        option.put("value", value);
+        option.put("name", name);
+        return option;
+    }
+
+    private void handlePrompt(int id, JsonNode params) {
+        cancelled = false;
+        StringBuilder text = new StringBuilder();
+        for (JsonNode block : params.path("prompt")) {
+            if (block.has("text")) {
+                text.append(block.get("text").asText());
+            }
+        }
+        String prompt = text.toString().strip();
+        String command = prompt.isEmpty() ? "" : prompt.split("\\s+", 2)[0].toLowerCase();
+        try {
+            switch (command) {
+                case "/help" -> runHelp();
+                case "/permission" -> runPermissionFlow();
+                case "/choice" -> runChoiceFlow();
+                case "/multi" -> runMulti();
+                case "/slow" -> runStreaming(List.of("slow ", "chunk ", "one ", "by ", "one."), 1000);
+                case "/long" -> {
+                    List<String> chunks = new ArrayList<>();
+                    for (int i = 1; i <= 30; i++) {
+                        chunks.add("chunk " + i + " ");
+                    }
+                    runStreaming(chunks, 0);
+                }
+                case "/usage" -> runUsage();
+                case "/mcp" -> runMcp();
+                default -> runGreeting(prompt);
+            }
+            sendResult(id, stopReasonResult(cancelled ? "cancelled" : "end_turn"));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            sendResult(id, stopReasonResult("cancelled"));
+        }
+    }
+
+    private void runHelp() {
+        streamChunks(new String[]{
+                "Available commands:\n"
+                        + "- /permission: runs a tool that asks for your approval (allow once/always, reject).\n"
+                        + "- /choice: asks you to pick one of three options (or cancel). Note: ACP permission "
+                        + "answers can only select an offered option or cancel; free-text answers are not representable "
+                        + "in the protocol.\n"
+                        + "- /multi: three consecutive tool calls (renders as one collapsed group).\n"
+                        + "- /slow: streams one chunk per second (watch the busy state and cancel).\n"
+                        + "- /long: streams 30 chunks (streaming merge stress).\n"
+                        + "- /usage: sends a context usage update (shows in the toolbar).\n"
+                        + "- /mcp: calls the JIPipe MCP broker (tools/list) and lists its tools.\n"
+                        + "- Plain text is echoed back.\n"
+                        + "Modes and the model selector in the input toolbar are live: switch them and ask again "
+                        + "to see the change."
+        });
+    }
+
+    private void runPermissionFlow() throws InterruptedException {
+        sendUpdate(toolCallUpdate("tc-permission", "write_file (test.txt)", "edit", "pending"));
+        sleepUnchecked(400);
+        JsonNode outcome = askPermission("tc-permission", "write_file (test.txt)", List.of(
+                optionEntryLike("optionId", "allow-once", "name", "Allow once", "kind", "allow_once"),
+                optionEntryLike("optionId", "allow-always", "name", "Allow always", "kind", "allow_always"),
+                optionEntryLike("optionId", "reject-once", "name", "Reject once", "kind", "reject_once")));
+        String kind = outcome.path("outcome").asText("cancelled");
+        String optionId = outcome.path("optionId").asText(null);
+        streamChunks(new String[]{"Permission ended: " + kind + (optionId != null ? " (" + optionId + ")" : "")});
+        sendUpdate(toolCallUpdate("tc-permission", null, null,
+                "cancelled".equals(kind) ? "failed" : "completed"));
+    }
+
+    private void runChoiceFlow() throws InterruptedException {
+        JsonNode outcome = askPermission("tc-choice", "pick an option", List.of(
+                optionEntryLike("optionId", "opt-a", "name", "Option A", "kind", "allow_once"),
+                optionEntryLike("optionId", "opt-b", "name", "Option B", "kind", "allow_always"),
+                optionEntryLike("optionId", "opt-c", "name", "Option C", "kind", "reject_once")));
+        String kind = outcome.path("outcome").asText("cancelled");
+        String optionId = outcome.path("optionId").asText(null);
+        if ("cancelled".equals(kind) || optionId == null) {
+            streamChunks(new String[]{"You cancelled the choice."});
+        } else {
+            streamChunks(new String[]{"You selected: " + optionId});
+        }
+    }
+
+    private void runMulti() throws InterruptedException {
+        for (int i = 1; i <= 3; i++) {
+            sendUpdate(toolCallUpdate("tc-multi-" + i, "step " + i, "read", "pending"));
+            sleepUnchecked(300);
+            sendUpdate(toolCallUpdate("tc-multi-" + i, null, null, "completed"));
+            sleepUnchecked(150);
+        }
+        streamChunks(new String[]{"All three steps ran."});
+    }
+
+    private void runStreaming(List<String> chunks, long millisPerChunk) throws InterruptedException {
+        String messageId = "m-" + System.nanoTime();
+        for (String part : chunks) {
+            if (cancelled) {
+                return;
+            }
+            if (millisPerChunk > 0) {
+                sleepUnchecked(millisPerChunk);
+            }
+            if (cancelled) {
+                return;
+            }
+            sendUpdate(messageChunk(part, messageId));
+        }
+    }
+
+    private void runUsage() {
+        ObjectNode update = mapper.createObjectNode();
+        update.put("sessionUpdate", "usage_update");
+        update.put("used", 12345);
+        update.put("size", 200000);
+        sendUpdate(update);
+        streamChunks(new String[]{"Usage update sent: 12,345 of 200,000 tokens."});
+    }
+
+    private void runMcp() {
+        String userDir = System.getenv("JIPIPE_USER_DIR");
+        if (userDir == null || userDir.isBlank()) {
+            streamChunks(new String[]{"JIPIPE_USER_DIR is not set; the debug agent cannot locate the MCP layer."});
+            return;
+        }
+        Path discoveryFile = Path.of(userDir, "mcp", "discovery.json");
+        if (!Files.isRegularFile(discoveryFile)) {
+            streamChunks(new String[]{"The MCP layer is not running. Start it in Settings > AI > Setup "
+                    + "(MCP section) and try again."});
+            return;
+        }
+        JsonNode discovery;
+        try {
+            discovery = mapper.readTree(Files.readString(discoveryFile, StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            streamChunks(new String[]{"The MCP discovery file is unreadable: " + e.getMessage()});
+            return;
+        }
+        long pid = discovery.path("pid").asLong(0);
+        int port = discovery.path("port").asInt(0);
+        if (port <= 0 || pid <= 0 || ProcessHandle.of(pid).isEmpty()) {
+            streamChunks(new String[]{"The MCP layer is not running. Start it in Settings > AI > Setup "
+                    + "(MCP section) and try again."});
+            return;
+        }
+        try {
+            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp"))
+                    .header("Accept", "application/json, text/event-stream")
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(
+                            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}"));
+            Path tokenFile = Path.of(userDir, "mcp", "token");
+            if (Files.isRegularFile(tokenFile)) {
+                String token = Files.readString(tokenFile, StandardCharsets.UTF_8).trim();
+                if (!token.isEmpty()) {
+                    request.header("Authorization", "Bearer " + token);
+                }
+            }
+            HttpResponse<String> response = HttpClient.newBuilder()
+                    .connectTimeout(java.time.Duration.ofSeconds(5))
+                    .build()
+                    .send(request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            String body = response.body() == null ? "" : response.body();
+            List<String> toolNames = extractToolNames(body);
+            if (toolNames.isEmpty()) {
+                streamChunks(new String[]{"The MCP broker answered HTTP " + response.statusCode()
+                        + " but advertised no tools."});
+            } else {
+                int count = Math.min(10, toolNames.size());
+                StringBuilder text = new StringBuilder("MCP broker on port " + port + " advertises "
+                        + toolNames.size() + " tools:\n");
+                for (int i = 0; i < count; i++) {
+                    text.append("- ").append(toolNames.get(i)).append('\n');
+                }
+                if (toolNames.size() > count) {
+                    text.append("- ... and ").append(toolNames.size() - count).append(" more");
+                }
+                streamChunks(new String[]{text.toString()});
+            }
+        } catch (Exception e) {
+            streamChunks(new String[]{"Calling the MCP broker failed: " + e.getMessage()});
+        }
+    }
+
+    /**
+     * Extracts the tool names from a tools/list answer: a plain JSON body, or an
+     * SSE stream whose {@code data:} lines carry the JSON.
+     */
+    private List<String> extractToolNames(String body) {
+        List<String> names = new ArrayList<>();
+        JsonNode root = null;
+        try {
+            root = mapper.readTree(body);
+        } catch (IOException ignored) {
+            // Not a plain JSON body: try the SSE shape below.
+        }
+        if (root == null) {
+            for (String line : body.split("\n")) {
+                line = line.strip();
+                if (!line.startsWith("data:")) {
+                    continue;
+                }
+                try {
+                    root = mapper.readTree(line.substring(5).strip());
+                    if (root.has("result")) {
+                        break;
+                    }
+                } catch (IOException ignored) {
+                    // The next data line may carry it.
+                }
+            }
+        }
+        if (root != null) {
+            for (JsonNode tool : root.path("result").path("tools")) {
+                String name = tool.path("name").asText("");
+                if (!name.isEmpty()) {
+                    names.add(name);
+                }
+            }
+        }
+        return names;
+    }
+
+    private void runGreeting(String prompt) {
+        if (!prompt.isEmpty()) {
+            sendUpdate(messageChunk("You said: " + prompt + "\n", "m-" + System.nanoTime()));
+        }
+        streamChunks(new String[]{"Mode: " + currentMode + ", model: " + currentModel
+                + ". Hello from the debug agent! Send /help for commands."});
+    }
+
+    /**
+     * Sends {@code session/request_permission} and blocks until the client
+     * answers or the ask is cancelled (the prompt's cancel flag, or the bound).
+     *
+     * @param toolCallId the tool call the ask belongs to
+     * @param title      the tool call title
+     * @param options    the option objects (optionId, name, kind)
+     * @return the outcome object ({@code outcome}, optional {@code optionId})
+     */
+    private JsonNode askPermission(String toolCallId, String title, List<JsonNode> options)
+            throws InterruptedException {
+        int requestId = nextRequestId.incrementAndGet();
+        outstandingPermissionRequestId = requestId;
+        ObjectNode request = mapper.createObjectNode();
+        request.put("jsonrpc", "2.0");
+        request.put("id", requestId);
+        request.put("method", "session/request_permission");
+        ObjectNode params = request.putObject("params");
+        params.put("sessionId", sessionId);
+        ObjectNode toolCall = params.putObject("toolCall");
+        toolCall.put("toolCallId", toolCallId);
+        toolCall.put("title", title);
+        toolCall.put("kind", "edit");
+        toolCall.put("status", "pending");
+        params.set("options", mapper.createArrayNode().addAll(options));
+        send(request);
+
+        long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(PERMISSION_TIMEOUT_SECONDS);
+        while (System.currentTimeMillis() < deadline) {
+            if (cancelled) {
+                return cancelledOutcome();
+            }
+            JsonNode answer = permissionAnswers.poll(100, TimeUnit.MILLISECONDS);
+            if (answer != null) {
+                outstandingPermissionRequestId = 0;
+                return answer;
+            }
+        }
+        outstandingPermissionRequestId = 0;
+        return cancelledOutcome();
+    }
+
+    private JsonNode cancelledOutcome() {
+        return permissionResult("cancelled", null);
+    }
+
+    private JsonNode permissionResult(String outcome, String optionId) {
+        ObjectNode result = mapper.createObjectNode();
+        ObjectNode outcomeNode = result.putObject("outcome");
+        outcomeNode.put("outcome", outcome);
+        if (optionId != null) {
+            outcomeNode.put("optionId", optionId);
+        }
+        return result;
+    }
+
+    private JsonNode toolCallUpdate(String toolCallId, String title, String kind, String status) {
+        ObjectNode update = mapper.createObjectNode();
+        update.put("sessionUpdate", title != null ? "tool_call" : "tool_call_update");
+        update.put("toolCallId", toolCallId);
+        if (title != null) {
+            update.put("title", title);
+        }
+        if (kind != null) {
+            update.put("kind", kind);
+        }
+        update.put("status", status);
+        return update;
+    }
+
+    private JsonNode messageChunk(String text, String messageId) {
+        ObjectNode update = mapper.createObjectNode();
+        update.put("sessionUpdate", "agent_message_chunk");
+        ObjectNode content = update.putObject("content");
+        content.put("type", "text");
+        content.put("text", text);
+        update.put("messageId", messageId);
+        return update;
+    }
+
+    private JsonNode optionEntryLike(String key1, String value1, String key2, String value2,
+                                     String key3, String value3) {
+        ObjectNode option = mapper.createObjectNode();
+        option.put(key1, value1);
+        option.put(key2, value2);
+        option.put(key3, value3);
+        return option;
+    }
+
+    private void streamChunks(String[] parts) {
+        String messageId = "m-" + System.nanoTime();
+        for (String part : parts) {
+            sendUpdate(messageChunk(part, messageId));
+        }
+    }
+
+    private JsonNode stopReasonResult(String stopReason) {
+        ObjectNode result = mapper.createObjectNode();
+        result.put("stopReason", stopReason);
+        return result;
+    }
+
+    private void sendUpdate(JsonNode update) {
+        ObjectNode notification = mapper.createObjectNode();
+        notification.put("jsonrpc", "2.0");
+        notification.put("method", "session/update");
+        ObjectNode params = notification.putObject("params");
+        params.put("sessionId", sessionId);
+        params.set("update", update);
+        send(notification);
+    }
+
+    private void sendResult(int id, JsonNode result) {
+        ObjectNode response = mapper.createObjectNode();
+        response.put("jsonrpc", "2.0");
+        response.put("id", id);
+        response.set("result", result);
+        send(response);
+    }
+
+    private void sendError(int id, int code, String message) {
+        ObjectNode response = mapper.createObjectNode();
+        response.put("jsonrpc", "2.0");
+        response.put("id", id);
+        ObjectNode error = response.putObject("error");
+        error.put("code", code);
+        error.put("message", message);
+        send(response);
+    }
+
+    private void send(JsonNode message) {
+        synchronized (writeLock) {
+            System.out.println(message.toString());
+            System.out.flush();
+        }
+    }
+
+    private void sleepUnchecked(long millis) throws InterruptedException {
+        Thread.sleep(millis);
+    }
+}

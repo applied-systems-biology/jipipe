@@ -258,6 +258,17 @@ public final class AcpAgentRuntime {
     }
 
     private AcpLaunchConfig resolveConfigFresh(String launchConfigId) {
+        // The debug agent is built-in: resolved without the catalog cache, no
+        // network, no external tooling (the same JVM spawn pattern as the MCP
+        // broker).
+        if (AcpDebugAgent.LAUNCH_CONFIG_ID.equals(launchConfigId)) {
+            try {
+                return AcpDebugAgent.launchConfigUnchecked(userDir);
+            } catch (RuntimeException e) {
+                logger.warn("Resolving the debug agent launch config failed: {}", e.toString(), e);
+                return null;
+            }
+        }
         if (!launchConfigId.startsWith(AcpAgentInstaller.LAUNCH_CONFIG_ID_PREFIX)) {
             return null;
         }
