@@ -398,11 +398,10 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         Button anyway = Button.custom("Start anyway");
         java.util.Optional<Button> choice = JIPipeDesktopDialogs.choose(
                 getDesktopProjectWorkbench().getWindow(),
-                "Save project before starting?",
-                "The agent works inside the project directory.\n"
-                        + "This project was never saved, so there is no project directory yet: the agent would "
-                        + "work in a global temporary folder and could not read your project files.\n"
-                        + "Save the project now?",
+                "Unsaved project",
+                "For unsaved projects, some agents may have trouble working correctly "
+                        + "due to permissions. "
+                        + "Save the project first?",
                 save, anyway);
         if (choice.isPresent() && choice.get() == save) {
             getDesktopProjectWorkbench().getProjectWindow().saveProjectAs(false, true);
