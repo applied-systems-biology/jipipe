@@ -39,6 +39,15 @@ public class JIPipeDesktopAcpChatLogEntry {
     private String secondaryTitle;
     private String secondaryIcon;
     private String messageId;
+    private String toolCallId;
+    /**
+     * True when this display entry came from an engine TOOL_CALL_UPDATE (a
+     * status update for an already-shown tool call). The display type is
+     * {@link JIPipeDesktopAcpEntryType#TOOL_CALL} for both calls and updates;
+     * the chat log UI uses this flag to route an update into the collapsed
+     * tool-call group instead of adding a row.
+     */
+    private boolean toolCallUpdate;
 
     /**
      * Creates an empty entry.
@@ -146,6 +155,30 @@ public class JIPipeDesktopAcpChatLogEntry {
     }
 
     /**
+     * The ACP tool call id (TOOL_CALL and TOOL_CALL_UPDATE entries only):
+     * the key an update uses to find the call it updates.
+     */
+    public String getToolCallId() {
+        return toolCallId;
+    }
+
+    public void setToolCallId(String toolCallId) {
+        this.toolCallId = toolCallId;
+    }
+
+    /**
+     * True when this entry is an engine TOOL_CALL_UPDATE (a status change of
+     * an already-shown tool call), not the call itself.
+     */
+    public boolean isToolCallUpdate() {
+        return toolCallUpdate;
+    }
+
+    public void setToolCallUpdate(boolean toolCallUpdate) {
+        this.toolCallUpdate = toolCallUpdate;
+    }
+
+    /**
      * Builds a display entry from an engine transcript entry. The content is
      * derived per engine type: plain text for most, a formatted line for a
      * tool call (name, status, text), and a usage line for {@code USAGE}.
@@ -167,8 +200,26 @@ public class JIPipeDesktopAcpChatLogEntry {
         String text = entry.text();
         switch (type) {
             case TOOL_CALL -> {
-                result.title = toolTitle(entry);
+                // The ACP title (what the agent calls this step) rides in the
+                // entry's text; the tool name is the fallback. The status is
+                // a separate muted line (the collapsed group shows it as a
+                // chip), not baked into the title. An engine TOOL_CALL_UPDATE
+                // (a status change of an already-shown call) keeps the same
+                // display type; the flag routes it into the collapsed
+                // tool-call group. An update carries no title of its own:
+                // leaving it null lets the group's line keep the call's
+                // title instead of clobbering it with a generic fallback.
+                result.toolCallUpdate = entry.type() == AcpTranscriptEntryType.TOOL_CALL_UPDATE;
+                result.title = result.toolCallUpdate
+                        ? firstNonBlank(entry.text(), entry.toolName())
+                        : firstNonBlank(entry.text(), entry.toolName(), "Tool call");
                 result.content = text;
+                result.toolCallId = entry.toolCallId();
+                String status = entry.toolCallStatus();
+                if (status != null && !status.isBlank()) {
+                    result.secondaryTitle = Character.toUpperCase(status.charAt(0)) + status.substring(1);
+                    result.secondaryIcon = statusIcon(status);
+                }
             }
             case STATUS -> {
                 // USAGE entries render as a single status line.
@@ -186,16 +237,28 @@ public class JIPipeDesktopAcpChatLogEntry {
     }
 
     /**
-     * @return a short title for a tool call: the tool name, or "Tool call"
-     *         when none is given
+     * @return the first argument that is neither null nor blank, or the last
+     *         one (so a fully-blank call still yields a title)
      */
-    private static String toolTitle(AcpTranscriptEntry entry) {
-        String name = entry.toolName();
-        if (name != null && !name.isBlank()) {
-            String status = entry.toolCallStatus();
-            return status != null && !status.isBlank() ? name + " (" + status + ")" : name;
+    private static String firstNonBlank(String... values) {
+        for (int i = 0; i < values.length - 1; i++) {
+            if (values[i] != null && !values[i].isBlank()) {
+                return values[i];
+            }
         }
-        return "Tool call";
+        return values[values.length - 1];
+    }
+
+    /**
+     * Maps a raw ACP tool call status to a status icon name: a check for
+     * completed, a cross for failed, a clock for everything still running.
+     */
+    private static String statusIcon(String status) {
+        return switch (status == null ? "" : status.toLowerCase()) {
+            case "completed" -> "actions/dialog-apply.png";
+            case "failed", "cancelled" -> "actions/dialog-cancel.png";
+            default -> "actions/amarok_clock.png";
+        };
     }
 
     /**

@@ -50,6 +50,7 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     private final JButton sendButton;
     private final JButton stopButton;
     private final JToolBar chatToolBar;
+    private final JPanel permissionCardSlot = new JPanel(new BorderLayout());
 
     private Consumer<String> sendCallback;
     private Consumer<Void> cancelCallback;
@@ -72,9 +73,53 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         initialize();
     }
 
+    /**
+     * Shows the inline permission card (the pending ask) between the
+     * transcript and the input. Any previously shown card is replaced.
+     * Must be called on the EDT.
+     *
+     * @param card the card component (built by the assistant panel)
+     */
+    public void showPermissionCard(JComponent card) {
+        permissionCardSlot.removeAll();
+        permissionCardSlot.add(card, BorderLayout.CENTER);
+        permissionCardSlot.setVisible(true);
+        permissionCardSlot.revalidate();
+        permissionCardSlot.repaint();
+    }
+
+    /**
+     * Removes the inline permission card (answered, cancelled, or the
+     * session was switched). Must be called on the EDT.
+     */
+    public void clearPermissionCard() {
+        permissionCardSlot.removeAll();
+        permissionCardSlot.setVisible(false);
+        permissionCardSlot.revalidate();
+        permissionCardSlot.repaint();
+    }
+
+    /**
+     * @return true while a permission card is shown
+     */
+    public boolean isPermissionCardShown() {
+        return permissionCardSlot.isVisible() && permissionCardSlot.getComponentCount() > 0;
+    }
+
     private void initialize() {
         setLayout(new BorderLayout(8, 8));
-        add(chatLogUI, BorderLayout.CENTER);
+
+        // The log with an optional inline permission card between the
+        // transcript and the input: the pending ask is the last thing in the
+        // conversation (RooCode-style in-chat permission), not a floating
+        // dialog.
+        JPanel logArea = new JPanel(new BorderLayout());
+        logArea.setOpaque(false);
+        logArea.add(chatLogUI, BorderLayout.CENTER);
+        permissionCardSlot.setOpaque(false);
+        permissionCardSlot.setVisible(false);
+        logArea.add(permissionCardSlot, BorderLayout.SOUTH);
+        add(logArea, BorderLayout.CENTER);
 
         JPanel chatPanel = new JPanel(new BorderLayout(8, 8));
         chatPanel.setBorder(BorderFactory.createCompoundBorder(

@@ -47,9 +47,12 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import com.agentclientprotocol.sdk.spec.AcpSchema.PermissionOption;
+import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallUpdate;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -79,7 +82,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * {@code setChatLog} / {@code reloadChatLog} of the chat log UI mutate Swing
  * synchronously, so they are only called on the EDT (here).
  */
-public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbenchPanel {
+public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbenchPanel
+        implements JIPipeDesktopAcpPermissionPresenter.AskSink {
 
     private static final String CARD_LIST = "list";
     private static final String CARD_CHAT = "chat";
@@ -146,6 +150,14 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     private final Consumer<AcpTranscriptEntry> transcriptSink = this::update;
 
     /**
+     * The ACP session id of the ask currently rendered as the inline
+     * permission card, or null. The card belongs to one session: it is
+     * cleared on an answer, on a revoke (cancel/death), and on a session
+     * switch. Written and read on the EDT only.
+     */
+    private String shownAskSessionId;
+
+    /**
      * @param workbench the hosting workbench
      */
     public JIPipeDesktopAIAssistantPanel(JIPipeDesktopProjectWorkbench workbench) {
@@ -162,6 +174,15 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         // filters by its own active record (see update). The same reference is
         // removed in dispose().
         workbench.addAcpSessionListener(transcriptSink);
+        // This panel renders permission asks inline in its chat while it shows
+        // the asked session (RooCode-style); the presenter falls back to the
+        // floating dialog when no panel matches. The presenter is created with
+        // the runtime (lazily), so register here only when it already exists -
+        // openSession registers on the later paths that ensure the runtime.
+        JIPipeDesktopAcpPermissionPresenter presenter = workbench.getAcpPermissionPresenter();
+        if (presenter != null) {
+            presenter.setAskSink(this);
+        }
     }
 
     /**
@@ -206,6 +227,17 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
             return;
         }
         activeRecord = record;
+        // Opening a session needs the runtime (and the runtime creates the
+        // permission presenter): ensure both exist, then register this panel
+        // as the presenter's inline ask sink.
+        ensureRuntime();
+        registerPermissionSink();
+        // A switch abandons the previous session's inline ask card: it showed
+        // a question of a session this panel no longer displays. Its ask (if
+        // still pending) is answered by the bridge's timeout (fail-closed) or
+        // by the session close path.
+        shownAskSessionId = null;
+        chatUI.clearPermissionCard();
         // The previous handle stops being promptable immediately: a prompt
         // sent while the new open job is in flight would otherwise reach the
         // OLD session while the chat shows the new one. The handle itself
@@ -410,7 +442,71 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
      */
     public void dispose() {
         workbench.removeAcpSessionListener(transcriptSink);
+        JIPipeDesktopAcpPermissionPresenter presenter = workbench.getAcpPermissionPresenter();
+        if (presenter != null) {
+            presenter.setAskSink(null);
+        }
         activeHandle.set(null);
+    }
+
+    // ==================== Permission asks (presenter's inline sink) ====================
+
+    /**
+     * Registers this panel as the presenter's inline ask sink. Called on the
+     * lazy paths: the presenter is created with the runtime, so a panel
+     * constructed before any session exists registers on its first
+     * {@link #openSession} (which ensures the runtime first). Idempotent.
+     */
+    private void registerPermissionSink() {
+        JIPipeDesktopAcpPermissionPresenter presenter = workbench.getAcpPermissionPresenter();
+        if (presenter != null) {
+            presenter.setAskSink(this);
+        }
+    }
+
+    @Override
+    public boolean tryPresent(JIPipeDesktopAcpPermissionPresenter.PendingAskView ask,
+                              ToolCallUpdate toolCall, List<PermissionOption> options) {
+        AcpSessionRecord record = activeRecord;
+        if (record == null || ask.isFinished()) {
+            return false;
+        }
+        // Only the session this panel currently displays asks inline; an ask
+        // of any other (background) session falls back to the dialog.
+        if (!Objects.equals(record.getAgentSideSessionId(), ask.sessionId())) {
+            return false;
+        }
+        shownAskSessionId = ask.sessionId();
+        chatUI.showPermissionCard(new JIPipeDesktopAcpPermissionCard(
+                JIPipeDesktopAcpPermissionPresenter.toolCallLabel(toolCall),
+                JIPipeDesktopAcpPermissionPresenter.byKind(options),
+                option -> {
+                    // Answered: the card goes away; the agent's
+                    // tool_call_update row records the outcome in the
+                    // transcript.
+                    chatUI.clearPermissionCard();
+                    shownAskSessionId = null;
+                    ask.choose(option);
+                },
+                () -> {
+                    // Explicit deny without an option (only reachable when
+                    // the agent offered no options): the ask ends cancelled
+                    // and the card goes away.
+                    chatUI.clearPermissionCard();
+                    shownAskSessionId = null;
+                    ask.cancel();
+                }));
+        return true;
+    }
+
+    @Override
+    public void revokeAsks(String sessionId) {
+        // The ask was answered cancelled behind the panel's back (session
+        // close, agent death, or the bridge's timeout): drop the card.
+        if (sessionId != null && sessionId.equals(shownAskSessionId)) {
+            shownAskSessionId = null;
+            chatUI.clearPermissionCard();
+        }
     }
 
     private void initialize() {
@@ -472,6 +568,8 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     private void showSessionList() {
         activeRecord = null;
         activeHandle.set(null);
+        shownAskSessionId = null;
+        chatUI.clearPermissionCard();
         // The chat input is hidden on the list card; reset the per-session
         // prompt flag so reopening a session starts from a clean busy state.
         // (A turn in flight on the previous handle finishes in the

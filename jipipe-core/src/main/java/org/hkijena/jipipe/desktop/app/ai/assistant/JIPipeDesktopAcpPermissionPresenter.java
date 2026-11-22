@@ -100,6 +100,60 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
     private final AtomicBoolean disposed = new AtomicBoolean(false);
 
     /**
+     * The inline renderer (the AI assistant panel). When set, asks are
+     * presented as an in-chat card (RooCode-style) instead of a floating
+     * dialog. The sink decides per ask whether it can render it (the asked
+     * session must be the one the panel currently shows); false falls back
+     * to the dialog.
+     */
+    private volatile AskSink askSink;
+
+    /**
+     * One ask as seen by the inline renderer. The renderer calls
+     * {@link #choose(PermissionOption)} when the user picks an option (the
+     * finish-wins race and the write-back are handled here, exactly as the
+     * dialog path does) and can query {@link #isFinished()}.
+     */
+    public interface PendingAskView {
+        /** @return the ask's ACP session id */
+        String sessionId();
+
+        /** @return true when the ask can no longer be answered */
+        boolean isFinished();
+
+        /**
+         * Records the user's choice: finishes the ask (first finish wins)
+         * and runs the permission write-back.
+         */
+        void choose(PermissionOption option);
+
+        /**
+         * Cancels the ask without choosing (the card's explicit deny when
+         * the agent offered no options). Fail-closed: the agent receives
+         * {@code PermissionCancelled}.
+         */
+        void cancel();
+    }
+
+    /**
+     * The inline ask renderer (implemented by the AI assistant panel).
+     * All methods are invoked on the EDT.
+     */
+    public interface AskSink {
+        /**
+         * @return true when the ask was rendered inline (the sink owns it
+         * now); false falls back to the floating dialog
+         */
+        boolean tryPresent(PendingAskView ask, ToolCallUpdate toolCall, List<PermissionOption> options);
+
+        /**
+         * Drops the inline card of the given session (the ask was answered
+         * cancelled via cancelAll/dispose).
+         */
+        void revokeAsks(String sessionId);
+    }
+
+    /**
      * @param workbench the hosting workbench (provides the window, the project
      *                  key, and the automation access for the write-back)
      */
@@ -114,21 +168,35 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
             answer.accept(AcpPermissionBridge.cancelled());
             return;
         }
-        PendingAsk ask = new PendingAsk(sessionId, answer);
+        PendingAsk ask = new PendingAsk(sessionId, toolCall, answer);
         pendingBySession.computeIfAbsent(sessionId, key -> new CopyOnWriteArrayList<>()).add(ask);
         if (disposed.get()) {
             // The workbench is tearing down: the ask cannot be presented.
             ask.finish(AcpPermissionBridge.cancelled());
             return;
         }
-        // The SDK delivery thread must not build Swing: the dialog is created
-        // and shown on the EDT.
+        // The SDK delivery thread must not build Swing: the presentation is
+        // created and shown on the EDT. The active AI panel renders the ask
+        // inline in the chat (RooCode-style); the dialog is the fallback for
+        // asks of sessions no panel currently shows.
         SwingUtilities.invokeLater(() -> {
             if (ask.isFinished()) {
                 return; // cancelled or disposed while the hop was queued
             }
-            presentOnEdt(ask, toolCall, options);
+            AskSink sink = askSink;
+            if (sink != null && sink.tryPresent(ask, toolCall, options)) {
+                return;
+            }
+            presentDialogOnEdt(ask, toolCall, options);
         });
+    }
+
+    /**
+     * Sets the inline renderer (the AI assistant panel). Pass null to
+     * detach. All asks then fall back to the dialog again.
+     */
+    public void setAskSink(AskSink sink) {
+        this.askSink = sink;
     }
 
     @Override
@@ -142,6 +210,10 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
         }
         for (PendingAsk ask : asks) {
             ask.finish(AcpPermissionBridge.cancelled());
+        }
+        AskSink sink = askSink;
+        if (sink != null) {
+            SwingUtilities.invokeLater(() -> sink.revokeAsks(sessionId));
         }
     }
 
@@ -162,8 +234,8 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
         pendingBySession.clear();
     }
 
-    /** Builds and shows one ask's dialog on the EDT. */
-    private void presentOnEdt(PendingAsk ask, ToolCallUpdate toolCall, List<PermissionOption> options) {
+    /** Builds and shows one ask's dialog on the EDT (the fallback path). */
+    private void presentDialogOnEdt(PendingAsk ask, ToolCallUpdate toolCall, List<PermissionOption> options) {
         Window window = getDesktopProjectWorkbench().getWindow();
         Frame frame = window instanceof Frame frameWindow ? frameWindow : null;
         JDialog dialog = new JDialog(frame, "Agent permission request", false);
@@ -239,16 +311,41 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
     }
 
     /** One ask: its answer consumer, finished exactly once. */
-    private final class PendingAsk {
-        private final String sessionId;
+    private final class PendingAsk implements PendingAskView {        private final String sessionId;
+        private final ToolCallUpdate toolCall;
         private final Consumer<RequestPermissionResponse> answer;
         private final AtomicBoolean finished = new AtomicBoolean(false);
         /** The dialog this ask is presented in, set on the EDT just before it is shown. */
         private volatile JDialog dialog;
 
-        private PendingAsk(String sessionId, Consumer<RequestPermissionResponse> answer) {
+        private PendingAsk(String sessionId, ToolCallUpdate toolCall, Consumer<RequestPermissionResponse> answer) {
             this.sessionId = sessionId;
+            this.toolCall = toolCall;
             this.answer = answer;
+        }
+
+        @Override
+        public String sessionId() {
+            return sessionId;
+        }
+
+        @Override
+        public boolean isFinished() {
+            return finished.get();
+        }
+
+        @Override
+        public void choose(PermissionOption option) {
+            // Same contract as the dialog's buttons: only the finishing call
+            // writes back a standing decision.
+            if (finish(AcpPermissionBridge.selected(option.optionId()))) {
+                writeBack(option, toolCall);
+            }
+        }
+
+        @Override
+        public void cancel() {
+            finish(AcpPermissionBridge.cancelled());
         }
 
         /** Binds the dialog that presents this ask (so any finish path disposes it). */
@@ -277,10 +374,6 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
                 logger.warn("ACP permission answer consumer failed: {}", e.toString(), e);
             }
             return true;
-        }
-
-        private boolean isFinished() {
-            return finished.get();
         }
 
         private void removeFromSession() {
@@ -337,7 +430,7 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
     }
 
     /** Orders the options by kind: allow always, reject always, allow once, reject once, rest. */
-    private static List<PermissionOption> byKind(List<PermissionOption> options) {
+    static List<PermissionOption> byKind(List<PermissionOption> options) {
         List<PermissionOption> sorted = new ArrayList<>(options);
         sorted.sort(Comparator.comparingInt((PermissionOption option) -> kindRank(option.kind()))
                 .thenComparing(option -> option.optionId() == null ? "" : option.optionId()));
@@ -368,7 +461,7 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
      * the one the write-back matches against) with the kind as a hint, and the
      * title. Wraps long text by measurement (no assumed text width).
      */
-    private static JComponent toolCallLabel(ToolCallUpdate toolCall) {
+    static JComponent toolCallLabel(ToolCallUpdate toolCall) {
         String name = toolCall != null && toolCall.name() != null ? toolCall.name() : "(unnamed tool)";
         String kind = toolCall != null && toolCall.kind() != null ? toolCall.kind().value() : null;
         String title = toolCall != null ? toolCall.title() : null;

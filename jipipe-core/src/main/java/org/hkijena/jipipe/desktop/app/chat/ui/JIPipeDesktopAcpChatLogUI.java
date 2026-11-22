@@ -18,6 +18,7 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchPanel;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLog;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLogEntry;
+import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpEntryType;
 import org.hkijena.jipipe.desktop.app.chat.content.JIPipeDesktopAcpMarkdownContentUI;
 import org.hkijena.jipipe.desktop.app.chat.content.JIPipeDesktopAcpTextContentUI;
 import org.hkijena.jipipe.desktop.app.chat.events.JIPipeDesktopAcpChatLogEntriesAddedEvent;
@@ -29,7 +30,10 @@ import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 
 /**
@@ -77,6 +81,13 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
      * The last rendered entry, by identity - the merge target.
      */
     private JIPipeDesktopAcpChatLogEntry lastRenderedEntry;
+    /**
+     * The currently open tool-call group row (consecutive TOOL_CALL and
+     * TOOL_CALL_UPDATE entries collapse into one row, OpenCode-style), or
+     * null when the last rendered row is not a tool group. Any non-tool
+     * entry closes the group.
+     */
+    private ToolGroupRow currentToolGroup;
 
     public JIPipeDesktopAcpChatLogUI(JIPipeDesktopWorkbench workbench) {
         super(workbench);
@@ -106,6 +117,7 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         formPanel.clear();
         lastContentHolder = null;
         lastRenderedEntry = null;
+        currentToolGroup = null;
         for (JIPipeDesktopAcpChatLogEntry entry : chatLog.getEntries()) {
             renderRow(entry);
         }
@@ -142,6 +154,7 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
             formPanel.clear();
             lastContentHolder = null;
             lastRenderedEntry = null;
+            currentToolGroup = null;
             for (JIPipeDesktopAcpChatLogEntry entry : entries) {
                 renderRow(entry);
             }
@@ -183,6 +196,48 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
             return;
         }
         lastRenderedEntry = entry;
+
+        // Consecutive tool calls collapse into one group row (OpenCode
+        // v2-style): an agent turn easily performs a dozen tool executions,
+        // and a transcript that grows one plain row per execution pushes the
+        // actual conversation off screen.
+        if (entry.getType() == JIPipeDesktopAcpEntryType.TOOL_CALL && !entry.isToolCallUpdate()) {
+            if (currentToolGroup == null) {
+                currentToolGroup = new ToolGroupRow();
+                // The chevron leads the row (the left-most element, OpenCode
+                // style), not a row icon.
+                formPanel.addToForm(currentToolGroup.header, currentToolGroup.chevron);
+                formPanel.addToForm(currentToolGroup, null);
+            }
+            currentToolGroup.addCall(entry);
+            if (isNearBottom()) {
+                scrollToEnd();
+            }
+            lastContentHolder = null;
+            return;
+        }
+        if (entry.getType() == JIPipeDesktopAcpEntryType.TOOL_CALL && entry.isToolCallUpdate()) {
+            if (currentToolGroup != null) {
+                currentToolGroup.updateCall(entry);
+                if (isNearBottom()) {
+                    scrollToEnd();
+                }
+            }
+            // An update without an open group (a history boundary or a
+            // grouped neighbor already closed) renders as its own row: the
+            // generic path below keeps it visible.
+            else {
+                renderPlainRow(entry);
+            }
+            lastContentHolder = null;
+            return;
+        }
+        currentToolGroup = null;
+        renderPlainRow(entry);
+    }
+
+    /** Renders one standard (non-grouped) row. */
+    private void renderPlainRow(JIPipeDesktopAcpChatLogEntry entry) {
         lastContentHolder = null;
 
         JPanel entryPanel = UIUtils.boxHorizontal();
@@ -287,5 +342,136 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         int current = viewport.getViewPosition().y;
         int visible = viewport.getSize().height;
         return current + visible >= max - SCROLL_PIN_TOLERANCE_PX;
+    }
+
+    /**
+     * One collapsed group of consecutive tool calls (the row OpenCode renders
+     * for a run of tool executions). Collapsed, the header shows the number
+     * of calls and the most recent one; expanded, one compact line per call
+     * with its status icon. A TOOL_CALL opens a line, a TOOL_CALL_UPDATE
+     * updates the line with the same tool call id.
+     */
+    private class ToolGroupRow extends JPanel {
+
+        private final JPanel header = new JPanel(new BorderLayout(8, 0));
+        private final JLabel chevron = new JLabel("\u25B8");
+        private final JLabel headerTitle = new JLabel();
+        private final JPanel linesPanel = new JPanel();
+        private final LinkedHashMap<String, CallLine> callsById = new LinkedHashMap<>();
+        private boolean expanded;
+
+        ToolGroupRow() {
+            super(new BorderLayout());
+            setOpaque(false);
+            linesPanel.setLayout(new BoxLayout(linesPanel, BoxLayout.Y_AXIS));
+            linesPanel.setOpaque(false);
+            linesPanel.setBorder(BorderFactory.createEmptyBorder(2, 24, 2, 0));
+            linesPanel.setVisible(false);
+            add(linesPanel, BorderLayout.CENTER);
+
+            header.setOpaque(false);
+            headerTitle.setForeground(ThemeUtils.getCurrentStyle().getTextMuted());
+            chevron.setForeground(ThemeUtils.getCurrentStyle().getTextMuted());
+            chevron.setFont(chevron.getFont().deriveFont(Font.BOLD, chevron.getFont().getSize2D() * 0.75f));
+            // Fixed size so the chevron (the left-most row element) has a
+            // stable, centered footprint against the title.
+            chevron.setPreferredSize(new Dimension(16, 16));
+            chevron.setVerticalAlignment(SwingConstants.CENTER);
+            JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+            left.setOpaque(false);
+            left.add(headerTitle);
+            header.add(left, BorderLayout.WEST);
+            header.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            header.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    setExpanded(!expanded);
+                }
+            });
+            refreshHeader();
+        }
+
+        /** Adds a TOOL_CALL entry as one line (or opens the group). */
+        void addCall(JIPipeDesktopAcpChatLogEntry entry) {
+            String id = entry.getToolCallId() != null ? entry.getToolCallId()
+                    : "call-" + callsById.size();
+            CallLine line = new CallLine(entry);
+            callsById.put(id, line);
+            linesPanel.add(line.row);
+            refreshHeader();
+            linesPanel.revalidate();
+            linesPanel.repaint();
+        }
+
+        /** Applies a TOOL_CALL_UPDATE to the line with the same id. */
+        void updateCall(JIPipeDesktopAcpChatLogEntry entry) {
+            String id = entry.getToolCallId() != null ? entry.getToolCallId()
+                    : "call-" + (callsById.size() - 1);
+            CallLine line = callsById.get(id);
+            if (line == null) {
+                // Defensive: an update without its call (a truncated history)
+                // becomes its own line instead of being dropped.
+                addCall(entry);
+                return;
+            }
+            line.apply(entry);
+            refreshHeader();
+            linesPanel.revalidate();
+            linesPanel.repaint();
+        }
+
+        private void setExpanded(boolean value) {
+            expanded = value;
+            linesPanel.setVisible(value);
+            chevron.setText(value ? "\u25BE" : "\u25B8");
+            revalidate();
+            repaint();
+        }
+
+        private void refreshHeader() {
+            int count = callsById.size();
+            String lastTitle = null;
+            for (CallLine line : callsById.values()) {
+                lastTitle = line.title;
+            }
+            if (count <= 1) {
+                headerTitle.setText(lastTitle != null ? lastTitle : "Tool call");
+            } else {
+                headerTitle.setText(count + " tool calls, last: " + lastTitle);
+            }
+        }
+
+        /** One tool call's compact line inside the expanded group. */
+        private class CallLine {
+            private final JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+            private final JLabel statusIconLabel = new JLabel();
+            private final JLabel titleLabel = new JLabel();
+            private final JLabel statusLabel = new JLabel();
+            private String title;
+
+            CallLine(JIPipeDesktopAcpChatLogEntry entry) {
+                row.setOpaque(false);
+                row.setAlignmentX(Component.LEFT_ALIGNMENT);
+                statusIconLabel.setForeground(ThemeUtils.getCurrentStyle().getTextMuted());
+                statusLabel.setForeground(ThemeUtils.getCurrentStyle().getTextMuted());
+                titleLabel.setForeground(ThemeUtils.getCurrentStyle().getIconBaseColor());
+                row.add(statusIconLabel);
+                row.add(titleLabel);
+                row.add(statusLabel);
+                apply(entry);
+            }
+
+            void apply(JIPipeDesktopAcpChatLogEntry entry) {
+                if (entry.getTitle() != null && !entry.getTitle().isBlank()) {
+                    title = entry.getTitle();
+                }
+                titleLabel.setText(title != null ? title : "Tool call");
+                String status = entry.getSecondaryTitle();
+                if (entry.getSecondaryIcon() != null) {
+                    statusIconLabel.setIcon(JIPipe.RESOURCES.getIcon16(entry.getSecondaryIcon()));
+                }
+                statusLabel.setText(status != null ? status : "");
+            }
+        }
     }
 }

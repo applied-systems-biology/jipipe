@@ -819,6 +819,14 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
     }
 
     /**
+     * @return the desktop permission presenter (created with the runtime), or
+     * null when the runtime was never created on this workbench
+     */
+    public JIPipeDesktopAcpPermissionPresenter getAcpPermissionPresenter() {
+        return acpPermissionPresenter;
+    }
+
+    /**
      * The ACP agent runtime of this workbench WITHOUT creating it: the live
      * runtime when the AI panel has already built one, or null otherwise. The
      * monitor page uses this to list the active ACP connections and open
