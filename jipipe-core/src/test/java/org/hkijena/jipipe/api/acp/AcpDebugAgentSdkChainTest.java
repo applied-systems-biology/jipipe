@@ -1,5 +1,6 @@
 package org.hkijena.jipipe.api.acp;
 
+import com.agentclientprotocol.sdk.spec.AcpSchema;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -39,6 +40,22 @@ class AcpDebugAgentSdkChainTest {
         AcpSessionManager.AcpSession handle = manager.open(record);
         System.out.println("SDK-CHAIN: open() took " + (System.currentTimeMillis() - openStart) + " ms");
         assertNotNull(handle);
+
+        // The controls contract: the session's advertised modes and model
+        // option must survive the REAL SDK's parsing - these feed the chat's
+        // mode and model switches (a parse failure silently hid the model
+        // switch).
+        assertNotNull(handle.getModes(), "the session advertises modes");
+        assertEquals("build", handle.getModes().currentModeId(), "the default mode follows the Build/Plan convention");
+        AcpSchema.SessionConfigOption modelOption = AcpSessionManager.modelOptionOf(handle.getConfigOptions());
+        assertTrue(modelOption instanceof AcpSchema.SessionConfigSelect,
+                "the model config option parses as a select: " + handle.getConfigOptions());
+        assertEquals("mock-small", ((AcpSchema.SessionConfigSelect) modelOption).currentValue(),
+                "the model select carries the current value");
+
+        // A mode switch round-trip through the REAL SDK
+        handle.setMode("plan");
+        assertEquals("plan", handle.getModes().currentModeId(), "set_mode updates the local state");
 
         // A prompt turn with /help
         StringBuilder received = new StringBuilder();

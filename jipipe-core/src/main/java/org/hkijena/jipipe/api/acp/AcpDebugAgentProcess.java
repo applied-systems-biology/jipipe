@@ -52,7 +52,7 @@ public class AcpDebugAgentProcess {
     private final AtomicInteger nextSessionNumber = new AtomicInteger(0);
 
     private volatile String sessionId = "";
-    private volatile String currentMode = "chat";
+    private volatile String currentMode = "build";
     private volatile String currentModel = "mock-small";
     private volatile boolean cancelled = false;
     /** The id of the outstanding {@code session/request_permission} request, or 0. */
@@ -137,7 +137,7 @@ public class AcpDebugAgentProcess {
             case "session/prompt" -> handlePrompt(id, params);
             case "session/set_mode" -> {
                 String modeId = params.path("modeId").asText(currentMode);
-                if ("chat".equals(modeId) || "plan".equals(modeId)) {
+                if ("build".equals(modeId) || "plan".equals(modeId)) {
                     currentMode = modeId;
                 }
                 sendResult(id, mapper.createObjectNode());
@@ -185,7 +185,7 @@ public class AcpDebugAgentProcess {
         ObjectNode modes = result.putObject("modes");
         modes.put("currentModeId", currentMode);
         ArrayNode availableModes = modes.putArray("availableModes");
-        availableModes.add(modeEntry("chat", "Chat"));
+        availableModes.add(modeEntry("build", "Build"));
         availableModes.add(modeEntry("plan", "Plan"));
 
         result.set("configOptions", configOptionsArray());

@@ -37,6 +37,7 @@ import org.hkijena.jipipe.api.acp.AcpPromptComposer;
 import org.hkijena.jipipe.desktop.app.ai.assistant.AcpAttachmentTray;
 import org.hkijena.jipipe.desktop.JIPipeDesktop;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeFileChooserApplicationSettings;
+import org.hkijena.jipipe.utils.ui.CircularProgressIcon;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 
 import javax.swing.*;
@@ -92,8 +93,9 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     private final JButton agentButton = new JButton();
     /** The chips of the attached files, above the input. */
     private final JPanel attachmentsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
-    private final JLabel contextLabel = new JLabel("");
     private final JLabel usageLabel = new JLabel("");
+    /** The context-usage ring (the fill is the used fraction). */
+    private final CircularProgressIcon usageIcon = new CircularProgressIcon(16);
     /** The session the controls currently drive, or null. */
     private AcpSessionManager.AcpSession sessionControlsHandle;
     /** Runs a blocking session call off the EDT (set by the owning panel). */
@@ -125,7 +127,8 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
                 JIPipe.RESOURCES.getIcon16("actions/media-playback-stop.png"), this::stopRequested);
         this.stopButton.setVisible(false);
         this.attachButton = UIUtils.createIconOnlyButton("Attach",
-                JIPipe.RESOURCES.getIcon16("actions/attach-path.png"), this::showAttachMenu);
+                JIPipe.RESOURCES.getIcon16("actions/mail-attachment.png"), this::showAttachMenu);
+        UIUtils.makeButtonBorderlessWithoutMargin(attachButton);
         this.chatToolBar = new JToolBar();
         initialize();
     }
@@ -219,12 +222,15 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
 
         sessionControlsPanel.setOpaque(false);
         UIUtils.makeButtonFlat(modeButton);
+        modeButton.setIcon(JIPipe.RESOURCES.getIcon16("actions/dialog-layers.png"));
         modeButton.setVisible(false);
         modeButton.addActionListener(e -> showModeMenu());
         UIUtils.makeButtonFlat(modelButton);
+        modelButton.setIcon(JIPipe.RESOURCES.getIcon16("actions/brain.png"));
         modelButton.setVisible(false);
         modelButton.addActionListener(e -> showModelMenu());
         UIUtils.makeButtonFlat(agentButton);
+        agentButton.setIcon(JIPipe.RESOURCES.getIcon16("actions/comments.png"));
         agentButton.setVisible(false);
         agentButton.addActionListener(e -> {
             if (handOverCallback != null) {
@@ -232,17 +238,13 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
             }
         });
         usageLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
+        usageLabel.setIcon(usageIcon);
         usageLabel.setVisible(false);
-        // "Chat sees what user sees": the location info that rides along with
-        // every prompt, shown here so the user knows what the agent gets.
-        contextLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
-        contextLabel.setVisible(false);
         sessionControlsPanel.add(attachButton);
         sessionControlsPanel.add(Box.createHorizontalStrut(4));
         sessionControlsPanel.add(modeButton);
         sessionControlsPanel.add(modelButton);
         sessionControlsPanel.add(agentButton);
-        sessionControlsPanel.add(contextLabel);
         sessionControlsPanel.add(usageLabel);
         sessionControlsPanel.setVisible(true);
         chatToolBar.add(sessionControlsPanel);
@@ -575,7 +577,12 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         if (modeId.equals(handle.getModes().currentModeId())) {
             return;
         }
-        runOffEDT(() -> handle.setMode(modeId));
+        runOffEDT(() -> {
+            handle.setMode(modeId);
+            // Re-sync the button label from the session's updated state;
+            // without this the switch looks like a no-op.
+            SwingUtilities.invokeLater(() -> setSessionControls(handle));
+        });
     }
 
     /**
@@ -676,35 +683,20 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         this.contextProvider = contextProvider;
     }
 
-    /**
-     * Shows the current context (what the next prompt will include) next to
-     * the input; hidden when there is nothing to report.
-     *
-     * @param context the context, may be null
-     */
-    public void showContext(AcpChatContext context) {
-        String block = context != null ? context.toContextBlock() : null;
-        if (block == null) {
-            contextLabel.setText("");
-            contextLabel.setVisible(false);
-        } else {
-            contextLabel.setText(block.replace("\n", " | "));
-            contextLabel.setToolTipText(block);
-            contextLabel.setVisible(true);
-        }
-        sessionControlsPanel.revalidate();
-        sessionControlsPanel.repaint();
-    }
 
     /**
-     * Shows the context usage (tokens used vs. window size) in the toolbar;
-     * an empty text hides the label.
+     * Shows the context usage (tokens used vs. window size) in the toolbar:
+     * a circular progress ring (the fill is the used fraction) plus the
+     * formatted text; an empty text hides the label.
      *
-     * @param text the formatted usage, or null/empty to hide
+     * @param text     the formatted usage, or null/empty to hide
+     * @param fraction the used fraction (0..1), or a negative value (unknown)
      */
-    public void setUsage(String text) {
+    public void setUsage(String text, double fraction) {
         usageLabel.setText(text != null ? text : "");
         usageLabel.setVisible(text != null && !text.isEmpty());
+        usageIcon.setFraction(fraction >= 0.0 ? Math.min(1.0, fraction) : 0.0);
+        usageLabel.repaint();
         sessionControlsPanel.revalidate();
         sessionControlsPanel.repaint();
     }

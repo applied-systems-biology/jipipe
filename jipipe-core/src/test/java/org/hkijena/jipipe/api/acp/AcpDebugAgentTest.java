@@ -65,7 +65,7 @@ class AcpDebugAgentTest {
             JsonNode newSession = nextResult(lines, 2);
             String sessionId = newSession.path("sessionId").asText("");
             assertFalse(sessionId.isBlank(), "the agent assigns a session id");
-            assertEquals("chat", newSession.path("modes").path("currentModeId").asText(""));
+            assertEquals("build", newSession.path("modes").path("currentModeId").asText(""));
             assertEquals("model", newSession.path("configOptions").get(0).path("category").asText());
 
             out.write("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\""
@@ -80,7 +80,7 @@ class AcpDebugAgentTest {
                     "the default turn streams agent message chunks");
             assertTrue(updates.stream().anyMatch(u ->
                             u.path("sessionUpdate").asText().equals("agent_message_chunk")
-                                    && u.path("content").path("text").asText().contains("Mode: chat")),
+                                    && u.path("content").path("text").asText().contains("Mode: build")),
                     "the greeting names the current mode and model");
         } finally {
             process.destroy();

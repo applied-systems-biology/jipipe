@@ -414,6 +414,11 @@ public final class AcpAgentRuntime {
                 .resolve(entry.id())
                 .resolve(entry.version())
                 .resolve("extracted");
+        // A missing directory is the NORMAL not-installed state (the picker
+        // probes every catalog row on every render): return quietly, no log.
+        if (!Files.isDirectory(extracted)) {
+            return null;
+        }
         try {
             Path direct = extracted.resolve(cmd);
             if (Files.isRegularFile(direct)) {
@@ -428,7 +433,7 @@ public final class AcpAgentRuntime {
                 }
             }
         } catch (Exception e) {
-            logger.warn("Locating the installed command of agent '{}' failed: {}",
+            logger.debug("Locating the installed command of agent '{}' failed: {}",
                     entry.id(), e.toString(), e);
         }
         return null;

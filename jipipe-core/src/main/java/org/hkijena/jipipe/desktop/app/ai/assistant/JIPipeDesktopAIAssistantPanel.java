@@ -122,10 +122,6 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     private final JLabel headerMeta = new JLabel("", SwingConstants.LEFT);
     /** The header's "New" action (session list only). */
     private JButton newSessionButton;
-    /** The editor whose selection feeds the context label, or null. */
-    private org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI contextEditorUI;
-    /** The selection listener while subscribed (see addNotify/dispose). */
-    private org.hkijena.jipipe.desktop.app.grapheditor.commons.canvas.events.JIPipeDesktopGraphCanvasUINodeSelectionChangedEventListener contextSelectionListener;
     private final JButton backToSessionListButton;
 
     /**
@@ -278,6 +274,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         }
         JIPipeDesktopAgentPickerPanel picker =
                 new JIPipeDesktopAgentPickerPanel(getDesktopProjectWorkbench(), ensureRuntime());
+        picker.setActionLabel("Switch");
         picker.setConfigSelectedCallback(this::handOverTo);
         showComponentInDialog(picker);
     }
@@ -359,11 +356,12 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         chatUI.setBusySupplier(this::isBusy);
         showCard(CARD_CHAT);
         backToSessionListButton.setVisible(true);
-        refreshContextLabel();
         chatUI.getChatLog().setEntries(transcriptEntries(record));
         // The context indicator reflects the last usage the record saw
         // (usage updates are not transcript rows; see update()).
-        chatUI.setUsage(lastUsageText(record));
+        AcpTranscriptEntry storedUsage = lastUsageEntry(record);
+        chatUI.setUsage(lastUsageText(record),
+                storedUsage != null ? usageFraction(usedOf(storedUsage), sizeOf(storedUsage)) : -1.0);
         updateActiveTitle(record, null);
         int generation = openGeneration.incrementAndGet();
         startOpenJob(record, generation);
@@ -534,9 +532,10 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
             }
             if (isEntryOfActiveRecord) {
                 String text = JIPipeDesktopChatUsage.format(usedOf(entry), sizeOf(entry));
+                double fraction = usageFraction(usedOf(entry), sizeOf(entry));
                 SwingUtilities.invokeLater(() -> {
                     if (activeRecord == decisionRecord) {
-                        chatUI.setUsage(text);
+                        chatUI.setUsage(text, fraction);
                     }
                 });
             }
@@ -645,47 +644,8 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         return "Pipeline editor";
     }
 
-    /** Refreshes the chat UI's "chat sees" label from the current context. */
-    private void refreshContextLabel() {
-        chatUI.showContext(buildChatContext());
-    }
-
-    @Override
-    public void addNotify() {
-        super.addNotify();
-        // The editor ancestor is realized by the time this runs (the AI panel
-        // is a dock of the editor); defer one hop to be safe.
-        SwingUtilities.invokeLater(this::subscribeSelectionListener);
-    }
-
-    /** Subscribes the selection listener of the hosting editor (once). */
-    private void subscribeSelectionListener() {
-        if (contextSelectionListener != null || !isDisplayable()) {
-            return;
-        }
-        Component editorComponent = SwingUtilities.getAncestorOfClass(
-                org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI.class, this);
-        if (editorComponent instanceof org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI editorUI) {
-            contextEditorUI = editorUI;
-            contextSelectionListener = event -> refreshContextLabel();
-            editorUI.getSelectionManager().getNodeSelectionChangedEventEmitter().subscribe(contextSelectionListener);
-            refreshContextLabel();
-        }
-    }
-
-    /** Unsubscribes the selection listener (dispose). */
-    private void unsubscribeSelectionListener() {
-        if (contextSelectionListener != null && contextEditorUI != null) {
-            contextEditorUI.getSelectionManager().getNodeSelectionChangedEventEmitter()
-                    .unsubscribe(contextSelectionListener);
-        }
-        contextSelectionListener = null;
-        contextEditorUI = null;
-    }
-
     public void dispose() {
         workbench.removeAcpSessionListener(transcriptSink);
-        unsubscribeSelectionListener();
         JIPipeDesktopAcpPermissionPresenter presenter = workbench.getAcpPermissionPresenter();
         if (presenter != null) {
             presenter.setAskSink(null);
@@ -808,10 +768,10 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     }
 
     /**
-     * The formatted context usage of the record's last USAGE entry, or an
-     * empty string when none was recorded.
+     * @param record the session record
+     * @return the record's last USAGE entry, or null when none was recorded
      */
-    private static String lastUsageText(AcpSessionRecord record) {
+    private static AcpTranscriptEntry lastUsageEntry(AcpSessionRecord record) {
         AcpTranscriptEntry lastUsage = null;
         synchronized (record) {
             for (AcpTranscriptEntry entry : record.getTranscript()) {
@@ -820,7 +780,19 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                 }
             }
         }
-        return lastUsage == null ? "" : JIPipeDesktopChatUsage.format(usedOf(lastUsage), sizeOf(lastUsage));
+        return lastUsage;
+    }
+
+    /**
+     * The formatted context usage of the record's last USAGE entry, or an
+     * empty string when none was recorded.
+     */
+    private static String lastUsageText(AcpSessionRecord record) {
+        AcpTranscriptEntry lastUsage = lastUsageEntry(record);
+        if (lastUsage == null) {
+            return "";
+        }
+        return JIPipeDesktopChatUsage.format(usedOf(lastUsage), sizeOf(lastUsage));
     }
 
     /**
@@ -843,6 +815,18 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    /**
+     * @param used the used tokens, may be null
+     * @param size the context window size, may be null
+     * @return the used fraction (0..1), or -1 when unknown
+     */
+    private static double usageFraction(Long used, Long size) {
+        if (used == null || size == null || size <= 0) {
+            return -1.0;
+        }
+        return Math.min(1.0, used / (double) size);
     }
 
     private void showSessionList() {

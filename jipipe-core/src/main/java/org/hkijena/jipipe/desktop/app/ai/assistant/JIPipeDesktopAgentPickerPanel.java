@@ -89,6 +89,8 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
     private final JScrollPane listScroll = new JScrollPane(rows);
 
     private Consumer<AcpLaunchConfig> configSelectedCallback;
+    /** The ready rows' action label: "Start" for new sessions, "Switch" for a hand-over. */
+    private String actionLabel = "Start";
     /**
      * The dialog hosting this picker, set by the owner before showing it;
      * closed (and disposed) when the user picks an agent, so the new session
@@ -118,6 +120,16 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
      */
     public void setConfigSelectedCallback(Consumer<AcpLaunchConfig> callback) {
         this.configSelectedCallback = callback;
+    }
+
+    /**
+     * Sets the ready rows' action label: "Start" when the picker opens for a
+     * new session, "Switch" when it opens for an agent hand-over.
+     *
+     * @param actionLabel the label (never null)
+     */
+    public void setActionLabel(String actionLabel) {
+        this.actionLabel = actionLabel;
     }
 
     /**
@@ -347,7 +359,7 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
         }
         JIPipeDesktopAgentListItem item = new JIPipeDesktopAgentListItem(
                 name, meta, pickerRow.state(),
-                pickerRow.action() != null ? "Start" : null, pickerRow.action());
+                pickerRow.action() != null ? actionLabel : null, pickerRow.action());
         if (pickerRow.action() != null) {
             item.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             item.addMouseListener(new MouseAdapter() {
