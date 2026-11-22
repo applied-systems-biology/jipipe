@@ -114,8 +114,7 @@ import static org.junit.jupiter.api.Assertions.*;
  *       images/rois at max count) resolves to the lexicographically-first id.</li>
  * </ol>
  * <p>
- * Mirrors {@link org.hkijena.jipipe.api.nodes.taxonomy.RegistryDumperTest}'s
- * bootstrap: this module's registered ImageJ legacy-patcher
+ * Bootstrap: this module's registered ImageJ legacy-patcher
  * {@code LauncherSessionListener} preinits the patcher before any test class
  * loads, so {@code JIPipe.ensureInstance()} is safe; no new listeners or
  * {@code --add-opens} are needed. jipipe-launcher has no AssertJ, so JUnit

@@ -33,18 +33,14 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Template data deserialization check for the taxonomy research study
- * (work item 1324, follow-up research plan task 8, step 3).
- * <p>
- * Verifies that the minimal {@code JIPipeGraph}-shaped {@code data} object
- * generated for the pattern library (task 8,
- * {@code utils/taxonomy-research/patterns/templates/<pattern-id>.json})
- * actually deserializes through the EXACT path a node template uses:
+ * Template data deserialization check: a pattern's minimal
+ * {@code JIPipeGraph}-shaped {@code data} object actually deserializes
+ * through the EXACT path a node template uses:
  * {@link JsonUtils#readFromString(String, Class)} on
  * {@link JIPipeGraph} - {@code JIPipeNodeTemplate.getGraph()} calls exactly
- * this. The candidate is the highest-support curated pattern
- * ({@code fan-in-ij1-roi-to-rgb-core-io-1-other-1}, support 71; 3 nodes, 1
- * edge in its example subgraph).
+ * this. The fixture is a minimal 3-node subgraph (1 edge) of the pattern
+ * library, kept in this module's test resources
+ * ({@code org/hkijena/jipipe/api/nodes/taxonomy/templates/}).
  * <p>
  * Guards:
  * <ol>
@@ -69,10 +65,10 @@ import static org.junit.jupiter.api.Assertions.*;
  * ever fails, the contract above (task 8 report section 6 method note) is
  * the place to fix.
  * <p>
- * Mirrors {@link RegistryDumperTest}'s bootstrap: this module's registered
- * ImageJ legacy-patcher {@code LauncherSessionListener} preinits the patcher
- * before any test class loads, so {@code JIPipe.ensureInstance()} here is
- * safe; no new listeners or {@code --add-opens} are needed.
+ * Bootstrap: this module's registered ImageJ legacy-patcher
+ * {@code LauncherSessionListener} preinits the patcher before any test class
+ * loads, so {@code JIPipe.ensureInstance()} here is safe; no new listeners or
+ * {@code --add-opens} are needed.
  */
 class TemplateDataDeserializationTest {
 
@@ -93,8 +89,8 @@ class TemplateDataDeserializationTest {
 
     @Test
     void templateDataDeserializesIntoALoadableGraph() throws Exception {
-        // The test runs with working dir jipipe-launcher/; resolve to the
-        // repo-relative path (same approach as RegistryDumperTest).
+        // The test runs with working dir jipipe-launcher/; resolve the
+        // repo-relative fixture path.
         Path template = Paths.get("..", "utils", "taxonomy-research",
                         "patterns", "templates", CANDIDATE + ".json")
                 .toAbsolutePath().normalize();

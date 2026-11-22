@@ -65,8 +65,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * the real registry and the relation index is rebuilt from the real family
  * steps + the project template - exercising the production wiring end to end.
  * <p>
- * Mirrors {@link org.hkijena.jipipe.api.nodes.taxonomy.RegistryDumperTest}'s
- * bootstrap: this module's registered ImageJ legacy-patcher
+ * Bootstrap: this module's registered ImageJ legacy-patcher
  * {@code LauncherSessionListener} preinits the patcher before any test class
  * loads, so {@code JIPipe.ensureInstance()} is safe; no new listeners or
  * {@code --add-opens} are needed.
