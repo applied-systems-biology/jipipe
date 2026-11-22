@@ -16,7 +16,6 @@ package org.hkijena.jipipe.desktop.app.ai.assistant;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.acp.AcpAgentCatalog;
 import org.hkijena.jipipe.api.acp.AcpAgentCatalogEntry;
-import org.hkijena.jipipe.api.acp.AcpAgentInstaller;
 import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
 import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
@@ -24,6 +23,7 @@ import org.hkijena.jipipe.api.run.JIPipeRunnable;
 import org.hkijena.jipipe.api.settings.SettingsScope;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
+import org.hkijena.jipipe.desktop.app.settings.ai.AcpAgentInstallRunner;
 import org.hkijena.jipipe.desktop.app.settings.ai.JIPipeDesktopAgentListItem;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
@@ -282,60 +282,17 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
     }
 
     /**
-     * Installs one binary agent on a background job (download + extract),
-     * then rebuilds the rows on the EDT (the agent is "Start"able now).
+     * Installs one binary agent using the shared install routine (the same
+     * implementation the AI store's agent list uses), then rebuilds the rows on
+     * the EDT (the agent is "Start"able now).
      */
     private void installAgent(AcpAgentCatalogEntry entry) {
         statusLabel.setText("Installing " + (entry.name() != null ? entry.name() : entry.id()) + " ...");
-        JIPipeRunnable runnable = new JIPipeRunnable() {
-            private final UUID uuid = UUID.randomUUID();
-            private JIPipeProgressInfo progressInfo = new JIPipeProgressInfo();
-
-            @Override
-            public UUID getRunUUID() {
-                return uuid;
-            }
-
-            @Override
-            public JIPipeProgressInfo getProgressInfo() {
-                return progressInfo;
-            }
-
-            @Override
-            public String getTaskLabel() {
-                return "Installing ACP agent " + entry.id();
-            }
-
-            @Override
-            public void setProgressInfo(JIPipeProgressInfo progressInfo) {
-                this.progressInfo = progressInfo;
-            }
-
-            @Override
-            public void run() {
-                try {
-                    AcpAgentInstaller.install(entry, runtime.getUserDir(), progressInfo);
-                    // The installed state changed: drop any cached launch
-                    // config for this agent (a re-install may move the
-                    // binary), then rebuild from the current entries (the
-                    // catalog content is unchanged by an install, so no file
-                    // read, no network) on the EDT.
-                    runtime.invalidateConfig(AcpAgentInstaller.LAUNCH_CONFIG_ID_PREFIX + entry.id());
-                    SwingUtilities.invokeLater(JIPipeDesktopAgentPickerPanel.this::rebuildRows);
-                } catch (Exception e) {
-                    SwingUtilities.invokeLater(() -> {
-                        statusLabel.setText("Install failed: " + e.getMessage());
-                        UIUtils.showErrorDialog(getDesktopProjectWorkbench(),
-                                getDesktopProjectWorkbench().getWindow(), e);
-                    });
-                }
-            }
-        };
-        // The install (download + extract, potentially hundreds of MB) goes to
-        // the workbench runtime's dedicated "ACP client" executor, NOT the
-        // global single-worker JIPipeQueuedRunnableExecutor: a long install
-        // must not starve the pipeline runs (and vice versa).
-        runtime.getExecutor().enqueue(runnable);
+        AcpAgentInstallRunner.installAsync(
+                runtime, entry,
+                getDesktopProjectWorkbench(), getDesktopProjectWorkbench().getWindow(),
+                this::rebuildRows,
+                error -> statusLabel.setText("Install failed: " + error.getMessage()));
     }
 
     /**

@@ -14,11 +14,14 @@
 package org.hkijena.jipipe.desktop.app.settings.ai;
 
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.acp.AcpAgentCatalog;
+import org.hkijena.jipipe.api.acp.AcpAgentCatalogEntry;
+import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
+import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapability;
-import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityCandidate;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityQuery;
-import org.hkijena.jipipe.api.capabilities.JIPipeProviderKind;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
+import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopSettingsTab;
 import org.hkijena.jipipe.utils.UIUtils;
 
@@ -90,7 +93,7 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
         int row = 0;
         content.add(pageHeader(), rowConstraint(row++, 0));
         content.add(cardsSection(workbench, afterInstall), rowConstraint(row++, 12));
-        content.add(agentsSection(), rowConstraint(row, 12));
+        content.add(agentsSection(workbench, afterInstall), rowConstraint(row, 12));
         return content;
     }
 
@@ -163,19 +166,43 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
     }
 
     /**
-     * The agents section: one {@link JIPipeDesktopAgentListItem} per
-     * provider candidate of the {@code acp:agent} capability. While no agent
-     * provider is registered (the catalog lands in the ACP client plan,
-     * Task 10), the section shows an empty-state label.
+     * The agents section: one {@link JIPipeDesktopAgentListItem} per agent of
+     * the ACP catalog cache (the runtime's cached registry), with WORKING
+     * actions: "Chat" (a launch config resolves) starts a session through the
+     * workbench, "Install" (an installable binary) runs the shared install
+     * routine, and a package agent whose CLI is missing shows a
+     * "requires ..." hint with no button (never a dead action).
+     * <p>
+     * The section is rebuilt on demand by the settings tab; after an install
+     * completes the shared install routine's success callback re-queries the
+     * cached catalog and rebuilds the right pane, so the row flips to "Chat"
+     * without a restart.
+     *
+     * @param workbench    the hosting workbench (here always a project workbench:
+     *                     the store page is only built for one)
+     * @param afterInstall the post-install refresh (rebuild the right pane), or
+     *                     null (the row then updates on the next page build)
      */
-    private JComponent agentsSection() {
+    private JComponent agentsSection(JIPipeDesktopWorkbench workbench, Runnable afterInstall) {
         JPanel section = new JPanel(new BorderLayout(8, 8));
         section.setOpaque(false);
         section.add(sectionHeader("Agents"), BorderLayout.NORTH);
 
-        JIPipeCapabilityQuery agentQuery = JIPipe.getCapabilities().query("acp:agent");
-        if (agentQuery.candidates().isEmpty()) {
-            JLabel empty = new JLabel("No agents registered yet. Add one to the ACP catalog to chat with it.");
+        if (!(workbench instanceof JIPipeDesktopProjectWorkbench projectWorkbench)) {
+            JLabel empty = new JLabel("Agents require an open project.");
+            empty.setForeground(UIManager.getColor("Label.disabledForeground"));
+            section.add(empty, BorderLayout.CENTER);
+            return section;
+        }
+        AcpAgentRuntime runtime = projectWorkbench.getAcpAgentRuntime();
+        // The catalog is read from its cache only (EDT-safe, no network): a
+        // missing or empty cache means "no agents known yet" and the section
+        // says so (the picker / a background refresh fills the cache).
+        List<AcpAgentCatalogEntry> entries = AcpAgentCatalog.loadCached(
+                runtime.getUserDir().resolve("ai/acp-registry.json"));
+        if (entries.isEmpty()) {
+            JLabel empty = new JLabel("No agents in the catalog cache yet. Open the AI panel and choose an agent "
+                    + "(it fetches the catalog), or refresh it there.");
             empty.setForeground(UIManager.getColor("Label.disabledForeground"));
             section.add(empty, BorderLayout.CENTER);
             return section;
@@ -183,12 +210,32 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
         JPanel rows = new JPanel();
         rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
         rows.setOpaque(false);
-        for (JIPipeCapabilityCandidate candidate : agentQuery.candidates()) {
-            String name = candidate.displayName() != null ? candidate.displayName() : candidate.providerId();
-            JIPipeDesktopAgentListItem.State state = stateOf(candidate);
-            String actionLabel = actionLabelOf(state);
-            rows.add(new JIPipeDesktopAgentListItem(name,
-                    "provides acp:agent", state, actionLabel, actionOf(actionLabel)));
+        for (AcpAgentCatalogEntry entry : entries) {
+            AcpAgentStoreRow.Row row = AcpAgentStoreRow.of(runtime, entry);
+            String name = entry.name() != null ? entry.name() : entry.id();
+            Runnable action = null;
+            if ("Chat".equals(row.actionLabel())) {
+                // Re-resolve at click time: a stale row after another install
+                // would otherwise launch a just-invalidated config.
+                action = () -> {
+                    AcpLaunchConfig config = runtime.launchConfigFor(entry);
+                    if (config != null) {
+                        projectWorkbench.startAIChatSession(config);
+                    }
+                };
+            } else if ("Install".equals(row.actionLabel())) {
+                final Runnable refresh = afterInstall;
+                action = () -> AcpAgentInstallRunner.installAsync(
+                        runtime, entry, workbench, this,
+                        () -> {
+                            if (refresh != null) {
+                                refresh.run();
+                            }
+                        },
+                        null);
+            }
+            rows.add(new JIPipeDesktopAgentListItem(
+                    name, row.meta(), row.state(), row.actionLabel(), action));
         }
         section.add(rows, BorderLayout.CENTER);
         return section;
@@ -216,49 +263,5 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
             }
         }
         return result;
-    }
-
-    /**
-     * Maps one agent candidate to a display state (ruling: the four states
-     * derive from the candidate's provider kind and installability; the
-     * {@code acp:agent} capability status stays a single domain-level
-     * availability that the chat re-checks per agent in Task 11).
-     */
-    private static JIPipeDesktopAgentListItem.State stateOf(JIPipeCapabilityCandidate candidate) {
-        if (candidate.present()) {
-            return JIPipeDesktopAgentListItem.State.READY;
-        }
-        if (candidate.providerId().startsWith(JIPipeProviderKind.CUSTOM.getPrefix())) {
-            return JIPipeDesktopAgentListItem.State.CUSTOM;
-        }
-        if (candidate.hint() != null && candidate.hint().isInstallable()) {
-            return JIPipeDesktopAgentListItem.State.NOT_INSTALLED;
-        }
-        return JIPipeDesktopAgentListItem.State.SIGN_IN_REQUIRED;
-    }
-
-    /**
-     * The agent-row action button label for a state, or null for none.
-     */
-    private static String actionLabelOf(JIPipeDesktopAgentListItem.State state) {
-        return switch (state) {
-            case READY -> "Chat";
-            case SIGN_IN_REQUIRED -> "Sign in";
-            case NOT_INSTALLED -> "Install";
-            case CUSTOM -> null;
-        };
-    }
-
-    /**
-     * The agent-row action for a label. The concrete actions (open the chat,
-     * run sign-in, install the agent) land with the ACP client panel and the
-     * agent catalog (Tasks 10-11); for now the rows carry the action as a
-     * no-op so the list is self-contained and reusable.
-     */
-    private static Runnable actionOf(String actionLabel) {
-        return () -> {
-            // Placeholder action: the wiring arrives with the agent catalog
-            // and the chat (Tasks 10-11).
-        };
     }
 }
