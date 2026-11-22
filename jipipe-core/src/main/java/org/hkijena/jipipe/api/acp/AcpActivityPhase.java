@@ -52,12 +52,15 @@ public final class AcpActivityPhase {
      * counter negative and thereby mask the next enter).
      */
     public static void exit() {
-        int remaining = IN_FLIGHT.decrementAndGet();
-        if (remaining < 0) {
-            IN_FLIGHT.set(0);
+        // Advisory leak detection on a pre-update read (a microscopic race can
+        // miss or duplicate the warning; the counter itself is what matters).
+        // The floor is atomic: updateAndGet can never go below 0, so a leaked
+        // exit racing a real enter cannot floor over a live counter.
+        if (IN_FLIGHT.get() <= 0) {
             logger.warn("AcpActivityPhase.exit() was called without a matching enter(); "
                     + "the counter floored at 0 (a leaked exit is a bug)");
         }
+        IN_FLIGHT.updateAndGet(value -> Math.max(0, value - 1));
     }
 
     /**

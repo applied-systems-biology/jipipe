@@ -25,6 +25,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -323,15 +324,38 @@ public final class AcpAgentCatalog {
             return List.of();
         }
         try {
+            // Memoize by (path, mtime, size): probes may be queried on every
+            // status query (potentially on the EDT), so re-reading and
+            // re-parsing the registry each call would be a hidden hot-path
+            // cost. The file's identity is the invalidation: a refreshed
+            // cache gets a new timestamp and is re-parsed once. A benign
+            // race between two callers just parses twice.
+            BasicFileAttributes attrs = Files.readAttributes(cacheFile, BasicFileAttributes.class);
+            CacheKey key = new CacheKey(cacheFile.toAbsolutePath().normalize(),
+                    attrs.lastModifiedTime().toMillis(), attrs.size());
+            CachedParse cachedParse = memoizedParse;
+            if (cachedParse != null && cachedParse.key().equals(key)) {
+                return cachedParse.entries();
+            }
             String cached = Files.readString(cacheFile, StandardCharsets.UTF_8);
             List<AcpAgentCatalogEntry> entries = parse(cached);
-            return entries == null ? List.of() : entries;
+            List<AcpAgentCatalogEntry> safe = entries == null ? List.of() : entries;
+            memoizedParse = new CachedParse(key, safe);
+            return safe;
         } catch (Exception e) {
             // A corrupt or unreadable cache is not fatal: report no cached
             // agents (an empty list), never throw from a read-only probe path.
             return List.of();
         }
     }
+
+    private record CacheKey(Path path, long lastModifiedMillis, long sizeBytes) {
+    }
+
+    private record CachedParse(CacheKey key, List<AcpAgentCatalogEntry> entries) {
+    }
+
+    private static volatile CachedParse memoizedParse;
 
     /**
      * @return the text of a string field, or null when absent or not textual
