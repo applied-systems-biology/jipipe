@@ -310,8 +310,12 @@ assumed size clips or misplaces text. Always measure:
   changing any text in a reused renderer row, force a synchronous re-layout:
   `panel.invalidate(); panel.validate();` (see `JIPipeDesktopFindPanel.FindTreeCellRenderer`).
 - Fixed-size struts/padding around text are allowed only as gaps (they do not encode a text
-  size); anything that must enclose or align with text (badges, chips, columns, dialogs) must
+  size); anything that must enclose or align with text (badges, chips, columns) must
   derive its size from measurement.
+- Dialogs and windows are exempt from content-derived sizing: size them like every other app
+  dialog (a sensible fixed size, or a proportion of the screen, with scroll panes for
+  overflow), never from measured text or row counts. The rule targets controls inside a
+  layout, not the window itself.
 - Audit rule for reviews: in new UI code, flag `setPreferredSize`/`new Dimension`/fixed-width
   arithmetic on or near text-bearing components unless the value is measured or a pure gap.
 
