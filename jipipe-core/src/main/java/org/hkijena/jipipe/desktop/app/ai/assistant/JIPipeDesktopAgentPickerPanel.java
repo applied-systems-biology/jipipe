@@ -59,7 +59,6 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
 
     private final AcpAgentRuntime runtime;
     private final JPanel cardPanel = new JPanel(new CardLayout());
-    private final CardLayout cards = new CardLayout();
     private final JPanel listCard = new JPanel(new BorderLayout());
     private final JPanel rows = new JPanel();
     private final JToolBar toolBar = new JToolBar();
@@ -208,7 +207,7 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
         rows.removeAll();
         statusLabel.setText("");
         if (currentEntries.isEmpty()) {
-            cards.show(this, CARD_EMPTY);
+            showCard(CARD_EMPTY);
             return;
         }
         for (AcpAgentCatalogEntry entry : currentEntries) {
@@ -216,7 +215,17 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
         }
         rows.revalidate();
         rows.repaint();
-        cards.show(this, CARD_LIST);
+        showCard(CARD_LIST);
+    }
+
+    /**
+     * Shows one of the card panel's cards. The layout is read from the
+     * panel: adding the cards and showing them must use the same
+     * CardLayout instance, or Swing answers with "wrong parent for
+     * CardLayout".
+     */
+    private void showCard(String name) {
+        ((CardLayout) cardPanel.getLayout()).show(cardPanel, name);
     }
 
     /**
@@ -361,7 +370,6 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
         listScroll.setBorder(BorderFactory.createEmptyBorder());
         listCard.add(listScroll, BorderLayout.CENTER);
         cardPanel.add(listCard, CARD_LIST);
-        cardPanel.setLayout(cards);
 
         add(cardPanel, BorderLayout.CENTER);
     }

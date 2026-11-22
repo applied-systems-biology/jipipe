@@ -89,7 +89,16 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     private final JIPipeDesktopAcpSessionListPanel sessionListPanel;
     private final JIPipeDesktopAcpChatUI chatUI;
     private final JPanel cardPanel = new JPanel(new CardLayout());
-    private final CardLayout cards = new CardLayout();
+
+    /**
+     * Shows one of the card panel's cards. The layout is read from the
+     * panel: adding the cards and showing them must use the same
+     * CardLayout instance, or Swing answers with "wrong parent for
+     * CardLayout".
+     */
+    private void showCard(String name) {
+        ((CardLayout) cardPanel.getLayout()).show(cardPanel, name);
+    }
 
     private final JLabel capabilityChip = new JLabel();
     private final JLabel activeSessionTitle = new JLabel("", SwingConstants.CENTER);
@@ -207,7 +216,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         // The input stays disabled while the (blocking) restore ladder runs.
         openCount.incrementAndGet();
         chatUI.setBusySupplier(this::isBusy);
-        cards.show(this, CARD_CHAT);
+        showCard(CARD_CHAT);
         backToSessionListButton.setVisible(true);
         chatUI.getChatLog().setEntries(transcriptEntries(record));
         updateActiveTitle(record, null);
@@ -443,7 +452,6 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         chatUI.setCancelCallback(v -> cancelPrompt());
         chatCard.add(chatUI, BorderLayout.CENTER);
         cardPanel.add(chatCard, CARD_CHAT);
-        cardPanel.setLayout(cards);
         add(cardPanel, BorderLayout.CENTER);
 
         // The chip re-reads the live registry on resize (cheap) so a
@@ -458,7 +466,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
 
         // Start on the session list, with the project's sessions loaded.
         sessionListPanel.refresh();
-        cards.show(this, CARD_LIST);
+        showCard(CARD_LIST);
     }
 
     private void showSessionList() {
@@ -474,7 +482,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         openGeneration.incrementAndGet();
         backToSessionListButton.setVisible(false);
         sessionListPanel.refresh();
-        cards.show(this, CARD_LIST);
+        showCard(CARD_LIST);
     }
 
     /**

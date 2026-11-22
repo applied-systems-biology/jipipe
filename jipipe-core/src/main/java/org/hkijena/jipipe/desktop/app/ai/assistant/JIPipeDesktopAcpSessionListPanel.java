@@ -50,7 +50,6 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
     private final JPanel emptyCard = new JPanel(new GridBagLayout());
     private final JPanel listCard = new JPanel(new BorderLayout());
     private final JPanel cardPanel = new JPanel(new CardLayout());
-    private final CardLayout cards = new CardLayout();
     private static final String CARD_EMPTY = "empty";
     private static final String CARD_LIST = "list";
 
@@ -91,7 +90,7 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
         List<AcpSessionRecord> sessions = getProject().getAiSessions();
         listModel.removeAllElements();
         if (sessions == null || sessions.isEmpty()) {
-            cards.show(this, CARD_EMPTY);
+            showCard(CARD_EMPTY);
             return;
         }
         // Newest first: the record's update time descends, the create time
@@ -102,7 +101,17 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
                     return c != 0 ? c : Long.compare(b.getCreatedAtEpochMs(), a.getCreatedAtEpochMs());
                 })
                 .forEach(listModel::addElement);
-        cards.show(this, CARD_LIST);
+        showCard(CARD_LIST);
+    }
+
+    /**
+     * Shows one of the card panel's cards. The layout is read from the
+     * panel: the CardLayout instance lives there (adding the cards and
+     * showing them must use the same layout instance, or Swing answers with
+     * "wrong parent for CardLayout").
+     */
+    private void showCard(String name) {
+        ((CardLayout) cardPanel.getLayout()).show(cardPanel, name);
     }
 
     private void initialize() {
@@ -147,7 +156,6 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
         listScroll.setBorder(BorderFactory.createEmptyBorder());
         listCard.add(listScroll, BorderLayout.CENTER);
         cardPanel.add(listCard, CARD_LIST);
-        cardPanel.setLayout(cards);
 
         add(cardPanel, BorderLayout.CENTER);
     }
