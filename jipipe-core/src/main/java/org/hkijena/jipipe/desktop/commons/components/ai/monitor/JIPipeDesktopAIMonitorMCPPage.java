@@ -14,9 +14,13 @@
 package org.hkijena.jipipe.desktop.commons.components.ai.monitor;
 
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
+import org.hkijena.jipipe.api.acp.AcpConnectionManager;
+import org.hkijena.jipipe.api.acp.AcpSessionManager;
 import org.hkijena.jipipe.api.automation.endpoint.MCPBrokerClient;
 import org.hkijena.jipipe.api.automation.permissions.AutomationPermissionService;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWindow;
+import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.automation.JIPipeDesktopMCPIntegration;
 import org.hkijena.jipipe.desktop.app.automation.MCPStatusEvent;
 import org.hkijena.jipipe.desktop.app.automation.MCPStatusEventListener;
@@ -29,6 +33,7 @@ import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
 import java.awt.*;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 /**
@@ -99,6 +104,12 @@ public class JIPipeDesktopAIMonitorMCPPage extends JIPipeDesktopAIMonitorPage im
     private final JButton copySettingsButton;
     private final JPanel grantsPanel;
     private final JPanel asksPanel;
+    /**
+     * The ACP section (task 15): the active ACP agent connections and the open
+     * ACP sessions of every open project window. A simple list, like the
+     * grants and asks sections above it.
+     */
+    private final JPanel acpPanel;
 
     /**
      * Guards overlapping background token reads.
@@ -128,6 +139,7 @@ public class JIPipeDesktopAIMonitorMCPPage extends JIPipeDesktopAIMonitorPage im
         this.tokenRow = createTokenRow();
         this.grantsPanel = new JPanel();
         this.asksPanel = new JPanel();
+        this.acpPanel = new JPanel();
 
         initialize();
         refresh();
@@ -189,6 +201,13 @@ public class JIPipeDesktopAIMonitorMCPPage extends JIPipeDesktopAIMonitorPage im
                 + "(Allow once, Allow always, Deny). Unanswered requests are denied after 300 seconds.");
         askHint.setForeground(UIManager.getColor("Label.disabledForeground"));
         formPanel.addWideToForm(askHint);
+
+        // ACP agent activity (task 15): the live agent connections and the
+        // open sessions across every project window.
+        formPanel.addGroupHeader("ACP agents", JIPipe.RESOURCES.getIcon16("actions/robot.png"));
+        acpPanel.setOpaque(false);
+        acpPanel.setLayout(new GridLayout(0, 1, 0, 4));
+        formPanel.addWideToForm(acpPanel);
     }
 
     /**
@@ -585,6 +604,7 @@ public class JIPipeDesktopAIMonitorMCPPage extends JIPipeDesktopAIMonitorPage im
 
         rebuildGrants();
         rebuildAsks(integration);
+        rebuildAcp();
     }
 
     private static final String TOKEN_UNAVAILABLE = "Unavailable";
@@ -653,6 +673,53 @@ public class JIPipeDesktopAIMonitorMCPPage extends JIPipeDesktopAIMonitorPage im
         }
         asksPanel.revalidate();
         asksPanel.repaint();
+    }
+
+    /**
+     * Rebuilds the ACP section (task 15): one row per live agent connection
+     * (config id + state) and one row per open session (title + id), across
+     * every open project window. The snapshots are concurrent-map copies taken
+     * on the EDT, so the reads are safe; a window whose AI panel has not been
+     * opened yet (no runtime) contributes nothing.
+     */
+    private void rebuildAcp() {
+        acpPanel.removeAll();
+        List<String> rows = new ArrayList<>();
+        for (JIPipeDesktopProjectWindow window : JIPipeDesktopProjectWindow.getOpenWindows()) {
+            JIPipeDesktopProjectWorkbench workbench = window.getProjectWorkbench();
+            if (workbench == null) {
+                continue;
+            }
+            AcpAgentRuntime runtime = workbench.peekAcpAgentRuntime();
+            if (runtime == null) {
+                // The AI panel has not been opened in this window yet: no
+                // runtime, no connections or sessions to list.
+                continue;
+            }
+            String project = window.getProject() != null && window.getProject().getMetadata() != null
+                    && window.getProject().getMetadata().getName() != null
+                    ? window.getProject().getMetadata().getName() : "Untitled";
+            for (AcpConnectionManager.LiveConnection connection : runtime.getConnections().liveConnections()) {
+                rows.add("Connection " + connection.configId() + " (" + connection.state()
+                        + ") - " + project);
+            }
+            for (AcpSessionManager.OpenSession session : runtime.getSessions().openSessions()) {
+                String title = session.title() != null && !session.title().isBlank()
+                        ? session.title() : session.recordId();
+                rows.add("Session " + title + " (" + session.recordId() + ") - " + project);
+            }
+        }
+        if (rows.isEmpty()) {
+            JLabel empty = new JLabel("No ACP agents or sessions are running in any open project");
+            empty.setForeground(UIManager.getColor("Label.disabledForeground"));
+            acpPanel.add(empty);
+        } else {
+            for (String row : rows) {
+                acpPanel.add(new JLabel(row));
+            }
+        }
+        acpPanel.revalidate();
+        acpPanel.repaint();
     }
 
     /**

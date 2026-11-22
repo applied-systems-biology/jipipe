@@ -266,6 +266,33 @@ public class AcpConnectionManager {
     }
 
     /**
+     * A read-only snapshot of the live connections: one
+     * {@link LiveConnection} (config id + state) per cached connection, in
+     * map order. A copy, not a live view: a concurrent create/remove between
+     * the snapshot and its use is harmless (the monitor page re-queries).
+     * Intended for display (the AI monitor's ACP section), not for control.
+     *
+     * @return the snapshot, never null (empty when no connection is cached)
+     */
+    public List<LiveConnection> liveConnections() {
+        List<LiveConnection> snapshot = new java.util.ArrayList<>(connections.size());
+        for (java.util.Map.Entry<String, AcpConnection> entry : connections.entrySet()) {
+            snapshot.add(new LiveConnection(entry.getKey(), entry.getValue().getState()));
+        }
+        return snapshot;
+    }
+
+    /**
+     * One row of {@link #liveConnections()}: the launch config id and the
+     * connection's current lifecycle state at snapshot time.
+     *
+     * @param configId the launch config id the connection is cached under
+     * @param state    the connection's state at snapshot time
+     */
+    public record LiveConnection(String configId, AcpConnection.State state) {
+    }
+
+    /**
      * Closes every connection and forgets them. After this call the manager is
      * done: further {@code connectionFor} calls close what they create at once
      * and return it closed. Idempotent and thread-safe.

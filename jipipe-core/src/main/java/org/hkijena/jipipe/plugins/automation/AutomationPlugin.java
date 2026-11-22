@@ -194,6 +194,15 @@ public class AutomationPlugin extends JIPipePrepackagedDefaultJavaPlugin {
                 .provides("ai:acp-client")
                 .installHint(JIPipeInstallHint.none())
                 .build());
+        // acp:agent: at least one launchable agent (catalog-installed or
+        // package distribution whose CLI is on the PATH). The probe is
+        // cache-only and offline (task 15): it reads the agent catalog's
+        // cache file and checks disk/PATH, never the network.
+        registerCapabilityProvider(JIPipeCapabilityProvider.builder(AcpAgentCapabilityProvider.probe())
+                .kind(JIPipeProviderKind.EXECUTABLE)
+                .provides("acp:agent")
+                .installHint(JIPipeInstallHint.none())
+                .build());
     }
 
     /**

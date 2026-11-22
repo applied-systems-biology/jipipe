@@ -228,6 +228,34 @@ public class AcpSessionManager {
     }
 
     /**
+     * A read-only snapshot of the open sessions: one
+     * {@link OpenSession} (record id + title) per open handle, in map order.
+     * A copy, not a live view: a concurrent open/close between the snapshot
+     * and its use is harmless (the monitor page re-queries). Intended for
+     * display (the AI monitor's ACP section), not for control.
+     *
+     * @return the snapshot, never null (empty when no session is open)
+     */
+    public List<OpenSession> openSessions() {
+        List<OpenSession> snapshot = new ArrayList<>(sessions.size());
+        for (AcpSession handle : sessions.values()) {
+            AcpSessionRecord record = handle.getRecord();
+            snapshot.add(new OpenSession(record.getId(), record.getTitle()));
+        }
+        return snapshot;
+    }
+
+    /**
+     * One row of {@link #openSessions()}: the record's id and title at
+     * snapshot time.
+     *
+     * @param recordId the session record's id
+     * @param title    the session record's title (may be null)
+     */
+    public record OpenSession(String recordId, String title) {
+    }
+
+    /**
      * Closes every open session bound to a connection that just died: each
      * handle is self-disarmed without a {@code session/close} (the agent is
      * gone), a {@code NOTICE} entry is appended to its record, and the
@@ -447,6 +475,15 @@ public class AcpSessionManager {
 
             appendAndFanOut(record, entry(null, AcpTranscriptEntryType.USER_MESSAGE, text));
             AcpTranscriptEntry failure = null;
+            // The engine-wide activity phase (task 15): the global "an agent
+            // turn is in flight" indicator, exception-safe (the finally
+            // guarantees the exit even when the prompt throws). Ruling: the
+            // phase is wrapped HERE, in the session manager's prompt call -
+            // the brief's file list assumed AcpConnection would wrap the
+            // prompt, but the connection has no per-turn prompt hook of its
+            // own (it serves the raw SDK client); this call site is the single
+            // funnel for every prompt turn of every session.
+            AcpActivityPhase.enter();
             try {
                 connection.getClient().prompt(new AcpSchema.PromptRequest(sessionId, blocks));
             } catch (RuntimeException e) {
@@ -462,6 +499,8 @@ public class AcpSessionManager {
                 failure = entry(null, AcpTranscriptEntryType.NOTICE, "Prompt failed: " + e.getMessage());
                 appendAndFanOut(record, failure);
                 throw e;
+            } finally {
+                AcpActivityPhase.exit();
             }
         }
 

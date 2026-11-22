@@ -813,6 +813,20 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
     }
 
     /**
+     * The ACP agent runtime of this workbench WITHOUT creating it: the live
+     * runtime when the AI panel has already built one, or null otherwise. The
+     * monitor page uses this to list the active ACP connections and open
+     * sessions without side effects (building the runtime just to read its
+     * state would spawn the agent process). Null is a normal state (the AI
+     * panel has not been opened yet), not an error.
+     *
+     * @return the live runtime, or null when it has not been created yet
+     */
+    public AcpAgentRuntime peekAcpAgentRuntime() {
+        return acpAgentRuntime;
+    }
+
+    /**
      * The working directory for new ACP sessions: the project's workspace
      * base directory when available, else the project's temporary base
      * directory.

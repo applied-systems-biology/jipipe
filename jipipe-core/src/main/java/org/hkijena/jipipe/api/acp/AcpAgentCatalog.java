@@ -307,6 +307,33 @@ public final class AcpAgentCatalog {
     }
 
     /**
+     * Loads the cached registry entries WITHOUT ever touching the network:
+     * the cache file is read and parsed when it exists, and a missing, empty,
+     * or corrupt cache degrades to an empty list (it is never re-fetched).
+     * This is the only entry point a presence probe may use: probes are
+     * consulted on every status query (potentially on the event dispatch
+     * thread) and must stay cheap and offline.
+     *
+     * @param cacheFile the cache file, or null (an empty list)
+     * @return the cached entries, never null; empty when the cache is
+     *         missing, blank, or unusable
+     */
+    public static List<AcpAgentCatalogEntry> loadCached(Path cacheFile) {
+        if (cacheFile == null || !Files.isRegularFile(cacheFile)) {
+            return List.of();
+        }
+        try {
+            String cached = Files.readString(cacheFile, StandardCharsets.UTF_8);
+            List<AcpAgentCatalogEntry> entries = parse(cached);
+            return entries == null ? List.of() : entries;
+        } catch (Exception e) {
+            // A corrupt or unreadable cache is not fatal: report no cached
+            // agents (an empty list), never throw from a read-only probe path.
+            return List.of();
+        }
+    }
+
+    /**
      * @return the text of a string field, or null when absent or not textual
      */
     private static String textOf(JsonNode node, String field) {
