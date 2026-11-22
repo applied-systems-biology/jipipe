@@ -14,6 +14,7 @@
 package org.hkijena.jipipe.desktop.app.chat.api;
 
 import org.hkijena.jipipe.api.acp.AcpTranscriptEntry;
+import org.hkijena.jipipe.api.acp.AcpTranscriptEntryType;
 import org.hkijena.jipipe.desktop.app.chat.events.JIPipeDesktopAcpChatLogEntriesAddedEvent;
 import org.hkijena.jipipe.desktop.app.chat.events.JIPipeDesktopAcpChatLogEntriesAddedEventEmitter;
 
@@ -97,6 +98,14 @@ public class JIPipeDesktopAcpChatLog {
      *                    empty entry)
      */
     public void appendStreaming(AcpTranscriptEntry engineEntry) {
+        // Usage updates feed the toolbar's context indicator (the chat UI's
+        // setUsage), not the transcript: they carry no conversational text and
+        // would render as empty STATUS rows. They are dropped here, exactly
+        // once, before they can reach any log consumer (live and history
+        // replay share this path).
+        if (engineEntry != null && engineEntry.type() == AcpTranscriptEntryType.USAGE) {
+            return;
+        }
         JIPipeDesktopAcpChatLogEntry entry = JIPipeDesktopAcpChatLogEntry.from(engineEntry);
         JIPipeDesktopAcpChatLogEntry last = getLastEntry();
         if (last != null

@@ -22,6 +22,7 @@ import org.hkijena.jipipe.api.acp.AcpRestoreResult;
 import org.hkijena.jipipe.api.acp.AcpSessionManager;
 import org.hkijena.jipipe.api.acp.AcpSessionRecord;
 import org.hkijena.jipipe.api.acp.AcpTranscriptEntry;
+import org.hkijena.jipipe.api.acp.AcpTranscriptEntryType;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapability;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityQuery;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityStatus;
@@ -33,6 +34,7 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLogEntry;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpEntryType;
 import org.hkijena.jipipe.desktop.app.chat.ui.JIPipeDesktopAcpChatUI;
+import org.hkijena.jipipe.desktop.app.chat.ui.JIPipeDesktopChatUsage;
 import org.hkijena.jipipe.desktop.commons.dialogs.Button;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
@@ -301,6 +303,9 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         showCard(CARD_CHAT);
         backToSessionListButton.setVisible(true);
         chatUI.getChatLog().setEntries(transcriptEntries(record));
+        // The context indicator reflects the last usage the record saw
+        // (usage updates are not transcript rows; see update()).
+        chatUI.setUsage(lastUsageText(record));
         updateActiveTitle(record, null);
         int generation = openGeneration.incrementAndGet();
         startOpenJob(record, generation);
@@ -460,6 +465,25 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         if (entry == null || record == null) {
             return;
         }
+        // Usage updates feed the toolbar's context indicator instead of the
+        // transcript (the log drops them; see JIPipeDesktopAcpChatLog).
+        if (entry.type() == AcpTranscriptEntryType.USAGE) {
+            final AcpSessionRecord decisionRecord = record;
+            boolean isEntryOfActiveRecord;
+            synchronized (record) {
+                List<AcpTranscriptEntry> transcript = record.getTranscript();
+                isEntryOfActiveRecord = !transcript.isEmpty() && transcript.get(transcript.size() - 1) == entry;
+            }
+            if (isEntryOfActiveRecord) {
+                String text = JIPipeDesktopChatUsage.format(usedOf(entry), sizeOf(entry));
+                SwingUtilities.invokeLater(() -> {
+                    if (activeRecord == decisionRecord) {
+                        chatUI.setUsage(text);
+                    }
+                });
+            }
+            return;
+        }
         // Only the active session's entries are rendered (the chat log shows
         // one session at a time). The entry's owning record is identified
         // O(1) by the tail identity: the session manager appends the entry to
@@ -616,6 +640,44 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         // Start on the session list, with the project's sessions loaded.
         sessionListPanel.refresh();
         showCard(CARD_LIST);
+    }
+
+    /**
+     * The formatted context usage of the record's last USAGE entry, or an
+     * empty string when none was recorded.
+     */
+    private static String lastUsageText(AcpSessionRecord record) {
+        AcpTranscriptEntry lastUsage = null;
+        synchronized (record) {
+            for (AcpTranscriptEntry entry : record.getTranscript()) {
+                if (entry.type() == AcpTranscriptEntryType.USAGE) {
+                    lastUsage = entry;
+                }
+            }
+        }
+        return lastUsage == null ? "" : JIPipeDesktopChatUsage.format(usedOf(lastUsage), sizeOf(lastUsage));
+    }
+
+    /**
+     * The "used tokens" field of a USAGE entry, null-safe.
+     */
+    private static Long usedOf(AcpTranscriptEntry entry) {
+        try {
+            return entry.usageUsed() != null ? Long.parseLong(entry.usageUsed()) : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * The "context window size" field of a USAGE entry, null-safe.
+     */
+    private static Long sizeOf(AcpTranscriptEntry entry) {
+        try {
+            return entry.usageSize() != null ? Long.parseLong(entry.usageSize()) : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private void showSessionList() {
