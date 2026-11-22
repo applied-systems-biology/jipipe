@@ -264,7 +264,8 @@ public final class AcpAgentInstaller {
      */
     private static Path download(URI uri, Path installRoot) throws IOException {
         Path archive = installRoot.resolve("archive-" + System.nanoTime() + ".tmp");
-        HttpClient client = HttpClient.newBuilder().connectTimeout(DEFAULT_TIMEOUT).build();
+        HttpClient client = HttpClient.newBuilder().connectTimeout(DEFAULT_TIMEOUT)
+                .followRedirects(HttpClient.Redirect.NORMAL).build();
         HttpRequest request = HttpRequest.newBuilder(uri).timeout(DEFAULT_TIMEOUT).GET().build();
         HttpResponse<Path> response;
         try {

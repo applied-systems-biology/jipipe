@@ -241,7 +241,8 @@ public final class AcpAgentCatalog {
     public static List<AcpAgentCatalogEntry> fetch(URI uri, Path cacheFile, Duration timeout, JIPipeProgressInfo progressInfo)
             throws IOException {
         log(progressInfo, "Fetching ACP agent registry from " + uri);
-        HttpClient client = HttpClient.newBuilder().connectTimeout(timeout).build();
+        HttpClient client = HttpClient.newBuilder().connectTimeout(timeout)
+                .followRedirects(HttpClient.Redirect.NORMAL).build();
         HttpRequest request = HttpRequest.newBuilder(uri).timeout(timeout).GET().build();
         HttpResponse<String> response;
         try {
