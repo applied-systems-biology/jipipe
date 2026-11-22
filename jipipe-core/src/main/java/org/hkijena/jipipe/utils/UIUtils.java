@@ -2138,6 +2138,34 @@ public class UIUtils {
         return BorderFactory.createEmptyBorder(i, i, i, i);
     }
 
+    /**
+     * Styles a button as an action's primary (filled) button: the dialog
+     * footers' look (the #1341 UX review), shared with in-content action
+     * footers so a default action reads the same everywhere.
+     *
+     * @param button the button to style
+     */
+    public static void styleAsPrimaryButton(JButton button) {
+        Color fill = ThemeUtils.getCurrentStyle().getParameterActionHighlightedBackground();
+        button.setOpaque(true);
+        button.setContentAreaFilled(false);
+        button.setBackground(fill);
+        button.setForeground(isLightColor(fill) ? Color.BLACK : Color.WHITE);
+        button.setUI(new JIPipeDesktopRoundedButtonUI(5, fill, fill.darker()));
+        button.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createEmptyBorder(1, 1, 1, 1),
+                BorderFactory.createCompoundBorder(
+                        new RoundedLineBorder(fill, 1, 5),
+                        BorderFactory.createEmptyBorder(1, 12, 1, 12))));
+    }
+
+    /**
+     * @return whether the color is light enough to carry dark text
+     */
+    private static boolean isLightColor(Color color) {
+        return (0.299 * color.getRed() + 0.587 * color.getGreen() + 0.114 * color.getBlue()) / 255.0 > 0.6;
+    }
+
     public static void repaintLater(Component component) {
         SwingUtilities.invokeLater(() -> component.repaint(50));
     }

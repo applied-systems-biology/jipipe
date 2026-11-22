@@ -177,6 +177,10 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         JPanel logArea = new JPanel(new BorderLayout());
         logArea.setOpaque(false);
         logArea.add(chatLogUI, BorderLayout.CENTER);
+        // The slot aligns the card with the chat box below it (the same 8 px
+        // side inset), separates it from the transcript by 8 px on top, and
+        // leaves the bottom to the chat box's own outer border.
+        permissionCardSlot.setBorder(BorderFactory.createEmptyBorder(8, 8, 0, 8));
         permissionCardSlot.setOpaque(false);
         permissionCardSlot.setVisible(false);
         logArea.add(permissionCardSlot, BorderLayout.SOUTH);

@@ -18,9 +18,12 @@ import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallUpdate;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
+import org.jdesktop.swingx.JXTextField;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -29,10 +32,13 @@ import java.util.function.Consumer;
  * The agent's ask, rendered as its own box in the conversation (between the
  * transcript and the input box, or inside the fallback dialog): a card with a
  * primary-colored border (the chat panel's control shape), a header with the
- * ask's kind, one radio row per offered option (name plus the optional
- * description an agent may attach through the option's {@code _meta}), a
- * free-text "Other" row, and a Discard / Continue footer. Vertical and
- * self-contained, like the reference chat UIs.
+ * ask's kind, one vertical radio row per offered option (name plus the
+ * optional description an agent may attach through the option's {@code
+ * _meta}), a radio free-text row ("Other", a {@link JXTextField} with a
+ * prompt), and a Discard / Continue footer.
+ * <p>
+ * The radios are custom-painted (anti-aliased ring, primary-colored ring and
+ * dot when selected); every row is clickable as a whole, not only the radio.
  * <p>
  * The header says "Question" when the agent marked the ask as one through the
  * request's {@code _meta} ({@link #ASK_KIND_META_KEY}), and "Permission
@@ -66,8 +72,18 @@ public final class JIPipeDesktopAcpPermissionCard extends JPanel {
     /** The {@code jipipe:ask} value that renders the header as a question. */
     public static final String ASK_KIND_QUESTION = "question";
 
+    /** The gap between the card's sections (header, body, footer), in px. */
+    private static final int SECTION_GAP = 8;
+
+    /** The gap between radio rows, in px. */
+    private static final int ROW_GAP = 6;
+
+    /** The card's inner padding between the border and the content, in px. */
+    private static final int PADDING = 12;
+
     private final ButtonGroup radioGroup = new ButtonGroup();
-    private final JTextField otherField = new JTextField();
+    private final JTextField otherField = new JXTextField("Answer with your own text");
+    private final JRadioButton otherRadio = new JRadioButton();
     private final JButton continueButton;
     private final Consumer<PermissionOption> choose;
     private final Consumer<String> freeText;
@@ -92,24 +108,33 @@ public final class JIPipeDesktopAcpPermissionCard extends JPanel {
                                           Consumer<PermissionOption> choose,
                                           Consumer<String> freeText,
                                           Runnable cancel) {
-        super(new BorderLayout(0, 8));
+        super(new BorderLayout(0, SECTION_GAP));
         this.choose = choose;
         this.freeText = freeText;
         this.cancel = cancel;
         setOpaque(true);
         setBackground(ThemeUtils.getCurrentStyle().getPanelBackground());
-        setBorder(UIUtils.createControlBorder(ThemeUtils.getCurrentStyle().getPrimaryColor()));
+        setBorder(BorderFactory.createCompoundBorder(
+                UIUtils.createControlBorder(ThemeUtils.getCurrentStyle().getPrimaryColor()),
+                UIUtils.createEmptyBorder(PADDING)));
 
         add(buildHeader(meta), BorderLayout.NORTH);
         add(buildBody(toolCall, options), BorderLayout.CENTER);
 
         JPanel footer = new JPanel(new BorderLayout(8, 0));
         footer.setOpaque(false);
+        // The dialog footers' convention (the #1341 UX review): the dismissal
+        // anchored alone at the left edge, the actions right-anchored with
+        // the affirmative (default) one right-most and filled as the primary.
         JButton discardButton = UIUtils.createButton("Discard", null, this::discard);
+        discardButton.setPreferredSize(new Dimension(discardButton.getPreferredSize().width,
+                UIUtils.DIALOG_BUTTON_HEIGHT));
         footer.add(discardButton, BorderLayout.WEST);
         continueButton = UIUtils.createButton("Continue", null, this::confirm);
         continueButton.setEnabled(false);
-        continueButton.setFont(continueButton.getFont().deriveFont(Font.BOLD));
+        UIUtils.styleAsPrimaryButton(continueButton);
+        continueButton.setPreferredSize(new Dimension(continueButton.getPreferredSize().width,
+                UIUtils.DIALOG_BUTTON_HEIGHT));
         footer.add(continueButton, BorderLayout.EAST);
         add(footer, BorderLayout.SOUTH);
     }
@@ -146,7 +171,7 @@ public final class JIPipeDesktopAcpPermissionCard extends JPanel {
             headingLabel.setFont(headingLabel.getFont().deriveFont(Font.BOLD));
             headingLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
             body.add(headingLabel);
-            body.add(Box.createVerticalStrut(4));
+            body.add(Box.createVerticalStrut(2));
         }
         String subheading = subheadingOf(toolCall);
         if (subheading != null) {
@@ -154,13 +179,13 @@ public final class JIPipeDesktopAcpPermissionCard extends JPanel {
             subheadingLabel.setForeground(ThemeUtils.getCurrentStyle().getTextMuted());
             subheadingLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
             body.add(subheadingLabel);
-            body.add(Box.createVerticalStrut(6));
+            body.add(Box.createVerticalStrut(SECTION_GAP));
         }
 
         if (options != null) {
             for (PermissionOption option : options) {
                 body.add(buildOptionRow(option));
-                body.add(Box.createVerticalStrut(4));
+                body.add(Box.createVerticalStrut(ROW_GAP));
             }
         }
         if (freeText != null) {
@@ -170,14 +195,13 @@ public final class JIPipeDesktopAcpPermissionCard extends JPanel {
     }
 
     /**
-     * One vertical radio row: an empty radio (the picker) with the option's
-     * name and its description stacked to the right, the description aligned
-     * under the name by the layout (no measured offsets).
+     * One vertical radio row: the custom-painted radio with the option's name
+     * and its description stacked to the right, the description aligned under
+     * the name by the layout (no measured offsets). The whole row selects the
+     * radio, not only the radio control itself.
      */
     private JComponent buildOptionRow(PermissionOption option) {
-        JRadioButton radio = new JRadioButton();
-        radio.setOpaque(false);
-        radio.setBackground(getBackground());
+        JRadioButton radio = createRadio();
         radio.addItemListener(e -> {
             if (e.getStateChange() == java.awt.event.ItemEvent.SELECTED) {
                 selected = option;
@@ -205,39 +229,28 @@ public final class JIPipeDesktopAcpPermissionCard extends JPanel {
             labels.add(descriptionLabel);
         }
 
-        JPanel row = new JPanel(new GridBagLayout());
-        row.setOpaque(false);
-        GridBagConstraints constraints = new GridBagConstraints();
-        constraints.gridx = 0;
-        constraints.gridy = 0;
-        constraints.anchor = GridBagConstraints.LINE_START;
-        constraints.insets = new Insets(0, 0, 0, 6);
-        row.add(radio, constraints);
-        constraints.gridx = 1;
-        constraints.weightx = 1.0;
-        constraints.fill = GridBagConstraints.HORIZONTAL;
-        constraints.insets = new Insets(0, 0, 0, 0);
-        row.add(labels, constraints);
-        return row;
-    }
+        JPanel row = rowWithRadio(radio, labels);
+        selectRowOnClick(row, radio);
+        return row;    }
 
     /** @param option the option @return the label rows its cell needs */
     private static int optionDescriptionCount(PermissionOption option) {
         return descriptionOf(option) != null ? 2 : 1;
     }
 
-    /** The free-text row: the edit icon and the input that deselects the radios. */
+    /**
+     * The free-text row: the same radio with the prompt field to its right.
+     * Typing selects it; picking an option clears the field.
+     */
     private JComponent buildOtherRow() {
-        JPanel row = new JPanel(new BorderLayout(6, 0));
-        row.setOpaque(false);
-        JLabel icon = new JLabel(JIPipe.RESOURCES.getIcon16("actions/accessories-text-editor.png"));
-        row.add(icon, BorderLayout.WEST);
-        otherField.setToolTipText("Answer with your own text");
+        otherField.setColumns(24);
+        otherField.setBorder(UIUtils.createEmptyBorder(0));
         otherField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
             @Override
             public void insertUpdate(javax.swing.event.DocumentEvent e) {
-                radioGroup.clearSelection();
-                selected = null;
+                if (!otherRadio.isSelected()) {
+                    otherRadio.setSelected(true);
+                }
                 updateContinueState();
             }
 
@@ -251,13 +264,80 @@ public final class JIPipeDesktopAcpPermissionCard extends JPanel {
                 updateContinueState();
             }
         });
-        row.add(otherField, BorderLayout.CENTER);
+        otherRadio.addItemListener(e -> {
+            if (e.getStateChange() == java.awt.event.ItemEvent.DESELECTED) {
+                otherField.setText("");
+            }
+            updateContinueState();
+        });
+        radioGroup.add(otherRadio);
+
+        JPanel row = rowWithRadio(otherRadio, otherField);
         return row;
+    }
+
+    /**
+     * Lays out one radio row: the radio at the left, the content to its
+     * right (top-aligned, so a two-line option row hangs under its name).
+     */
+    private JPanel rowWithRadio(JRadioButton radio, JComponent content) {
+        JPanel row = new JPanel(new GridBagLayout());
+        row.setOpaque(false);
+        GridBagConstraints constraints = new GridBagConstraints();
+        constraints.gridx = 0;
+        constraints.gridy = 0;
+        constraints.anchor = GridBagConstraints.LINE_START;
+        constraints.insets = new Insets(0, 0, 0, 6);
+        row.add(radio, constraints);
+        constraints.gridx = 1;
+        constraints.weightx = 1.0;
+        constraints.fill = GridBagConstraints.HORIZONTAL;
+        constraints.insets = new Insets(0, 0, 0, 0);
+        row.add(content, constraints);
+        return row;
+    }
+
+    /** Makes the whole row select the radio (the radio's own click included). */
+    private static void selectRowOnClick(JComponent row, JRadioButton radio) {
+        MouseAdapter selectOnClick = new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                if (!radio.isSelected()) {
+                    radio.setSelected(true);
+                }
+            }
+        };
+        row.addMouseListener(selectOnClick);
+        for (Component child : row.getComponents()) {
+            child.addMouseListener(selectOnClick);
+            if (child instanceof Container container) {
+                for (Component grandChild : container.getComponents()) {
+                    grandChild.addMouseListener(selectOnClick);
+                }
+            }
+        }
+    }
+
+    /**
+     * Creates a radio with the custom-painted icon (anti-aliased ring; ring
+     * and dot in the primary color when selected).
+     */
+    private JRadioButton createRadio() {
+        JRadioButton radio = new JRadioButton();
+        radio.setOpaque(false);
+        radio.setBackground(getBackground());
+        radio.setFocusPainted(false);
+        radio.setIcon(new AskRadioIcon());
+        return radio;
     }
 
     /** Enables Continue exactly when an answer is available. */
     private void updateContinueState() {
-        continueButton.setEnabled(selected != null || !otherField.getText().isBlank());
+        if (otherRadio.isSelected()) {
+            continueButton.setEnabled(!otherField.getText().isBlank());
+        } else {
+            continueButton.setEnabled(selected != null);
+        }
     }
 
     /** The Discard action: ends the ask without an answer. */
@@ -268,7 +348,7 @@ public final class JIPipeDesktopAcpPermissionCard extends JPanel {
     /** The Continue action: delivers the picked option or the free text. */
     private void confirm() {
         String text = otherField.getText();
-        if (text != null && !text.isBlank()) {
+        if (otherRadio.isSelected() && text != null && !text.isBlank()) {
             freeText.accept(text.strip());
         } else if (selected != null) {
             choose.accept(selected);
@@ -310,5 +390,49 @@ public final class JIPipeDesktopAcpPermissionCard extends JPanel {
     /** Escapes the HTML entities that would change the displayed text. */
     private static String escapeHtml(String text) {
         return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    /**
+     * The ask's radio icon: an anti-aliased ring, muted when unselected and
+     * in the primary color with a primary dot when selected. State-aware:
+     * {@code paintIcon} receives the button and reads its selection.
+     */
+    private static final class AskRadioIcon implements Icon {
+
+        /** Matches the app's 16 px icon rhythm. */
+        private static final int SIZE = 16;
+
+        @Override
+        public int getIconWidth() {
+            return SIZE;
+        }
+
+        @Override
+        public int getIconHeight() {
+            return SIZE;
+        }
+
+        @Override
+        public void paintIcon(Component c, Graphics g, int x, int y) {
+            Graphics2D graphics = (Graphics2D) g.create();
+            graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
+                    RenderingHints.VALUE_ANTIALIAS_ON);
+            graphics.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL,
+                    RenderingHints.VALUE_STROKE_PURE);
+            try {
+                boolean selected = c instanceof JToggleButton button && button.isSelected();
+                graphics.setStroke(new BasicStroke(1.2f));
+                graphics.setColor(selected
+                        ? ThemeUtils.getCurrentStyle().getPrimaryColor()
+                        : ThemeUtils.getCurrentStyle().getTextMuted());
+                graphics.drawOval(x + 1, y + 1, SIZE - 3, SIZE - 3);
+                if (selected) {
+                    int dot = SIZE / 3;
+                    graphics.fillOval(x + (SIZE - dot) / 2, y + (SIZE - dot) / 2, dot, dot);
+                }
+            } finally {
+                graphics.dispose();
+            }
+        }
     }
 }
