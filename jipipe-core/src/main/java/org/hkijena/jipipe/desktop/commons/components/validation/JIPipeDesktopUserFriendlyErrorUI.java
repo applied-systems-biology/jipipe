@@ -99,6 +99,14 @@ public class JIPipeDesktopUserFriendlyErrorUI extends JIPipeDesktopFormPanel imp
     }
 
     /**
+     * @return the report currently displayed (the same entries the user
+     *         sees, for the "Attach to AI chat" action)
+     */
+    public JIPipeValidationReport getReport() {
+        return report;
+    }
+
+    /**
      * Adds an exception to the display.
      * Does not add the necessary vertical glue.
      *

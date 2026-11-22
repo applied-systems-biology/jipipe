@@ -107,4 +107,50 @@ class AcpPromptComposerTest {
         assertEquals("Analyze this\n(2 attachments: a.png, b.png)", line);
         assertEquals("Solo", AcpPromptComposer.transcriptText("Solo", List.of()));
     }
+
+    @Test
+    void promptBlocksKeepThePartsOrderAndDropBlankText() {
+        List<AcpSchema.ContentBlock> mixed = AcpPromptComposer.toPromptBlocks(List.of(
+                "  look at ", AcpAttachment.file(Path.of("/data/a.png")),
+                " and tell me the size ", AcpAttachment.file(Path.of("/data/b.png")), "  "), null);
+        assertEquals(4, mixed.size());
+        AcpSchema.TextContent head = assertInstanceOf(AcpSchema.TextContent.class, mixed.get(0));
+        assertEquals("look at", head.text().strip());
+        AcpSchema.ResourceLink first = assertInstanceOf(AcpSchema.ResourceLink.class, mixed.get(1));
+        assertEquals(Path.of("/data/a.png").toUri().toString(), first.uri());
+        AcpSchema.TextContent middle = assertInstanceOf(AcpSchema.TextContent.class, mixed.get(2));
+        assertEquals("and tell me the size", middle.text().strip());
+        AcpSchema.ResourceLink second = assertInstanceOf(AcpSchema.ResourceLink.class, mixed.get(3));
+        assertEquals(Path.of("/data/b.png").toUri().toString(), second.uri());
+    }
+
+    @Test
+    void promptBlocksPrependTheContextBlock() {
+        List<AcpSchema.ContentBlock> blocks = AcpPromptComposer.toPromptBlocks(
+                List.of("Analyze this"),
+                "[Context]\nProject: demo");
+        assertEquals(2, blocks.size());
+        AcpSchema.TextContent context = assertInstanceOf(AcpSchema.TextContent.class, blocks.get(0));
+        assertTrue(context.text().startsWith("[Context]"));
+        AcpSchema.TextContent body = assertInstanceOf(AcpSchema.TextContent.class, blocks.get(1));
+        assertEquals("Analyze this", body.text());
+    }
+
+    @Test
+    void promptBlocksIgnoreForeignPartTypesAndBlankSegments() {
+        List<AcpSchema.ContentBlock> blocks = AcpPromptComposer.toPromptBlocks(
+                java.util.List.of("   ", 42, "hello"), null);
+        assertEquals(1, blocks.size());
+        AcpSchema.TextContent text = assertInstanceOf(AcpSchema.TextContent.class, blocks.get(0));
+        assertEquals("hello", text.text());
+    }
+
+    @Test
+    void attachmentOnlyPromptBlocksCarryJustTheAttachment() {
+        List<AcpSchema.ContentBlock> blocks = AcpPromptComposer.toPromptBlocks(
+                List.of(AcpAttachment.directory(Path.of("/data/runs"))), null);
+        assertEquals(1, blocks.size());
+        AcpSchema.ResourceLink link = assertInstanceOf(AcpSchema.ResourceLink.class, blocks.get(0));
+        assertEquals(Path.of("/data/runs").toUri().toString(), link.uri());
+    }
 }

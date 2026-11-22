@@ -196,7 +196,6 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         this.chatUI = new JIPipeDesktopAcpChatUI(workbench);
         this.chatUI.setOffEDTRunner(this::runOffEDT);
         this.chatUI.setHandOverCallback(this::openHandOverPicker);
-        this.chatUI.setAttachmentTray(workbench.getAcpAttachmentTray());
         this.chatUI.setContextProvider(this::buildChatContext);
         this.backToSessionListButton = UIUtils.createIconOnlyButton("Back to session list",
                 JIPipe.RESOURCES.getIcon16("actions/arrow-left.png"), this::showSessionList);
@@ -463,6 +462,20 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     }
 
     /**
+     * Inserts an attachment into the chat composer as an inline entity (the
+     * workbench-level "attach as context" entry point routed through the
+     * workbench's {@code attachToAIChat}). Must be called on the EDT.
+     *
+     * @param attachment the attachment (null is ignored)
+     */
+    public void insertAttachmentEntity(AcpAttachment attachment) {
+        if (attachment == null) {
+            return;
+        }
+        chatUI.insertAttachment(attachment);
+    }
+
+    /**
      * Sends a prompt to the active session: runs the handle's blocking
      * {@code sendPrompt} on a background job, with the chat input disabled
      * while the turn is in flight (the busy supplier). A null active handle
@@ -679,21 +692,51 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                 org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI.class, this);
         if (editorComponent instanceof org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI editorUI) {
             location = describeEditor(editorUI);
+            int nodeCount = 0;
+            int edgeCount = 0;
             List<String> names = new ArrayList<>();
+            List<String> edgeDescriptions = new ArrayList<>();
             for (org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphInteractiveObjectUI selected
                     : editorUI.getSelectionManager().getSelection()) {
                 if (selected instanceof org.hkijena.jipipe.desktop.app.grapheditor.commons.nodeui.JIPipeDesktopGraphNodeUI nodeUI) {
+                    nodeCount++;
                     names.add(nodeUI.getNode().getDisplayName());
+                } else if (selected instanceof org.hkijena.jipipe.desktop.app.grapheditor.commons.edgeui.JIPipeDesktopGraphEdgeUI edgeUI) {
+                    edgeCount++;
+                    edgeDescriptions.add(edgeUI.getSource().getName() + " -> " + edgeUI.getTarget().getName());
                 }
             }
-            if (!names.isEmpty()) {
-                selectionText = names.size() + (names.size() == 1 ? " node: " : " nodes: ")
-                        + String.join(", ", names);
+            String selectionLabel = describeSelectionSize(nodeCount, edgeCount);
+            if (selectionLabel != null) {
+                List<String> details = new ArrayList<>(names);
+                details.addAll(edgeDescriptions);
+                selectionText = selectionLabel + ": " + String.join(", ", details);
                 selectionAttachment = AcpAttachment.of(AcpAttachment.Kind.Selection,
-                        "Current selection", null, String.join("\n", names));
+                        selectionLabel, null, String.join("\n", details));
             }
         }
         return new AcpChatContext(projectName, location, selectionText, selectionAttachment);
+    }
+
+    /**
+     * Builds the selection's display label from its counts (never the
+     * generic "Selection"): "n Nodes", "n Edges", or "n Nodes, k Edges".
+     *
+     * @param nodeCount the selected node count
+     * @param edgeCount the selected edge count
+     * @return the label, or null when nothing is selected
+     */
+    private static String describeSelectionSize(int nodeCount, int edgeCount) {
+        String nodes = nodeCount > 0
+                ? nodeCount + (nodeCount == 1 ? " Node" : " Nodes")
+                : null;
+        String edges = edgeCount > 0
+                ? edgeCount + (edgeCount == 1 ? " Edge" : " Edges")
+                : null;
+        if (nodes != null && edges != null) {
+            return nodes + ", " + edges;
+        }
+        return nodes != null ? nodes : edges;
     }
 
     /**

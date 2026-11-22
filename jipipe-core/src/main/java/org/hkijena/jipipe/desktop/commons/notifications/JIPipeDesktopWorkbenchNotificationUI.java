@@ -99,7 +99,7 @@ public class JIPipeDesktopWorkbenchNotificationUI extends JIPipeDesktopWorkbench
                     JButton attachButton = new JButton(JIPipe.RESOURCES.getIcon16("actions/attach-path.png"));
                     UIUtils.makeButtonFlat25x25(attachButton);
                     attachButton.setToolTipText("Attach this notification to the AI chat");
-                    attachButton.addActionListener(e -> projectWorkbench.getAcpAttachmentTray().add(
+                    attachButton.addActionListener(e -> projectWorkbench.attachToAIChat(
                             AcpAttachment.of(AcpAttachment.Kind.Notification,
                                     notification.getHeading(),
                                     notification.getId(),

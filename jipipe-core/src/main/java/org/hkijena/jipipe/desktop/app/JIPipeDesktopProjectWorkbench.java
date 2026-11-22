@@ -60,7 +60,7 @@ import org.hkijena.jipipe.desktop.app.customizer.JIPipeDesktopThemeManager;
 import org.hkijena.jipipe.desktop.app.documentation.JIPipeDataTypeCompendiumUI;
 import org.hkijena.jipipe.desktop.app.documentation.JIPipeDesktopAlgorithmCompendiumUI;
 import org.hkijena.jipipe.desktop.app.documentation.JIPipeDesktopWelcomePanel;
-import org.hkijena.jipipe.desktop.app.ai.assistant.AcpAttachmentTray;
+import org.hkijena.jipipe.api.acp.AcpAttachment;
 import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAIAssistantPanel;
 import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAcpPermissionPresenter;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI;
@@ -215,8 +215,6 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
      * shut down in {@link #dispose()}.
      */
     private AcpAgentRuntime acpAgentRuntime;
-    /** The pending AI chat attachments (one tray per project window). */
-    private AcpAttachmentTray acpAttachmentTray;
     /**
      * The desktop permission presenter of this workbench (task 13): the UI that
      * shows the agent's permission requests. Created together with the ACP
@@ -783,21 +781,6 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
     }
 
     /**
-     * The pending attachments of this project's AI chats. Any UI can attach
-     * (the chat's attach menu, drag & drop into the chat, and the "Attach to
-     * AI chat" entry points in results, logs, and errors); the AI panels
-     * observe the tray and send its contents with the next prompt.
-     *
-     * @return the tray, never null
-     */
-    public AcpAttachmentTray getAcpAttachmentTray() {
-        if (acpAttachmentTray == null) {
-            acpAttachmentTray = new AcpAttachmentTray();
-        }
-        return acpAttachmentTray;
-    }
-
-    /**
      * The ACP agent runtime shared by every AI panel of this workbench
      * (pipeline editor, compartments editor, project overview). One
      * {@code AcpConnectionManager} + {@code AcpSessionManager} per project
@@ -932,6 +915,26 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
         JIPipeDesktopAIAssistantPanel panel = routeToAIAssistantPanel();
         if (panel != null) {
             panel.sendPrompt(text);
+        }
+    }
+
+    /**
+     * Inserts an attachment into the AI chat's composer as an inline entity
+     * (the workbench-level "attach as context" entry point used by the log,
+     * error, and results panels). Routes to the AI panel and reveals its
+     * dock; a panel on the session list is left unchanged.
+     *
+     * <p>Must be called on the EDT (it activates dock tabs and panel cards).
+     *
+     * @param attachment the attachment (null is ignored)
+     */
+    public void attachToAIChat(AcpAttachment attachment) {
+        if (attachment == null) {
+            return;
+        }
+        JIPipeDesktopAIAssistantPanel panel = routeToAIAssistantPanel();
+        if (panel != null) {
+            panel.insertAttachmentEntity(attachment);
         }
     }
 

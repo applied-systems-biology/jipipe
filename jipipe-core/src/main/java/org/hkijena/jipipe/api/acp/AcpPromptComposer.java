@@ -71,28 +71,65 @@ public final class AcpPromptComposer {
         }
         if (attachments != null) {
             for (AcpAttachment attachment : attachments) {
-                if (isPathBearing(attachment)) {
-                    blocks.add(resourceLink(attachment));
-                } else {
-                    // Inline kinds (Selection, Error, Notification, ...):
-                    // the payload is content the agent could not look up, so
-                    // it travels as text.
-                    StringBuilder inline = new StringBuilder("[").append(attachment.getKind().getLabel())
-                            .append(": ").append(attachment.getLabel()).append("]");
-                    if (attachment.getDetail() != null && !attachment.getDetail().isBlank()) {
-                        inline.append(" (").append(attachment.getDetail()).append(")");
-                    }
-                    if (attachment.getPayload() != null && !attachment.getPayload().isBlank()) {
-                        inline.append("\n").append(attachment.getPayload().strip());
-                    }
-                    blocks.add(textBlock(inline.toString()));
-                }
+                blocks.add(blockOf(attachment));
             }
         }
         if (userText != null && !userText.isBlank()) {
             blocks.add(textBlock(userText.strip()));
         }
         return blocks;
+    }
+
+    /**
+     * Composes the prompt from the composer's ordered parts: text segments
+     * and inline attachment entities, in the order the user wove them into
+     * their sentence ("look at [a.png], currently we get y"). Empty text
+     * segments are dropped, text is stripped, and the context block (if any)
+     * rides ahead of everything.
+     *
+     * @param parts        the ordered parts (each entry a {@code String} or
+     *                     an {@code AcpAttachment}); other types are ignored
+     * @param contextBlock the pre-formatted context block, or null/blank
+     * @return the content blocks (never null)
+     */
+    public static List<AcpSchema.ContentBlock> toPromptBlocks(List<Object> parts, String contextBlock) {
+        List<AcpSchema.ContentBlock> blocks = new ArrayList<>();
+        if (contextBlock != null && !contextBlock.isBlank()) {
+            blocks.add(textBlock(contextBlock.strip()));
+        }
+        if (parts != null) {
+            for (Object part : parts) {
+                if (part instanceof AcpAttachment attachment) {
+                    blocks.add(blockOf(attachment));
+                } else if (part instanceof String text && !text.isBlank()) {
+                    blocks.add(textBlock(text.strip()));
+                }
+            }
+        }
+        return blocks;
+    }
+
+    /**
+     * @param attachment the attachment
+     * @return its protocol block: a resource link for path-bearing kinds,
+     *         an inline text block for the rest
+     */
+    private static AcpSchema.ContentBlock blockOf(AcpAttachment attachment) {
+        if (isPathBearing(attachment)) {
+            return resourceLink(attachment);
+        }
+        // Inline kinds (Selection, Error, Notification, ...):
+        // the payload is content the agent could not look up, so
+        // it travels as text.
+        StringBuilder inline = new StringBuilder("[").append(attachment.getKind().getLabel())
+                .append(": ").append(attachment.getLabel()).append("]");
+        if (attachment.getDetail() != null && !attachment.getDetail().isBlank()) {
+            inline.append(" (").append(attachment.getDetail()).append(")");
+        }
+        if (attachment.getPayload() != null && !attachment.getPayload().isBlank()) {
+            inline.append("\n").append(attachment.getPayload().strip());
+        }
+        return textBlock(inline.toString());
     }
 
     /**

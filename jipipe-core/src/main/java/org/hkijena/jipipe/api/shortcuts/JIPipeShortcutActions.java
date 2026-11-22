@@ -275,6 +275,35 @@ public final class JIPipeShortcutActions {
                     .scopeFamily(JIPipeShortcutAction.FAMILY_PROJECT)
                     .textInputSafe(true)
                     .build();
+    /**
+     * Steps back through the inputs sent in the AI chat (the shell's Up).
+     * Fires only while the chat input has the focus and the caret is on its
+     * first row (the key keeps its caret-movement job inside a multi-row
+     * prompt).
+     */
+    public static final JIPipeShortcutAction AI_INPUT_HISTORY_PREVIOUS =
+            JIPipeShortcutAction.builder("org.hkijena.jipipe:ai.input-history-previous",
+                    "AI: previous chat input", "AI")
+                    .description("Steps back through the inputs sent in the AI chat "
+                            + "(Up on the first row of the chat input)")
+                    .scopeFamily(JIPipeShortcutAction.FAMILY_DOCK)
+                    .textInputSafe(true)
+                    .defaultChord(stroke("pressed UP"))
+                    .build();
+    /**
+     * Steps forward through the inputs sent in the AI chat (the shell's
+     * Down). Fires only while the chat input has the focus and the caret is
+     * on its last row.
+     */
+    public static final JIPipeShortcutAction AI_INPUT_HISTORY_NEXT =
+            JIPipeShortcutAction.builder("org.hkijena.jipipe:ai.input-history-next",
+                    "AI: next chat input", "AI")
+                    .description("Steps forward through the inputs sent in the AI chat "
+                            + "(Down on the last row of the chat input)")
+                    .scopeFamily(JIPipeShortcutAction.FAMILY_DOCK)
+                    .textInputSafe(true)
+                    .defaultChord(stroke("pressed DOWN"))
+                    .build();
 
     // ==================== Context actions: selection ====================
 
@@ -717,7 +746,7 @@ public final class JIPipeShortcutActions {
             // Menus
             PROJECT_NEW, PROJECT_OPEN, PROJECT_SAVE, PROJECT_SAVE_AS, COMMAND_BAR_OPEN,
             // AI
-            AI_OPEN_PANEL, AI_NEW_SESSION,
+            AI_OPEN_PANEL, AI_NEW_SESSION, AI_INPUT_HISTORY_PREVIOUS, AI_INPUT_HISTORY_NEXT,
             // Selection
             NODE_SELECT_ALL, NODE_SELECT_AND_MOVE_HERE, NODE_ISOLATE,
             NODE_COPY, EDGE_COPY, NODE_CUT, NODE_PASTE, NODE_DUPLICATE, NODE_DUPLICATE_WITH_INPUTS,

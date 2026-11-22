@@ -99,7 +99,9 @@ public class JIPipeDesktopLogViewer extends JIPipeDesktopProjectWorkbenchPanel i
             return;
         }
         String label = entry.getName() != null ? entry.getName() : "Run log";
-        projectWorkbench.getAcpAttachmentTray().add(AcpAttachment.of(AcpAttachment.Kind.Log,
+        // The log is an ndjson file on disk: it travels as a resource link
+        // (the agent reads the file itself, the IntelliJ pattern).
+        projectWorkbench.attachToAIChat(AcpAttachment.of(AcpAttachment.Kind.Log,
                 label, entry.getPath() != null ? entry.getPath().toString() : null, null));
     }
 

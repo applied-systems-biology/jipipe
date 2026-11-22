@@ -23,27 +23,24 @@ import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLog;
 import org.hkijena.jipipe.desktop.app.chat.api.AcpChatContext;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLogEntry;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpEntryType;
+import org.hkijena.jipipe.desktop.app.shortcuts.JIPipeDesktopShortcutDispatcher;
+import org.hkijena.jipipe.desktop.app.shortcuts.ShortcutScope;
+import org.hkijena.jipipe.api.shortcuts.JIPipeShortcutActions;
+import org.hkijena.jipipe.api.shortcuts.JIPipeShortcutRegistry;
+import org.hkijena.jipipe.api.shortcuts.JIPipeShortcutSettings;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
-import org.fife.ui.autocomplete.AutoCompletion;
-import org.fife.ui.autocomplete.BasicCompletion;
-import org.fife.ui.autocomplete.DefaultCompletionProvider;
-import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
-import org.fife.ui.rsyntaxtextarea.SyntaxConstants;
 import org.hkijena.jipipe.api.acp.AcpAttachment;
 import org.hkijena.jipipe.api.acp.AcpDebugAgentProcess;
 import org.hkijena.jipipe.api.acp.AcpPromptSubmission;
 import org.hkijena.jipipe.api.acp.AcpPromptComposer;
-import org.hkijena.jipipe.desktop.app.ai.assistant.AcpAttachmentTray;
 import org.hkijena.jipipe.desktop.JIPipeDesktop;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeFileChooserApplicationSettings;
 import org.hkijena.jipipe.utils.ui.CircularProgressIcon;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 
 import javax.swing.*;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.Transferable;
 import java.awt.dnd.DnDConstants;
@@ -52,14 +49,12 @@ import java.awt.dnd.DropTargetAdapter;
 import java.awt.dnd.DropTargetDropEvent;
 import java.io.File;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.awt.*;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
-import java.util.function.Consumer;
-import java.util.function.Supplier;
 
 /**
  * The top-level ACP chat component: the chat log on top, a plain-text input
@@ -77,23 +72,24 @@ import java.util.function.Supplier;
 public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
 
     private final JIPipeDesktopAcpChatLogUI chatLogUI;
-    private final RSyntaxTextArea chatInput = new RSyntaxTextArea(3, 0);
+    /** The prompt composer: text with inline attachment entities, history. */
+    private final AcpChatComposer composer = new AcpChatComposer();
     private final JButton sendButton;
     private final JButton stopButton;
     private final JToolBar chatToolBar;
     private final JPanel permissionCardSlot = new JPanel(new BorderLayout());
-    /** The input row: attach on the left, the mode/model/agent controls and send on the right. */
+    /** The input row: attach and commands on the left, mode/model/agent and send on the right. */
     private final JPanel sessionControlsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-    /** The attach (+) action: picks files whose paths ride along with the next prompt. */
+    /** The attach (+) action: picks files whose paths become inline entities. */
     private final JButton attachButton;
+    /** The commands action: a popup with the agent's slash commands. */
+    private final JButton commandsButton;
     /** The mode control (OpenChamber-style flat button with a popup menu). */
     private final JButton modeButton = new JButton();
     /** The model control (the agent's model picker). */
     private final JButton modelButton = new JButton();
     /** The agent hand-over control (shows the current agent, opens the picker). */
     private final JButton agentButton = new JButton();
-    /** The chips of the attached files, above the input. */
-    private final JPanel attachmentsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
     private final JLabel usageLabel = new JLabel("");
     /** The context-usage ring (the fill is the used fraction). */
     private final CircularProgressIcon usageIcon = new CircularProgressIcon(16);
@@ -103,12 +99,12 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     private Consumer<Runnable> offEDTRunner;
     /** The agent hand-over action (set by the owning panel; opens the picker). */
     private Runnable handOverCallback;
-    /** The pending attachments (one tray per project workbench), or null. */
-    private AcpAttachmentTray attachmentTray;
     /** Builds the "chat sees what user sees" context (set by the owning panel). */
     private Supplier<AcpChatContext> contextProvider;
-    /** The input's completion provider (commands + "@" attachments). */
-    private DefaultCompletionProvider completionProvider;
+    /** The shortcut scope of the chat input (history keys); registered while shown. */
+    private ShortcutScope shortcutScope;
+    /** Guards the scope's register/unregister across add/remove notify cycles. */
+    private boolean scopeRegistered;
 
     private Consumer<AcpPromptSubmission> sendCallback;
     private Consumer<Void> cancelCallback;
@@ -130,6 +126,9 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         this.attachButton = UIUtils.createIconOnlyButton("Add context",
                 JIPipe.RESOURCES.getIcon16("actions/mail-attachment.png"), this::showAttachMenu);
         UIUtils.makeButtonBorderlessWithoutMargin(attachButton);
+        this.commandsButton = UIUtils.createIconOnlyButton("Commands",
+                JIPipe.RESOURCES.getIcon16("actions/terminal.png"), this::showCommandsMenu);
+        UIUtils.makeButtonBorderlessWithoutMargin(commandsButton);
         this.chatToolBar = new JToolBar();
         initialize();
     }
@@ -191,40 +190,24 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
                 UIUtils.createEmptyBorder(8), UIUtils.createControlBorder()));
         chatPanel.setBackground(ThemeUtils.getCurrentStyle().getPanelBackground());
 
-        chatInput.setBorder(UIUtils.createEmptyBorder(4));
-        ThemeUtils.applyThemeToCodeEditor(chatInput);
-        chatInput.setSyntaxEditingStyle(SyntaxConstants.SYNTAX_STYLE_NONE);
-        chatInput.setLineWrap(true);
-        chatInput.setWrapStyleWord(true);
-        chatInput.setCodeFoldingEnabled(false);
-        chatInput.setHighlightCurrentLine(false);
-        chatInput.setAnimateBracketMatching(false);
-        chatInput.setMarkOccurrences(false);
-        chatInput.setBorder(UIUtils.createEmptyBorder(4));
-        installInputCompletion();
-        JScrollPane chatInputScrollPane = new JScrollPane(chatInput);
-        chatInputScrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-        chatInputScrollPane.setPreferredSize(new Dimension(Short.MAX_VALUE, 80));
-        chatInputScrollPane.setMaximumSize(new Dimension(Short.MAX_VALUE, 150));
-        chatInputScrollPane.setBorder(null);
-        chatPanel.add(chatInputScrollPane, BorderLayout.CENTER);
+        composer.setBorder(UIUtils.createEmptyBorder(4));
+        JScrollPane composerScrollPane = new JScrollPane(composer);
+        composerScrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        composerScrollPane.setPreferredSize(new Dimension(Short.MAX_VALUE, 80));
+        composerScrollPane.setMaximumSize(new Dimension(Short.MAX_VALUE, 150));
+        composerScrollPane.setBorder(null);
+        chatPanel.add(composerScrollPane, BorderLayout.CENTER);
 
         // Ctrl+Enter to send.
-        chatInput.registerKeyboardAction(e -> sendChatInput(),
+        composer.registerKeyboardAction(e -> sendChatInput(),
                 KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.CTRL_DOWN_MASK),
                 JComponent.WHEN_FOCUSED);
 
         chatToolBar.setFloatable(false);
         chatToolBar.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0,
                 ThemeUtils.getCurrentStyle().getBorderColor()));
-        // The session controls live on the left side of the toolbar: the mode
-        // and model selectors plus the context usage label.
-        // The attachments row sits between the transcript and the input: a
-        // chip per attached file (removed with its x). Hidden when empty.
-        attachmentsPanel.setOpaque(false);
-        attachmentsPanel.setVisible(false);
-        chatPanel.add(attachmentsPanel, BorderLayout.NORTH);
-
+        // The session controls live on the left side of the toolbar: the
+        // commands, attach, mode and model selectors plus the usage label.
         sessionControlsPanel.setOpaque(false);
         UIUtils.makeButtonFlat(modeButton);
         modeButton.setIcon(JIPipe.RESOURCES.getIcon16("actions/dialog-layers.png"));
@@ -246,6 +229,7 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         usageLabel.setIcon(usageIcon);
         usageLabel.setVisible(false);
         sessionControlsPanel.add(attachButton);
+        sessionControlsPanel.add(commandsButton);
         sessionControlsPanel.add(Box.createHorizontalStrut(4));
         sessionControlsPanel.add(modeButton);
         sessionControlsPanel.add(modelButton);
@@ -266,40 +250,43 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     }
 
     /**
-     * Installs the "/" command and "@" attachment completion on the input:
-     * the fifesoft AutoComplete library (already on the classpath), fed from
-     * the debug agent's command registry and the attachment tray. One
-     * persistent provider; the tray listener rebuilds its contents.
+     * The commands popup: one item per slash command of the agent's command
+     * registry. Picking one inserts it into the composer (the agent parses
+     * the command from the prompt's first token).
      */
-    private void installInputCompletion() {
-        completionProvider = new DefaultCompletionProvider();
-        refreshCompletionContents();
-        AutoCompletion autoCompletion = new AutoCompletion(completionProvider);
-        autoCompletion.setAutoActivationEnabled(true);
-        autoCompletion.setAutoActivationDelay(150);
-        autoCompletion.setAutoCompleteSingleChoices(false);
-        autoCompletion.install(chatInput);
+    private void showCommandsMenu() {
+        JPopupMenu menu = new JPopupMenu();
+        for (var command : AcpDebugAgentProcess.COMMANDS.entrySet()) {
+            javax.swing.JMenuItem item = new javax.swing.JMenuItem(
+                    command.getKey() + "  -  " + command.getValue(),
+                    JIPipe.RESOURCES.getIcon16("actions/terminal.png"));
+            item.addActionListener(e -> insertCommand(command.getKey()));
+            menu.add(item);
+        }
+        menu.show(commandsButton, 0, commandsButton.getHeight());
     }
 
-    /** Rebuilds the completion contents (commands + "@" attachments). */
-    private void refreshCompletionContents() {
-        completionProvider.clear();
-        for (var command : AcpDebugAgentProcess.COMMANDS.entrySet()) {
-            completionProvider.addCompletion(new BasicCompletion(completionProvider,
-                    command.getKey(), command.getValue()));
+    /**
+     * Inserts a slash command into the composer: replaces the content when
+     * it is empty or already a command, appends on a new line otherwise
+     * (a command must be the prompt's first token).
+     *
+     * @param command the command (e.g. "/help")
+     */
+    private void insertCommand(String command) {
+        String current = composer.getTranscriptText();
+        if (current.isBlank() || AcpPromptComposer.isCommand(current)) {
+            composer.setFromPlaceholders(command + " ");
+        } else {
+            composer.setFromPlaceholders(current.stripTrailing() + "\n" + command + " ");
         }
-        if (attachmentTray != null) {
-            for (AcpAttachment attachment : attachmentTray.getAttachments()) {
-                completionProvider.addCompletion(new BasicCompletion(completionProvider,
-                        "@" + attachment.getLabel(), attachment.getKind().getLabel(),
-                        attachment.getDetail()));
-            }
-        }
+        composer.requestFocusInWindow();
     }
 
     /**
      * The attach dropdown: files, directories, or the current selection (the
      * selection attachment is built by the owning editor's context provider).
+     * Each becomes an inline entity in the composer.
      */
     private void showAttachMenu() {
         JPopupMenu menu = new JPopupMenu();
@@ -323,40 +310,40 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     /**
      * Opens files or directories through the project's file chooser
      * (JIPipeDesktop's wrappers: native/safe chooser settings, fallback,
-     * last-directory memory) and adds the picked paths to the tray.
+     * last-directory memory) and inserts each as an inline entity.
      */
     private void chooseAttachPaths(boolean directories, String title,
                                    java.util.function.Function<Path, AcpAttachment> factory) {
         List<Path> paths = directories
                 ? JIPipeDesktop.openDirectories(this, getWorkbench(),
                 JIPipeFileChooserApplicationSettings.LastDirectoryKey.Data, title,
-                new HTMLText("The paths ride along with the next prompt."))
+                new HTMLText("The paths are referenced in the prompt."))
                 : JIPipeDesktop.openFiles(this, getWorkbench(),
                 JIPipeFileChooserApplicationSettings.LastDirectoryKey.Data, title,
-                new HTMLText("The paths ride along with the next prompt."));
-        if (paths == null || paths.isEmpty() || attachmentTray == null) {
+                new HTMLText("The paths are referenced in the prompt."));
+        if (paths == null || paths.isEmpty()) {
             return;
         }
         for (Path path : paths) {
-            attachmentTray.add(factory.apply(path));
+            composer.insertAttachment(factory.apply(path));
         }
     }
 
     /** Attaches the current selection (built by the context provider). */
     private void attachCurrentSelection() {
-        if (contextProvider == null || attachmentTray == null) {
+        if (contextProvider == null) {
             return;
         }
         AcpChatContext context = contextProvider.get();
         if (context != null && context.selectionAttachment() != null) {
-            attachmentTray.add(context.selectionAttachment());
+            composer.insertAttachment(context.selectionAttachment());
         }
     }
 
     /**
      * Accepts dropped files and folders anywhere on the chat (the transcript
-     * and the input): each becomes an attachment chip. The user then says
-     * what to do with them ("Analyze those files").
+     * and the input): each becomes an inline entity in the composer. The
+     * user then says what to do with them ("Analyze those files").
      */
     private void installAttachmentDragAndDrop() {
         DropTargetAdapter listener = new DropTargetAdapter() {
@@ -371,13 +358,11 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
                     }
                     @SuppressWarnings("unchecked")
                     List<File> files = (List<File>) transferable.getTransferData(DataFlavor.javaFileListFlavor);
-                    if (attachmentTray != null) {
-                        for (File file : files) {
-                            Path path = file.toPath();
-                            attachmentTray.add(file.isDirectory()
-                                    ? AcpAttachment.directory(path)
-                                    : AcpAttachment.file(path));
-                        }
+                    for (File file : files) {
+                        Path path = file.toPath();
+                        composer.insertAttachment(file.isDirectory()
+                                ? AcpAttachment.directory(path)
+                                : AcpAttachment.file(path));
                     }
                     event.dropComplete(true);
                 } catch (Exception e) {
@@ -386,70 +371,7 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
             }
         };
         setDropTarget(new DropTarget(this, listener));
-        chatInput.setDropTarget(new DropTarget(chatInput, listener));
-    }
-
-    /**
-     * Rebuilds the attachment chips from the tray. A chip is the kind icon,
-     * the label (info foreground), and a flat remove button, on the theme's
-     * info background - the same semantic pair the other status chips use.
-     */
-    private void refreshAttachments() {
-        attachmentsPanel.removeAll();
-        List<AcpAttachment> attachments = attachmentTray != null
-                ? attachmentTray.getAttachments()
-                : List.of();
-        for (AcpAttachment attachment : attachments) {
-            JPanel chip = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-            chip.setOpaque(true);
-            chip.setBackground(ThemeUtils.getCurrentStyle().getInfoBackground());
-            chip.setBorder(BorderFactory.createCompoundBorder(
-                    UIUtils.createEmptyBorder(2),
-                    UIUtils.createEmptyBorder(4)));
-            chip.add(new JLabel(JIPipe.RESOURCES.getIcon16(kindIcon(attachment))));
-            JLabel label = new JLabel(attachment.getLabel());
-            label.setForeground(ThemeUtils.getCurrentStyle().getInfoColor());
-            if (attachment.getDetail() != null) {
-                label.setToolTipText(attachment.getDetail());
-            }
-            chip.add(label);
-            JButton remove = UIUtils.createIconOnlyButton("Remove attachment",
-                    JIPipe.RESOURCES.getIcon16("actions/dialog-close.png"), () -> {
-                        if (attachmentTray != null) {
-                            attachmentTray.remove(attachment);
-                        }
-                    });
-            UIUtils.makeButtonFlat25x25(remove);
-            chip.add(remove);
-            attachmentsPanel.add(chip);
-        }
-        attachmentsPanel.setVisible(!attachments.isEmpty());
-        attachmentsPanel.revalidate();
-        attachmentsPanel.repaint();
-    }
-
-    /**
-     * @param attachment the attachment
-     * @return the 16px icon name for its kind
-     */
-    private static String kindIcon(AcpAttachment attachment) {
-        switch (attachment.getKind()) {
-            case File:
-                return "actions/file.png";
-            case Directory:
-                return "actions/folder-closed.png";
-            case Selection:
-                return "actions/arrow-pointer.png";
-            case Log:
-                return "actions/show_log.png";
-            case Error:
-                return "emblems/warning.png";
-            case Notification:
-                return "emblems/warning.png";
-            case Text:
-            default:
-                return "actions/dialog-information.png";
-        }
+        composer.setDropTarget(new DropTarget(composer, listener));
     }
 
     /**
@@ -653,29 +575,14 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     }
 
     /**
-     * Sets the attachment tray (one per project workbench). The chips and
-     * the "@" completions re-render on every tray change; sending consumes
-     * the tray.
+     * Inserts an attachment as an inline entity into the composer (the
+     * workbench-level "attach as context" entry point used by the log,
+     * error, and results panels).
      *
-     * @param tray the tray, or null (attachments disabled)
+     * @param attachment the attachment (null is ignored)
      */
-    public void setAttachmentTray(AcpAttachmentTray tray) {
-        if (this.attachmentTray != null) {
-            this.attachmentTray.removeListener(this::attachmentTrayChanged);
-        }
-        this.attachmentTray = tray;
-        if (this.attachmentTray != null) {
-            this.attachmentTray.addListener(this::attachmentTrayChanged);
-        }
-        attachmentTrayChanged();
-    }
-
-    /** Re-renders the chips and the completions after a tray change. */
-    private void attachmentTrayChanged() {
-        refreshAttachments();
-        if (completionProvider != null) {
-            refreshCompletionContents();
-        }
+    public void insertAttachment(AcpAttachment attachment) {
+        composer.insertAttachment(attachment);
     }
 
     /**
@@ -707,42 +614,34 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     }
 
     /**
-     * Sends the input text: clears the box and invokes the send callback
-     * (if one is set). Empty input does nothing.
+     * Sends the composer's content: text segments and inline attachment
+     * entities in document order. A slash command travels as-is (the agent
+     * parses the command from the prompt's first token, so no context block
+     * may precede it). Otherwise "chat sees what user sees" rides along as
+     * a leading context text block (there is no standard ACP method that
+     * pushes session context).
      */
     private void sendChatInput() {
-        String textMessage = chatInput.getText();
-        if (textMessage != null) {
-            textMessage = textMessage.trim();
-        }
-        // A slash command travels as-is: the agent parses the command from
-        // the prompt's first token, so no context block may precede it - and
-        // pending attachments stay in the tray for the next real prompt.
-        boolean command = AcpPromptComposer.isCommand(textMessage);
-        List<AcpAttachment> attachments = command || attachmentTray == null
-                ? List.of()
-                : attachmentTray.consumeAll();
-        if (textMessage.isEmpty() && attachments.isEmpty()) {
+        List<Object> parts = composer.getParts();
+        if (parts.isEmpty()) {
             return;
         }
+        String transcriptText = composer.getTranscriptText();
+        boolean command = AcpPromptComposer.isCommand(transcriptText);
         List<AcpSchema.ContentBlock> blocks;
-        String transcriptText;
         if (command) {
-            blocks = AcpPromptComposer.toBlocks(textMessage, List.of(), null);
-            transcriptText = textMessage;
+            // The whole command line travels as one text block.
+            blocks = AcpPromptComposer.toBlocks(transcriptText, List.of(), null);
         } else {
-            // "Chat sees what user sees": where the user is (project,
-            // editor, selection) rides along as a text block (there is no
-            // standard ACP method that pushes session context).
             String contextBlock = null;
             if (contextProvider != null) {
                 AcpChatContext context = contextProvider.get();
                 contextBlock = context != null ? context.toContextBlock() : null;
             }
-            blocks = AcpPromptComposer.toBlocks(textMessage, attachments, contextBlock);
-            transcriptText = AcpPromptComposer.transcriptText(textMessage, attachments);
+            blocks = AcpPromptComposer.toPromptBlocks(parts, contextBlock);
         }
-        chatInput.setText("");
+        composer.recordSent(transcriptText);
+        composer.clearInput();
         if (sendCallback != null) {
             sendCallback.accept(new AcpPromptSubmission(blocks, transcriptText));
         }
@@ -854,6 +753,7 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         modelButton.setEnabled(!busy);
         agentButton.setEnabled(!busy);
         attachButton.setEnabled(!busy);
+        commandsButton.setEnabled(!busy);
     }
 
     /**
@@ -862,10 +762,10 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
      * @param enabled whether the input is editable
      */
     public void setInputEnabled(boolean enabled) {
-        chatInput.setEnabled(enabled);
+        composer.setEnabled(enabled);
         sendButton.setEnabled(enabled);
         if (enabled) {
-            chatInput.requestFocusInWindow();
+            composer.requestFocusInWindow();
         }
     }
 
@@ -884,5 +784,66 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
             }
         }
         chatToolBar.add(component, insertIndex);
+    }
+
+    @Override
+    public void addNotify() {
+        super.addNotify();
+        registerShortcutScope();
+    }
+
+    @Override
+    public void removeNotify() {
+        unregisterShortcutScope();
+        super.removeNotify();
+    }
+
+    /**
+     * Registers the chat input's shortcut scope: the history actions (Up/Down)
+     * are available only while the composer has the focus, and only when the
+     * caret sits on the first (Up) or last (Down) row - inside a multi-row
+     * prompt the keys keep their caret-movement job. The scope is registered
+     * once per attach; the dispatcher ignores duplicate registrations, so the
+     * guard here keeps the register/unregister pairs balanced.
+     */
+    private void registerShortcutScope() {
+        if (scopeRegistered) {
+            return;
+        }
+        if (shortcutScope == null) {
+            shortcutScope = new ShortcutScope(composer, this::resolveChatShortcut);
+        }
+        JIPipeDesktopShortcutDispatcher.getInstance().registerScope(shortcutScope);
+        scopeRegistered = true;
+    }
+
+    /** Unregisters the chat input's shortcut scope (a no-op when absent). */
+    private void unregisterShortcutScope() {
+        if (!scopeRegistered) {
+            return;
+        }
+        JIPipeDesktopShortcutDispatcher.getInstance().unregisterScope(shortcutScope);
+        scopeRegistered = false;
+    }
+
+    /**
+     * The scope's resolver: answers the input-history actions when they can
+     * fire here (the composer is focused by the scope's containment; the row
+     * position decides per key), everything else declines so the global
+     * scopes keep answering.
+     *
+     * @param actionId the shortcut action id
+     * @return the action to fire, or null (not available here)
+     */
+    private Runnable resolveChatShortcut(String actionId) {
+        if (JIPipeShortcutActions.AI_INPUT_HISTORY_PREVIOUS.id().equals(actionId)
+                && composer.atFirstRow()) {
+            return composer::historyPrevious;
+        }
+        if (JIPipeShortcutActions.AI_INPUT_HISTORY_NEXT.id().equals(actionId)
+                && composer.atLastRow()) {
+            return composer::historyNext;
+        }
+        return null;
     }
 }

@@ -252,7 +252,7 @@ public class JIPipeDesktopAlgorithmCacheBrowserUI extends JIPipeDesktopProjectWo
         if (payload.isEmpty()) {
             return;
         }
-        projectWorkbench.getAcpAttachmentTray().add(AcpAttachment.of(AcpAttachment.Kind.Text,
+        projectWorkbench.attachToAIChat(AcpAttachment.of(AcpAttachment.Kind.Text,
                 "Results of " + graphNode.getDisplayName(), null, payload.toString().stripTrailing()));
     }
 
