@@ -23,6 +23,7 @@ import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityQuery;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopSettingsTab;
+import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
@@ -225,12 +226,11 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
                         // The row said Chat, so the agent was installed when the
                         // page rendered; if it vanished since (uninstall, cache
                         // rewrite), say so instead of dropping the click silently.
-                        JOptionPane.showMessageDialog(this,
+                        JIPipeDesktopDialogs.message(this,
+                                "Agent not installed",
                                 "The agent '" + (entry.name() != null ? entry.name() : entry.id())
                                         + "' is no longer installed. "
-                                        + "Install it again from this page to chat with it.",
-                                "Agent not installed",
-                                JOptionPane.WARNING_MESSAGE);
+                                        + "Install it again from this page to chat with it.");
                     }
                 };
             } else if ("Install".equals(row.actionLabel())) {
