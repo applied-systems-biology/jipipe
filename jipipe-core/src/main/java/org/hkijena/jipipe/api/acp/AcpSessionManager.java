@@ -61,6 +61,18 @@ import java.util.function.Function;
  * Reopening a record that already has an open handle replaces it: the previous
  * handle's update consumer is detached, so it stops firing on the record (the
  * handle itself is not marked closed; close it explicitly if it should be).
+ * <p>
+ * <b>Permission-ask cancellation (task 13 amendment):</b> when a session
+ * closes (the user close/cancel path in {@link AcpSession#close}, the replaced
+ * handle in {@link #open}, or a connection death via {@link #connectionDied})
+ * the manager calls
+ * {@link AcpConnectionManager#cancelAsks(String)} for the session's id. This is
+ * the protocol requirement that a cancelled turn's pending permission requests
+ * be answered {@code PermissionCancelled}: the session manager's
+ * {@code AcpSession#cancel} sends {@code session/cancel} to the agent, and the
+ * permission prompt of the cancelled turn is then answered cancelled by the
+ * presentation layer. Without this the bridged permission handler (task 13)
+ * would wait out its full 300 s bound on an ask that can no longer be answered.
  */
 public class AcpSessionManager {
     private static final Logger logger = LoggerFactory.getLogger(AcpSessionManager.class);
@@ -497,6 +509,12 @@ public class AcpSessionManager {
             }
             sessions.remove(record.getId(), this);
             teardown();
+            // The protocol requires a closed/cancelled turn's pending permission
+            // asks to be answered cancelled (task 13): without this the bridged
+            // handler would wait out its full 300 s bound on an ask that can no
+            // longer be presented. Covers both the user close/cancel path and
+            // the connection-death path (this method is the common funnel).
+            connections.cancelAsks(sessionId);
             if (!byDeath) {
                 try {
                     if (connection.supportsCloseSession()) {

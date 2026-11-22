@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -66,6 +67,16 @@ public class AcpConnectionManager {
     private final AtomicBoolean shutdown = new AtomicBoolean(false);
 
     /**
+     * The current permission presenter, read at connection-create and at
+     * {@link #setPermissionPresenter} time. Volatile so a create racing a set
+     * sees one or the other consistently (never a torn reference).
+     */
+    private volatile AcpPermissionPresenter permissionPresenter;
+
+    /** The current bridge, derived from {@link #permissionPresenter}. */
+    private final AtomicReference<AcpPermissionBridge> permissionBridge = new AtomicReference<>();
+
+    /**
      * Returns the shared connection for the launch config, starting it if needed.
      * The same connection is returned for every call with the same config id,
      * including calls that arrive while the first is still starting. A failed
@@ -98,6 +109,7 @@ public class AcpConnectionManager {
                     }
                     AcpConnection created = new AcpConnection(id, AcpTransportFactory.create(config));
                     subscribeToTermination(created);
+                    installPermissionHandler(created);
                     // Publish before starting: concurrent callers must observe
                     // this same instance, not create a second one.
                     connections.put(id, created);
@@ -177,6 +189,64 @@ public class AcpConnectionManager {
                     "A connection for " + id + " is already registered; remove it first");
         }
         subscribeToTermination(connection);
+        installPermissionHandler(connection);
+    }
+
+    /**
+     * Installs the presenter that answers {@code session/request_permission}
+     * prompts on the agent's behalf: the bridged handler is wired into every
+     * connection created from then on AND into every already-live connection
+     * at set time (iterated and {@link AcpConnection#setPermissionHandler}
+     * called on each). Pass {@code null} to revert to the SDK's default safe
+     * deny ({@code PermissionCancelled} for every request), as when no
+     * presenter is installed.
+     * <p>
+     * The presenter is async (it presents on the event dispatch thread and
+     * reports the user's choice later); the {@link AcpPermissionBridge} turns
+     * that into the SDK's synchronous handler, bounded at 300 s.
+     *
+     * @param presenter the presenter, or null for the fail-closed default
+     */
+    public void setPermissionPresenter(AcpPermissionPresenter presenter) {
+        this.permissionPresenter = presenter;
+        AcpPermissionBridge bridge = presenter == null ? null : new AcpPermissionBridge(presenter);
+        this.permissionBridge.set(bridge);
+        for (AcpConnection connection : List.copyOf(connections.values())) {
+            installPermissionHandler(connection);
+        }
+    }
+
+    /**
+     * Answers every pending permission ask of one session with
+     * {@code PermissionCancelled}. Forwards to the installed presenter's
+     * {@link AcpPermissionPresenter#cancelAll}; a no-op when no presenter is
+     * installed. Called by the session manager when a session closes (user
+     * close, cancel, or the connection died), because the protocol requires a
+     * cancelled turn's pending permission requests to be answered cancelled -
+     * without this the blocked bridge handler would wait out its full 300 s
+     * bound.
+     *
+     * @param sessionId the ACP session whose pending asks are cancelled
+     */
+    public void cancelAsks(String sessionId) {
+        AcpPermissionPresenter presenter = this.permissionPresenter;
+        if (presenter != null && sessionId != null) {
+            presenter.cancelAll(sessionId);
+        }
+    }
+
+    /**
+     * Wires the current permission bridge into one connection, or reverts it
+     * to the SDK's default safe deny when no presenter is installed. Called at
+     * connection creation and whenever the presenter is set.
+     */
+    private void installPermissionHandler(AcpConnection connection) {
+        AcpPermissionBridge bridge = permissionBridge.get();
+        if (bridge == null) {
+            connection.setPermissionHandler(null);
+        } else {
+            connection.setPermissionHandler(bridge::handle);
+        }
     }
 
     /**

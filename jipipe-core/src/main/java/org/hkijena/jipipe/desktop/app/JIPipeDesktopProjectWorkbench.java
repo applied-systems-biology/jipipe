@@ -62,6 +62,7 @@ import org.hkijena.jipipe.desktop.app.documentation.JIPipeDataTypeCompendiumUI;
 import org.hkijena.jipipe.desktop.app.documentation.JIPipeDesktopAlgorithmCompendiumUI;
 import org.hkijena.jipipe.desktop.app.documentation.JIPipeDesktopWelcomePanel;
 import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAIAssistantPanel;
+import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAcpPermissionPresenter;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.flavors.compartments.JIPipeDesktopCompartmentsGraphEditorUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.flavors.pipeline.JIPipeDesktopPipelineGraphEditorUI;
@@ -214,6 +215,13 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
      * shut down in {@link #dispose()}.
      */
     private AcpAgentRuntime acpAgentRuntime;
+    /**
+     * The desktop permission presenter of this workbench (task 13): the UI that
+     * shows the agent's permission requests. Created together with the ACP
+     * runtime (lazily, on the EDT) and wired into the runtime's connection
+     * manager; disposed in {@link #dispose()} with the runtime.
+     */
+    private JIPipeDesktopAcpPermissionPresenter acpPermissionPresenter;
     /**
      * The AI panels' update sinks of this workbench, fanned out by the one
      * session-manager {@code onUpdate} subscription (each panel filters by its
@@ -783,6 +791,13 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
             acpAgentRuntime = new AcpAgentRuntime(
                     JIPipe.getJIPipeUserDir(false),
                     this::resolveAcpCwd);
+            // The desktop permission presenter (task 13): answers the agent's
+            // session/request_permission prompts. Created here (on the EDT, the
+            // only place getAcpAgentRuntime runs) and wired into the runtime's
+            // connection manager so every connection the runtime creates - and
+            // any already live - routes its permission prompts through it.
+            acpPermissionPresenter = new JIPipeDesktopAcpPermissionPresenter(this);
+            acpAgentRuntime.getConnections().setPermissionPresenter(acpPermissionPresenter);
             acpAgentRuntime.getSessions().onUpdate(entry -> {
                 for (Consumer<AcpTranscriptEntry> listener : acpSessionListeners) {
                     try {
@@ -1906,6 +1921,15 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
             AcpAgentRuntime runtime = acpAgentRuntime;
             acpAgentRuntime = null;
             acpSessionListeners.clear();
+            // Answer the presenter's still-pending asks cancelled and dispose
+            // its dialogs first (on the EDT, where this runs), so a closing
+            // window leaves no permission dialogs and no blocked handler. The
+            // session-close path already cancels asks per session; this is the
+            // workbench-level sweep for any ask outlived by the teardown.
+            if (acpPermissionPresenter != null) {
+                acpPermissionPresenter.dispose();
+                acpPermissionPresenter = null;
+            }
             JIPipeQueuedRunnableExecutor queue = new JIPipeQueuedRunnableExecutor("ACP shutdown");
             DefaultJIPipeRunnable shutdown = new DefaultJIPipeRunnable() {
                 @Override
