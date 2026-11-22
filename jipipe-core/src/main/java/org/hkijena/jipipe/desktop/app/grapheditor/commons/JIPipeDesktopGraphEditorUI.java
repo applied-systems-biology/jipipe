@@ -494,13 +494,13 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
                 }
                 return null;
             } else if (JIPipeShortcutActions.AI_NEW_SESSION.id().equals(actionId)) {
-                // A new AI session: the panel shows the agent picker. The
-                // panel is reached through the dock component; a missing
-                // panel (AI disabled) declines the action.
+                // A new AI session: the default agent (last used) or the
+                // picker. The panel is reached through the dock component; a
+                // missing panel (AI disabled) declines the action.
                 JIPipeDesktopAIAssistantPanel panel = getDockPanel().getPanelComponent(DOCK_AI_ASSISTANT,
                         JIPipeDesktopAIAssistantPanel.class);
                 if (panel != null) {
-                    return panel::startNewSessionWithPicker;
+                    return panel::startNewSessionDefault;
                 }
                 return null;
             } else {

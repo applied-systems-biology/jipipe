@@ -17,6 +17,7 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.acp.AcpSessionRecord;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
+import org.hkijena.jipipe.desktop.commons.components.SplitButton;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
@@ -54,7 +55,8 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
     private static final String CARD_LIST = "list";
 
     private Consumer<AcpSessionRecord> sessionSelectedCallback;
-    private Runnable newSessionCallback;
+    private Runnable newSessionDefaultCallback;
+    private Runnable chooseAgentCallback;
 
     /**
      * @param workbench the hosting workbench
@@ -75,12 +77,23 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
     }
 
     /**
-     * Sets the callback for the "New session" button.
+     * Sets the callback for the split button's main action (start a new
+     * session with the default agent).
      *
      * @param callback the callback, may be null
      */
-    public void setNewSessionCallback(Runnable callback) {
-        this.newSessionCallback = callback;
+    public void setNewSessionDefaultCallback(Runnable callback) {
+        this.newSessionDefaultCallback = callback;
+    }
+
+    /**
+     * Sets the callback for the split button's "Choose agent..." item (open
+     * the agent picker).
+     *
+     * @param callback the callback, may be null
+     */
+    public void setChooseAgentCallback(Runnable callback) {
+        this.chooseAgentCallback = callback;
     }
 
     /**
@@ -121,12 +134,25 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
         toolBar.setFloatable(false);
         toolBar.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0,
                 ThemeUtils.getCurrentStyle().getBorderColor()));
-        JButton newSessionButton = UIUtils.createButton("New session",
-                JIPipe.RESOURCES.getIcon16("actions/document-new.png"), () -> {
-                    if (newSessionCallback != null) {
-                        newSessionCallback.run();
-                    }
-                });
+        // A split button: the main action starts a session with the default
+        // (last used) agent; the menu offers the explicit agent chooser and
+        // the AI settings.
+        SplitButton newSessionButton = new SplitButton("New session",
+                JIPipe.RESOURCES.getIcon16("actions/document-new.png"));
+        newSessionButton.getMainButton().addActionListener(e -> {
+            if (newSessionDefaultCallback != null) {
+                newSessionDefaultCallback.run();
+            }
+        });
+        newSessionButton.addMenuItem("Choose agent...", e -> {
+            if (chooseAgentCallback != null) {
+                chooseAgentCallback.run();
+            }
+        });
+        newSessionButton.addMenuItem("Open AI settings", e ->
+                getDesktopProjectWorkbench().openSettingsSection(
+                        org.hkijena.jipipe.api.settings.SettingsScope.APPLICATION,
+                        "org.hkijena.jipipe:ai-store"));
         toolBar.add(newSessionButton);
         add(toolBar, BorderLayout.NORTH);
 

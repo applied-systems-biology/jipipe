@@ -16,6 +16,7 @@ package org.hkijena.jipipe.desktop.app.ai.assistant;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
+import org.hkijena.jipipe.api.acp.AcpDebugAgent;
 import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
 import org.hkijena.jipipe.api.acp.AcpRestoreResult;
 import org.hkijena.jipipe.api.acp.AcpSessionManager;
@@ -32,6 +33,9 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLogEntry;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpEntryType;
 import org.hkijena.jipipe.desktop.app.chat.ui.JIPipeDesktopAcpChatUI;
+import org.hkijena.jipipe.desktop.commons.dialogs.Button;
+import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
+import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
@@ -186,12 +190,50 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     }
 
     /**
-     * Starts a new session through the agent picker dialog: the picker is
-     * modal, so the current view (session list or an open chat) stays put
-     * and is left unchanged when the picker is cancelled; the chosen
-     * agent's launch config goes through {@link #startNewSession(AcpLaunchConfig)}.
-     * This is the entry point of the {@code ai.new-session} shortcut action as
-     * well.
+     * Starts a new session with the default agent: the last agent used
+     * (remembered in the application settings) when it still resolves;
+     * otherwise the agent picker opens (it always offers the built-in debug
+     * agent, so a session can always be started). Only when even the debug
+     * agent cannot be resolved does a guidance dialog point to the AI
+     * settings.
+     * <p>
+     * This is the main action of the session list's split button and the entry
+     * point of the {@code ai.new-session} shortcut action.
+     * <p>
+     * Must be called on the EDT.
+     */
+    public void startNewSessionDefault() {
+        String lastAgent = AIApplicationSettings.getInstance().getLastAcpAgent();
+        AcpLaunchConfig config = lastAgent != null && !lastAgent.isBlank()
+                ? ensureRuntime().resolveConfig(lastAgent)
+                : null;
+        if (config != null) {
+            startNewSession(config);
+            return;
+        }
+        // No usable last agent: open the chooser. The built-in debug agent is
+        // always resolvable, so the guidance dialog below is the rare fallback
+        // (an environment where even the argfile cannot be written).
+        if (ensureRuntime().resolveConfig(AcpDebugAgent.LAUNCH_CONFIG_ID) == null) {
+            Window window = getDesktopProjectWorkbench().getWindow();
+            Button openSettings = Button.custom("Open AI settings").asDefault();
+            java.util.Optional<Button> choice = JIPipeDesktopDialogs.choose(window, "No agent is set up",
+                    "No ACP agent is ready. Install one in Settings > AI > Setup.", openSettings, Button.CANCEL);
+            if (choice.isPresent() && choice.get() == openSettings) {
+                getDesktopProjectWorkbench().openSettingsSection(
+                        SettingsScope.APPLICATION, "org.hkijena.jipipe:ai-store");
+            }
+            return;
+        }
+        startNewSessionWithPicker();
+    }
+
+    /**
+     * Opens the agent chooser dialog unconditionally (the split button's
+     * "Choose agent..." item): the picker is modal, so the current view
+     * (session list or an open chat) stays put and is left unchanged when the
+     * picker is cancelled; the chosen agent's launch config goes through
+     * {@link #startNewSession(AcpLaunchConfig)}.
      * <p>
      * Must be called on the EDT.
      */
@@ -271,6 +313,8 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
             showSessionList();
             return;
         }
+        // Remember the agent so the next "New session" defaults to it.
+        AIApplicationSettings.getInstance().setLastAcpAgent(config.getId());
         AcpSessionRecord record = AcpSessionRecord.create(
                 UUID.randomUUID().toString(),
                 config.getName() != null ? config.getName() : config.getId(),
@@ -531,7 +575,8 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
 
         // Session list card
         sessionListPanel.setSessionSelectedCallback(this::openSession);
-        sessionListPanel.setNewSessionCallback(this::startNewSessionWithPicker);
+        sessionListPanel.setNewSessionDefaultCallback(this::startNewSessionDefault);
+        sessionListPanel.setChooseAgentCallback(this::startNewSessionWithPicker);
         cardPanel.add(sessionListPanel, CARD_LIST);
 
         // Chat card
@@ -755,27 +800,26 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
 
     /**
      * Shows a component in a modal dialog centered on the workbench's window.
-     * The dialog is sized from the picker's MEASURED preferred size (the
-     * content's own preferred width, capped at a measured number of rows for
-     * the list) - no fixed text dimensions are assumed, so long agent names
-     * are not truncated (see {@link JIPipeDesktopAgentPickerPanel#getMeasuredDialogSize()}).
+     * The dialog is sized like every other app dialog (a sensible fixed size,
+     * capped at a proportion of the window), never from measured content: the
+     * scroll pane absorbs overflow (see the AGENTS.md dialog sizing rule).
      */
     private void showComponentInDialog(JComponent component) {
         Window window = getDesktopProjectWorkbench().getWindow();
         Frame frame = window instanceof Frame frameWindow ? frameWindow : null;
         JDialog dialog = new JDialog(frame, "Choose an agent", true);
-        Dimension measured;
         if (component instanceof JIPipeDesktopAgentPickerPanel picker) {
             picker.setHostDialog(dialog);
-            measured = picker.getMeasuredDialogSize();
-            component.setPreferredSize(measured);
-            component.setMaximumSize(measured);
+        }
+        Dimension size = new Dimension(480, 560);
+        if (window != null) {
+            size.height = Math.min(size.height, (int) (window.getSize().height * 0.85));
         }
         JScrollPane scroll = new JScrollPane(component,
                 JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         scroll.setBorder(BorderFactory.createEmptyBorder());
         dialog.getContentPane().add(scroll, BorderLayout.CENTER);
-        dialog.pack();
+        dialog.setSize(size);
         dialog.setLocationRelativeTo(getDesktopProjectWorkbench().getWindow());
         UIUtils.addEscapeListener(dialog);
         // The picker is opened repeatedly (one dialog per "New session");

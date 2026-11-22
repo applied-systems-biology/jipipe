@@ -16,6 +16,7 @@ public class AIApplicationSettings extends JIPipeDefaultApplicationsSettingsShee
 
     public static final String ID = "org.hkijena.jipipe:ai";
     private boolean enableAI = true;
+    private String lastAcpAgent = "";
     private OptionalEmbeddingModelEnvironment overrideEmbeddingModelEnvironment = new OptionalEmbeddingModelEnvironment();
 
     public AIApplicationSettings() {
@@ -34,6 +35,18 @@ public class AIApplicationSettings extends JIPipeDefaultApplicationsSettingsShee
     @JIPipeParameter("enable-ai")
     public void setEnableAI(boolean enableAI) {
         this.enableAI = enableAI;
+    }
+
+    @SetJIPipeDocumentation(name = "Last ACP agent", description = "The launch config id of the agent last used for a new "
+            + "AI session. New sessions reuse it when possible.")
+    @JIPipeParameter("last-acp-agent")
+    public String getLastAcpAgent() {
+        return lastAcpAgent;
+    }
+
+    @JIPipeParameter("last-acp-agent")
+    public void setLastAcpAgent(String lastAcpAgent) {
+        this.lastAcpAgent = lastAcpAgent;
     }
 
     @SetJIPipeDocumentation(name = "Override embedding model", description = "Allows to overwrite the embedding model (semantic search etc.)")

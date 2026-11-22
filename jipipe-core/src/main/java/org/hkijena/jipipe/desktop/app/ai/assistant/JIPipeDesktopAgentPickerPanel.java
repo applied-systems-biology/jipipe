@@ -16,46 +16,68 @@ package org.hkijena.jipipe.desktop.app.ai.assistant;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.acp.AcpAgentCatalog;
 import org.hkijena.jipipe.api.acp.AcpAgentCatalogEntry;
+import org.hkijena.jipipe.api.acp.AcpAgentInstaller;
 import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
+import org.hkijena.jipipe.api.acp.AcpDebugAgent;
 import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.run.JIPipeRunnable;
 import org.hkijena.jipipe.api.settings.SettingsScope;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
-import org.hkijena.jipipe.desktop.app.settings.ai.AcpAgentInstallRunner;
 import org.hkijena.jipipe.desktop.app.settings.ai.JIPipeDesktopAgentListItem;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
- * The agent picker of the AI assistant panel: a chooser over the ACP agent
- * catalog, one row per agent (reusing the AI store's
+ * The agent picker of the AI assistant panel: a searchable chooser over the
+ * ready agents, one row per agent (reusing the AI store's
  * {@link JIPipeDesktopAgentListItem} states), delivered to the
- * {@link #setConfigSelectedCallback} consumer as its
- * {@link AcpLaunchConfig} (a null config = "install the agent" signal).
+ * {@link #setConfigSelectedCallback} consumer as its {@link AcpLaunchConfig}.
+ * The debug agent is always listed first (it is built-in: no external
+ * tooling, always resolvable).
+ * <p>
+ * <b>No inline installation:</b> the picker only STARTS ready agents. Agents
+ * that are not installed are shown with a state chip and no action; installing
+ * happens in the AI settings ("Setup" page), and the picker's empty card deep
+ * links there.
  * <p>
  * <b>Threading:</b> the catalog is read from its cache on the EDT (a file
  * read) and REFRESHed on a background job (the network fetch never blocks the
  * EDT). All public entry points of this panel must be called on the EDT.
- * <p>
- * The empty state (no catalog entries) offers the "Install agents in AI
- * settings" deep link to the AI store page.
  */
 public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbenchPanel {
 
     private static final String CARD_EMPTY = "empty";
     private static final String CARD_LIST = "list";
+
+    /**
+     * One row of the picker: the catalog entry (null for the debug agent
+     * pseudo-row), whether it is the debug agent, its display state, and the
+     * start action (null for rows that cannot start).
+     *
+     * @param entry      the catalog entry, or null for the debug agent
+     * @param debugAgent true for the built-in debug agent pseudo-row
+     * @param state      the row's display state
+     * @param action     the start action, or null for non-startable rows
+     */
+    public record PickerRow(AcpAgentCatalogEntry entry, boolean debugAgent,
+                            JIPipeDesktopAgentListItem.State state, Runnable action) {
+    }
 
     private final AcpAgentRuntime runtime;
     private final JPanel cardPanel = new JPanel(new CardLayout());
@@ -63,8 +85,8 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
     private final JPanel rows = new JPanel();
     private final JToolBar toolBar = new JToolBar();
     private final JLabel statusLabel = new JLabel();
-    /** The maximum number of rows the hosting dialog shows before it scrolls. */
-    private static final int MAX_VISIBLE_ROWS = 8;
+    private final JTextField searchField = new JTextField();
+    private final JScrollPane listScroll = new JScrollPane(rows);
 
     private Consumer<AcpLaunchConfig> configSelectedCallback;
     /**
@@ -202,19 +224,165 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
         return runtime.getUserDir().resolve("ai/acp-registry.json");
     }
 
+    /**
+     * Whether one catalog entry matches the search query: blank queries match
+     * everything; otherwise the query must occur (case-insensitive) in the
+     * entry's name or id.
+     *
+     * @param entry the catalog entry
+     * @param query the search query, may be null or blank (matches all)
+     * @return true when the entry matches
+     */
+    public static boolean matchesFilter(AcpAgentCatalogEntry entry, String query) {
+        if (query == null || query.isBlank()) {
+            return true;
+        }
+        String needle = query.strip().toLowerCase();
+        String name = entry.name() != null ? entry.name() : entry.id();
+        return name.toLowerCase().contains(needle) || entry.id().toLowerCase().contains(needle);
+    }
+
+    /**
+     * Sorts the rows into picker order: the debug agent pseudo-row first, then
+     * ready rows (catalog order), then installable ones, then the rest.
+     * Stable: rows of the same tier keep their input order.
+     *
+     * @param rows the rows in build order
+     * @return the sorted rows
+     */
+    public static List<PickerRow> sortedRows(List<PickerRow> rows) {
+        List<PickerRow> sorted = new ArrayList<>(rows);
+        sorted.sort(Comparator.comparingInt(JIPipeDesktopAgentPickerPanel::tierOf));
+        return sorted;
+    }
+
+    /**
+     * The sort tier of one row: 0 debug agent, 1 ready, 2 installable
+     * (a binary distribution exists for this platform), 3 everything else.
+     */
+    private static int tierOf(PickerRow row) {
+        if (row.debugAgent()) {
+            return 0;
+        }
+        if (row.state() == JIPipeDesktopAgentListItem.State.READY) {
+            return 1;
+        }
+        AcpAgentCatalogEntry entry = row.entry();
+        if (entry != null && entry.distribution("binary") != null
+                && entry.distribution("binary").platforms()
+                .get(AcpAgentInstaller.currentPlatformKey()) != null) {
+            return 2;
+        }
+        return 3;
+    }
+
+    /**
+     * Builds the row list from the current entries (filtered by the search
+     * field) and re-renders.
+     */
+    private void renderRows() {
+        rows.removeAll();
+        List<PickerRow> pickerRows = new ArrayList<>();
+        // The debug agent pseudo-row: built-in, always offered first.
+        AcpLaunchConfig debugConfig = runtime.resolveConfig(AcpDebugAgent.LAUNCH_CONFIG_ID);
+        pickerRows.add(new PickerRow(null, true,
+                debugConfig != null ? JIPipeDesktopAgentListItem.State.READY
+                        : JIPipeDesktopAgentListItem.State.NOT_INSTALLED,
+                debugConfig != null ? () -> choose(debugConfig) : null));
+        for (AcpAgentCatalogEntry entry : currentEntries) {
+            pickerRows.add(catalogRow(entry));
+        }
+        String query = searchField.getText();
+        List<PickerRow> visible = sortedRows(pickerRows).stream()
+                .filter(row -> row.debugAgent()
+                        ? debugAgentMatches(query)
+                        : matchesFilter(row.entry(), query))
+                .toList();
+        for (PickerRow pickerRow : visible) {
+            rows.add(rowComponent(pickerRow));
+        }
+        statusLabel.setText(visible.isEmpty() ? "No agent matches '" + query + "'" : "");
+        rows.revalidate();
+        rows.repaint();
+    }
+
+    /**
+     * Whether the search query matches the debug agent pseudo-row (by its
+     * name or its launch config id).
+     */
+    private static boolean debugAgentMatches(String query) {
+        if (query == null || query.isBlank()) {
+            return true;
+        }
+        String needle = query.strip().toLowerCase();
+        return AcpDebugAgent.AGENT_NAME.toLowerCase().contains(needle)
+                || AcpDebugAgent.LAUNCH_CONFIG_ID.contains(needle);
+    }
+
+    /**
+     * Builds the row of one catalog entry: ready entries get the start action,
+     * everything else only a state chip (no inline installation).
+     */
+    private PickerRow catalogRow(AcpAgentCatalogEntry entry) {
+        AcpLaunchConfig config = runtime.launchConfigFor(entry);
+        if (config != null) {
+            return new PickerRow(entry, false, JIPipeDesktopAgentListItem.State.READY, () -> choose(config));
+        }
+        return new PickerRow(entry, false, JIPipeDesktopAgentListItem.State.NOT_INSTALLED, null);
+    }
+
+    /**
+     * The Swing row of one picker row: clicking the row (or its Start button)
+     * chooses the agent.
+     */
+    private JComponent rowComponent(PickerRow pickerRow) {
+        String name;
+        String meta;
+        if (pickerRow.debugAgent()) {
+            name = AcpDebugAgent.AGENT_NAME;
+            meta = "built-in";
+        } else {
+            name = pickerRow.entry().name() != null ? pickerRow.entry().name() : pickerRow.entry().id();
+            meta = pickerRow.entry().version() != null ? pickerRow.entry().version() : null;
+        }
+        JIPipeDesktopAgentListItem item = new JIPipeDesktopAgentListItem(
+                name, meta, pickerRow.state(),
+                pickerRow.action() != null ? "Start" : null, pickerRow.action());
+        if (pickerRow.action() != null) {
+            item.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            item.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    pickerRow.action().run();
+                }
+            });
+        }
+        return item;
+    }
+
+    /**
+     * Chooses an agent: closes the host dialog first, then delivers the config.
+     */
+    private void choose(AcpLaunchConfig config) {
+        if (hostDialog != null) {
+            hostDialog.setVisible(false);
+        }
+        if (configSelectedCallback != null) {
+            configSelectedCallback.accept(config);
+        }
+    }
+
     private void buildRows(List<AcpAgentCatalogEntry> entries) {
         currentEntries = entries == null ? List.of() : entries;
-        rows.removeAll();
         statusLabel.setText("");
         if (currentEntries.isEmpty()) {
+            rows.removeAll();
+            rows.revalidate();
+            rows.repaint();
             showCard(CARD_EMPTY);
             return;
         }
-        for (AcpAgentCatalogEntry entry : currentEntries) {
-            rows.add(agentRow(entry));
-        }
-        rows.revalidate();
-        rows.repaint();
+        renderRows();
         showCard(CARD_LIST);
     }
 
@@ -228,115 +396,31 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
         ((CardLayout) cardPanel.getLayout()).show(cardPanel, name);
     }
 
-    /**
-     * Rebuilds the rows from the last successfully read catalog entries (no
-     * file read, no network): used after an install, when the catalog content
-     * is unchanged but the installed state (and thus the row's action) is.
-     */
-    private void rebuildRows() {
-        buildRows(currentEntries);
-    }
-
-    /**
-     * One row of the picker. The action column drives the lifecycle:
-     * <ul>
-     * <li>ready (a launch config exists): "Start" opens a session with the
-     *     config;</li>
-     * <li>installable binary: "Install" downloads the agent on a background
-     *     job and rebuilds the rows;</li>
-     * <li>otherwise (a package agent whose CLI is missing, or no
-     *     distribution): no button, the row shows the state chip only.</li>
-     * </ul>
-     */
-    private JComponent agentRow(AcpAgentCatalogEntry entry) {
-        AcpLaunchConfig config = runtime.launchConfigFor(entry);
-        JIPipeDesktopAgentListItem.State state;
-        String actionLabel = null;
-        Runnable action = null;
-        if (config != null) {
-            state = JIPipeDesktopAgentListItem.State.READY;
-            actionLabel = "Start";
-            action = () -> {
-                // Close the modal picker first so the new session's chat is
-                // revealed, not hidden behind the dialog.
-                if (hostDialog != null) {
-                    hostDialog.setVisible(false);
-                }
-                if (configSelectedCallback != null) {
-                    configSelectedCallback.accept(config);
-                }
-            };
-        } else if (runtime.isInstallable(entry)) {
-            state = JIPipeDesktopAgentListItem.State.NOT_INSTALLED;
-            actionLabel = "Install";
-            action = () -> installAgent(entry);
-        } else if (entry.distributionKind() == null) {
-            // A catalog entry with no distribution kind: nothing to launch or
-            // install from the picker (no chip action), the chip stays
-            // "Not installed" (it is not a user-defined "Custom" agent).
-            state = JIPipeDesktopAgentListItem.State.NOT_INSTALLED;
-        } else {
-            // A package distribution (npx/uvx) whose CLI is missing: the
-            // state chip says "Not installed" but there is no action to
-            // offer from the picker (Node/uv are system tools).
-            state = JIPipeDesktopAgentListItem.State.NOT_INSTALLED;
-        }
-        String meta = entry.version() != null ? entry.version() : null;
-        return new JIPipeDesktopAgentListItem(
-                entry.name() != null ? entry.name() : entry.id(),
-                meta,
-                state,
-                actionLabel,
-                action);
-    }
-
-    /**
-     * Installs one binary agent using the shared install routine (the same
-     * implementation the AI store's agent list uses), then rebuilds the rows on
-     * the EDT (the agent is "Start"able now).
-     */
-    private void installAgent(AcpAgentCatalogEntry entry) {
-        statusLabel.setText("Installing " + (entry.name() != null ? entry.name() : entry.id()) + " ...");
-        AcpAgentInstallRunner.installAsync(
-                runtime, entry,
-                getDesktopProjectWorkbench(), getDesktopProjectWorkbench().getWindow(),
-                this::rebuildRows,
-                error -> statusLabel.setText("Install failed: " + error.getMessage()));
-    }
-
-    /**
-     * The hosting dialog's preferred size, derived entirely from measurement
-     * (no fixed text dimensions): the width is the measured toolbar/content
-     * preferred width (the rows' labels measure themselves to the text), and
-     * the height caps the list at {@link #MAX_VISIBLE_ROWS} measured rows -
-     * a longer catalog scrolls inside the list, it does not grow the dialog
-     * (and in the empty state the dialog sizes to the empty card's content).
-     *
-     * @return the dialog content's preferred (and maximum) size
-     */
-    public Dimension getMeasuredDialogSize() {
-        Dimension toolbar = toolBar.getPreferredSize();
-        Dimension content = cardPanel.getPreferredSize();
-        int rowHeight = rows.getComponentCount() > 0
-                ? rows.getComponent(0).getPreferredSize().height
-                : 0;
-        int contentHeight = content.height;
-        if (rowHeight > 0 && contentHeight > rowHeight * MAX_VISIBLE_ROWS) {
-            contentHeight = rowHeight * MAX_VISIBLE_ROWS;
-        }
-        return new Dimension(
-                Math.max(toolbar.width, content.width),
-                toolbar.height + contentHeight);
-    }
-
     private void initialize() {
         setLayout(new BorderLayout());
 
         toolBar.setFloatable(false);
         toolBar.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0,
                 ThemeUtils.getCurrentStyle().getBorderColor()));
-        toolBar.add(statusLabel);
-        toolBar.add(Box.createHorizontalGlue());
+        searchField.setToolTipText("Search agents by name or id");
+        searchField.putClientProperty("JTextField.placeholderText", "Search agents");
+        searchField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override
+            public void insertUpdate(javax.swing.event.DocumentEvent e) {
+                renderRows();
+            }
+
+            @Override
+            public void removeUpdate(javax.swing.event.DocumentEvent e) {
+                renderRows();
+            }
+
+            @Override
+            public void changedUpdate(javax.swing.event.DocumentEvent e) {
+                renderRows();
+            }
+        });
+        toolBar.add(searchField);
         JButton refreshButton = UIUtils.createIconOnlyButton("Refresh agent catalog",
                 JIPipe.RESOURCES.getIcon16("actions/cm_refresh.png"), this::refreshFromNetwork);
         toolBar.add(refreshButton);
@@ -366,8 +450,8 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
         // List card
         rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
         rows.setOpaque(false);
-        JScrollPane listScroll = new JScrollPane(rows);
         listScroll.setBorder(BorderFactory.createEmptyBorder());
+        listScroll.getVerticalScrollBar().setUnitIncrement(16);
         listCard.add(listScroll, BorderLayout.CENTER);
         cardPanel.add(listCard, CARD_LIST);
 
