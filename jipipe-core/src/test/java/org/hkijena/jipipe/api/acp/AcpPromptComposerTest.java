@@ -15,6 +15,7 @@ package org.hkijena.jipipe.api.acp;
 
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -67,13 +68,27 @@ class AcpPromptComposerTest {
     }
 
     @Test
-    void inlineAttachmentsTravelAsText() {
+    void inlineAttachmentsTravelAsText(@TempDir java.nio.file.Path tempDir) throws Exception {
+        // A log WITH a real file path is a resource link (the agent reads
+        // the NDJSON itself); a log without one falls back to inline text.
+        java.nio.file.Path logFile = java.nio.file.Files.writeString(
+                tempDir.resolve("run.ndjson"), "{}\n");
         List<AcpSchema.ContentBlock> blocks = AcpPromptComposer.toBlocks(null,
+                List.of(AcpAttachment.of(AcpAttachment.Kind.Log, "Run log", logFile.toString(), null),
+                        AcpAttachment.of(AcpAttachment.Kind.Log, "Detached log", null, "line one")),
+                null);
+        assertEquals(2, blocks.size());
+        AcpSchema.ResourceLink link = assertInstanceOf(AcpSchema.ResourceLink.class, blocks.get(0));
+        assertEquals(logFile.toUri().toString(), link.uri());
+        AcpSchema.TextContent text = assertInstanceOf(AcpSchema.TextContent.class, blocks.get(1));
+        assertTrue(text.text().startsWith("[Log: Detached log]"));
+
+        List<AcpSchema.ContentBlock> selection = AcpPromptComposer.toBlocks(null,
                 List.of(AcpAttachment.of(AcpAttachment.Kind.Selection, "Current selection", null,
                         "Threshold\nSplit channels")), null);
-        assertEquals(1, blocks.size());
-        AcpSchema.TextContent text = assertInstanceOf(AcpSchema.TextContent.class, blocks.get(0));
-        assertEquals("[Selection: Current selection]\nThreshold\nSplit channels", text.text());
+        assertEquals(1, selection.size());
+        AcpSchema.TextContent selText = assertInstanceOf(AcpSchema.TextContent.class, selection.get(0));
+        assertEquals("[Selection: Current selection]\nThreshold\nSplit channels", selText.text());
     }
 
     @Test

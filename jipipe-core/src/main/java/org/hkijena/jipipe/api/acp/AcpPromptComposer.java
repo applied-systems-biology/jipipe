@@ -71,11 +71,10 @@ public final class AcpPromptComposer {
         }
         if (attachments != null) {
             for (AcpAttachment attachment : attachments) {
-                if (attachment.getKind() == AcpAttachment.Kind.File
-                        || attachment.getKind() == AcpAttachment.Kind.Directory) {
+                if (isPathBearing(attachment)) {
                     blocks.add(resourceLink(attachment));
                 } else {
-                    // Inline kinds (Selection, Log, Error, Notification, ...):
+                    // Inline kinds (Selection, Error, Notification, ...):
                     // the payload is content the agent could not look up, so
                     // it travels as text.
                     StringBuilder inline = new StringBuilder("[").append(attachment.getKind().getLabel())
@@ -121,6 +120,29 @@ public final class AcpPromptComposer {
                     .append(")");
         }
         return result.toString();
+    }
+
+    /**
+     * @param attachment the attachment
+     * @return whether the attachment references a real readable path (files,
+     *         directories, and log attachments - the agent follows the
+     *         resource link and reads it itself, the IntelliJ pattern)
+     */
+    private static boolean isPathBearing(AcpAttachment attachment) {
+        if (attachment.getKind() == AcpAttachment.Kind.File
+                || attachment.getKind() == AcpAttachment.Kind.Directory) {
+            return true;
+        }
+        if (attachment.getKind() != AcpAttachment.Kind.Log
+                || attachment.getDetail() == null
+                || attachment.getDetail().isBlank()) {
+            return false;
+        }
+        try {
+            return java.nio.file.Files.isRegularFile(java.nio.file.Path.of(attachment.getDetail()));
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /**

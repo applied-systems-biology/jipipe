@@ -127,7 +127,7 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         this.stopButton = UIUtils.createIconOnlyButton("Stop",
                 JIPipe.RESOURCES.getIcon16("actions/media-playback-stop.png"), this::stopRequested);
         this.stopButton.setVisible(false);
-        this.attachButton = UIUtils.createIconOnlyButton("Attach",
+        this.attachButton = UIUtils.createIconOnlyButton("Add context",
                 JIPipe.RESOURCES.getIcon16("actions/mail-attachment.png"), this::showAttachMenu);
         UIUtils.makeButtonBorderlessWithoutMargin(attachButton);
         this.chatToolBar = new JToolBar();
