@@ -226,7 +226,7 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         modeButton.setVisible(false);
         modeButton.addActionListener(e -> showModeMenu());
         UIUtils.makeButtonFlat(modelButton);
-        modelButton.setIcon(JIPipe.RESOURCES.getIcon16("actions/brain.png"));
+        modelButton.setIcon(JIPipe.RESOURCES.getIcon16("actions/ai.png"));
         modelButton.setVisible(false);
         modelButton.addActionListener(e -> showModelMenu());
         UIUtils.makeButtonFlat(agentButton);
