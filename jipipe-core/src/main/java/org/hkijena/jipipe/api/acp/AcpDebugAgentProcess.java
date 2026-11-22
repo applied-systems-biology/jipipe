@@ -232,6 +232,14 @@ public class AcpDebugAgentProcess {
         for (JsonNode block : params.path("prompt")) {
             if (block.has("text")) {
                 text.append(block.get("text").asText());
+            } else if ("resource_link".equals(block.path("type").asText())) {
+                // The protocol-native attachment: acknowledge it so the
+                // chat's resource-link path is observable end to end.
+                if (!text.isEmpty()) {
+                    text.append('\n');
+                }
+                text.append("[resource: ").append(block.path("name").asText())
+                        .append(" -> ").append(block.path("uri").asText()).append(']');
             }
         }
         String prompt = text.toString().strip();

@@ -13,6 +13,7 @@
 
 package org.hkijena.jipipe.api.acp;
 
+import com.agentclientprotocol.sdk.spec.AcpSchema;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
@@ -20,57 +21,75 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The prompt composition contract: context first, then attachments, then
- * the user's text; empty parts are omitted.
+ * The prompt composition contract: context first, then the attachments
+ * (resource links for paths, inline text for the rest), then the user's
+ * text; commands travel as-is.
  */
 class AcpPromptComposerTest {
 
     @Test
-    void plainTextPassesThroughUnchanged() {
-        assertEquals("Hello agent", AcpPromptComposer.compose("Hello agent", List.of(), null));
+    void slashCommandsAreDetected() {
+        assertTrue(AcpPromptComposer.isCommand("/think"));
+        assertTrue(AcpPromptComposer.isCommand("  /help"));
+        assertFalse(AcpPromptComposer.isCommand("analyze /data/file.png"));
+        assertFalse(AcpPromptComposer.isCommand(""));
+        assertFalse(AcpPromptComposer.isCommand(null));
     }
 
     @Test
     void contextComesFirstThenText() {
-        String prompt = AcpPromptComposer.compose("What is here?", List.of(),
+        List<AcpSchema.ContentBlock> blocks = AcpPromptComposer.toBlocks("What is here?", List.of(),
                 "[Context]\nProject: demo\nLocation: Compartments editor");
-        assertEquals("""
-                [Context]
-                Project: demo
-                Location: Compartments editor
-
-                What is here?""", prompt);
+        assertEquals(2, blocks.size());
+        AcpSchema.TextContent first = assertInstanceOf(AcpSchema.TextContent.class, blocks.get(0));
+        assertEquals("[Context]\nProject: demo\nLocation: Compartments editor", first.text());
+        AcpSchema.TextContent second = assertInstanceOf(AcpSchema.TextContent.class, blocks.get(1));
+        assertEquals("What is here?", second.text());
     }
 
     @Test
-    void attachmentsListPathAndInlinePayload() {
-        List<AcpAttachment> attachments = List.of(
-                AcpAttachment.file(Path.of("/data/image.png")),
-                AcpAttachment.of(AcpAttachment.Kind.Selection, "Current selection", null,
-                        "Threshold\nSplit channels"));
-        String prompt = AcpPromptComposer.compose("Analyze", attachments, null);
-        assertTrue(prompt.startsWith("[Attachments]\n"), "attachments lead when there is no context");
-        assertTrue(prompt.contains("- File: image.png (/data/image.png)\n"));
-        assertTrue(prompt.contains("- Directory: ") == false, "the file must not be tagged Directory");
-        assertTrue(prompt.contains("- Selection: Current selection\n"), "inline attachments carry no detail");
-        assertTrue(prompt.contains("    Threshold\n    Split channels\n"),
-                "the payload is indented under its header");
-        assertTrue(prompt.endsWith("\n\nAnalyze"), "the user text comes last");
+    void fileAttachmentsBecomeResourceLinks() {
+        List<AcpSchema.ContentBlock> blocks = AcpPromptComposer.toBlocks("Analyze",
+                List.of(AcpAttachment.file(Path.of("/data/image.png")),
+                        AcpAttachment.directory(Path.of("/data/run"))), null);
+        assertEquals(3, blocks.size());
+        AcpSchema.ResourceLink link = assertInstanceOf(AcpSchema.ResourceLink.class, blocks.get(0));
+        assertEquals("image.png", link.name());
+        assertEquals(Path.of("/data/image.png").toUri().toString(), link.uri());
+        AcpSchema.ResourceLink dirLink = assertInstanceOf(AcpSchema.ResourceLink.class, blocks.get(1));
+        assertEquals("run", dirLink.name());
+        AcpSchema.TextContent text = assertInstanceOf(AcpSchema.TextContent.class, blocks.get(2));
+        assertEquals("Analyze", text.text());
     }
 
     @Test
-    void attachmentOnlyPromptHasNoUserText() {
-        String prompt = AcpPromptComposer.compose("", List.of(AcpAttachment.directory(Path.of("/data/run"))), null);
-        assertEquals("[Attachments]\n- Directory: run (/data/run)", prompt);
+    void inlineAttachmentsTravelAsText() {
+        List<AcpSchema.ContentBlock> blocks = AcpPromptComposer.toBlocks(null,
+                List.of(AcpAttachment.of(AcpAttachment.Kind.Selection, "Current selection", null,
+                        "Threshold\nSplit channels")), null);
+        assertEquals(1, blocks.size());
+        AcpSchema.TextContent text = assertInstanceOf(AcpSchema.TextContent.class, blocks.get(0));
+        assertEquals("[Selection: Current selection]\nThreshold\nSplit channels", text.text());
     }
 
     @Test
-    void nullPartsAreOmitted() {
-        String prompt = AcpPromptComposer.compose(null, null, null);
-        assertEquals("", prompt);
-        assertFalse(prompt.contains("[Attachments]"));
+    void attachmentOnlyPromptHasNoUserTextBlock() {
+        List<AcpSchema.ContentBlock> blocks = AcpPromptComposer.toBlocks("",
+                List.of(AcpAttachment.file(Path.of("/data/a.png"))), null);
+        assertEquals(1, blocks.size());
+        assertInstanceOf(AcpSchema.ResourceLink.class, blocks.get(0));
+    }
+
+    @Test
+    void transcriptCarriesUserTextAndAttachmentNoteButNoContext() {
+        String line = AcpPromptComposer.transcriptText("Analyze this",
+                List.of(AcpAttachment.file(Path.of("/data/a.png")),
+                        AcpAttachment.file(Path.of("/data/b.png"))));
+        assertEquals("Analyze this\n(2 attachments: a.png, b.png)", line);
+        assertEquals("Solo", AcpPromptComposer.transcriptText("Solo", List.of()));
     }
 }

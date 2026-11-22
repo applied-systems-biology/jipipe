@@ -13,13 +13,25 @@
 
 package org.hkijena.jipipe.api.acp;
 
+import com.agentclientprotocol.sdk.spec.AcpSchema;
+
+import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Composes the final prompt text from the user's message, the current
+ * Composes the prompt's content blocks from the user's message, the current
  * attachments, and the context block ("chat sees what user sees"). Pure
- * string composition, so the ordering contract is testable: context first,
- * then attachments, then the user's text.
+ * block assembly, so the ordering contract is testable: context first, then
+ * the attachments (protocol-native {@code resource_link} blocks for files
+ * and directories, inline text for the rest), then the user's text.
+ * <p>
+ * There is no standard ACP method that pushes session context: the protocol
+ * places for client-supplied information are the {@code session/new}
+ * parameters ({@code cwd}, {@code additionalDirectories}, {@code mcpServers}),
+ * the prompt's content blocks themselves, and the {@code _meta} extension
+ * maps (which agents must opt into). The context therefore travels as a text
+ * block - the one channel every agent reads.
  */
 public final class AcpPromptComposer {
 
@@ -27,42 +39,106 @@ public final class AcpPromptComposer {
     }
 
     /**
-     * Composes the prompt. Empty parts are omitted; a prompt that has only
-     * the user text is returned unchanged.
+     * @param text the raw input, may be null
+     * @return whether the input is a slash command (the first non-whitespace
+     *         character is "/"). Commands travel as-is: no context block, no
+     *         attachments - the agent parses the command from the prompt's
+     *         first token, and a prefix would break that.
+     */
+    public static boolean isCommand(String text) {
+        if (text == null) {
+            return false;
+        }
+        String stripped = text.stripLeading();
+        return stripped.startsWith("/");
+    }
+
+    /**
+     * Composes the prompt's content blocks. Empty parts are omitted.
      *
      * @param userText     the user's message (may be null or blank when only
      *                     attachments are sent)
      * @param attachments  the current attachments (may be null or empty)
      * @param contextBlock the pre-formatted context block, or null/blank
-     * @return the prompt text (never null)
+     * @return the content blocks (never null)
      */
-    public static String compose(String userText, List<AcpAttachment> attachments, String contextBlock) {
-        StringBuilder result = new StringBuilder();
+    public static List<AcpSchema.ContentBlock> toBlocks(String userText,
+                                                        List<AcpAttachment> attachments,
+                                                        String contextBlock) {
+        List<AcpSchema.ContentBlock> blocks = new ArrayList<>();
         if (contextBlock != null && !contextBlock.isBlank()) {
-            result.append(contextBlock.strip()).append("\n\n");
+            blocks.add(textBlock(contextBlock.strip()));
         }
-        if (attachments != null && !attachments.isEmpty()) {
-            result.append("[Attachments]\n");
+        if (attachments != null) {
             for (AcpAttachment attachment : attachments) {
-                result.append("- ").append(attachment.getKind().getLabel()).append(": ")
-                        .append(attachment.getLabel());
-                if (attachment.getDetail() != null && !attachment.getDetail().isBlank()) {
-                    result.append(" (").append(attachment.getDetail()).append(")");
-                }
-                result.append("\n");
-                if (attachment.getPayload() != null && !attachment.getPayload().isBlank()) {
-                    // The inline content the agent could not look up: indented
-                    // under its header line.
-                    for (String line : attachment.getPayload().strip().split("\n", -1)) {
-                        result.append("    ").append(line).append("\n");
+                if (attachment.getKind() == AcpAttachment.Kind.File
+                        || attachment.getKind() == AcpAttachment.Kind.Directory) {
+                    blocks.add(resourceLink(attachment));
+                } else {
+                    // Inline kinds (Selection, Log, Error, Notification, ...):
+                    // the payload is content the agent could not look up, so
+                    // it travels as text.
+                    StringBuilder inline = new StringBuilder("[").append(attachment.getKind().getLabel())
+                            .append(": ").append(attachment.getLabel()).append("]");
+                    if (attachment.getDetail() != null && !attachment.getDetail().isBlank()) {
+                        inline.append(" (").append(attachment.getDetail()).append(")");
                     }
+                    if (attachment.getPayload() != null && !attachment.getPayload().isBlank()) {
+                        inline.append("\n").append(attachment.getPayload().strip());
+                    }
+                    blocks.add(textBlock(inline.toString()));
                 }
             }
-            result.append("\n");
         }
+        if (userText != null && !userText.isBlank()) {
+            blocks.add(textBlock(userText.strip()));
+        }
+        return blocks;
+    }
+
+    /**
+     * The human-readable transcript line of a sent prompt: the user's text
+     * plus a note when attachments ride along. The context block is NOT part
+     * of the transcript (it is auto-generated noise); the attachments are,
+     * so a restored session shows what was sent.
+     *
+     * @param userText    the user's message, may be null
+     * @param attachments the sent attachments, may be null
+     * @return the transcript text (never null)
+     */
+    public static String transcriptText(String userText, List<AcpAttachment> attachments) {
+        StringBuilder result = new StringBuilder();
         if (userText != null && !userText.isBlank()) {
             result.append(userText.strip());
         }
-        return result.toString().stripTrailing();
+        if (attachments != null && !attachments.isEmpty()) {
+            if (!result.isEmpty()) {
+                result.append("\n");
+            }
+            result.append("(").append(attachments.size())
+                    .append(attachments.size() == 1 ? " attachment: " : " attachments: ")
+                    .append(String.join(", ", attachments.stream().map(AcpAttachment::getLabel).toList()))
+                    .append(")");
+        }
+        return result.toString();
+    }
+
+    /**
+     * @param text the text
+     * @return a text content block
+     */
+    private static AcpSchema.TextContent textBlock(String text) {
+        return new AcpSchema.TextContent("text", text, null, null);
+    }
+
+    /**
+     * @param attachment the file or directory attachment
+     * @return a protocol-native resource link block (the URI points at the
+     *         absolute path)
+     */
+    private static AcpSchema.ResourceLink resourceLink(AcpAttachment attachment) {
+        URI uri = java.nio.file.Path.of(attachment.getDetail()).toUri();
+        return new AcpSchema.ResourceLink("resource_link", attachment.getLabel(), uri.toString(),
+                attachment.getLabel(), null, null, null, null, null);
     }
 }

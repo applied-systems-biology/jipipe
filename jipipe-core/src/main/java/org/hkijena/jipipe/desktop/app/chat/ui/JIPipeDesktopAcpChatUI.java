@@ -33,6 +33,7 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.SyntaxConstants;
 import org.hkijena.jipipe.api.acp.AcpAttachment;
 import org.hkijena.jipipe.api.acp.AcpDebugAgentProcess;
+import org.hkijena.jipipe.api.acp.AcpPromptSubmission;
 import org.hkijena.jipipe.api.acp.AcpPromptComposer;
 import org.hkijena.jipipe.desktop.app.ai.assistant.AcpAttachmentTray;
 import org.hkijena.jipipe.desktop.JIPipeDesktop;
@@ -109,7 +110,7 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     /** The input's completion provider (commands + "@" attachments). */
     private DefaultCompletionProvider completionProvider;
 
-    private Consumer<String> sendCallback;
+    private Consumer<AcpPromptSubmission> sendCallback;
     private Consumer<Void> cancelCallback;
     private Supplier<Boolean> busySupplier = () -> false;
 
@@ -710,23 +711,36 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         if (textMessage != null) {
             textMessage = textMessage.trim();
         }
-        List<AcpAttachment> attachments = attachmentTray != null
-                ? attachmentTray.consumeAll()
-                : List.of();
+        // A slash command travels as-is: the agent parses the command from
+        // the prompt's first token, so no context block may precede it - and
+        // pending attachments stay in the tray for the next real prompt.
+        boolean command = AcpPromptComposer.isCommand(textMessage);
+        List<AcpAttachment> attachments = command || attachmentTray == null
+                ? List.of()
+                : attachmentTray.consumeAll();
         if (textMessage.isEmpty() && attachments.isEmpty()) {
             return;
         }
-        // "Chat sees what user sees": where the user is (project, editor,
-        // selection) rides along with every prompt.
-        String contextBlock = null;
-        if (contextProvider != null) {
-            AcpChatContext context = contextProvider.get();
-            contextBlock = context != null ? context.toContextBlock() : null;
+        List<AcpSchema.ContentBlock> blocks;
+        String transcriptText;
+        if (command) {
+            blocks = AcpPromptComposer.toBlocks(textMessage, List.of(), null);
+            transcriptText = textMessage;
+        } else {
+            // "Chat sees what user sees": where the user is (project,
+            // editor, selection) rides along as a text block (there is no
+            // standard ACP method that pushes session context).
+            String contextBlock = null;
+            if (contextProvider != null) {
+                AcpChatContext context = contextProvider.get();
+                contextBlock = context != null ? context.toContextBlock() : null;
+            }
+            blocks = AcpPromptComposer.toBlocks(textMessage, attachments, contextBlock);
+            transcriptText = AcpPromptComposer.transcriptText(textMessage, attachments);
         }
-        String prompt = AcpPromptComposer.compose(textMessage, attachments, contextBlock);
         chatInput.setText("");
         if (sendCallback != null) {
-            sendCallback.accept(prompt);
+            sendCallback.accept(new AcpPromptSubmission(blocks, transcriptText));
         }
         refreshBusyState();
     }
@@ -799,7 +813,7 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
      *
      * @param sendCallback the callback, or null to disable sending
      */
-    public void setSendCallback(Consumer<String> sendCallback) {
+    public void setSendCallback(Consumer<AcpPromptSubmission> sendCallback) {
         this.sendCallback = sendCallback;
     }
 

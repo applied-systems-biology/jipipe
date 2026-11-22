@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -56,6 +57,24 @@ class AcpDebugAgentSdkChainTest {
         // A mode switch round-trip through the REAL SDK
         handle.setMode("plan");
         assertEquals("plan", handle.getModes().currentModeId(), "set_mode updates the local state");
+
+        // An attached file travels as a protocol-native resource_link block
+        // (not a text preamble); the debug agent acknowledges it. The sink
+        // is registered BEFORE the turn so the answer is captured.
+        Path attached = Path.of(tempUserDir.toString(), "attached-data.csv");
+        java.nio.file.Files.writeString(attached, "col\n1\n");
+        List<AcpSchema.ContentBlock> submissionBlocks = AcpPromptComposer.toBlocks("Analyze this",
+                List.of(AcpAttachment.file(attached)), null);
+        assertTrue(submissionBlocks.stream().anyMatch(b -> b instanceof AcpSchema.ResourceLink),
+                "the file attachment becomes a resource_link block");
+        StringBuilder attachmentAnswer = new StringBuilder();
+        manager.onUpdate(entry -> attachmentAnswer.append(entry.type()).append(":").append(entry.text()));
+        handle.sendPrompt(new AcpPromptSubmission(submissionBlocks,
+                AcpPromptComposer.transcriptText("Analyze this", List.of(AcpAttachment.file(attached)))));
+        assertTrue(attachmentAnswer.toString().contains("[resource: attached-data.csv"),
+                "the agent acknowledges the resource link: " + attachmentAnswer);
+        manager.onUpdate(entry -> {
+        });
 
         // A prompt turn with /help
         StringBuilder received = new StringBuilder();

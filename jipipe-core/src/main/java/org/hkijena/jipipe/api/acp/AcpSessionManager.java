@@ -600,19 +600,33 @@ public class AcpSessionManager {
          * @throws RuntimeException if the prompt fails
          */
         public void sendPrompt(String text) {
+            List<AcpSchema.ContentBlock> blocks = new ArrayList<>();
+            blocks.add(new AcpSchema.TextContent("text", text, null, null));
+            sendPrompt(new AcpPromptSubmission(blocks, text));
+        }
+
+        /**
+         * Sends a prompt of arbitrary content blocks (text, resource links
+         * for attached files and directories, inline attachment payloads).
+         * A pending primer (the reinject fallback's context) is spent FIRST,
+         * before the submission's blocks. The transcript records the
+         * submission's human-readable line.
+         *
+         * @param submission the blocks plus their transcript line
+         */
+        public void sendPrompt(AcpPromptSubmission submission) {
             if (closed.get()) {
                 throw new IllegalStateException("Session " + record.getId() + " is closed");
             }
-            List<AcpSchema.ContentBlock> blocks = new ArrayList<>();
+            List<AcpSchema.ContentBlock> blocks = new ArrayList<>(submission.blocks());
             // Spend the primer exactly once, atomically: the first prompt
             // carries it, later prompts do not.
             AcpPromptPrimer primer = pendingPrimer.getAndSet(null);
             if (primer != null) {
                 primer.apply(blocks);
             }
-            blocks.add(new AcpSchema.TextContent("text", text, null, null));
 
-            appendAndFanOut(record, entry(null, AcpTranscriptEntryType.USER_MESSAGE, text));
+            appendAndFanOut(record, entry(null, AcpTranscriptEntryType.USER_MESSAGE, submission.transcriptText()));
             AcpTranscriptEntry failure = null;
             // The engine-wide activity phase (task 15): the global "an agent
             // turn is in flight" indicator, exception-safe (the finally

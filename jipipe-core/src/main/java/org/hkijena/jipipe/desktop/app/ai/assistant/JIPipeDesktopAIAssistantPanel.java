@@ -34,6 +34,7 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLogEntry;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpEntryType;
 import org.hkijena.jipipe.api.acp.AcpAttachment;
+import org.hkijena.jipipe.api.acp.AcpPromptSubmission;
 import org.hkijena.jipipe.desktop.app.chat.api.AcpChatContext;
 import org.hkijena.jipipe.desktop.app.chat.ui.JIPipeDesktopAcpChatUI;
 import org.hkijena.jipipe.desktop.app.chat.ui.JIPipeDesktopChatUsage;
@@ -406,8 +407,9 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
      *
      * @param text the user's message
      */
-    public void sendPrompt(String text) {
-        if (text == null || text.isBlank() || activeRecord == null) {
+    public void sendPrompt(AcpPromptSubmission submission) {
+        if (submission == null || activeRecord == null
+                || (submission.transcriptText().isBlank() && submission.blocks().isEmpty())) {
             return;
         }
         AcpSessionManager.AcpSession handle = activeHandle.get();
@@ -429,7 +431,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         // list is title-first; "New session" is only the pre-first-turn state).
         if (activeRecord.getTitle() == null || activeRecord.getTitle().isBlank()
                 || "New session".equals(activeRecord.getTitle())) {
-            String derived = AcpSessionRecord.deriveTitle(text);
+            String derived = AcpSessionRecord.deriveTitle(submission.transcriptText());
             if (derived != null) {
                 activeRecord.setTitle(derived);
                 getDesktopProjectWorkbench().setProjectModified(true);
@@ -469,7 +471,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                 try {
                     // A closed handle (its connection died) throws
                     // IllegalStateException, caught and logged below.
-                    handle.sendPrompt(text);
+                    handle.sendPrompt(submission);
                 } catch (RuntimeException e) {
                     // The session manager appends a NOTICE with the error to
                     // the transcript (and the chat UI shows it); the exception
