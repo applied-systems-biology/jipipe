@@ -125,6 +125,41 @@ public class AcpSessionManager {
     }
 
     /**
+     * Returns the first config option whose category is
+     * {@link AcpSchema.SessionConfigOptionCategory#MODEL} (the agent's model
+     * picker), or null. Public: the chat UI's model selector uses it.
+     *
+     * @param configOptions the session's config options, may be null
+     * @return the model option, or null
+     */
+    public static AcpSchema.SessionConfigOption modelOptionOf(List<AcpSchema.SessionConfigOption> configOptions) {
+        if (configOptions == null) {
+            return null;
+        }
+        for (AcpSchema.SessionConfigOption option : configOptions) {
+            if (option instanceof AcpSchema.SessionConfigSelect select
+                    && AcpSchema.SessionConfigOptionCategory.MODEL.equals(select.category())) {
+                return option;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The effective config option list after a {@code session/set_config_option}
+     * answer: the answer's list when non-null, the current list otherwise.
+     * Public: the chat UI re-syncs through it.
+     *
+     * @param current the current options
+     * @param updated the answer's options, may be null
+     * @return the effective options, never null
+     */
+    public static List<AcpSchema.SessionConfigOption> applyConfigOptions(List<AcpSchema.SessionConfigOption> current,
+                                                                         List<AcpSchema.SessionConfigOption> updated) {
+        return updated != null ? updated : current;
+    }
+
+    /**
      * Opens (or restores) a session for the record and returns a live handle.
      * Runs the restore ladder (fresh / native load with reinject fallback /
      * reinject), registers the session's file-system sandbox, and wires the
@@ -163,8 +198,10 @@ public class AcpSessionManager {
         } else if (canAttemptNative(record, connection, cwd)) {
             try {
                 String agentId = record.getAgentSideSessionId();
-                client.loadSession(new AcpSchema.LoadSessionRequest(agentId, cwd.toString(), List.of()));
-                outcome = new Outcome(agentId, null, AcpRestoreResult.nativeResult());
+                AcpSchema.LoadSessionResponse loadResponse =
+                        client.loadSession(new AcpSchema.LoadSessionRequest(agentId, cwd.toString(), List.of()));
+                outcome = new Outcome(agentId, null, AcpRestoreResult.nativeResult(),
+                        loadResponse.modes(), loadResponse.configOptions());
             } catch (RuntimeException e) {
                 logger.warn("Native restore of session {} failed; falling back to reinject: {}",
                         record.getId(), e.toString(), e);
@@ -188,7 +225,8 @@ public class AcpSessionManager {
         // would break if two records ever shared an id). The removal API
         // (removeSessionUpdateConsumer) also runs on close; both guards are
         // kept because the SDK delivers on its own thread.
-        AcpSession handle = new AcpSession(record, connection, sessionId, outcome.primer(), outcome.result());
+        AcpSession handle = new AcpSession(record, connection, sessionId, outcome.primer(), outcome.result(),
+                outcome.modes(), outcome.configOptions());
         Consumer<AcpSchema.SessionNotification> consumer = notification -> {
             if (handle.isClosed()) {
                 return;
@@ -280,8 +318,25 @@ public class AcpSessionManager {
     }
 
     private static Outcome fresh(AcpSyncClient client, AcpSessionRecord record, Path cwd) {
-        String sessionId = client.newSession(new AcpSchema.NewSessionRequest(cwd.toString(), List.of())).sessionId();
-        return new Outcome(sessionId, null, AcpRestoreResult.freshResult());
+        AcpSchema.NewSessionResponse response =
+                client.newSession(new AcpSchema.NewSessionRequest(cwd.toString(), List.of()));
+        if (record.getModeId() != null && response.modes() != null) {
+            // A persisted mode is re-applied to a fresh session when the agent
+            // offers it (the restore ladder's fresh rung keeps the user's
+            // mode choice).
+            for (AcpSchema.SessionMode mode : response.modes().availableModes()) {
+                if (record.getModeId().equals(mode.id())) {
+                    try {
+                        client.setSessionMode(new AcpSchema.SetSessionModeRequest(response.sessionId(), mode.id()));
+                    } catch (RuntimeException e) {
+                        // A rejected mode is not fatal: the agent's default applies.
+                    }
+                    break;
+                }
+            }
+        }
+        return new Outcome(response.sessionId(), null, AcpRestoreResult.freshResult(),
+                response.modes(), response.configOptions());
     }
 
     private Outcome reinject(AcpSyncClient client, AcpConnection connection, AcpSessionRecord record, Path cwd) {
@@ -300,8 +355,10 @@ public class AcpSessionManager {
         // rather than failing the whole open.
         boolean embedded = connection.supportsEmbeddedContext() || transcriptFile == null;
         AcpPromptPrimer primer = AcpTranscriptRestore.primer(record, embedded, transcriptFile);
-        String sessionId = client.newSession(new AcpSchema.NewSessionRequest(cwd.toString(), List.of())).sessionId();
-        return new Outcome(sessionId, primer, AcpRestoreResult.reinjectResult());
+        AcpSchema.NewSessionResponse response =
+                client.newSession(new AcpSchema.NewSessionRequest(cwd.toString(), List.of()));
+        return new Outcome(response.sessionId(), primer, AcpRestoreResult.reinjectResult(),
+                response.modes(), response.configOptions());
     }
 
     /**
@@ -387,7 +444,9 @@ public class AcpSessionManager {
     }
 
     /** The restore-ladder outcome for one open. */
-    private record Outcome(String sessionId, AcpPromptPrimer primer, AcpRestoreResult result) {
+    private record Outcome(String sessionId, AcpPromptPrimer primer, AcpRestoreResult result,
+                           AcpSchema.SessionModeState modes,
+                           List<AcpSchema.SessionConfigOption> configOptions) {
     }
 
     /**
@@ -403,6 +462,11 @@ public class AcpSessionManager {
         private final String sessionId;
         private final AcpRestoreResult restoreResult;
 
+        /** The session's modes (the agent's answer), or null. */
+        private volatile AcpSchema.SessionModeState modes;
+        /** The session's config options (the agent's answer), or null. */
+        private volatile List<AcpSchema.SessionConfigOption> configOptions;
+
         /** The update consumer this handle owns, set after construction. */
         private volatile Consumer<AcpSchema.SessionNotification> consumer;
 
@@ -413,12 +477,15 @@ public class AcpSessionManager {
         private final AtomicBoolean closed = new AtomicBoolean(false);
 
         AcpSession(AcpSessionRecord record, AcpConnection connection, String sessionId,
-                   AcpPromptPrimer primer, AcpRestoreResult restoreResult) {
+                   AcpPromptPrimer primer, AcpRestoreResult restoreResult,
+                   AcpSchema.SessionModeState modes, List<AcpSchema.SessionConfigOption> configOptions) {
             this.record = record;
             this.connection = connection;
             this.sessionId = sessionId;
             this.restoreResult = restoreResult;
             this.pendingPrimer = new AtomicReference<>(primer);
+            this.modes = modes;
+            this.configOptions = configOptions;
         }
 
         /** Sets the update consumer this handle owns, for removal on close. */
@@ -438,6 +505,65 @@ public class AcpSessionManager {
          */
         public String getSessionId() {
             return sessionId;
+        }
+
+        /**
+         * The session's available modes (the agent's answer to
+         * {@code session/new} or {@code session/load}), or null when the agent
+         * does not offer modes.
+         *
+         * @return the mode state, or null
+         */
+        public AcpSchema.SessionModeState getModes() {
+            return modes;
+        }
+
+        /**
+         * The session's config options (the model picker and friends), or null.
+         *
+         * @return the config options, or null
+         */
+        public List<AcpSchema.SessionConfigOption> getConfigOptions() {
+            return configOptions;
+        }
+
+        /**
+         * Switches the session's mode ({@code session/set_mode}) and persists
+         * the choice on the record. Blocking: call off the EDT.
+         *
+         * @param modeId the mode id to switch to (one of {@link #getModes()})
+         * @throws IllegalStateException when the session is closed
+         * @throws RuntimeException      when the agent rejects the mode
+         */
+        public void setMode(String modeId) {
+            if (closed.get()) {
+                throw new IllegalStateException("Session " + record.getId() + " is closed");
+            }
+            connection.getClient().setSessionMode(new AcpSchema.SetSessionModeRequest(sessionId, modeId));
+            record.setModeId(modeId);
+            AcpSchema.SessionModeState current = modes;
+            if (current != null) {
+                modes = new AcpSchema.SessionModeState(modeId, current.availableModes());
+            }
+        }
+
+        /**
+         * Changes one of the session's select config options (the model picker)
+         * via {@code session/set_config_option} and stores the answer's option
+         * list. Blocking: call off the EDT.
+         *
+         * @param configId the option id (e.g. {@code model})
+         * @param value    the chosen value (one of the option's values)
+         * @throws IllegalStateException when the session is closed
+         * @throws RuntimeException      when the agent rejects the change
+         */
+        public void setConfigOption(String configId, String value) {
+            if (closed.get()) {
+                throw new IllegalStateException("Session " + record.getId() + " is closed");
+            }
+            AcpSchema.SetSessionConfigOptionResponse response = connection.getClient().setSessionConfigOption(
+                    AcpSchema.SetSessionConfigOptionRequest.select(sessionId, configId, value));
+            configOptions = applyConfigOptions(configOptions, response.configOptions());
         }
 
         /**

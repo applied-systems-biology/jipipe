@@ -175,6 +175,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         this.workbench = workbench;
         this.sessionListPanel = new JIPipeDesktopAcpSessionListPanel(workbench);
         this.chatUI = new JIPipeDesktopAcpChatUI(workbench);
+        this.chatUI.setOffEDTRunner(this::runOffEDT);
         this.backToSessionListButton = UIUtils.createIconOnlyButton("Back to session list",
                 JIPipe.RESOURCES.getIcon16("actions/arrow-left.png"), this::showSessionList);
         this.backToSessionListButton.setVisible(false);
@@ -286,6 +287,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         // by the session close path.
         shownAskSessionId = null;
         chatUI.clearPermissionCard();
+        chatUI.setSessionControls(null);
         // The previous handle stops being promptable immediately: a prompt
         // sent while the new open job is in flight would otherwise reach the
         // OLD session while the chat shows the new one. The handle itself
@@ -633,6 +635,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         headerTitle.setText("AI sessions");
         int count = getProject().getAiSessions() != null ? getProject().getAiSessions().size() : 0;
         headerMeta.setText(count + (count == 1 ? " session" : " sessions"));
+        chatUI.setSessionControls(null);
         sessionListPanel.refresh();
         showCard(CARD_LIST);
     }
@@ -649,6 +652,46 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
 
     private AcpAgentRuntime ensureRuntime() {
         return workbench.getAcpAgentRuntime();
+    }
+
+    /**
+     * Runs one blocking session call (a mode or model switch) as a job on the
+     * runtime's dedicated ACP executor (never the EDT).
+     *
+     * @param blockingCall the call
+     */
+    private void runOffEDT(Runnable blockingCall) {
+        AcpAgentRuntime rt = ensureRuntime();
+        JIPipeRunnable runnable = new JIPipeRunnable() {
+            private final UUID uuid = UUID.randomUUID();
+            private JIPipeProgressInfo progressInfo = new JIPipeProgressInfo();
+
+            @Override
+            public UUID getRunUUID() {
+                return uuid;
+            }
+
+            @Override
+            public JIPipeProgressInfo getProgressInfo() {
+                return progressInfo;
+            }
+
+            @Override
+            public String getTaskLabel() {
+                return "Applying the session setting";
+            }
+
+            @Override
+            public void setProgressInfo(JIPipeProgressInfo progressInfo) {
+                this.progressInfo = progressInfo;
+            }
+
+            @Override
+            public void run() {
+                blockingCall.run();
+            }
+        };
+        rt.getExecutor().enqueue(runnable);
     }
 
     /**
@@ -698,8 +741,10 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                         return;
                     }
                     activeHandle.set(handle);
-                    SwingUtilities.invokeLater(() ->
-                            updateActiveTitle(record, handle.getRestoreResult()));
+                    SwingUtilities.invokeLater(() -> {
+                        updateActiveTitle(record, handle.getRestoreResult());
+                        chatUI.setSessionControls(handle);
+                    });
                 } catch (RuntimeException e) {
                     if (openGeneration.get() != generation) {
                         return;

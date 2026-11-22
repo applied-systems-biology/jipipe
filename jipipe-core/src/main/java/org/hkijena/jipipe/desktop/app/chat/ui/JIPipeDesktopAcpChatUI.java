@@ -14,7 +14,9 @@
 package org.hkijena.jipipe.desktop.app.chat.ui;
 
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.acp.AcpSessionManager;
 import org.hkijena.jipipe.api.acp.AcpTranscriptEntry;
+import com.agentclientprotocol.sdk.spec.AcpSchema;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchPanel;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLog;
@@ -51,6 +53,15 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     private final JButton stopButton;
     private final JToolBar chatToolBar;
     private final JPanel permissionCardSlot = new JPanel(new BorderLayout());
+    /** The left-side session controls (mode and model selectors), before the glue. */
+    private final JPanel sessionControlsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+    private final JComboBox<String> modeSelector = new JComboBox<>();
+    private final JComboBox<String> modelSelector = new JComboBox<>();
+    private final JLabel usageLabel = new JLabel("");
+    /** The session the selectors currently drive, or null. */
+    private AcpSessionManager.AcpSession sessionControlsHandle;
+    /** Runs a blocking session call off the EDT (set by the owning panel). */
+    private Consumer<Runnable> offEDTRunner;
 
     private Consumer<String> sendCallback;
     private Consumer<Void> cancelCallback;
@@ -145,6 +156,30 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         chatToolBar.setFloatable(false);
         chatToolBar.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0,
                 ThemeUtils.getCurrentStyle().getBorderColor()));
+        // The session controls live on the left side of the toolbar: the mode
+        // and model selectors plus the context usage label.
+        sessionControlsPanel.setOpaque(false);
+        modeSelector.setToolTipText("Session mode");
+        modeSelector.setVisible(false);
+        modeSelector.addActionListener(e -> {
+            if (modeSelector.isPopupVisible() || modeSelector.getSelectedIndex() < 0) {
+                applyModeSelection();
+            }
+        });
+        modelSelector.setToolTipText("Model the agent uses");
+        modelSelector.setVisible(false);
+        modelSelector.addActionListener(e -> {
+            if (modelSelector.isPopupVisible() || modelSelector.getSelectedIndex() < 0) {
+                applyModelSelection();
+            }
+        });
+        usageLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
+        usageLabel.setVisible(false);
+        sessionControlsPanel.add(modeSelector);
+        sessionControlsPanel.add(modelSelector);
+        sessionControlsPanel.add(usageLabel);
+        sessionControlsPanel.setVisible(false);
+        chatToolBar.add(sessionControlsPanel);
         chatToolBar.add(Box.createHorizontalGlue());
         UIUtils.makeButtonFlat25x25(stopButton);
         chatToolBar.add(stopButton);
@@ -153,6 +188,160 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         chatPanel.add(chatToolBar, BorderLayout.SOUTH);
 
         add(chatPanel, BorderLayout.SOUTH);
+    }
+
+    /**
+     * Sets the runner that executes a blocking session call (a mode or model
+     * switch) off the EDT. The owning panel enqueues it on the runtime's
+     * dedicated executor.
+     *
+     * @param offEDTRunner the runner, may be null (the switch then runs inline)
+     */
+    public void setOffEDTRunner(Consumer<Runnable> offEDTRunner) {
+        this.offEDTRunner = offEDTRunner;
+    }
+
+    /**
+     * (Re)builds the toolbar's session controls for the given handle: a mode
+     * selector when the agent offers modes, a model selector when it offers a
+     * model config option, both removed when the handle is null (no session
+     * or the list card).
+     * <p>
+     * Must be called on the EDT.
+     *
+     * @param handle the session handle, or null
+     */
+    public void setSessionControls(AcpSessionManager.AcpSession handle) {
+        sessionControlsHandle = handle;
+        modeSelector.removeAllItems();
+        modelSelector.removeAllItems();
+        boolean hasControls = false;
+        if (handle != null) {
+            AcpSchema.SessionModeState modes = handle.getModes();
+            if (modes != null && modes.availableModes() != null && !modes.availableModes().isEmpty()) {
+                for (AcpSchema.SessionMode mode : modes.availableModes()) {
+                    modeSelector.addItem(mode.name() != null ? mode.name() : mode.id());
+                }
+                String current = modes.currentModeId();
+                for (int i = 0; i < modes.availableModes().size(); i++) {
+                    if (modes.availableModes().get(i).id().equals(current)) {
+                        modeSelector.setSelectedIndex(i);
+                        break;
+                    }
+                }
+                modeSelector.setVisible(true);
+                hasControls = true;
+            } else {
+                modeSelector.setVisible(false);
+            }
+            AcpSchema.SessionConfigOption modelOption = AcpSessionManager.modelOptionOf(handle.getConfigOptions());
+            if (modelOption instanceof AcpSchema.SessionConfigSelect select) {
+                for (AcpSchema.SessionConfigSelectOption option : select.options().allOptions()) {
+                    modelSelector.addItem(option.name() != null ? option.name() : option.value());
+                }
+                for (int i = 0; i < select.options().allOptions().size(); i++) {
+                    if (select.options().allOptions().get(i).value().equals(select.currentValue())) {
+                        modelSelector.setSelectedIndex(i);
+                        break;
+                    }
+                }
+                modelSelector.setVisible(true);
+                hasControls = true;
+            } else {
+                modelSelector.setVisible(false);
+            }
+        } else {
+            modeSelector.setVisible(false);
+            modelSelector.setVisible(false);
+        }
+        sessionControlsPanel.setVisible(hasControls);
+        sessionControlsPanel.revalidate();
+        sessionControlsPanel.repaint();
+        refreshBusyState();
+    }
+
+    /**
+     * The mode selector's action: hands the blocking {@code setMode} to the
+     * off-EDT runner, then re-syncs the selector from the handle on the EDT.
+     */
+    private void applyModeSelection() {
+        AcpSessionManager.AcpSession handle = sessionControlsHandle;
+        if (handle == null || handle.getModes() == null) {
+            return;
+        }
+        int index = modeSelector.getSelectedIndex();
+        if (index < 0 || index >= handle.getModes().availableModes().size()) {
+            return;
+        }
+        String modeId = handle.getModes().availableModes().get(index).id();
+        if (modeId.equals(handle.getModes().currentModeId())) {
+            return;
+        }
+        runOffEDT(() -> handle.setMode(modeId));
+    }
+
+    /**
+     * The model selector's action: hands the blocking
+     * {@code setConfigOption} to the off-EDT runner, then re-syncs the
+     * selector from the handle on the EDT.
+     */
+    private void applyModelSelection() {
+        AcpSessionManager.AcpSession handle = sessionControlsHandle;
+        if (handle == null) {
+            return;
+        }
+        AcpSchema.SessionConfigOption option = AcpSessionManager.modelOptionOf(handle.getConfigOptions());
+        if (!(option instanceof AcpSchema.SessionConfigSelect select)) {
+            return;
+        }
+        java.util.List<AcpSchema.SessionConfigSelectOption> options = select.options().allOptions();
+        int index = modelSelector.getSelectedIndex();
+        if (index < 0 || index >= options.size()) {
+            return;
+        }
+        String value = options.get(index).value();
+        if (value.equals(select.currentValue())) {
+            return;
+        }
+        runOffEDT(() -> {
+            handle.setConfigOption(select.id(), value);
+            // Re-sync the selector from the answer's option list.
+            SwingUtilities.invokeLater(() -> setSessionControls(handle));
+        });
+    }
+
+    /**
+     * Runs one blocking session call off the EDT (the panel's executor job);
+     * failures surface as a UI notice instead of crashing the toolbar.
+     */
+    private void runOffEDT(Runnable blockingCall) {
+        Runnable guarded = () -> {
+            try {
+                blockingCall.run();
+            } catch (RuntimeException e) {
+                SwingUtilities.invokeLater(() -> appendUiEntry(
+                        org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpEntryType.NOTICE,
+                        "The agent rejected the change: " + e.getMessage()));
+            }
+        };
+        if (offEDTRunner != null) {
+            offEDTRunner.accept(guarded);
+        } else {
+            new Thread(guarded, "chat-session-control").start();
+        }
+    }
+
+    /**
+     * Shows the context usage (tokens used vs. window size) in the toolbar;
+     * an empty text hides the label.
+     *
+     * @param text the formatted usage, or null/empty to hide
+     */
+    public void setUsage(String text) {
+        usageLabel.setText(text != null ? text : "");
+        usageLabel.setVisible(text != null && !text.isEmpty());
+        sessionControlsPanel.revalidate();
+        sessionControlsPanel.repaint();
     }
 
     /**
@@ -273,6 +462,10 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         setInputEnabled(!busy);
         stopButton.setVisible(busy);
         sendButton.setVisible(!busy);
+        // The session selectors mirror the input's enabled state: a switch
+        // mid-turn is not meaningful.
+        modeSelector.setEnabled(!busy);
+        modelSelector.setEnabled(!busy);
     }
 
     /**
