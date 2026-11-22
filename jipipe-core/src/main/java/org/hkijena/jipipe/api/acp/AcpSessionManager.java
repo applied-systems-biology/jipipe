@@ -160,6 +160,22 @@ public class AcpSessionManager {
     }
 
     /**
+     * A copy of the mode state with another current mode id (after a
+     * successful {@code session/set_mode}, including the fresh rung's
+     * re-application of a persisted mode). Null-safe.
+     *
+     * @param state  the agent's mode state, may be null
+     * @param modeId the now-current mode id
+     * @return the updated state, or null when the input was null
+     */
+    public static AcpSchema.SessionModeState withCurrentMode(AcpSchema.SessionModeState state, String modeId) {
+        if (state == null) {
+            return null;
+        }
+        return new AcpSchema.SessionModeState(modeId, state.availableModes());
+    }
+
+    /**
      * Opens (or restores) a session for the record and returns a live handle.
      * Runs the restore ladder (fresh / native load with reinject fallback /
      * reinject), registers the session's file-system sandbox, and wires the
@@ -541,10 +557,7 @@ public class AcpSessionManager {
             }
             connection.getClient().setSessionMode(new AcpSchema.SetSessionModeRequest(sessionId, modeId));
             record.setModeId(modeId);
-            AcpSchema.SessionModeState current = modes;
-            if (current != null) {
-                modes = new AcpSchema.SessionModeState(modeId, current.availableModes());
-            }
+            modes = withCurrentMode(modes, modeId);
         }
 
         /**

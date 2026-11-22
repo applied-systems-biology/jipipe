@@ -43,4 +43,15 @@ class AcpSessionControlsTest {
         assertEquals(1, unchanged.size());
         assertEquals("m1", ((AcpSchema.SessionConfigSelect) unchanged.get(0)).currentValue());
     }
+
+    @Test
+    void withCurrentModeSwapsOnlyTheCurrentId() {
+        AcpSchema.SessionModeState state = new AcpSchema.SessionModeState("chat",
+                List.of(new AcpSchema.SessionMode("chat", "Chat", null),
+                        new AcpSchema.SessionMode("plan", "Plan", null)));
+        AcpSchema.SessionModeState switched = AcpSessionManager.withCurrentMode(state, "plan");
+        assertEquals("plan", switched.currentModeId());
+        assertEquals(2, switched.availableModes().size());
+        assertNull(AcpSessionManager.withCurrentMode(null, "plan"));
+    }
 }
