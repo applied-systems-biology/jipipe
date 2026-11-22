@@ -23,7 +23,10 @@ import java.util.function.Supplier;
  * <li>the <b>config resolver</b> maps a record's {@code acp:agent:<id>} launch
  * config id to its {@link AcpLaunchConfig} (the catalog's
  * {@link AcpAgentInstaller#launchConfigFor} for binary agents, using the
- * installed command resolved from the JIPipe user dir);</li>
+ * installed command resolved from the JIPipe user dir). It reads the agent
+ * catalog CACHE ONLY (never the network): a missing or empty cache makes the
+ * resolution fail with a clear "open the AI settings to load the catalog"
+ * message rather than fetching inside the restore-ladder job.</li>
  * <li>the <b>session root provider</b> maps a launch config id to the
  * transcript root directory, which is the project's workspace directory
  * (the directory that owns the project's JIPX workspace, i.e. the folder of
@@ -146,8 +149,11 @@ public final class AcpAgentRuntime {
     /**
      * Resolves a launch config id to its launch config. Catalog ids follow
      * the {@link AcpAgentInstaller#LAUNCH_CONFIG_ID_PREFIX} pattern and are
-     * resolved through the catalog (cached, no network on a cache hit); any
-     * other id is null (no launch config registered for it).
+     * resolved through the catalog, cache-ONLY (the catalog cache file is read
+     * and parsed, never fetched: a missing or empty cache means the agent is
+     * unknown and the resolution fails with a clear message, so the
+     * session-open job never does a 15 s HTTP fetch on the executor thread).
+     * Any other id is null (no launch config registered for it).
      *
      * @param launchConfigId the id to resolve, may be null
      * @return the launch config, or null
@@ -257,10 +263,21 @@ public final class AcpAgentRuntime {
         }
         String registryId = launchConfigId.substring(AcpAgentInstaller.LAUNCH_CONFIG_ID_PREFIX.length());
         try {
-            // Cache first: a hit is a file read, no network.
+            // Cache only: a hit is a file read, no network.
             Map<String, AcpAgentCatalogEntry> catalog = catalogById();
             AcpAgentCatalogEntry entry = catalog.get(registryId);
             if (entry == null) {
+                if (catalog.isEmpty()) {
+                    // The cache is missing or empty: the catalog has not been
+                    // loaded yet. Fail with the actionable hint (open the AI
+                    // settings store to fetch it) rather than a silent null.
+                    logger.warn("Cannot resolve launch config '{}' because the ACP agent catalog "
+                            + "is not cached yet - open the AI settings store to load it",
+                            launchConfigId);
+                } else {
+                    logger.warn("Cannot resolve launch config '{}': agent '{}' is not in the "
+                            + "cached ACP catalog", launchConfigId, registryId);
+                }
                 return null;
             }
             return AcpAgentInstaller.launchConfigFor(entry, installedCommand(entry));
@@ -271,25 +288,19 @@ public final class AcpAgentRuntime {
     }
 
     /**
-     * @return the catalog entries by registry id (cache-first, fetched when
-     *         the cache is missing; a fetch failure is a catalog that has no
-     *         entries - the launch config is then null and the session open
-     *         fails with a clear message)
+     * @return the catalog entries by registry id, reading the cache file ONLY
+     *         (no network; {@link AcpAgentCatalog#loadCached} never fetches and
+     *         never throws). An empty result means the cache is missing or has
+     *         no entries.
      */
     private Map<String, AcpAgentCatalogEntry> catalogById() {
         Path cacheFile = userDir.resolve("ai/acp-registry.json");
-        try {
-            java.util.List<AcpAgentCatalogEntry> entries = AcpAgentCatalog.loadOrFetch(
-                    cacheFile, AcpAgentCatalog.REGISTRY_URI, AcpAgentCatalog.DEFAULT_TIMEOUT, null);
-            Map<String, AcpAgentCatalogEntry> byId = new LinkedHashMap<>();
-            for (AcpAgentCatalogEntry entry : entries) {
-                byId.put(entry.id(), entry);
-            }
-            return byId;
-        } catch (Exception e) {
-            logger.warn("Loading the ACP agent catalog failed: {}", e.toString(), e);
-            return Map.of();
+        java.util.List<AcpAgentCatalogEntry> entries = AcpAgentCatalog.loadCached(cacheFile);
+        Map<String, AcpAgentCatalogEntry> byId = new LinkedHashMap<>();
+        for (AcpAgentCatalogEntry entry : entries) {
+            byId.put(entry.id(), entry);
         }
+        return byId;
     }
 
     /**

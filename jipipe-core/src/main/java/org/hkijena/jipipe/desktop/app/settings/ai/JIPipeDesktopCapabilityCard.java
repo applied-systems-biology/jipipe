@@ -18,6 +18,7 @@ import org.hkijena.jipipe.api.acp.AcpMcpPromptGenerator;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapability;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityQuery;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityStatus;
+import org.hkijena.jipipe.api.servers.SharedServerDiscoveryFile;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.api.settings.SettingsScope;
@@ -154,14 +155,41 @@ public class JIPipeDesktopCapabilityCard extends JPanel {
         }
     }
 
-    /** The local MCP endpoint URL from the current port setting. */
+    /**
+     * The local MCP endpoint URL. Prefers the ACTUAL broker port from the
+     * discovery file (the configured port may have fallen back to a free one
+     * when 8781 was occupied); the discovery file carries the real port and is
+     * written when the broker starts and deleted when it stops, so a fresh
+     * file (live PID) is trusted. When the file is absent or stale (broker not
+     * running / PID gone), falls back to the configured port.
+     */
     private static String mcpEndpointUrl() {
-        MCPApplicationSettings settings = MCPApplicationSettings.getInstance();
-        // The port always has a persisted value (default 8781); a null
-        // settings (which should not happen at runtime) degrades to the
-        // default rather than crashing the copy action.
-        int port = settings != null ? settings.getPort() : 8781;
+        int port = liveBrokerPortOrConfigured();
         return "http://127.0.0.1:" + port + "/mcp";
+    }
+
+    /**
+     * The broker's actual port from a fresh discovery file (live PID), else the
+     * configured port. Reuses {@link SharedServerDiscoveryFile} for the read
+     * (no hand-rolled JSON).
+     */
+    private static int liveBrokerPortOrConfigured() {
+        MCPApplicationSettings settings = MCPApplicationSettings.getInstance();
+        int configured = settings != null ? settings.getPort() : 8781;
+        try {
+            // Same path the broker client uses: <userDir>/mcp/discovery.json.
+            java.nio.file.Path discovery = org.hkijena.jipipe.utils.PathUtils.getJIPipeUserDir()
+                    .resolve("mcp").resolve("discovery.json");
+            SharedServerDiscoveryFile.DiscoveryData data = SharedServerDiscoveryFile.read(discovery);
+            if (data != null && data.getPort() > 0
+                    && SharedServerDiscoveryFile.isPidAlive(data.getPid())) {
+                return data.getPort();
+            }
+        } catch (RuntimeException e) {
+            // A failed discovery read is not fatal: fall back to the configured
+            // port (the common case when the broker is not running at all).
+        }
+        return configured;
     }
 
     /** The shared token file path ({@code <JIPipe user dir>/mcp/token}). */

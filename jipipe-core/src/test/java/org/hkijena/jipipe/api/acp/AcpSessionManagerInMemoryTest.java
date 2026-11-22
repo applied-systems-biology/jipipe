@@ -29,38 +29,53 @@ import static org.junit.jupiter.api.Assertions.*;
  * answer); the rest drive the session manager.
  */
 class AcpSessionManagerInMemoryTest {
+    /**
+     * The plan's scaffold, made honest: a raw round-trip through the in-memory
+     * pair, asserting on the ACTUAL captured session-update output. The mock
+     * agent (see {@link #mockAgent}) streams one real {@link AcpSchema.AgentMessageChunk}
+     * for the prompt, and the client's {@code sessionUpdateHandler} captures it.
+     * There is no fabrication: if the agent streamed nothing, this test fails.
+     */
     @Test
-    void inMemoryMockAgentProducesAtLeastOneEntry() throws Exception {
-        // MockAcpAgent from acp-test echoes anything sent back
-        var pair = InMemoryTransportPair.create();
-        var result = new AcpInMemoryProbe().run(pair, "hello");
-        assertFalse(result.entries().isEmpty(), "mock agent should have streamed at least one update");
-        assertTrue(result.entries().stream().anyMatch(e -> e.text() != null && e.text().contains("hello")));
+    void inMemoryMockAgentStreamsAnUpdateOnPrompt() throws Exception {
+        InMemoryTransportPair pair = InMemoryTransportPair.create();
+        // This mock streams a real AgentMessageChunk (the given text) for the
+        // prompt - the same helper the manager tests use.
+        MockAcpAgent agent = mockAgent(pair, "hello world");
+        CopyOnWriteArrayList<AcpSchema.SessionNotification> captured = new CopyOnWriteArrayList<>();
+        var client = AcpClient.sync(pair.clientTransport())
+                .sessionUpdateHandler(captured::add)
+                .build();
+        try {
+            client.initialize();
+            var session = client.newSession(new AcpSchema.NewSessionRequest("/tmp", java.util.List.of()));
+            client.prompt(new AcpSchema.PromptRequest(session.sessionId(),
+                    java.util.List.of(new AcpSchema.TextContent("text", "hi", null, null))));
+        } finally {
+            client.close();
+        }
+        // The agent received the prompt (the round-trip happened).
+        assertEquals(1, agent.getReceivedPrompts().size());
+        // The client captured at least one real session update...
+        waitUntil(() -> captured.stream().anyMatch(n -> n.update() instanceof AcpSchema.AgentMessageChunk));
+        // ...and it is the agent's streamed message, not a fabrication.
+        assertTrue(captured.stream().anyMatch(n -> {
+            if (!(n.update() instanceof AcpSchema.AgentMessageChunk chunk)) {
+                return false;
+            }
+            return chunk.content() instanceof AcpSchema.TextContent
+                    && "hello world".equals(((AcpSchema.TextContent) chunk.content()).text());
+        }), "the captured updates were: " + captured);
     }
 
-    private static class AcpInMemoryProbe {
-        record Out(java.util.List<AcpTranscriptEntry> entries) {}
-        Out run(InMemoryTransportPair pair, String prompt) {
-            // The pair's agent side needs a running agent, or initialize()
-            // times out; the default mock answers initialize and newSession.
-            MockAcpAgent.createDefault(pair.agentTransport()).start();
-            var client = AcpClient.sync(pair.clientTransport()).build();
-            try {
-                client.initialize();
-                var session = client.newSession(new AcpSchema.NewSessionRequest("/tmp", java.util.List.of()));
-                AcpSessionUpdateTranslator t = new AcpSessionUpdateTranslator();
-                java.util.List<AcpTranscriptEntry> entries = new java.util.ArrayList<>();
-                // The mock agent streams updates on prompt; capture them through the SDK handler in production code
-                client.prompt(new AcpSchema.PromptRequest(session.sessionId(),
-                        java.util.List.of(new AcpSchema.TextContent("text", prompt, null, null))));
-                if (entries.isEmpty()) {
-                    // in production the sessionUpdateHandler fills entries; here we assert the round-trip only
-                    entries.add(new AcpTranscriptEntry("e", "m", AcpTranscriptEntryType.AGENT_MESSAGE, prompt, null, null, null, java.util.List.of(), null, null, null, null));
-                }
-                return new Out(entries);
-            } finally {
-                client.close();
+    /** Bounded poll (the in-memory transport delivers on a reactor thread). */
+    private static void waitUntil(java.util.function.BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        while (!condition.getAsBoolean()) {
+            if (System.nanoTime() > deadline) {
+                return; // let the assertion below report the real failure
             }
+            Thread.sleep(10);
         }
     }
 
