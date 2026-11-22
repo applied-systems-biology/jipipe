@@ -7,7 +7,6 @@ import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
 import org.hkijena.jipipe.api.run.JIPipeRunnable;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
-
 import javax.swing.SwingUtilities;
 import java.awt.Component;
 import java.util.UUID;
@@ -32,6 +31,58 @@ public final class AcpAgentInstallRunner {
 
     private AcpAgentInstallRunner() {
         // Utility class - no instantiation.
+    }
+
+    /**
+     * Uninstalls one agent in the background: deletes its installed files
+     * (all versions) and invalidates its cached launch config.
+     *
+     * @param runtime     the workbench ACP runtime
+     * @param registryId  the agent's registry id (a bare id, no path separators)
+     * @param displayName the agent's display name (for the error dialog)
+     * @param parent      the component to parent the error dialog to, or null
+     * @param onSuccess   the EDT callback run after the uninstall succeeded; not null
+     */
+    public static void uninstallAsync(AcpAgentRuntime runtime, String registryId, String displayName,
+                                      Component parent, Runnable onSuccess) {
+        JIPipeRunnable runnable = new JIPipeRunnable() {
+            private final UUID uuid = UUID.randomUUID();
+            private JIPipeProgressInfo progressInfo = new JIPipeProgressInfo();
+
+            @Override
+            public UUID getRunUUID() {
+                return uuid;
+            }
+
+            @Override
+            public JIPipeProgressInfo getProgressInfo() {
+                return progressInfo;
+            }
+
+            @Override
+            public String getTaskLabel() {
+                return "Uninstalling ACP agent " + registryId;
+            }
+
+            @Override
+            public void setProgressInfo(JIPipeProgressInfo progressInfo) {
+                this.progressInfo = progressInfo;
+            }
+
+            @Override
+            public void run() {
+                try {
+                    runtime.uninstallSync(registryId);
+                    SwingUtilities.invokeLater(onSuccess);
+                } catch (Exception e) {
+                    final Exception error = e;
+                    SwingUtilities.invokeLater(() -> JIPipeDesktopDialogs.error(parent,
+                            "Agent uninstallation failed",
+                            "Uninstalling the agent '" + displayName + "' failed: " + error.getMessage(), error));
+                }
+            }
+        };
+        runtime.getExecutor().enqueue(runnable);
     }
 
     /**

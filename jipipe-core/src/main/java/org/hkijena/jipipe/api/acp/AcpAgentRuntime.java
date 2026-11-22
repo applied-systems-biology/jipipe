@@ -217,6 +217,42 @@ public final class AcpAgentRuntime {
     }
 
     /**
+     * Deletes the installed files of one catalog agent (all versions) and
+     * invalidates its cached launch config. Package-private filesystem work:
+     * called on a background job by the store page's uninstall action (see
+     * {@code AcpAgentInstallRunner.uninstallAsync}).
+     *
+     * @param registryId the agent's registry id (a bare id, no path separators)
+     * @return true when something was deleted, false when nothing was installed
+     */
+    public boolean uninstallSync(String registryId) {
+        if (registryId == null || registryId.isBlank()
+                || registryId.contains("/") || registryId.contains("\\") || registryId.contains("..")) {
+            return false;
+        }
+        Path agentRoot = userDir.resolve(AcpAgentInstaller.INSTALL_DIR).resolve(registryId).normalize();
+        // Guard: the resolved path must stay inside the install root (a
+        // symlinked entry must never escape it).
+        Path installRoot = userDir.resolve(AcpAgentInstaller.INSTALL_DIR).normalize();
+        if (!agentRoot.startsWith(installRoot) || agentRoot.equals(installRoot)
+                || !Files.exists(agentRoot)) {
+            return false;
+        }
+        boolean deleted = false;
+        try (var walk = Files.walk(agentRoot)) {
+            // Children before parents: the deepest paths first.
+            for (Path path : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                deleted |= Files.deleteIfExists(path);
+            }
+        } catch (java.io.IOException e) {
+            logger.warn("Uninstalling agent '{}' failed: {}", registryId, e.toString(), e);
+            return deleted;
+        }
+        invalidateConfig(AcpAgentInstaller.LAUNCH_CONFIG_ID_PREFIX + registryId);
+        return deleted;
+    }
+
+    /**
      * Closes every open session and shuts down every agent connection.
      * Idempotent.
      * <p>

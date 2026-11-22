@@ -17,6 +17,7 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.acp.AcpAgentCatalog;
 import org.hkijena.jipipe.api.acp.AcpAgentCatalogEntry;
 import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
+import org.hkijena.jipipe.api.acp.AcpDebugAgent;
 import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapability;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityQuery;
@@ -177,16 +178,20 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
 
     /**
      * The agents section: one {@link JIPipeDesktopAgentListItem} per agent of
-     * the ACP catalog cache (the runtime's cached registry), with WORKING
-     * actions: "Chat" (a launch config resolves) starts a session through the
-     * workbench, "Install" (an installable binary) runs the shared install
-     * routine, and a package agent whose CLI is missing shows a
-     * "requires ..." hint with no button (never a dead action).
+     * the ACP catalog cache (the runtime's cached registry), with per-state
+     * actions and installed-first order:
+     * <ul>
+     * <li>the built-in debug agent row first (state READY, "Chat");</li>
+     * <li>installed agents (name order): "Chat" and "Uninstall";</li>
+     * <li>installable-but-not-installed agents (name order): "Install";</li>
+     * <li>agents with no usable distribution (name order): a disabled
+     * "Unavailable" button (never a dead action).</li>
+     * </ul>
      * <p>
      * The section is rebuilt on demand by the settings tab; after an install
-     * completes the shared install routine's success callback re-queries the
-     * cached catalog and rebuilds the right pane, so the row flips to "Chat"
-     * without a restart.
+     * or uninstall completes the runner's callback re-queries the cached
+     * catalog and rebuilds the right pane, so the rows flip state without a
+     * restart.
      *
      * @param workbench    the hosting workbench (here always a project workbench:
      *                     the store page is only built for one)
@@ -210,51 +215,93 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
         // says so (the picker / a background refresh fills the cache).
         List<AcpAgentCatalogEntry> entries = AcpAgentCatalog.loadCached(
                 runtime.getUserDir().resolve("ai/acp-registry.json"));
-        if (entries.isEmpty()) {
-            JLabel empty = new JLabel("No agents in the catalog cache yet. Open the AI panel and choose an agent "
-                    + "(it fetches the catalog), or refresh it there.");
-            empty.setForeground(UIManager.getColor("Label.disabledForeground"));
-            section.add(empty, BorderLayout.CENTER);
-            return section;
-        }
+
         JPanel rows = new JPanel();
         rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
         rows.setOpaque(false);
-        for (AcpAgentCatalogEntry entry : entries) {
-            AcpAgentStoreRow.Row row = AcpAgentStoreRow.of(runtime, entry);
-            String name = entry.name() != null ? entry.name() : entry.id();
-            Runnable action = null;
-            if ("Chat".equals(row.actionLabel())) {
-                // Re-resolve at click time: a stale row after another install
-                // would otherwise launch a just-invalidated config.
-                action = () -> {
-                    AcpLaunchConfig config = runtime.launchConfigFor(entry);
-                    if (config != null) {
-                        projectWorkbench.startAIChatSession(config);
-                    } else {
-                        // The row said Chat, so the agent was installed when the
-                        // page rendered; if it vanished since (uninstall, cache
-                        // rewrite), say so instead of dropping the click silently.
-                        JIPipeDesktopDialogs.message(this,
-                                "Agent not installed",
-                                "The agent '" + (entry.name() != null ? entry.name() : entry.id())
-                                        + "' is no longer installed. "
-                                        + "Install it again from this page to chat with it.");
-                    }
-                };
-            } else if ("Install".equals(row.actionLabel())) {
-                final Runnable refresh = afterInstall;
-                action = () -> AcpAgentInstallRunner.installAsync(
-                        runtime, entry, workbench, this,
-                        () -> {
-                            if (refresh != null) {
-                                refresh.run();
-                            }
-                        },
-                        null);
-            }
+
+        // The built-in debug agent: always present, first.
+        AcpLaunchConfig debugConfig = runtime.resolveConfig(AcpDebugAgent.LAUNCH_CONFIG_ID);
+        if (debugConfig != null) {
             rows.add(new JIPipeDesktopAgentListItem(
-                    name, row.meta(), row.state(), row.actionLabel(), action));
+                    AcpDebugAgent.AGENT_NAME, "built-in",
+                    JIPipeDesktopAgentListItem.State.READY, "Chat", () ->
+                    projectWorkbench.startAIChatSession(debugConfig)));
+        }
+
+        List<AcpAgentCatalogEntry> installed = new ArrayList<>();
+        List<AcpAgentCatalogEntry> installable = new ArrayList<>();
+        List<AcpAgentCatalogEntry> unavailable = new ArrayList<>();
+        for (AcpAgentCatalogEntry entry : entries) {
+            if (runtime.launchConfigFor(entry) != null) {
+                installed.add(entry);
+            } else if (runtime.isInstallable(entry)) {
+                installable.add(entry);
+            } else {
+                unavailable.add(entry);
+            }
+        }
+        java.util.Comparator<AcpAgentCatalogEntry> byName = java.util.Comparator.comparing(
+                entry -> entry.name() != null ? entry.name() : entry.id());
+        installed.sort(byName);
+        installable.sort(byName);
+        unavailable.sort(byName);
+
+        for (AcpAgentCatalogEntry entry : installed) {
+            String name = entry.name() != null ? entry.name() : entry.id();
+            rows.add(new JIPipeDesktopAgentListItem(
+                    name, entry.version(), JIPipeDesktopAgentListItem.State.READY, "Chat", () -> {
+                        // Re-resolve at click time: a stale row after another
+                        // install would otherwise launch a just-invalidated
+                        // config.
+                        AcpLaunchConfig config = runtime.launchConfigFor(entry);
+                        if (config != null) {
+                            projectWorkbench.startAIChatSession(config);
+                        } else {
+                            // The row said Chat, so the agent was installed when
+                            // the page rendered; if it vanished since (uninstall,
+                            // cache rewrite), say so instead of dropping the
+                            // click silently.
+                            JIPipeDesktopDialogs.message(this,
+                                    "Agent not installed",
+                                    "The agent '" + name + "' is no longer installed. "
+                                            + "Install it again from this page to chat with it.");
+                        }
+                    }));
+            rows.add(new JIPipeDesktopAgentListItem(
+                    name, "installed" + (entry.version() != null ? " " + entry.version() : ""),
+                    JIPipeDesktopAgentListItem.State.READY, "Uninstall", () -> {
+                        if (!JIPipeDesktopDialogs.confirm(this, "Uninstall agent",
+                                "Remove the installed files of '" + name + "'?")) {
+                            return;
+                        }
+                        AcpAgentInstallRunner.uninstallAsync(runtime, entry.id(), name, this,
+                                () -> {
+                                    if (afterInstall != null) {
+                                        afterInstall.run();
+                                    }
+                                });
+                    }));
+        }
+        for (AcpAgentCatalogEntry entry : installable) {
+            final Runnable refresh = afterInstall;
+            rows.add(new JIPipeDesktopAgentListItem(
+                    entry.name() != null ? entry.name() : entry.id(), entry.version(),
+                    JIPipeDesktopAgentListItem.State.NOT_INSTALLED, "Install", () ->
+                    AcpAgentInstallRunner.installAsync(runtime, entry, workbench, this,
+                            () -> {
+                                if (refresh != null) {
+                                    refresh.run();
+                                }
+                            },
+                            null)));
+        }
+        for (AcpAgentCatalogEntry entry : unavailable) {
+            // No usable distribution on this machine: a disabled button states
+            // the row's situation (never a dead action, never nothing).
+            rows.add(new JIPipeDesktopAgentListItem(
+                    entry.name() != null ? entry.name() : entry.id(), entry.version(),
+                    JIPipeDesktopAgentListItem.State.NOT_INSTALLED, "Unavailable", null));
         }
         section.add(rows, BorderLayout.CENTER);
         return section;

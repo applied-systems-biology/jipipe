@@ -114,8 +114,14 @@ public class JIPipeDesktopAgentListItem extends JPanel {
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         right.setOpaque(false);
         right.add(chip);
-        if (actionLabel != null && action != null) {
-            right.add(UIUtils.createButton(actionLabel, null, action));
+        if (actionLabel != null) {
+            // A null action renders a DISABLED button with the label: the row
+            // states its situation ("Unavailable") without offering a dead
+            // action.
+            JButton button = UIUtils.createButton(actionLabel, null, action != null ? action : () -> {
+            });
+            button.setEnabled(action != null);
+            right.add(button);
         }
         add(right, BorderLayout.EAST);
     }
