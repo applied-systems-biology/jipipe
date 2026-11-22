@@ -197,8 +197,13 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
                 JButton button = UIUtils.createButton(
                         option.name() != null ? option.name() : option.optionId(), null,
                         () -> {
-                            ask.finish(AcpPermissionBridge.selected(option.optionId()));
-                            writeBack(option, toolCall);
+                            // Only the finishing call may write back: if the ask was
+                            // already finished (cancelAll, dispose, or the bridge's
+                            // timeout answered cancelled), the agent never receives
+                            // this selection, so no standing decision is recorded.
+                            if (ask.finish(AcpPermissionBridge.selected(option.optionId()))) {
+                                writeBack(option, toolCall);
+                            }
                         });
                 buttons.add(button);
             }
