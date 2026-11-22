@@ -14,6 +14,7 @@
 package org.hkijena.jipipe.api.acp;
 
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
+import org.hkijena.jipipe.plugins.nodejs.NodeJsEnvironments;
 import org.hkijena.jipipe.utils.ArchiveUtils;
 
 import java.io.IOException;
@@ -191,7 +192,8 @@ public final class AcpAgentInstaller {
      * <li>binary: command is the installed binary path (or
      *     {@code installedCommand} when null - the caller resolves it), no
      *     args, no env;</li>
-     * <li>npx: command {@code npx}, args {@code [packageName] + args}, no env;</li>
+     * <li>npx: command is the resolved npx launcher, args
+     *     {@code [packageName] + args}, no env;</li>
      * <li>uvx: command {@code uvx}, args {@code [packageName] + args}, env from
      *     the distribution when present.</li>
      * </ul>
@@ -207,6 +209,24 @@ public final class AcpAgentInstaller {
      *         distribution or the required CLI is unavailable
      */
     public static AcpLaunchConfig launchConfigFor(AcpAgentCatalogEntry entry, Path installedCommandOrNull) {
+        return launchConfigFor(entry, installedCommandOrNull, NodeJsEnvironments.resolveNpx());
+    }
+
+    /**
+     * The injectable core of {@link #launchConfigFor(AcpAgentCatalogEntry, Path)}
+     * (the test seam for the Node.js resolution): identical, but the npx
+     * launcher comes in as a parameter instead of being resolved through the
+     * Node.js environment chain.
+     *
+     * @param entry                    the catalog entry
+     * @param installedCommandOrNull   the installed binary path for a binary
+     *                                 entry, or null
+     * @param npxOrNull                the resolved npx launcher, or null
+     *                                 (then an npx entry has no usable config)
+     * @return the launch config, or null when the entry has no usable
+     *         distribution or the required CLI is unavailable
+     */
+    public static AcpLaunchConfig launchConfigFor(AcpAgentCatalogEntry entry, Path installedCommandOrNull, Path npxOrNull) {
         String kind = entry.distributionKind();
         if (kind == null) {
             return null;
@@ -223,10 +243,10 @@ public final class AcpAgentInstaller {
                 config.setArgs(List.of());
             }
             case "npx" -> {
-                if (!cliAvailable("npx")) {
+                if (npxOrNull == null) {
                     return null;
                 }
-                config.setCommand("npx");
+                config.setCommand(npxOrNull.toString());
                 config.setArgs(packageArgs(entry.distribution("npx")));
             }
             case "uvx" -> {

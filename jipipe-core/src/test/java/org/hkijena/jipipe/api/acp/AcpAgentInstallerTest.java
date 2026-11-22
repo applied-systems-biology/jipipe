@@ -18,8 +18,21 @@ class AcpAgentInstallerTest {
     }
 
     @Test
+    void launchConfigForUsesNodeEnvironmentNpx(@TempDir Path dir) throws Exception {
+        String json = "{\"agents\":[{\"id\":\"pkg-agent\",\"name\":\"Pkg\",\"version\":\"1.0\","
+                + "\"distribution\":{\"npx\":{\"package\":\"some-agent@1.0\",\"args\":[\"--acp\"]}}}]}";
+        var entry = AcpAgentCatalog.parse(json).get(0);
+        Path npx = dir.resolve("npx");
+        Files.writeString(npx, "#!/bin/sh\n");
+
+        AcpLaunchConfig config = AcpAgentInstaller.launchConfigFor(entry, null, npx);
+        assertEquals(npx.toString(), config.getCommand());
+        assertEquals(java.util.List.of("some-agent@1.0", "--acp"), config.getArgs());
+        assertNull(AcpAgentInstaller.launchConfigFor(entry, null, null));
+    }
+
+    @Test
     void downloadFollowsRedirects(@TempDir Path userDir) throws Exception {
-        // A tiny tar.gz with a single "agent" file at the archive root.
         java.io.ByteArrayOutputStream tarBytes = new java.io.ByteArrayOutputStream();
         try (var gzip = new java.util.zip.GZIPOutputStream(tarBytes);
              var tar = new org.apache.commons.compress.archivers.tar.TarArchiveOutputStream(gzip)) {

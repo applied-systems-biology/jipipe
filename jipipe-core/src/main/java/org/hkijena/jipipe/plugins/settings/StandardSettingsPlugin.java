@@ -13,6 +13,7 @@
 
 package org.hkijena.jipipe.plugins.settings;
 
+import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.JIPipeJavaPlugin;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapability;
@@ -24,7 +25,13 @@ import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopAppearanceSection;
 import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopRawSettingsSection;
 import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopSettingsTab;
 import org.hkijena.jipipe.desktop.app.settings.ai.JIPipeDesktopAISettingsStorePage;
+import org.hkijena.jipipe.api.environments.JIPipeEnvironmentArchetype;
 import org.hkijena.jipipe.plugins.JIPipePrepackagedDefaultJavaPlugin;
+import org.hkijena.jipipe.plugins.nodejs.NodeJsEnvironment;
+import org.hkijena.jipipe.plugins.nodejs.NodeJsEnvironmentList;
+import org.hkijena.jipipe.plugins.nodejs.OptionalNodeJsEnvironment;
+import org.hkijena.jipipe.plugins.nodejs.setup.NodeJsEnvironmentFromSystemSetupTool;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopExternalSoftwareApplicationSettings;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 import org.hkijena.jipipe.plugins.parameters.library.primitives.list.StringList;
 import org.hkijena.jipipe.plugins.settings.application.*;
@@ -86,6 +93,16 @@ public class StandardSettingsPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerApplicationSettingsSheet(new JIPipeDownloadsApplicationSettings());
         registerApplicationSettingsSheet(new JIPipeRuntimeApplicationSettings());
         registerApplicationSettingsSheet(new JIPipeProjectDefaultsApplicationSettings());
+        registerApplicationSettingsSheet(new JIPipeDesktopExternalSoftwareApplicationSettings());
+        registerEnvironment(NodeJsEnvironment.ENVIRONMENT_ID,
+                JIPipeEnvironmentArchetype.Base,
+                NodeJsEnvironment.class,
+                OptionalNodeJsEnvironment.class,
+                NodeJsEnvironmentList.class,
+                "Node.js",
+                "The Node.js runtime (the npx launcher next to it is used for ACP package agents)",
+                JIPipe.RESOURCES.getIcon16("apps/utilities-terminal.png"),
+                new NodeJsEnvironmentFromSystemSetupTool());
         registerApplicationSettingsSheet(new JIPipeBackupApplicationSettings());
         registerApplicationSettingsSheet(new JIPipeHistoryJournalApplicationSettings());
         registerApplicationSettingsSheet(new JIPipeExtensionApplicationSettings());
