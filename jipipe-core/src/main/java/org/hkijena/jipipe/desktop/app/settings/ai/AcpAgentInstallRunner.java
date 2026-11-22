@@ -6,7 +6,7 @@ import org.hkijena.jipipe.api.acp.AcpAgentInstaller;
 import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
 import org.hkijena.jipipe.api.run.JIPipeRunnable;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
-import org.hkijena.jipipe.utils.UIUtils;
+import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 
 import javax.swing.SwingUtilities;
 import java.awt.Component;
@@ -39,7 +39,8 @@ public final class AcpAgentInstallRunner {
      *
      * @param runtime   the workbench ACP runtime (the executor + user dir + config cache)
      * @param entry     the catalog entry to install
-     * @param workbench the workbench to attribute the error dialog to, or null (log only)
+     * @param workbench the owning workbench, or null (kept for signature stability; the
+     *                  error dialog is parented to {@code parent})
      * @param parent    the component to parent the error dialog to, or null
      * @param onSuccess the EDT callback run AFTER the install succeeded and the
      *                  config cache was invalidated (refresh the rows); not null
@@ -88,9 +89,11 @@ public final class AcpAgentInstallRunner {
                         if (onError != null) {
                             onError.accept(error);
                         }
-                        if (workbench != null) {
-                            UIUtils.showErrorDialog(workbench, parent, error);
-                        }
+                        // A parented modal dialog, not the old ownerless modeless
+                        // one: it cannot linger behind a modal picker or the
+                        // settings dialog and reappear on every open.
+                        JIPipeDesktopDialogs.error(parent, "Agent installation failed",
+                                "Installing the agent '" + entry.id() + "' failed: " + error.getMessage(), error);
                     });
                 }
             }
