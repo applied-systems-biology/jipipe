@@ -35,10 +35,9 @@ import org.hkijena.jipipe.api.acp.AcpAttachment;
 import org.hkijena.jipipe.api.acp.AcpDebugAgentProcess;
 import org.hkijena.jipipe.api.acp.AcpPromptComposer;
 import org.hkijena.jipipe.desktop.app.ai.assistant.AcpAttachmentTray;
-import org.hkijena.jipipe.desktop.commons.components.filechoosers.fcnext.JIPipeDesktopFileChooserNext;
+import org.hkijena.jipipe.desktop.JIPipeDesktop;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeFileChooserApplicationSettings;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
-import org.hkijena.jipipe.utils.PathIOMode;
-import org.hkijena.jipipe.utils.PathType;
 
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
@@ -299,12 +298,12 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         JPopupMenu menu = new JPopupMenu();
         javax.swing.JMenuItem files = new javax.swing.JMenuItem("Files...",
                 JIPipe.RESOURCES.getIcon16("actions/file.png"));
-        files.addActionListener(e -> chooseAttachPaths(PathType.FilesOnly, "Attach files",
+        files.addActionListener(e -> chooseAttachPaths(false, "Attach files",
                 AcpAttachment::file));
         menu.add(files);
         javax.swing.JMenuItem directories = new javax.swing.JMenuItem("Directories...",
                 JIPipe.RESOURCES.getIcon16("actions/folder-open.png"));
-        directories.addActionListener(e -> chooseAttachPaths(PathType.DirectoriesOnly, "Attach directories",
+        directories.addActionListener(e -> chooseAttachPaths(true, "Attach directories",
                 AcpAttachment::directory));
         menu.add(directories);
         javax.swing.JMenuItem selection = new javax.swing.JMenuItem("Current selection",
@@ -315,15 +314,20 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     }
 
     /**
-     * Opens the project's file chooser (NOT JFileChooser) and adds the
-     * picked paths to the attachment tray.
+     * Opens files or directories through the project's file chooser
+     * (JIPipeDesktop's wrappers: native/safe chooser settings, fallback,
+     * last-directory memory) and adds the picked paths to the tray.
      */
-    private void chooseAttachPaths(PathType pathType, String title,
+    private void chooseAttachPaths(boolean directories, String title,
                                    java.util.function.Function<Path, AcpAttachment> factory) {
-        List<Path> paths = JIPipeDesktopFileChooserNext.showDialog(this, getWorkbench(), title,
-                new HTMLText("The paths ride along with the next prompt."), null,
-                PathIOMode.Open, pathType, true);
-        if (paths == null || attachmentTray == null) {
+        List<Path> paths = directories
+                ? JIPipeDesktop.openDirectories(this, getWorkbench(),
+                JIPipeFileChooserApplicationSettings.LastDirectoryKey.Data, title,
+                new HTMLText("The paths ride along with the next prompt."))
+                : JIPipeDesktop.openFiles(this, getWorkbench(),
+                JIPipeFileChooserApplicationSettings.LastDirectoryKey.Data, title,
+                new HTMLText("The paths ride along with the next prompt."));
+        if (paths == null || paths.isEmpty() || attachmentTray == null) {
             return;
         }
         for (Path path : paths) {
