@@ -38,12 +38,10 @@ public final class AcpMcpPromptGenerator {
     public static String http(String url, String token) {
         StringBuilder sb = new StringBuilder();
         sb.append("Add a JIPipe MCP server over streamable HTTP at ")
-                .append(url)
-                .append(". When you send requests to it");
+                .append(url);
         if (token != null && !token.isBlank()) {
-            sb.append(", authenticate with the header \"Authorization: Bearer ")
-                    .append(token)
-                    .append("\"");
+            sb.append(". When you send requests to it, authenticate with the header ")
+                    .append("\"Authorization: Bearer ").append(token).append("\"");
         }
         sb.append(". After adding it, confirm the connection by calling the ")
                 .append("list_operations tool - you should see JIPipe's automation ")

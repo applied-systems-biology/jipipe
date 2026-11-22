@@ -158,7 +158,16 @@ public final class MCPStdioProxyMain {
                 String reply;
                 try {
                     ForwardResult result = post(url, bearer, sessionId, line);
-                    sessionId = result.sessionId();
+                    // The broker sends Mcp-Session-Id ONLY on the initialize
+                    // response (verified against the MCP SDK's streamable
+                    // transport: post-init 200/202 responses and all 4xx/5xx
+                    // omit it). Update the learned id only when the header is
+                    // present, so a header-less response cannot null out the
+                    // session (which would make every later request go
+                    // header-less and be rejected by the broker with 400).
+                    if (result.sessionId() != null) {
+                        sessionId = result.sessionId();
+                    }
                     reply = result.body();
                 } catch (Exception e) {
                     logger.warn("Proxy request failed: {}", e.toString(), e);
@@ -213,10 +222,23 @@ public final class MCPStdioProxyMain {
             if (status >= 200 && status < 300) {
                 body = readBody(connection);
             } else {
-                // An error status: the body (when present) is a plain error
-                // the agent should not read as protocol; surface it as a
-                // JSON-RPC error for the request's id.
-                body = errorReply(line, status);
+                // An error status: forward the broker's own JSON-RPC error
+                // body (it carries the precise code and message, e.g. an
+                // unknown-method error) when it parses as a JSON-RPC error
+                // object (id + error present); otherwise substitute a generic
+                // error for the request's id.
+                String errorBody = null;
+                try {
+                    if (connection.getErrorStream() != null) {
+                        errorBody = new String(
+                                connection.getErrorStream().readAllBytes(), StandardCharsets.UTF_8).strip();
+                    }
+                } catch (IOException e) {
+                    // A half-read error body is not fatal: fall back to the
+                    // generic substitution.
+                    errorBody = null;
+                }
+                body = brokerJsonRpcError(errorBody, line, status);
             }
             return new ForwardResult(newSession, body);
         } finally {
@@ -282,6 +304,36 @@ public final class MCPStdioProxyMain {
      */
     private static String errorReply(String line) {
         return errorReply(line, null);
+    }
+
+    /**
+     * Chooses the reply for a non-2xx endpoint response: the broker's OWN
+     * JSON-RPC error body when it parses as a JSON-RPC error object (both
+     * {@code id} and {@code error} fields present - the shape the broker's
+     * streamable transport emits for errors such as unknown method or
+     * invalid params), so its precise code and message survive end-to-end.
+     * Any other body (non-JSON, JSON without the error shape) falls back to
+     * the generic substitution.
+     *
+     * @param errorBody the broker's error body, or null/blank when it had none
+     * @param line      the JSON-RPC line that was sent (for the id in the fallback)
+     * @param httpStatus the HTTP status (for the fallback's message)
+     * @return the reply line, or null (the fallback already decided there is
+     *         nothing to write)
+     */
+    private static String brokerJsonRpcError(String errorBody, String line, Integer httpStatus) {
+        if (errorBody != null && !errorBody.isBlank()) {
+            try {
+                JsonNode parsed = JsonUtils.getObjectMapper().readTree(errorBody);
+                if (parsed != null && parsed.isObject()
+                        && parsed.has("id") && parsed.has("error")) {
+                    return errorBody;
+                }
+            } catch (Exception e) {
+                // Not parseable JSON: fall through to the generic substitution.
+            }
+        }
+        return errorReply(line, httpStatus);
     }
 
     private static String errorReply(String line, Integer httpStatus) {

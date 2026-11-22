@@ -43,7 +43,9 @@ import java.awt.*;
  * The MCP card additionally offers two copy buttons (task 14): "Copy
  * instructions for agent" (the streamable-HTTP prompt) and "Copy stdio
  * fallback instructions" (the proxy command), built from the current MCP
- * settings so no values are invented.
+ * settings so no values are invented. They appear only while the MCP layer
+ * is available, because the prompts name the local endpoint (a dead endpoint
+ * would get no instructions copied).
  * <p>
  * The card's width is not assumed: the store page measures the first card's
  * own preferred size and uses it for every card, so this component only
@@ -100,7 +102,11 @@ public class JIPipeDesktopCapabilityCard extends JPanel {
         // The MCP card additionally offers copyable "add the server" prompts
         // for AI agents (task 14): the streamable-HTTP prompt (preferred) and
         // the stdio-proxy fallback. The other cards carry no such actions.
-        if ("ai:mcp".equals(capability.getId())) {
+        // Shown only when the MCP layer is AVAILABLE: the prompts name the
+        // local endpoint, which is only reachable while the layer runs, so a
+        // not-available card (needs setup, blocked, missing, or the AI
+        // feature off) must not offer instructions to a dead endpoint.
+        if ("ai:mcp".equals(capability.getId()) && state == JIPipeCapabilityStatus.State.AVAILABLE) {
             JPanel copyRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
             copyRow.setOpaque(false);
             copyRow.add(UIUtils.createButton("Copy instructions for agent", null,
