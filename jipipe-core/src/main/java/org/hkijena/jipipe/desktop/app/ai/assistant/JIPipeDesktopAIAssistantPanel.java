@@ -34,6 +34,7 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLogEntry;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpEntryType;
 import org.hkijena.jipipe.api.acp.AcpAttachment;
+import org.hkijena.jipipe.api.acp.AcpPromptComposer;
 import org.hkijena.jipipe.api.acp.AcpPromptSubmission;
 import org.hkijena.jipipe.desktop.app.chat.api.AcpChatContext;
 import org.hkijena.jipipe.desktop.app.chat.ui.JIPipeDesktopAcpChatUI;
@@ -435,6 +436,22 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     }
 
     /**
+     * Plain-text entry point (the workbench-level "send to AI" routes here):
+     * delegates to the unified submission path as a single text block -
+     * slash commands travel as-is, no context, no attachments.
+     *
+     * <p>Must be called on the EDT.
+     *
+     * @param text the user's message
+     */
+    public void sendPrompt(String text) {
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        sendPrompt(new AcpPromptSubmission(AcpPromptComposer.toBlocks(text, List.of(), null), text));
+    }
+
+    /**
      * Sends a prompt to the active session: runs the handle's blocking
      * {@code sendPrompt} on a background job, with the chat input disabled
      * while the turn is in flight (the busy supplier). A null active handle
@@ -443,7 +460,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
      * <p>
      * Must be called on the EDT.
      *
-     * @param text the user's message
+     * @param submission the blocks plus their transcript line
      */
     public void sendPrompt(AcpPromptSubmission submission) {
         if (submission == null || activeRecord == null
