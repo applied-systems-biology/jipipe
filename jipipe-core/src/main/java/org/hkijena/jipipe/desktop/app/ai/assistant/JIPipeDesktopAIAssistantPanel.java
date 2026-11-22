@@ -292,6 +292,9 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         if (config == null || config.getId() == null || config.getId().isBlank()) {
             return;
         }
+        if (!ensureProjectDirectoryForAgent()) {
+            return;
+        }
         AIApplicationSettings.getInstance().setLastAcpAgent(config.getId());
         AcpSessionRecord previous = activeRecord;
         AcpSessionRecord record = AcpSessionRecord.create(
@@ -378,8 +381,44 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
      * @param config the agent's launch config (from the agent picker), may be
      *               null (the session list is shown instead)
      */
+    /**
+     * Ensures the agent will work in a project directory: an UNSAVED project
+     * has no work directory, so the session cwd falls back to a GLOBAL
+     * temporary folder where the agent cannot see any project files. Offers
+     * the save flow first (saving sets the work directory synchronously, so
+     * the session created right after picks the project-local directory).
+     *
+     * @return whether to proceed with the session start
+     */
+    private boolean ensureProjectDirectoryForAgent() {
+        if (getProject() != null && getProject().getWorkDirectory() != null) {
+            return true;
+        }
+        Button save = Button.custom("Save project...").asDefault();
+        Button anyway = Button.custom("Start anyway");
+        java.util.Optional<Button> choice = JIPipeDesktopDialogs.choose(
+                getDesktopProjectWorkbench().getWindow(),
+                "Save project before starting?",
+                "The agent works inside the project directory.\n"
+                        + "This project was never saved, so there is no project directory yet: the agent would "
+                        + "work in a global temporary folder and could not read your project files.\n"
+                        + "Save the project now?",
+                save, anyway);
+        if (choice.isPresent() && choice.get() == save) {
+            getDesktopProjectWorkbench().getProjectWindow().saveProjectAs(false, true);
+            // Saving sets the work directory before the (async) save runs;
+            // a cancelled save dialog leaves it unset.
+            return getProject() != null && getProject().getWorkDirectory() != null;
+        }
+        return !choice.isEmpty() && choice.get() == anyway;
+    }
+
     public void startNewSession(AcpLaunchConfig config) {
         if (config == null || config.getId() == null || config.getId().isBlank()) {
+            showSessionList();
+            return;
+        }
+        if (!ensureProjectDirectoryForAgent()) {
             showSessionList();
             return;
         }
