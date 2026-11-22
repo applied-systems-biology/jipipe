@@ -23,9 +23,7 @@ import org.hkijena.jipipe.utils.json.JsonUtils;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.io.InputStream;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -89,12 +87,14 @@ class TemplateDataDeserializationTest {
 
     @Test
     void templateDataDeserializesIntoALoadableGraph() throws Exception {
-        // The test runs with working dir jipipe-launcher/; resolve the
-        // repo-relative fixture path.
-        Path template = Paths.get("..", "utils", "taxonomy-research",
-                        "patterns", "templates", CANDIDATE + ".json")
-                .toAbsolutePath().normalize();
-        String data = Files.readString(template);
+        // The fixture lives in this module's test resources (it is the
+        // minimal-shape pattern graph, not a runtime input).
+        String data;
+        try (var in = TemplateDataDeserializationTest.class.getResourceAsStream(
+                "/org/hkijena/jipipe/api/nodes/taxonomy/templates/" + CANDIDATE + ".json")) {
+            assertNotNull(in, "test fixture resource is missing: " + CANDIDATE + ".json");
+            data = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
 
         JsonNode root = new ObjectMapper().readTree(data);
         int expectedNodes = root.get("nodes").size();
