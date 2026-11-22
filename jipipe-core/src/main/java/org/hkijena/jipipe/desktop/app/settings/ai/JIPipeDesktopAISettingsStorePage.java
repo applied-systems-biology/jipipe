@@ -17,6 +17,8 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.acp.AcpAgentCatalog;
 import org.hkijena.jipipe.api.acp.AcpAgentCatalogEntry;
 import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
+import org.hkijena.jipipe.api.acp.AcpDebugAgent;
+import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapability;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityQuery;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
@@ -176,11 +178,12 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
 
     /**
      * The agents section: one {@link JIPipeDesktopAgentListItem} per agent of
-     * the ACP catalog cache (the runtime's cached registry). Sessions start
-     * from the AI panel's picker, so this section only manages installs; the
-     * action button carries the state (no status chip), in installed-first
-     * order:
+     * the ACP catalog cache (the runtime's cached registry), plus the
+     * built-in debug agent first. Catalog agents are manage-only (sessions
+     * start from the AI panel's picker), the action button carries the state
+     * (no status chip), in installed-first order:
      * <ul>
+     * <li>the built-in debug agent first: "Chat";</li>
      * <li>installed agents (name order): "Uninstall";</li>
      * <li>installable-but-not-installed agents (name order): "Install";</li>
      * <li>agents with no usable distribution (name order): a disabled
@@ -218,6 +221,17 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
         JPanel rows = new JPanel();
         rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
         rows.setOpaque(false);
+
+        // The built-in debug agent, first: always present (nothing to
+        // install or uninstall), and its Chat action works - the picker
+        // offers the same entry.
+        AcpLaunchConfig debugConfig = runtime.resolveConfig(AcpDebugAgent.LAUNCH_CONFIG_ID);
+        if (debugConfig != null) {
+            rows.add(new JIPipeDesktopAgentListItem(
+                    AcpDebugAgent.AGENT_NAME, "built-in",
+                    JIPipeDesktopAgentListItem.State.READY, "Chat", () ->
+                    projectWorkbench.startAIChatSession(debugConfig)));
+        }
 
         // One row per catalog agent: the button carries the state, so no
         // status chip. Installed = files exist under the JIPipe install

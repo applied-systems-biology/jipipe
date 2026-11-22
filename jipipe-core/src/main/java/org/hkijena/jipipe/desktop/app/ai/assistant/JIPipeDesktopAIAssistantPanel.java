@@ -351,7 +351,6 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         chatUI.setBusySupplier(this::isBusy);
         showCard(CARD_CHAT);
         backToSessionListButton.setVisible(true);
-        newSessionButton.setVisible(false);
         chatUI.getChatLog().setEntries(transcriptEntries(record));
         // The context indicator reflects the last usage the record saw
         // (usage updates are not transcript rows; see update()).
@@ -668,17 +667,16 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                 JIPipe.RESOURCES.getIcon16("actions/configure.png"), () ->
                         getDesktopProjectWorkbench().openSettingsSection(
                                 SettingsScope.APPLICATION, "org.hkijena.jipipe:ai-store"));
-        // The new-session action lives here, next to Configure: the session
-        // list needs no toolbar of its own. Hidden in the chat card (a
-        // session is already open there).
+        // The new-session action lives here, to the RIGHT of the settings
+        // gear, and is always available (from the list it starts a session;
+        // in an open chat it starts the next one).
         this.newSessionButton = UIUtils.createButton("New",
                 JIPipe.RESOURCES.getIcon16("actions/document-new.png"),
                 this::startNewSessionDefault);
-        newSessionButton.setVisible(false);
         JPanel headerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
         headerActions.setOpaque(false);
-        headerActions.add(newSessionButton);
         headerActions.add(openSettingsButton);
+        headerActions.add(newSessionButton);
         header.add(headerActions, BorderLayout.EAST);
         add(header, BorderLayout.NORTH);
 
@@ -760,7 +758,6 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         chatUI.setAgentName(null);
         sessionListPanel.refresh();
         showCard(CARD_LIST);
-        newSessionButton.setVisible(true);
     }
 
     /**
