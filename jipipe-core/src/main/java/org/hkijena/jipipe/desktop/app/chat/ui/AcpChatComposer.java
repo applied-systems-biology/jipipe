@@ -30,6 +30,8 @@ import javax.swing.text.Utilities;
 import java.awt.*;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -271,26 +273,119 @@ public final class AcpChatComposer extends JTextPane {
     }
 
     /**
-     * Builds the chip: the kind icon and the label on the info background
-     * (the app's chip pair), sized by its own content.
+     * Builds the chip: the kind icon, the label, and a small remove button
+     * (x) on the info background (the app's chip pair), sized by its own
+     * content. A click on the chip body places the caret right after it (so
+     * the next backspace removes the whole chip); the remove button deletes
+     * it directly.
      *
      * @param attachment the attachment
      * @param label      the label
      * @return the chip component
      */
     private JComponent createChip(AcpAttachment attachment, String label) {
-        JLabel chip = new JLabel(label, iconOf(attachment), SwingConstants.LEADING);
-        chip.setFont(chip.getFont().deriveFont(chip.getFont().getSize2D() - 1f));
-        chip.setIconTextGap(4);
-        chip.setVerticalAlignment(SwingConstants.CENTER);
+        JPanel chip = new JPanel(new BorderLayout(0, 0)) {
+            @Override
+            public Dimension getMaximumSize() {
+                // The paragraph's row distributes its spare width to children
+                // whose maximum span exceeds their preferred one; capping the
+                // maximum at the preferred size keeps the chip at its natural
+                // width (the contract a plain JLabel chip had: its UI reports
+                // max = preferred).
+                return getPreferredSize();
+            }
+        };
+        JLabel nameLabel = new JLabel(label, iconOf(attachment), SwingConstants.LEADING);
+        nameLabel.setFont(nameLabel.getFont().deriveFont(nameLabel.getFont().getSize2D() - 1f));
+        nameLabel.setIconTextGap(4);
+        nameLabel.setVerticalAlignment(SwingConstants.CENTER);
+        nameLabel.setOpaque(false);
+        nameLabel.setBorder(BorderFactory.createEmptyBorder(1, 6, 1, 0));
+        chip.add(nameLabel, BorderLayout.CENTER);
+
+        JButton removeButton = UIUtils.createIconOnlyButton("Remove attachment",
+                JIPipe.RESOURCES.getIcon16("actions/tab-close-2.png"), () -> removeChip(chip));
+        UIUtils.makeButtonFlatWithSize(removeButton, 14, 2);
+        removeButton.setForeground(ThemeUtils.getCurrentStyle().getTextMuted());
+        chip.add(removeButton, BorderLayout.EAST);
+
         chip.setOpaque(true);
         chip.setBackground(ThemeUtils.getCurrentStyle().getInfoBackground());
         chip.setForeground(ThemeUtils.getCurrentStyle().getTextForeground());
-        chip.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(ThemeUtils.getCurrentStyle().getInfoColor()),
-                BorderFactory.createEmptyBorder(1, 6, 1, 6)));
+        chip.setBorder(BorderFactory.createLineBorder(ThemeUtils.getCurrentStyle().getInfoColor()));
         chip.setFocusable(false);
+        // Center the chip on the text line: the alignment fraction that sits
+        // above the baseline matches the text's own ascent share (measured
+        // from the composer's font), so the chip hangs neither on the
+        // baseline nor above it.
+        FontMetrics metrics = getFontMetrics(getFont());
+        chip.setAlignmentY(metrics.getAscent() / (float) (metrics.getAscent() + metrics.getDescent()));
+        // Clicks on an embedded component never reach the text pane's caret
+        // mapping, so a chip click would leave the caret wherever it was and
+        // a following backspace would eat unrelated text while the chip
+        // "still appears". Place the caret right after the chip instead.
+        chip.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                int offset = indexOfComponent(chip);
+                if (offset >= 0) {
+                    setCaretPosition(offset + 1);
+                    requestFocusInWindow();
+                }
+            }
+        });
         return chip;
+    }
+
+    /**
+     * @param chipComponent the embedded chip component
+     * @return the document offset of the chip (its single character), or -1
+     *         when the component is not (or no longer) in the document
+     */
+    private int indexOfComponent(Component chipComponent) {
+        StyledDocument document = getStyledDocument();
+        Element root = document.getDefaultRootElement();
+        for (int paragraphIndex = 0; paragraphIndex < root.getElementCount(); paragraphIndex++) {
+            Element paragraph = root.getElement(paragraphIndex);
+            for (int runIndex = 0; runIndex < paragraph.getElementCount(); runIndex++) {
+                Element run = paragraph.getElement(runIndex);
+                if (StyleConstants.getComponent(run.getAttributes()) == chipComponent) {
+                    return run.getStartOffset();
+                }
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Removes one chip from the document (the remove button's action). The
+     * chip is one document character; its neighbors rejoin as plain text.
+     * One adjacent space is removed with the chip (the insertion adds a
+     * leading/trailing space around the chip, so without the tidy the
+     * removal would leave a doubled space).
+     *
+     * @param chipComponent the embedded chip component
+     */
+    private void removeChip(Component chipComponent) {
+        int offset = indexOfComponent(chipComponent);
+        if (offset < 0) {
+            return;
+        }
+        try {
+            getStyledDocument().remove(offset, 1);
+            // Tidy one adjacent space: prefer the one after the chip (the
+            // insertion's trailing separator), fall back to the one before.
+            if (offset < getDocument().getLength()
+                    && " ".equals(getDocument().getText(offset, 1))) {
+                getStyledDocument().remove(offset, 1);
+            } else if (offset > 0
+                    && " ".equals(getDocument().getText(offset - 1, 1))) {
+                getStyledDocument().remove(offset - 1, 1);
+            }
+        } catch (BadLocationException e) {
+            // The chip vanished concurrently: nothing to remove.
+        }
+        requestFocusInWindow();
     }
 
     /**

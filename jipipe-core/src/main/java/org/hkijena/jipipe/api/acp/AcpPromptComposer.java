@@ -110,6 +110,27 @@ public final class AcpPromptComposer {
     }
 
     /**
+     * @param parts the ordered parts (each entry a {@code String} or an
+     *              {@code AcpAttachment})
+     * @return whether the parts carry at least one path-bearing attachment
+     *         (a {@code resource_link} block). Such a prompt is its own
+     *         context, the IntelliJ pattern: the agent follows the link and
+     *         reads the file itself, so the auto-generated context block
+     *         would only repeat what the links already say.
+     */
+    public static boolean hasResourceLink(List<Object> parts) {
+        if (parts == null) {
+            return false;
+        }
+        for (Object part : parts) {
+            if (part instanceof AcpAttachment attachment && isPathBearing(attachment)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * @param attachment the attachment
      * @return its protocol block: a resource link for path-bearing kinds,
      *         an inline text block for the rest

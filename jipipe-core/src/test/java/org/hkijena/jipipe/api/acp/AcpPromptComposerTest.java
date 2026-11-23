@@ -153,4 +153,24 @@ class AcpPromptComposerTest {
         AcpSchema.ResourceLink link = assertInstanceOf(AcpSchema.ResourceLink.class, blocks.get(0));
         assertEquals(Path.of("/data/runs").toUri().toString(), link.uri());
     }
+
+    @Test
+    void resourceLinkPartsSuppressTheContextBlock(@TempDir java.nio.file.Path tempDir) throws Exception {
+        // The IntelliJ pattern: a prompt that carries a resource link is its
+        // own context (the agent reads the file itself), so the caller
+        // suppresses the auto-generated [Context] block.
+        java.nio.file.Path logFile = java.nio.file.Files.writeString(
+                tempDir.resolve("run.ndjson"), "{}\n");
+        assertTrue(AcpPromptComposer.hasResourceLink(
+                List.of("look at ", AcpAttachment.file(Path.of("/data/a.png")))));
+        assertTrue(AcpPromptComposer.hasResourceLink(
+                List.of(AcpAttachment.directory(Path.of("/data/runs")))));
+        assertTrue(AcpPromptComposer.hasResourceLink(
+                List.of(AcpAttachment.of(AcpAttachment.Kind.Log, "Run log", logFile.toString(), null))));
+        assertFalse(AcpPromptComposer.hasResourceLink(
+                List.of(AcpAttachment.of(AcpAttachment.Kind.Selection, "2 Nodes", null, "A\nB"))));
+        assertFalse(AcpPromptComposer.hasResourceLink(List.of("plain text")));
+        assertFalse(AcpPromptComposer.hasResourceLink(List.of()));
+        assertFalse(AcpPromptComposer.hasResourceLink(null));
+    }
 }

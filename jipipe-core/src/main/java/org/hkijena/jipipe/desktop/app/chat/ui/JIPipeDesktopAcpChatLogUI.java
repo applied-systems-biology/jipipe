@@ -31,6 +31,8 @@ import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
@@ -159,7 +161,7 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
             lastContentHolder = null;
             lastRenderedEntry = null;
             currentToolGroup = null;
-        currentThinkingRow = null;
+            currentThinkingRow = null;
             for (JIPipeDesktopAcpChatLogEntry entry : entries) {
                 renderRow(entry);
             }
@@ -184,6 +186,18 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
                 }
                 lastContentHolder.revalidate();
                 lastContentHolder.repaint();
+                if (pin) {
+                    scrollToEnd();
+                }
+            } else if (entry.getType() == JIPipeDesktopAcpEntryType.AGENT_THOUGHT
+                    && currentThinkingRow != null) {
+                // A streamed thought chunk merged into the open thinking row:
+                // that row keeps no content holder (its body lives in the
+                // ThinkingRow itself), so the merge converges the body to the
+                // entry's accumulated text. Without this, only the FIRST
+                // chunk of a thinking phase ever renders.
+                boolean pin = isNearBottom();
+                currentThinkingRow.appendThought(entry);
                 if (pin) {
                     scrollToEnd();
                 }
@@ -515,6 +529,12 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
      */
     private class ThinkingRow extends JPanel {
 
+        /**
+         * The expanded body's height cap: beyond it the body scrolls instead
+         * of pushing the conversation off screen.
+         */
+        private static final int BODY_MAX_HEIGHT_PX = 240;
+
         private final JPanel header = new JPanel(new BorderLayout(8, 0));
         private final CustomStateLessToggleButton toggle = new CustomStateLessToggleButton("",
                 JIPipe.RESOURCES.getIcon16("actions/caret-right.png"),
@@ -524,7 +544,6 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         private final JLabel headerTitle = new JLabel("Thinking ...");
         private final JTextArea body = new JTextArea();
         private final JScrollPane bodyScroll;
-        private final StringBuilder text = new StringBuilder();
         private final long createdNanos = System.nanoTime();
         private boolean expanded;
 
@@ -549,8 +568,20 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
             bodyScroll.setOpaque(false);
             bodyScroll.getViewport().setOpaque(false);
             bodyScroll.setVisible(false);
-            bodyScroll.setPreferredSize(new Dimension(100, 120));
             add(bodyScroll, BorderLayout.CENTER);
+            // A resize re-wraps the text, so the body's measured height is
+            // re-derived. The re-measure converges: once the preferred height
+            // matches, the next layout changes nothing and no further resize
+            // events fire.
+            addComponentListener(new ComponentAdapter() {
+                @Override
+                public void componentResized(ComponentEvent e) {
+                    if (expanded) {
+                        updateBodyPreferredSize();
+                        revalidate();
+                    }
+                }
+            });
 
             header.setOpaque(false);
             headerTitle.setForeground(ThemeUtils.getCurrentStyle().getTextMuted());
@@ -575,16 +606,15 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         }
 
         /**
-         * Appends one thought chunk (a merged AGENT_THOUGHT entry's text).
-         * An expanded block grows live; a collapsed one only accumulates.
+         * Renders one thought chunk. The entry is the streaming merge target:
+         * its content is the ACCUMULATED text of the thinking phase, so the
+         * body converges to the entry's content (a chunk arriving after the
+         * row was rendered updates it instead of being dropped).
          */
         void appendThought(JIPipeDesktopAcpChatLogEntry entry) {
-            if (text.length() > 0) {
-                text.append('\n');
-            }
-            text.append(entry.getContent() != null ? entry.getContent() : "");
-            body.setText(text.toString());
+            body.setText(entry.getContent() != null ? entry.getContent() : "");
             body.setCaretPosition(body.getDocument().getLength());
+            updateBodyPreferredSize();
             revalidate();
             repaint();
         }
@@ -592,11 +622,43 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         private void setExpanded(boolean value) {
             expanded = value;
             bodyScroll.setVisible(value);
+            if (value) {
+                updateBodyPreferredSize();
+            }
             toggle.setState(value);
             toggle.updateState();
             toggle.setToolTipText(value ? "Collapse" : "Expand");
             revalidate();
             repaint();
+            // The row only repaints its own (new) bounds; the area it vacated
+            // (collapse) or grew into (expand) belongs to the parent row
+            // container. Without the parent repaint a collapsed block leaves
+            // the previous body's first line painted as a ghost.
+            Container parent = getParent();
+            if (parent != null) {
+                parent.repaint();
+            }
+        }
+
+        /**
+         * Sizes the body's scroll pane from the wrapped text: as tall as the
+         * text needs (capped at {@link #BODY_MAX_HEIGHT_PX}), never a fixed
+         * block that renders mostly empty. The height is measured, not
+         * assumed: the text is laid out at a reference width (the body's
+         * current width, or the row container's width before the first
+         * layout) and the wrapped height is read back.
+         */
+        private void updateBodyPreferredSize() {
+            int width = body.getWidth();
+            if (width <= 0) {
+                Container parent = getParent();
+                width = (parent != null && parent.getWidth() > 16 ? parent.getWidth() : 460) - 32;
+            }
+            width = Math.max(width, 80);
+            body.setSize(width, Short.MAX_VALUE);
+            int preferred = body.getPreferredSize().height;
+            body.setSize(0, 0);
+            bodyScroll.setPreferredSize(new Dimension(100, Math.min(preferred, BODY_MAX_HEIGHT_PX)));
         }
     }
 

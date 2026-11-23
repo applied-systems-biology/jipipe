@@ -619,7 +619,9 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
      * parses the command from the prompt's first token, so no context block
      * may precede it). Otherwise "chat sees what user sees" rides along as
      * a leading context text block (there is no standard ACP method that
-     * pushes session context).
+     * pushes session context) - unless a resource link already carries the
+     * context (the IntelliJ pattern: the agent follows the link and reads
+     * the file itself), in which case the auto-generated block is noise.
      */
     private void sendChatInput() {
         List<Object> parts = composer.getParts();
@@ -634,7 +636,7 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
             blocks = AcpPromptComposer.toBlocks(transcriptText, List.of(), null);
         } else {
             String contextBlock = null;
-            if (contextProvider != null) {
+            if (contextProvider != null && !AcpPromptComposer.hasResourceLink(parts)) {
                 AcpChatContext context = contextProvider.get();
                 contextBlock = context != null ? context.toContextBlock() : null;
             }
