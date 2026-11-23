@@ -51,6 +51,14 @@ Status legend: [ ] open, [x] done
   collisions (and out-of-view placement) and may request a capture/preview of
   where the node would land before committing the write.
   Brainstorm later; the description fixes in 5352f74e57 are the stopgap.
+- [ ] Evidence (screenshot 2026-11-23 18_55_42, Fusarium_01 graph): the agent
+  built a CHAIN of five nodes bunched into one overlapping horizontal row -
+  it cannot predict where the next node should go (no notion of the existing
+  nodes' extents, incoming/outgoing edges, or free space). A smarter
+  AUTO-PLACER would help: suggest_position (given the new node's connections,
+  propose a free spot near its neighbors), or add_node auto-placing by default
+  with the agent overriding explicitly. Same brainstorm as the x/y item; the
+  real-session log analysis (ses_df67360e2ffeF5wtC2AQWLEHwa) will feed it.
 
 ## F. Agents misunderstand the environment system (live bug report)
 - [ ] A live agent session falsely claimed "Python is disabled based on
