@@ -16,12 +16,16 @@ package org.hkijena.jipipe.desktop.commons.components.panels;
 import org.junit.jupiter.api.Test;
 
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JTextArea;
 import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Rectangle;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -123,5 +127,59 @@ class JIPipeDesktopCardTest {
                 layoutAll(nested);
             }
         }
+    }
+
+    private static JLabel findLabel(Container container, String text) {
+        for (Component child : container.getComponents()) {
+            if (child instanceof JLabel label && text.equals(label.getText())) {
+                return label;
+            }
+            if (child instanceof Container nested) {
+                JLabel found = findLabel(nested, text);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Rectangle boundsIn(JComponent root, JComponent child) {
+        return SwingUtilities.convertRectangle(child.getParent(), child.getBounds(), root);
+    }
+
+    @Test
+    void headerTitleAndSubtitleStartAtTheCardPaddingInset() {
+        // The agent row's reported spacing: FlowLayout's leading gap pushed
+        // the title right of the card's padding, and the BoxLayout centered
+        // the subtitle under the title's midpoint. Both must sit at the
+        // content's left edge (the 10 px padding + 1 px border = 11 px).
+        JIPipeDesktopCard card = new JIPipeDesktopCard();
+        card.setHeader(null, "Debug agent", "built-in");
+        card.setEffectiveMode(JIPipeDesktopCardGrid.Mode.LIST);
+        int width = 480;
+        card.setSize(width, card.getPreferredHeight(width));
+        layoutAll(card);
+        JLabel title = findLabel(card, "Debug agent");
+        JLabel subtitle = findLabel(card, "built-in");
+        assertEquals(11, boundsIn(card, title).x, "the title starts at the card's padding inset");
+        assertEquals(11, boundsIn(card, subtitle).x,
+                "the subtitle is left-aligned under the title, not centered");
+    }
+
+    @Test
+    void customBodyComponentsSitAtTheLeftEdgeInCardMode() {
+        // The statistics value card's reported composition: a short body
+        // JLabel was centered horizontally by the content pane's BoxLayout,
+        // rendering "CUDA" at the card's middle. Body components must sit at
+        // the left edge with the card's padding.
+        JIPipeDesktopCard card = new JIPipeDesktopCard();
+        card.setHeader(null, "Acceleration");
+        JLabel value = new JLabel("CUDA");
+        card.setBody(value);
+        int width = 560;
+        card.setSize(width, card.getPreferredHeight(width));
+        layoutAll(card);
+        assertEquals(11, boundsIn(card, value).x, "the body value sits at the card's padding inset");
     }
 }

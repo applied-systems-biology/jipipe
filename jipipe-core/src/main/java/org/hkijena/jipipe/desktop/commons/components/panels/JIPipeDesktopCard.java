@@ -57,7 +57,7 @@ public class JIPipeDesktopCard extends JPanel {
     private final JLabel iconLabel = new JLabel();
     private final JLabel titleLabel = new JLabel();
     private final JLabel subtitleLabel = new JLabel();
-    private final JPanel titleRow = new JPanel(new FlowLayout(FlowLayout.LEFT, BLOCK_GAP, 0));
+    private final JPanel titleRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
     private final JPanel headerBlock = new JPanel();
     private JComponent body;
     private JTextArea bodyText;
@@ -85,8 +85,19 @@ public class JIPipeDesktopCard extends JPanel {
         headerBlock.setOpaque(false);
         headerBlock.setLayout(new BoxLayout(headerBlock, BoxLayout.Y_AXIS));
         headerBlock.setBorder(BorderFactory.createEmptyBorder(0, 0, BLOCK_GAP, 0));
+        // BoxLayout lays a child out relative to the LARGEST alignment among
+        // the siblings (the container's own alignmentX is not consulted): one
+        // child at the default 0.5 shifts the group's alignment frame to the
+        // center, floating narrow children (subtitle, value label) away from
+        // the padding inset. Every child of the two BoxLayouts therefore
+        // carries the left alignment; the containers carry it too so they
+        // stay left-aligned as children of the content pane.
+        titleRow.setAlignmentX(LEFT_ALIGNMENT);
+        subtitleLabel.setAlignmentX(LEFT_ALIGNMENT);
+        headerBlock.setAlignmentX(LEFT_ALIGNMENT);
         cardContentPane.setOpaque(false);
         cardContentPane.setLayout(new BoxLayout(cardContentPane, BoxLayout.Y_AXIS));
+        cardContentPane.setAlignmentX(LEFT_ALIGNMENT);
         listContentPane.setOpaque(false);
         listContentPane.setLayout(new BorderLayout(LIST_ROW_GAP, 0));
         applyVariantTint();
@@ -157,8 +168,18 @@ public class JIPipeDesktopCard extends JPanel {
      */
     public void addFooterComponent(Component component) {
         if (footerBlock == null) {
-            footerBlock = new JPanel(new FlowLayout(FlowLayout.LEFT, BLOCK_GAP, 0));
+            // No layout margins: FlowLayout's hgap also applies BEFORE the
+            // first and AFTER the last component, which would inset the row
+            // against the card's padding. The spacing lives in the struts
+            // between the components.
+            footerBlock = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
             footerBlock.setOpaque(false);
+            // A sibling at the default 0.5 alignment would shift the content
+            // pane's alignment frame (see the constructor comment)
+            footerBlock.setAlignmentX(LEFT_ALIGNMENT);
+        }
+        if (footerBlock.getComponentCount() > 0) {
+            footerBlock.add(Box.createHorizontalStrut(BLOCK_GAP));
         }
         footerBlock.add(component);
         applyFooterMode();
@@ -292,6 +313,7 @@ public class JIPipeDesktopCard extends JPanel {
         titleRow.removeAll();
         if (iconLabel.getIcon() != null) {
             titleRow.add(iconLabel);
+            titleRow.add(Box.createHorizontalStrut(BLOCK_GAP));
         }
         titleRow.add(titleLabel);
         headerBlock.add(titleRow);
