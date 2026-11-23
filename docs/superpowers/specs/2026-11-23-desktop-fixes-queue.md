@@ -52,6 +52,19 @@ Status legend: [ ] open, [x] done
   where the node would land before committing the write.
   Brainstorm later; the description fixes in 5352f74e57 are the stopgap.
 
+## F. Agents misunderstand the environment system (live bug report)
+- [ ] A live agent session falsely claimed "Python is disabled based on
+  parameter" and switched to Jython. The environment system (Python
+  environments, artifact packages) is opaque to agents.
+  Candidate fixes (user's directions, to weigh in the brainstorm):
+  - point the MCP tool descriptions at the environment parameters (where an
+    agent can SEE the enabled environments and their settings);
+  - add functions to QUERY the available artifact packages (what is installed
+    / installable per environment);
+  - a KDB (intranet knowledge base) entry may also help, but the agent likely
+    needs to be PROMPTED to check it.
+  Brainstorm later with the x/y item (same category: agent guidance).
+
 ## E. Copy-instructions button missing on the MCP capability card (screenshot)
 - [x] The AI store's MCP capability card shows only the Ready chip + Configure
   button; the "Copy instructions for agent" button is gone.
