@@ -53,12 +53,18 @@ Status legend: [ ] open, [x] done
   Brainstorm later; the description fixes in 5352f74e57 are the stopgap.
 
 ## E. Copy-instructions button missing on the MCP capability card (screenshot)
-- [ ] The AI store's MCP capability card shows only the Ready chip + Configure
-  button; the "Copy instructions for agent" button is gone. Also: the agent
-  rows show no action buttons (Debug agent row has no Chat button).
-  Suspected: the buttons' visibility is conditional (MCP endpoint state?) or
-  the footer components are lost in a rebuild path. Investigate
-  JIPipeDesktopCapabilityCard / JIPipeDesktopAISettingsStorePage.
+- [x] The AI store's MCP capability card shows only the Ready chip + Configure
+  button; the "Copy instructions for agent" button is gone.
+  DONE 58d3e9c232: the button was never missing from the component tree - the
+  card column is narrower than the footer's one-row width (303px vs 357px), so
+  FlowLayout wrapped it to a second row that the card's height math did not
+  reserve: it was laid out below the footer's bottom edge (present, invisible).
+  The footer now reports its wrapped height for the width it will get, and the
+  card's preferred size never reports less than its height at its actual width.
+- [x] The agent rows show no action buttons (Debug agent row has no Chat button):
+  VERIFIED NOT REPRODUCIBLE in the current code (the debug row lays out the
+  Chip + Chat footer right-aligned at 1000px and 900px). The screenshot predates
+  the session's card commits; re-check by eye after the rebuild.
 
 ## D. move_node does not refresh the compartment view
 - [x] After move_node the node's new position is not shown in the open
