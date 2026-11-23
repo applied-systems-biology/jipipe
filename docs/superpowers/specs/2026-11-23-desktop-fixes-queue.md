@@ -90,6 +90,20 @@ Status legend: [ ] open, [x] done
     needs to be PROMPTED to check it.
   Brainstorm later with the x/y item (same category: agent guidance).
 
+## H. MCP tool-layer improvements (evidence: real 5-day agent session)
+- [x] Evidence base collected: the user's real session log
+  (~/Downloads/session-fa51f5b7-...md, 24.8k lines, 225 MCP calls) was mined.
+  Findings + ranked actions: `2026-11-23-mcp-session-log-analysis.md`.
+  Headlines: set_parameter conversion broken for lists/enums (hard blocker);
+  mutations silently no-op under load; query_graph ignores the compartment
+  filter (byte-identical 29.8 KB payloads); the reconnect gap cost 11% of the
+  whole session log in duplicated transport boilerplate; describe_data dumps
+  132 KB base64 previews inline; export_graph_image missing (6-8 calls per
+  compartment today). What worked: one-shot query_graph, screenshot pipeline,
+  job-status progress, structured errors.
+- [ ] Work the ranked list top-down (item 1, set_parameter conversion, is a
+  direct fix - start there, not in a brainstorm).
+
 ## E. Copy-instructions button missing on the MCP capability card (screenshot)
 - [x] The AI store's MCP capability card shows only the Ready chip + Configure
   button; the "Copy instructions for agent" button is gone.
