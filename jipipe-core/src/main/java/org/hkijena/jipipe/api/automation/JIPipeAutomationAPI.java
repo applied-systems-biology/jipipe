@@ -44,6 +44,7 @@ import org.hkijena.jipipe.api.validation.contexts.UnspecifiedValidationReportCon
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.canvas.JIPipeDesktopGraphCanvasGrid;
 import org.hkijena.jipipe.plugins.canvasnotes.nodes.DefaultTextBoxGraphCanvasNote;
 import org.hkijena.jipipe.plugins.core.nodes.JIPipeCommentNode;
+import org.hkijena.jipipe.plugins.parameters.api.collections.JIPipeListParameter;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 import org.hkijena.jipipe.plugins.publish.rocrate.CreateROCrateRun;
 import org.hkijena.jipipe.plugins.publish.rocrate.ROCrateDockerSettings;
@@ -1401,19 +1402,124 @@ public final class JIPipeAutomationAPI {
             return Boolean.parseBoolean(value);
         }
         if (Enum.class.isAssignableFrom(fieldClass)) {
-            try {
-                return Enum.valueOf((Class<Enum>) fieldClass, value.trim().toUpperCase());
-            } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException(
-                        "Invalid enum value '" + value + "'. Valid values: " +
-                                Arrays.toString(fieldClass.getEnumConstants()));
-            }
+            return parseEnumValue(value, fieldClass);
         }
         if (Path.class.isAssignableFrom(fieldClass)) {
             return Path.of(value);
         }
+        if (List.class.isAssignableFrom(fieldClass)) {
+            return parseListValue(value, fieldClass);
+        }
         Object composite = AutomationOperationUtils.parseCompositeValue(value, fieldClass);
         return composite != null ? composite : value;
+    }
+
+    /**
+     * Parses an enum parameter value: the constant name (exact or
+     * case-insensitive) or the display string ({@code toString},
+     * case-insensitively). The old converter uppercased the value and called
+     * {@code Enum.valueOf}, which could never match CamelCase constants - and
+     * the error message advertised the toString values, which were also not
+     * accepted, leaving NO valid input.
+     *
+     * @param value      the raw parameter value
+     * @param fieldClass the enum type
+     * @return the matched constant
+     */
+    private static Object parseEnumValue(String value, Class<?> fieldClass) {
+        String trimmed = value.trim();
+        Object[] constants = fieldClass.getEnumConstants();
+        for (Object constant : constants) {
+            if (((Enum<?>) constant).name().equals(trimmed)) {
+                return constant;
+            }
+        }
+        for (Object constant : constants) {
+            if (((Enum<?>) constant).name().equalsIgnoreCase(trimmed)) {
+                return constant;
+            }
+        }
+        for (Object constant : constants) {
+            if (constant.toString().equalsIgnoreCase(trimmed)) {
+                return constant;
+            }
+        }
+        StringBuilder accepted = new StringBuilder();
+        for (Object constant : constants) {
+            if (!accepted.isEmpty()) {
+                accepted.append(", ");
+            }
+            accepted.append('"').append(((Enum<?>) constant).name()).append('"');
+            String display = constant.toString();
+            if (!display.equals(((Enum<?>) constant).name())) {
+                accepted.append(" (\"").append(display).append("\")");
+            }
+        }
+        throw new IllegalArgumentException("Invalid enum value '" + value
+                + "'. Accepted values (constant or display name, case-insensitive): " + accepted);
+    }
+
+    /**
+     * Parses a list-typed parameter value: a JSON array deserialized into the
+     * field's type, or a single bare value wrapped into a one-element array.
+     * Enum items match constant names case-insensitively (via
+     * {@link #parseEnumValue}). The old converter fell through and returned
+     * the raw String, which the reflection setter rejected with
+     * "argument type mismatch" for every list parameter.
+     * <p>
+     * Items are converted one by one (not through Jackson's own collection
+     * deserialization) because {@link JIPipeListParameter}'s custom
+     * deserializer reads items through the global mapper, which does not
+     * apply this method's lenient enum matching.
+     *
+     * @param value      the raw parameter value
+     * @param fieldClass the list type
+     * @return the parsed list
+     */
+    private static Object parseListValue(String value, Class<?> fieldClass) {
+        String trimmed = value.trim();
+        if (!trimmed.startsWith("[")) {
+            trimmed = "[\"" + trimmed.replace("\\", "\\\\").replace("\"", "\\\"") + "\"]";
+        }
+        try {
+            com.fasterxml.jackson.databind.json.JsonMapper mapper =
+                    com.fasterxml.jackson.databind.json.JsonMapper.builder().build();
+            Object list = mapper.readerFor(fieldClass).readValue("[]");
+            JsonNode array = mapper.readTree(trimmed);
+            if (list instanceof JIPipeListParameter<?> listParameter) {
+                addListItems(listParameter, mapper, array);
+                return list;
+            }
+            // A plain List field (not a JIPipeListParameter): Jackson's own
+            // collection deserialization.
+            return mapper.readerFor(fieldClass).readValue(trimmed);
+        } catch (IOException e) {
+            throw new IllegalArgumentException("Invalid list value '" + value
+                    + "': expected a JSON array, for example [\"item one\",\"item two\"] ("
+                    + e.getMessage() + ")");
+        }
+    }
+
+    /**
+     * Adds the JSON array's items to a list parameter, converting each item
+     * to the list's content type (enums case-insensitively through
+     * {@link #parseEnumValue}).
+     */
+    private static <T> void addListItems(JIPipeListParameter<T> listParameter,
+                                         com.fasterxml.jackson.databind.json.JsonMapper mapper,
+                                         JsonNode array) throws IOException {
+        Class<T> contentClass = listParameter.getContentClass();
+        for (JsonNode element : array) {
+            T item;
+            if (element.isTextual() && contentClass.isEnum()) {
+                item = contentClass.cast(parseEnumValue(element.asText(), contentClass));
+            } else if (contentClass == String.class) {
+                item = contentClass.cast(element.asText());
+            } else {
+                item = mapper.treeToValue(element, contentClass);
+            }
+            listParameter.add(item);
+        }
     }
 
     private static UUID resolveCompartmentUUID(AutomationContext ctx, String compartmentId) {
