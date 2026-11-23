@@ -1,0 +1,55 @@
+# Desktop/AI fixes queue (from the user's manual testing, 2026-11-23)
+
+Status legend: [ ] open, [x] done
+
+## A. Agent row spacing (screenshot 1)
+- [x] Agent rows: the header's titleRow is a FlowLayout (8px leading gap, stretches
+  to full width) and centered subtitles inside it -> title starts 19px in, 11px
+  above it, subtitle is indented to the title's midpoint instead of the left edge.
+  Probe: /tmp/opencode/acp-debug SpacingProbe (row height 64, title x=19 y=11,
+  subtitle x=79). Expected: title at the card's padding inset, subtitle under it
+  at the same left edge.
+  DONE 567750c228: FlowLayout hgap applies BEFORE the first component (title row
+  and footer now hgap 0 + struts), and BoxLayout aligns children relative to the
+  LARGEST sibling alignment (every child of the two BoxLayouts carries the left
+  alignment). Regression tests pin title/subtitle/body at x=11.
+
+## B. Statistics page composition (screenshot 2)
+- [x] CARD-mode content alignment: a body JLabel spans the full card width, so
+  "CUDA" renders at the card's horizontal center (probe: x=269 of 560) - the red
+  arrows' "low padding". Expected: a left-aligned value line with padding.
+  DONE in 567750c228 (body children carry the left alignment).
+- [x] Composition: single-value info cards (span 3) and full-width chart cards
+  mix with ragged rows (one 3-span card alone in a row); headings are tiny bold
+  headers over a striped strip. Rework the statistics page's card composition
+  (value cards compact, chart cards full width, consistent paddings).
+  DONE 3946dbfb7a: value cards on the card grid (min 260), chart cards full
+  width below, scroll owned by a FormPanel (tracks viewport width), hand-tuned
+  inner paddings removed.
+- [x] Statistics cards should use the card grid where appropriate (they currently
+  keep the JIPipeDesktopRow span system). DONE 3946dbfb7a (value cards; charts
+  deliberately stay full width).
+
+## C. Agent coordinate confusion (agent session, real case)
+- [x] The agent confused screen coordinates with graph coordinates: add_node with
+  screen-pixel x/y placed a node far outside the visible graph. It then tried
+  arrange_nodes instead of move_node on the single node.
+  Expected: add_node/move_node document (and enforce/report) that x/y are GRAPH
+  CANVAS coordinates; the tool result should make an out-of-view placement
+  obvious (e.g. report the resulting bounds), and the guidance should say
+  "move_node the node into view" rather than "arrange the whole graph".
+  DONE 5352f74e57: both tools' schemas say graph grid cells; add_node's result
+  echoes x/y; the descriptions split the jobs (move_node = one node, arrange =
+  whole compartment).
+- [ ] Brainstorm (separate round): guide the agent to better node organization.
+  DEFERRED by the user ("brainstorm, later").
+
+## D. move_node does not refresh the compartment view
+- [x] After move_node the node's new position is not shown in the open
+  compartment/pipeline editor until the user re-opens the compartment. Expected:
+  the operation's graph change event repaints/relayouts the open editor like any
+  other graph mutation.
+  DONE a2bd56ab3b: root cause - the automation location write emitted no
+  JIPipeGraph.GraphChangedEvent (the canvas applies stored positions only in its
+  graph-changed handler; the drag path needs no event, the remote write does).
+  move_node and arrange_nodes(apply) emit exactly one event; pinned by tests.
