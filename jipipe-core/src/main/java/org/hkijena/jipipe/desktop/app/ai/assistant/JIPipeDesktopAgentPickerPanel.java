@@ -51,10 +51,12 @@ import java.util.function.Consumer;
  * The debug agent is always listed first (it is built-in: no external
  * tooling, always resolvable).
  * <p>
- * <b>No inline installation:</b> the picker only STARTS ready agents. Agents
- * that are not installed are shown with a state chip and no action; installing
- * happens in the AI settings ("Setup" page), and the picker's empty card deep
- * links there.
+ * <b>Only installed agents:</b> the picker lists the built-in debug agent and
+ * the catalog agents the user INSTALLED through the settings screen (files
+ * under the install directory). Entries that are not installed are not listed
+ * at all - a resolvable npx launcher does not make an agent startable. While
+ * no catalog agent is installed, the picker shows a hint with a deep link
+ * into the AI settings store.
  * <p>
  * <b>Threading:</b> the catalog is read from its cache on the EDT (a file
  * read) and REFRESHed on a background job (the network fetch never blocks the
@@ -87,6 +89,11 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
     private final JLabel statusLabel = new JLabel();
     private final JTextField searchField = new JTextField();
     private final JScrollPane listScroll = new JScrollPane(rows);
+    /**
+     * The "only the built-in debug agent" hint: a label + a deep link into the
+     * AI settings store, shown when no catalog agent is installed.
+     */
+    private final JPanel installHint = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
 
     private Consumer<AcpLaunchConfig> configSelectedCallback;
     /** The ready rows' action label: "Start" for new sessions, "Switch" for a hand-over. */
@@ -302,7 +309,10 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
                         : JIPipeDesktopAgentListItem.State.NOT_INSTALLED,
                 debugConfig != null ? () -> choose(debugConfig) : null));
         for (AcpAgentCatalogEntry entry : currentEntries) {
-            pickerRows.add(catalogRow(entry));
+            PickerRow row = catalogRow(entry);
+            if (row != null) {
+                pickerRows.add(row);
+            }
         }
         String query = searchField.getText();
         List<PickerRow> visible = sortedRows(pickerRows).stream()
@@ -314,6 +324,11 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
             rows.add(rowComponent(pickerRow));
         }
         statusLabel.setText(visible.isEmpty() ? "No agent matches '" + query + "'" : "");
+        // The "nothing installed yet" hint: only the built-in debug agent is
+        // offered, no search is narrowing the list, and the catalog HAS
+        // entries (an empty catalog shows the offline card instead).
+        boolean onlyDebugAgent = visible.stream().allMatch(PickerRow::debugAgent) && query.isBlank();
+        installHint.setVisible(onlyDebugAgent && !currentEntries.isEmpty());
         rows.revalidate();
         rows.repaint();
     }
@@ -332,15 +347,18 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
     }
 
     /**
-     * Builds the row of one catalog entry: ready entries get the start action,
-     * everything else only a state chip (no inline installation).
+     * Builds the row of one catalog entry. Only installed agents are listed
+     * ({@link AcpAgentRuntime#launchConfigFor} gates on the install); this
+     * method is the picker's own belt-and-suspenders check.
+     *
+     * @return the row, or null when the entry is not installed and startable
      */
     private PickerRow catalogRow(AcpAgentCatalogEntry entry) {
         AcpLaunchConfig config = runtime.launchConfigFor(entry);
-        if (config != null) {
-            return new PickerRow(entry, false, JIPipeDesktopAgentListItem.State.READY, () -> choose(config));
+        if (config == null || !runtime.isInstalled(entry)) {
+            return null;
         }
-        return new PickerRow(entry, false, JIPipeDesktopAgentListItem.State.NOT_INSTALLED, null);
+        return new PickerRow(entry, false, JIPipeDesktopAgentListItem.State.READY, () -> choose(config));
     }
 
     /**
@@ -465,6 +483,25 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
         listScroll.setBorder(BorderFactory.createEmptyBorder());
         listScroll.getVerticalScrollBar().setUnitIncrement(16);
         listCard.add(listScroll, BorderLayout.CENTER);
+
+        // The "nothing installed yet" hint lives at the bottom of the list
+        // card: the catalog is loaded (the offline card has its own deep
+        // link), but no agent was installed through the settings screen.
+        JLabel hintLabel = new JLabel("Only the built-in debug agent is available. "
+                + "Install agents in the AI settings to add them here.");
+        hintLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
+        installHint.setOpaque(false);
+        installHint.add(hintLabel);
+        installHint.add(UIUtils.createButton("Open AI settings",
+                JIPipe.RESOURCES.getIcon16("actions/configure.png"), () -> {
+                    if (hostDialog != null) {
+                        hostDialog.setVisible(false);
+                    }
+                    getDesktopProjectWorkbench().openSettingsSection(
+                            SettingsScope.APPLICATION, "org.hkijena.jipipe:ai-store");
+                }));
+        installHint.setVisible(false);
+        listCard.add(installHint, BorderLayout.SOUTH);
         cardPanel.add(listCard, CARD_LIST);
 
         add(cardPanel, BorderLayout.CENTER);

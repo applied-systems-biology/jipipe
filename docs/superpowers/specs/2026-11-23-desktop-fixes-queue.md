@@ -60,6 +60,23 @@ Status legend: [ ] open, [x] done
   with the agent overriding explicitly. Same brainstorm as the x/y item; the
   real-session log analysis (ses_df67360e2ffeF5wtC2AQWLEHwa) will feed it.
 
+## G. Agent picker lists un-installed agents (+ follow-ups)
+- [x] Only one agent installed, yet all catalog agents appeared in "Choose
+  agent" with Start/Switch. The runtime's launchConfigFor resolved an npx/uvx
+  config whenever the launcher existed, without an install.
+  DONE: AcpAgentRuntime.launchConfigFor gates on isInstalled (fixed for the
+  picker, the New-session shortcut, and session restore in one place). The
+  picker lists only installed agents, and shows a hint + "Open AI settings"
+  button when only the built-in debug agent is available. The dead
+  AcpAgentStoreRow (+ its test, which pinned the old wrong contract) is gone.
+- [ ] FOLLOW-UP (dead end discovered): the store's Install only supports
+  BINARY distributions (AcpAgentInstaller.install throws for npx/uvx), but
+  isInstallable()/the row offer "Install" for every package agent - and the
+  whole 46-agent registry is npx-only. So "install through the settings
+  screen" cannot actually install anything today. Needs an npx/uvx install
+  path (run `npx --yes --package <pkg>` to materialize it + record the
+  install) or the store must stop offering it.
+
 ## F. Agents misunderstand the environment system (live bug report)
 - [ ] A live agent session falsely claimed "Python is disabled based on
   parameter" and switched to Jython. The environment system (Python

@@ -449,27 +449,46 @@ public class AcpDebugAgentProcess {
             return;
         }
         try {
-            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp"))
-                    .header("Accept", "application/json, text/event-stream")
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(
-                            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}"));
-            Path tokenFile = Path.of(userDir, "mcp", "token");
-            if (Files.isRegularFile(tokenFile)) {
-                String token = Files.readString(tokenFile, StandardCharsets.UTF_8).trim();
-                if (!token.isEmpty()) {
-                    request.header("Authorization", "Bearer " + token);
-                }
-            }
-            HttpResponse<String> response = HttpClient.newBuilder()
+            HttpClient client = HttpClient.newBuilder()
                     .connectTimeout(java.time.Duration.ofSeconds(5))
-                    .build()
-                    .send(request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                    .build();
+            // The bearer token (when require-token is on) goes on EVERY request
+            String bearerToken = readBearerToken(userDir);
+
+            // Streamable HTTP requires the initialize handshake BEFORE any
+            // tools/list: the broker answers initialize with a session id,
+            // every later request must carry it. A bare tools/list is rejected
+            // with HTTP 400 ("no session") - the bug the /mcp command showed.
+            HttpResponse<String> initResponse = postRpc(client, port, bearerToken, null,
+                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":"
+                            + "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},"
+                            + "\"clientInfo\":{\"name\":\"jipipe-debug-agent\",\"version\":\"1.0\"}}}");
+            if (initResponse.statusCode() != 200) {
+                streamChunks(new String[]{"The MCP broker rejected the initialize handshake (HTTP "
+                        + initResponse.statusCode() + "): " + bodyExcerpt(initResponse.body())});
+                return;
+            }
+            String session = initResponse.headers().firstValue("mcp-session-id").orElse(null);
+            if (session == null || session.isBlank()) {
+                streamChunks(new String[]{"The MCP broker answered the initialize handshake "
+                        + "without a session id (HTTP 200): " + bodyExcerpt(initResponse.body())});
+                return;
+            }
+            HttpResponse<String> notified = postRpc(client, port, bearerToken, session,
+                    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
+            if (notified.statusCode() != 202 && notified.statusCode() != 200) {
+                streamChunks(new String[]{"The MCP broker rejected the initialized notification (HTTP "
+                        + notified.statusCode() + "): " + bodyExcerpt(notified.body())});
+                return;
+            }
+
+            HttpResponse<String> response = postRpc(client, port, bearerToken, session,
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}");
             String body = response.body() == null ? "" : response.body();
             List<String> toolNames = extractToolNames(body);
             if (toolNames.isEmpty()) {
                 streamChunks(new String[]{"The MCP broker answered HTTP " + response.statusCode()
-                        + " but advertised no tools."});
+                        + " but advertised no tools: " + bodyExcerpt(body)});
             } else {
                 int count = Math.min(10, toolNames.size());
                 StringBuilder text = new StringBuilder("MCP broker on port " + port + " advertises "
@@ -485,6 +504,56 @@ public class AcpDebugAgentProcess {
         } catch (Exception e) {
             streamChunks(new String[]{"Calling the MCP broker failed: " + e.getMessage()});
         }
+    }
+
+    /**
+     * Posts one JSON-RPC message to the broker's /mcp endpoint.
+     *
+     * @param client   the HTTP client
+     * @param port     the broker port
+     * @param token    the bearer token, or null when require-token is off
+     * @param session  the session id from initialize, or null for initialize itself
+     * @param json     the JSON-RPC message
+     * @return the response
+     */
+    private HttpResponse<String> postRpc(HttpClient client, int port, String token, String session,
+                                         String json) throws IOException, InterruptedException {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp"))
+                .header("Accept", "application/json, text/event-stream")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8));
+        if (token != null && !token.isBlank()) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        if (session != null) {
+            request.header("mcp-session-id", session);
+        }
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Reads the MCP shared token file ({@code <userDir>/mcp/token}), or null
+     * when require-token is off (the file is absent or empty).
+     */
+    private String readBearerToken(String userDir) throws IOException {
+        Path tokenFile = Path.of(userDir, "mcp", "token");
+        if (!Files.isRegularFile(tokenFile)) {
+            return null;
+        }
+        String token = Files.readString(tokenFile, StandardCharsets.UTF_8).trim();
+        return token.isEmpty() ? null : token;
+    }
+
+    /**
+     * A one-line excerpt of a response body for error messages (the whole body
+     * would flood the chat).
+     */
+    private String bodyExcerpt(String body) {
+        if (body == null || body.isBlank()) {
+            return "(empty body)";
+        }
+        String oneLine = body.replaceAll("\\s+", " ").strip();
+        return oneLine.length() <= 200 ? oneLine : oneLine.substring(0, 200) + "...";
     }
 
     /**

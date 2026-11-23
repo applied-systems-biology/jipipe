@@ -200,6 +200,14 @@ public final class AcpAgentRuntime {
         if (entry == null) {
             return null;
         }
+        // The installed gate: users install agents through the settings
+        // screen, and only installed agents are startable. Without this,
+        // launchConfigFor resolved an npx/uvx config whenever the launcher
+        // existed, which offered every catalog agent (picker, last-agent
+        // shortcut, session restore) although nothing was installed.
+        if (!isInstalled(entry)) {
+            return null;
+        }
         return AcpAgentInstaller.launchConfigFor(entry, installedCommand(entry));
     }
 
