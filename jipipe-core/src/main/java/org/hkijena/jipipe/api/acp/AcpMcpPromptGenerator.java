@@ -36,6 +36,42 @@ public final class AcpMcpPromptGenerator {
      * @return the prompt text
      */
     public static String http(String url, String token) {
+        return httpOption(url, token) + "." + confirmation();
+    }
+
+    /**
+     * The prompt that offers BOTH attach transports in one text: the
+     * streamable HTTP endpoint first (the preferred transport), the stdio
+     * proxy fallback second, and an explicit "choose whichever your client
+     * supports" sentence - the agent picks what it can use, so the card
+     * needs only one copy button. The secret rules of both fragments apply
+     * unchanged: the HTTP option names the bearer token in the text (when
+     * present), the stdio option references the token only by its file path.
+     *
+     * @param url           the endpoint, e.g. {@code http://127.0.0.1:8781/mcp}
+     * @param command       the stdio proxy launch command array
+     * @param token         the bearer token for the HTTP option, or null/blank
+     * @param tokenFilePath the token file for the stdio option, or null/blank
+     * @return the prompt text
+     */
+    public static String combined(String url, List<String> command, String token, String tokenFilePath) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Add a JIPipe MCP server. Choose whichever of the following transports your client supports.\n\n");
+        sb.append("Option 1 (preferred): ");
+        sb.append(httpOption(url, token));
+        sb.append(".\n\nOption 2 (fallback): ");
+        sb.append(stdioOption(command, tokenFilePath));
+        sb.append(".\n\n");
+        sb.append(confirmation().stripLeading());
+        return sb.toString();
+    }
+
+    /**
+     * The streamable-HTTP fragment (no trailing period): add the server at
+     * the endpoint, authenticate with the bearer header when a token is
+     * present.
+     */
+    private static String httpOption(String url, String token) {
         StringBuilder sb = new StringBuilder();
         sb.append("Add a JIPipe MCP server over streamable HTTP at ")
                 .append(url);
@@ -43,10 +79,17 @@ public final class AcpMcpPromptGenerator {
             sb.append(". When you send requests to it, authenticate with the header ")
                     .append("\"Authorization: Bearer ").append(token).append("\"");
         }
-        sb.append(". After adding it, confirm the connection by calling the ")
-                .append("list_operations tool - you should see JIPipe's automation ")
-                .append("operations in the result.");
         return sb.toString();
+    }
+
+    /**
+     * The confirmation sentence shared by all prompt variants: the agent
+     * verifies the connection through {@code list_operations}.
+     */
+    private static String confirmation() {
+        return " After adding it, confirm the connection by calling the "
+                + "list_operations tool - you should see JIPipe's automation "
+                + "operations in the result.";
     }
 
     /**
@@ -71,6 +114,14 @@ public final class AcpMcpPromptGenerator {
      * @return the prompt text
      */
     public static String stdio(List<String> command, String tokenFilePath) {
+        return stdioOption(command, tokenFilePath) + confirmation();
+    }
+
+    /**
+     * The stdio fragment (no trailing period): the launch command as a JSON
+     * object, plus the token-file explanation when a token file is present.
+     */
+    private static String stdioOption(List<String> command, String tokenFilePath) {
         List<String> presented = new java.util.ArrayList<>(command);
         boolean hasTokenFile = tokenFilePath != null && !tokenFilePath.isBlank();
         if (hasTokenFile) {
@@ -85,9 +136,6 @@ public final class AcpMcpPromptGenerator {
                     .append("which it reads at startup, so the token itself never appears in the ")
                     .append("configuration.");
         }
-        sb.append(" After adding it, confirm the connection by calling the ")
-                .append("list_operations tool - you should see JIPipe's automation ")
-                .append("operations in the result.");
         return sb.toString();
     }
 

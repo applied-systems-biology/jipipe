@@ -70,6 +70,32 @@ class AcpMcpPromptGeneratorTest {
         assertFalse(p.contains("token-file"));
     }
 
+    @Test
+    void combinedPromptNamesBothTransportsAndLetsTheAgentChoose() {
+        List<String> command = List.of("java", "-jar", "proxy.jar", "--url", "http://127.0.0.1:8781/mcp");
+        String p = AcpMcpPromptGenerator.combined("http://127.0.0.1:8781/mcp", command, "secret", "/home/user/.jipipe/mcp/token");
+        // Both options present, HTTP preferred (named first), agent chooses.
+        assertTrue(p.contains("streamable HTTP"));
+        assertTrue(p.contains("http://127.0.0.1:8781/mcp"));
+        assertTrue(p.contains("Authorization: Bearer secret"));
+        assertTrue(p.contains("stdio"));
+        assertTrue(p.contains("--token-file"));
+        assertTrue(p.contains("/home/user/.jipipe/mcp/token"));
+        assertTrue(p.contains("list_operations"));
+        assertTrue(p.toLowerCase().contains("choose") || p.toLowerCase().contains("pick"),
+                "the prompt tells the agent to pick a transport: " + p);
+        assertTrue(p.indexOf("streamable HTTP") < p.indexOf("stdio child process"),
+                "HTTP is the preferred (first) option");
+    }
+
+    @Test
+    void combinedPromptOmitsAbsentSecrets() {
+        List<String> command = List.of("java", "-jar", "proxy.jar");
+        String p = AcpMcpPromptGenerator.combined("http://127.0.0.1:8781/mcp", command, "  ", null);
+        assertFalse(p.contains("Bearer"));
+        assertFalse(p.contains("--token-file"));
+    }
+
     /**
      * The copyable launch command (ruling 3) is self-contained: the java
      * binary of the running JVM, a curated classpath, the proxy main class,
