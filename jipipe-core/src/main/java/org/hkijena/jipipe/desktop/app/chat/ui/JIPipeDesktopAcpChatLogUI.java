@@ -260,6 +260,13 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
             anyUnconditionalScroll |= applyEntries(queued.cleared(), queued.entries());
         }
         trimRenderedRows();
+        // The batch owns the layout: adding rows only invalidates, and some
+        // applies (a new plain row) leave nothing else that revalidates, so
+        // without this the rows stay invisible until an unrelated relayout
+        // (a resize, a toggle) happens to validate them.
+        JPanel contentPanel = formPanel.getContentPanel();
+        contentPanel.revalidate();
+        contentPanel.repaint();
         if (pin || anyUnconditionalScroll) {
             scrollToEnd();
         }
