@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.desktop.commons.components.panels;
 
+import org.hkijena.jipipe.desktop.commons.theme.JIPipeDesktopModernThemeStyle;
+import org.hkijena.jipipe.utils.ColorUtils;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
@@ -57,6 +59,7 @@ public class JIPipeDesktopCard extends JPanel {
     private final JPanel cardContentPane = new JPanel();
     private final JPanel listContentPane = new JPanel();
     private JIPipeDesktopCardGrid.Mode effectiveMode = JIPipeDesktopCardGrid.Mode.CARD;
+    private JIPipeDesktopCardVariant variant = JIPipeDesktopCardVariant.Default;
 
     /**
      * Creates an empty card (no header, body, or footer until set).
@@ -80,6 +83,7 @@ public class JIPipeDesktopCard extends JPanel {
         cardContentPane.setLayout(new BoxLayout(cardContentPane, BoxLayout.Y_AXIS));
         listContentPane.setOpaque(false);
         listContentPane.setLayout(new BorderLayout(12, 0));
+        applyVariantTint();
         assemble();
     }
 
@@ -234,6 +238,37 @@ public class JIPipeDesktopCard extends JPanel {
             return height;
         }
         return body.getPreferredSize().height;
+    }
+
+    /**
+     * Sets the card's variant: a semantic accent color that tints the header
+     * block (the theme's color mixed into the panel background, the old
+     * statistics card's rule). {@link JIPipeDesktopCardVariant#Default} tints
+     * nothing.
+     *
+     * @param variant the variant
+     */
+    public void setVariant(JIPipeDesktopCardVariant variant) {
+        this.variant = variant != null ? variant : JIPipeDesktopCardVariant.Default;
+        applyVariantTint();
+        revalidate();
+        repaint();
+    }
+
+    /**
+     * Applies the variant's header tint (build-time theme colors, per the
+     * codebase's constraint).
+     */
+    private void applyVariantTint() {
+        JIPipeDesktopModernThemeStyle style = ThemeUtils.getCurrentStyle();
+        Color variantColor = variant.resolveColor(style);
+        if (variantColor != null) {
+            headerBlock.setBackground(ColorUtils.mix(variantColor,
+                    UIManager.getColor("Panel.background"), 0.92));
+            headerBlock.setOpaque(true);
+        } else {
+            headerBlock.setOpaque(false);
+        }
     }
 
     /**

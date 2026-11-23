@@ -29,8 +29,8 @@ public interface JIPipeStatisticsItem {
         return "status/starred.png";
     }
 
-    default org.hkijena.jipipe.desktop.commons.components.cards.JIPipeDesktopCardVariant getCardVariant() {
-        return org.hkijena.jipipe.desktop.commons.components.cards.JIPipeDesktopCardVariant.Default;
+    default org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCardVariant getCardVariant() {
+        return org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCardVariant.Default;
     }
 
     default int getDefaultColumnSpan() {

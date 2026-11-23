@@ -95,8 +95,8 @@ public class NoodleScoreStatisticsItem implements JIPipeStatisticsItem {
     }
 
     @Override
-    public org.hkijena.jipipe.desktop.commons.components.cards.JIPipeDesktopCardVariant getCardVariant() {
-        return org.hkijena.jipipe.desktop.commons.components.cards.JIPipeDesktopCardVariant.Default;
+    public org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCardVariant getCardVariant() {
+        return org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCardVariant.Default;
     }
 
     @Override

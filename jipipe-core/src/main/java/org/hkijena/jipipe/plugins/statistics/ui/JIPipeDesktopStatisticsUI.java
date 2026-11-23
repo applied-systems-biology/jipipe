@@ -5,7 +5,7 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.service.components.JIPipeStatisticsServiceComponent;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
-import org.hkijena.jipipe.desktop.commons.components.cards.JIPipeDesktopCard;
+import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCard;
 import org.hkijena.jipipe.desktop.commons.components.layouts.JIPipeDesktopBreakpoint;
 import org.hkijena.jipipe.desktop.commons.components.layouts.JIPipeDesktopColumnConstraints;
 import org.hkijena.jipipe.desktop.commons.components.layouts.JIPipeDesktopRow;
@@ -15,7 +15,7 @@ import org.hkijena.jipipe.plugins.statistics.settings.JIPipeStatisticsApplicatio
 import org.hkijena.jipipe.utils.StringUtils;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
-import org.hkijena.jipipe.utils.ui.RoundedLineBorder;
+
 import org.jfree.chart.ChartFactory;
 import org.jfree.chart.ChartPanel;
 import org.jfree.chart.JFreeChart;
@@ -197,17 +197,9 @@ public class JIPipeDesktopStatisticsUI extends JIPipeDesktopProjectWorkbenchPane
     }
 
     private JComponent createInfoCard(JIPipeStatisticsItem item) {
-        JPanel card = new JPanel(new BorderLayout(8, 0));
-        card.setOpaque(true);
-        card.setBackground(UIManager.getColor("Panel.background"));
-        card.setBorder(new RoundedLineBorder(UIUtils.getControlBorderColor(), 1, 6));
-
-        JLabel iconLabel = new JLabel(JIPipe.RESOURCES.getIcon32(item.getIcon32()));
-        iconLabel.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 0));
-
-        JLabel titleLabel = new JLabel(item.getName());
-        titleLabel.setFont(titleLabel.getFont().deriveFont(Font.BOLD, ThemeUtils.getCurrentStyle().getFontSizeNormal()));
-        titleLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
+        JIPipeDesktopCard card = new JIPipeDesktopCard();
+        card.setHeader(JIPipe.RESOURCES.getIcon32(item.getIcon32()), item.getName());
+        card.setVariant(item.getCardVariant());
 
         JsonNode serialized = item.serialize();
         String valueStr = formatValue(serialized);
@@ -216,24 +208,15 @@ public class JIPipeDesktopStatisticsUI extends JIPipeDesktopProjectWorkbenchPane
         }
         JLabel valueLabel = new JLabel(valueStr);
         valueLabel.setFont(valueLabel.getFont().deriveFont(Font.BOLD, ThemeUtils.getCurrentStyle().getFontSizeLarge()));
+        valueLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, 8, 0));
 
-        JPanel textPanel = new JPanel();
-        textPanel.setLayout(new BoxLayout(textPanel, BoxLayout.Y_AXIS));
-        textPanel.setOpaque(false);
-        textPanel.setBorder(BorderFactory.createEmptyBorder(8, 0, 8, 8));
-        textPanel.add(titleLabel);
-        textPanel.add(Box.createVerticalStrut(2));
-        textPanel.add(valueLabel);
-
-        card.add(iconLabel, BorderLayout.WEST);
-        card.add(textPanel, BorderLayout.CENTER);
-
+        card.setBody(valueLabel);
         return card;
     }
 
     private JComponent createProminentCard(JIPipeStatisticsItem item, JIPipeStatisticsServiceComponent service) {
-        JIPipeDesktopCard card = new JIPipeDesktopCard(item.getName(),
-                JIPipe.RESOURCES.getIcon32(item.getIcon32()));
+        JIPipeDesktopCard card = new JIPipeDesktopCard();
+        card.setHeader(JIPipe.RESOURCES.getIcon32(item.getIcon32()), item.getName());
         card.setVariant(item.getCardVariant());
 
         JsonNode serialized = item.serialize();

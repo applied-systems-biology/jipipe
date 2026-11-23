@@ -291,7 +291,7 @@ public class JIPipeDesktopCapabilityCard extends JIPipeDesktopCard {
      * label on the theme's semantic background, sized from
      * {@link FontMetrics} so no text width is assumed.
      */
-    private static final class Chip extends JComponent {
+    static final class Chip extends JComponent {
         private final String text;
         private final Color foreground;
         private final Color background;
