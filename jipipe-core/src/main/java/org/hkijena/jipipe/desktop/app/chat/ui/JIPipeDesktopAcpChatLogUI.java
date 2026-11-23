@@ -35,6 +35,7 @@ import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -60,20 +61,98 @@ import java.util.List;
  * {@code AcpSessionManager.onUpdate}, which fires on the SDK
  * update-delivery thread (not the EDT), so {@link #onChatLogEntriesAdded}
  * captures the event data it needs (the cleared flag and a copy of the
- * entry list) and hops to the EDT via
- * {@link SwingUtilities#invokeLater} before touching any Swing state. The
- * entry objects themselves stay shared with the log: a merge mutates the
- * last entry in place, so an in-flight hop renders the entry's content as
- * it is at apply time (a superset of what it was at emit time) - the last
- * hop always converges to the current state. The caller
- * (e.g. {@code chatUI.append}) therefore stays free to run off-EDT; the
- * hop is owned here, in the UI layer.
+ * entry list) off the EDT and queues it; a Swing timer applies the queued
+ * events coalesced on the EDT (at most one pass per interval). The entry
+ * objects themselves stay shared with the log: a merge mutates the last
+ * entry in place, so an apply renders the entry's content as it is at apply
+ * time (a superset of what it was at emit time) - the last apply always
+ * converges to the current state. The caller (e.g. {@code chatUI.append})
+ * therefore stays free to run off-EDT; the queue and the coalescing are
+ * owned here, in the UI layer.
+ * <p>
+ * <b>Bounded rendering.</b> Like the progress log's bounded memory, only a
+ * tail of the log renders at a time ({@link #MAX_RENDERED_ROWS} rows); the
+ * "show earlier" control reveals older rows from the model on demand, and
+ * live growth past the cap drops the oldest rendered rows (the model keeps
+ * everything). This keeps the per-apply layout cost and the history load
+ * time bounded no matter how long a session runs.
  */
 public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         implements JIPipeDesktopAcpChatLogEntriesAddedEventListener {
 
     private final JIPipeDesktopFormPanel formPanel = new JIPipeDesktopFormPanel(JIPipeDesktopFormPanel.WITH_SCROLLING);
     private JIPipeDesktopAcpChatLog chatLog = new JIPipeDesktopAcpChatLog();
+
+    /**
+     * The interval between coalesced applies: at most one EDT pass per
+     * interval (the same contract the progress log's coalesced batch events
+     * use), so a fast token stream costs one relayout per interval instead
+     * of one per chunk.
+     */
+    private static final int APPLY_COALESCE_MS = 100;
+
+    /**
+     * The queued event payloads (captured off the EDT, applied coalesced on
+     * it). Guarded by itself.
+     */
+    private final ArrayDeque<QueuedEntriesEvent> queuedEvents = new ArrayDeque<>();
+
+    /**
+     * Opens one coalesce window per burst of events: the action drains the
+     * queue in one EDT pass. One-shot: an event arriving during (or after)
+     * the drain opens the next window.
+     */
+    private final Timer applyTimer = new Timer(APPLY_COALESCE_MS, e -> applyQueuedEvents());
+
+    /** One queued event's payload. */
+    private record QueuedEntriesEvent(boolean cleared, List<JIPipeDesktopAcpChatLogEntry> entries) {
+    }
+
+    /**
+     * The maximum number of rendered rows (the bounded tail, like the
+     * progress log's bounded memory: only a tail of recent records is held).
+     * Rows beyond it stay in the log model and come back through the "show
+     * earlier" control.
+     */
+    private static final int MAX_RENDERED_ROWS = 300;
+
+    /**
+     * How many earlier rows one click on "show earlier" reveals (and how
+     * much the render cap grows with it: an explicit expansion is the
+     * user opting into more rendered rows).
+     */
+    private static final int EXPAND_STEP = 250;
+
+    /**
+     * The model index of the first rendered entry: the log renders the
+     * window {@code [windowStart, entries.size())}.
+     */
+    private int windowStart;
+
+    /**
+     * The current render cap (starts at {@link #MAX_RENDERED_ROWS}; every
+     * "show earlier" click grows it by {@link #EXPAND_STEP}).
+     */
+    private int renderedCap = MAX_RENDERED_ROWS;
+
+    /**
+     * The component count of each rendered row (front = oldest row), so the
+     * oldest rows can be dropped from the front when the window outgrows
+     * the cap.
+     */
+    private final ArrayDeque<Integer> renderedRowComponents = new ArrayDeque<>();
+
+    /**
+     * The "show earlier" control (rendered as the first row whenever
+     * {@code windowStart > 0}).
+     */
+    private final JButton showEarlierButton = UIUtils.createButton("Show earlier messages",
+            JIPipe.RESOURCES.getIcon16("actions/caret-up.png"), this::expandEarlier);
+
+    /**
+     * Whether the "show earlier" control is currently rendered.
+     */
+    private boolean showEarlierRendered;
 
     /**
      * The content panel of the last rendered row (null when the last row has
@@ -96,6 +175,7 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
 
     public JIPipeDesktopAcpChatLogUI(JIPipeDesktopWorkbench workbench) {
         super(workbench);
+        this.applyTimer.setRepeats(false);
         this.chatLog.getEntriesAddedEventEmitter().subscribe(this);
         initialize();
     }
@@ -119,14 +199,17 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
     }
 
     public void reloadChatLog() {
-        formPanel.clear();
-        lastContentHolder = null;
-        lastRenderedEntry = null;
-        currentToolGroup = null;
-        currentThinkingRow = null;
-        for (JIPipeDesktopAcpChatLogEntry entry : chatLog.getEntries()) {
-            renderRow(entry);
+        // A reload replaces the rendered state wholesale: queued events of
+        // the old state must not apply afterwards, and the render cap
+        // returns to its default.
+        synchronized (queuedEvents) {
+            queuedEvents.clear();
         }
+        renderedCap = MAX_RENDERED_ROWS;
+        renderWindow(Math.max(0, chatLog.getEntries().size() - renderedCap));
+        // A history load lands at the bottom (the rows no longer scroll
+        // individually).
+        scrollToEnd();
     }
 
     @Override
@@ -134,51 +217,213 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         // The event is emitted synchronously on the thread that mutated the
         // log - for this UI that is the SDK update-delivery thread via
         // AcpSessionManager.onUpdate (Task 7), not the EDT. Capture what the
-        // apply needs (the cleared flag, a copy of the entry list) and hop
-        // to the EDT before touching Swing. The entry objects stay shared
-        // with the log (a merge mutates the last one in place), so the hop
-        // renders the entry's content at apply time; the last hop always
-        // converges to the current state.
-        final boolean cleared = event.isCleared();
-        final List<JIPipeDesktopAcpChatLogEntry> entries =
-                new ArrayList<>(event.getEntries());
-        SwingUtilities.invokeLater(() -> applyEntries(cleared, entries));
+        // apply needs (the cleared flag, a copy of the entry list) off the
+        // EDT, then queue it instead of hopping per event: the applies are
+        // coalesced to at most one EDT pass per interval (the same contract
+        // the progress log's coalesced batch events use), so a fast token
+        // stream costs one relayout per interval instead of one per chunk.
+        // The entry objects stay shared with the log (a merge mutates the
+        // last one in place), so an apply renders the entry's content at
+        // apply time; the last apply always converges to the current state.
+        QueuedEntriesEvent queued = new QueuedEntriesEvent(event.isCleared(),
+                new ArrayList<>(event.getEntries()));
+        synchronized (queuedEvents) {
+            queuedEvents.addLast(queued);
+        }
+        // start() on a running timer does not restart its delay, so
+        // continuous streaming cannot starve the apply: the window that is
+        // open fires, and the next event opens the next window.
+        if (!applyTimer.isRunning()) {
+            applyTimer.start();
+        }
     }
 
     /**
-     * Applies an entries event on the EDT: a cleared log resets the rows and
-     * renders the new entries; otherwise a merged entry (same identity as the
-     * last rendered entry) updates the last row in place and a new entry
-     * renders a new row.
+     * Applies every queued event in one EDT pass (the coalesce timer's
+     * action). The viewport pin decision is made once from the pre-batch
+     * state (the on-screen state the user is looking at); the per-event
+     * scrolls are suppressed during the drain and replaced by one scroll at
+     * the end, so a batch costs one relayout pass and one scroll.
+     */
+    private void applyQueuedEvents() {
+        List<QueuedEntriesEvent> batch;
+        synchronized (queuedEvents) {
+            if (queuedEvents.isEmpty()) {
+                return;
+            }
+            batch = new ArrayList<>(queuedEvents);
+            queuedEvents.clear();
+        }
+        boolean pin = isNearBottom();
+        boolean anyUnconditionalScroll = false;
+        for (QueuedEntriesEvent queued : batch) {
+            anyUnconditionalScroll |= applyEntries(queued.cleared(), queued.entries());
+        }
+        trimRenderedRows();
+        if (pin || anyUnconditionalScroll) {
+            scrollToEnd();
+        }
+    }
+
+    /**
+     * Renders one entry and records its component count (for the front
+     * trim).
+     *
+     * @param entry the entry to render
+     * @return whether the rendered row wants an unconditional scroll (see
+     *         {@link #renderRow})
+     */
+    private boolean renderEntry(JIPipeDesktopAcpChatLogEntry entry) {
+        JPanel contentPanel = formPanel.getContentPanel();
+        int before = contentPanel.getComponentCount();
+        boolean unconditional = renderRow(entry);
+        renderedRowComponents.addLast(contentPanel.getComponentCount() - before);
+        return unconditional;
+    }
+
+    /**
+     * Drops the oldest rendered rows while the window outgrows the render
+     * cap: their components are removed from the front of the form (the
+     * rows stay in the log model; {@code windowStart} advances so the "show
+     * earlier" control can bring them back).
+     */
+    private void trimRenderedRows() {
+        int excess = renderedRowComponents.size() - renderedCap;
+        if (excess <= 0) {
+            return;
+        }
+        JPanel contentPanel = formPanel.getContentPanel();
+        // The "show earlier" button (when rendered) occupies the first slot
+        // and stays.
+        int removeIndex = showEarlierRendered ? 1 : 0;
+        for (int i = 0; i < excess; i++) {
+            int count = renderedRowComponents.pollFirst();
+            for (int c = 0; c < count; c++) {
+                contentPanel.remove(removeIndex);
+            }
+            windowStart++;
+        }
+        if (windowStart > 0 && !showEarlierRendered) {
+            // Live growth pushed the window past the cap: the control must
+            // appear (grid row 0 is empty now, so it lands at the top).
+            GridBagConstraints constraints = new GridBagConstraints();
+            constraints.gridx = 0;
+            constraints.gridy = 0;
+            constraints.gridwidth = 2;
+            constraints.weightx = 1;
+            constraints.fill = GridBagConstraints.HORIZONTAL;
+            constraints.insets = UIUtils.UI_PADDING;
+            contentPanel.add(showEarlierButton, constraints, 0);
+            showEarlierRendered = true;
+        }
+        contentPanel.revalidate();
+        contentPanel.repaint();
+    }
+
+    /**
+     * Reveals earlier rows: grows the render cap and the window by one step
+     * and rebuilds the rendered rows from the log model. The content that
+     * was visible stays under the viewport (the newly revealed rows sit
+     * above it).
+     */
+    private void expandEarlier() {
+        JViewport viewport = formPanel.getScrollPane().getViewport();
+        int oldHeight = viewport.getView() != null ? viewport.getView().getHeight() : 0;
+        int oldY = viewport.getViewPosition().y;
+        renderedCap += EXPAND_STEP;
+        renderWindow(Math.max(0, windowStart - EXPAND_STEP));
+        // The restore needs the POST-layout height: run after the revalidate
+        // triggered by the rebuild has been processed.
+        SwingUtilities.invokeLater(() -> {
+            if (viewport.getView() == null) {
+                return;
+            }
+            int newHeight = viewport.getView().getHeight();
+            viewport.setViewPosition(new Point(viewport.getViewPosition().x,
+                    Math.max(0, oldY + newHeight - oldHeight)));
+        });
+    }
+
+    /**
+     * Rebuilds the rendered rows from the log model for the window starting
+     * at {@code from}.
+     *
+     * @param from the model index of the first rendered entry
+     */
+    private void renderWindow(int from) {
+        formPanel.clear();
+        lastContentHolder = null;
+        lastRenderedEntry = null;
+        currentToolGroup = null;
+        currentThinkingRow = null;
+        renderedRowComponents.clear();
+        showEarlierRendered = false;
+        windowStart = Math.max(0, from);
+        List<JIPipeDesktopAcpChatLogEntry> entries = chatLog.getEntries();
+        if (windowStart > 0) {
+            formPanel.addWideToForm(showEarlierButton);
+            showEarlierRendered = true;
+        }
+        for (int i = windowStart; i < entries.size(); i++) {
+            renderEntry(entries.get(i));
+        }
+    }
+
+    /**
+     * Applies one event's entries on the EDT: a cleared log resets the rows
+     * and renders the new entries; otherwise a merged entry (same identity
+     * as the last rendered entry) updates the last row in place and a new
+     * entry renders a new row.
+     * <p>
+     * Never scrolls: within a coalesced batch the intermediate viewport
+     * states are not laid out, so scrolling is owned by {@link
+     * #applyQueuedEvents}.
      *
      * @param cleared the event's cleared flag (a history load)
      * @param entries a copy of the event's entry list, taken off the EDT
      *                (the entry objects themselves are shared with the log)
+     * @return whether the event rendered a row that wants an unconditional
+     *         scroll to the bottom (a new plain row; grouped rows and
+     *         thought rows only pin when already near the bottom)
      */
-    private void applyEntries(boolean cleared, List<JIPipeDesktopAcpChatLogEntry> entries) {
+    private boolean applyEntries(boolean cleared, List<JIPipeDesktopAcpChatLogEntry> entries) {
         if (cleared) {
             formPanel.clear();
             lastContentHolder = null;
             lastRenderedEntry = null;
             currentToolGroup = null;
             currentThinkingRow = null;
-            for (JIPipeDesktopAcpChatLogEntry entry : entries) {
-                renderRow(entry);
+            renderedRowComponents.clear();
+            showEarlierRendered = false;
+            // A history load is a session boundary: the render cap returns
+            // to its default (a user expansion applied to the previous
+            // session's reading, not to the next one).
+            renderedCap = MAX_RENDERED_ROWS;
+            // The bounded tail: only the last rows render; everything older
+            // stays in the log model and comes back through the "show
+            // earlier" control.
+            windowStart = Math.max(0, entries.size() - renderedCap);
+            if (windowStart > 0) {
+                formPanel.addWideToForm(showEarlierButton);
+                showEarlierRendered = true;
             }
-            return;
+            boolean unconditional = false;
+            for (int i = windowStart; i < entries.size(); i++) {
+                unconditional |= renderEntry(entries.get(i));
+            }
+            // A history load lands at the bottom.
+            return !entries.isEmpty();
         }
         if (entries.isEmpty()) {
-            return;
+            return false;
         }
         JIPipeDesktopAcpChatLogEntry entry = entries.get(0);
         if (entry == lastRenderedEntry) {
             // A streamed merge updated the last row in place: re-render its
-            // content without adding a row. Read the viewport position BEFORE
-            // growing the content (the on-screen state the user is looking at)
-            // and pin to the bottom only if already there: a user who scrolled
-            // up to read earlier messages is not yanked back down mid-stream.
+            // content without adding a row. The pin decision for the whole
+            // batch was made before the drain (a user who scrolled up to
+            // read earlier messages is not yanked back down mid-stream).
             if (lastContentHolder != null) {
-                boolean pin = isNearBottom();
                 lastContentHolder.removeAll();
                 JComponent content = contentComponent(entry);
                 if (content != null) {
@@ -186,9 +431,6 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
                 }
                 lastContentHolder.revalidate();
                 lastContentHolder.repaint();
-                if (pin) {
-                    scrollToEnd();
-                }
             } else if (entry.getType() == JIPipeDesktopAcpEntryType.AGENT_THOUGHT
                     && currentThinkingRow != null) {
                 // A streamed thought chunk merged into the open thinking row:
@@ -196,23 +438,31 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
                 // ThinkingRow itself), so the merge converges the body to the
                 // entry's accumulated text. Without this, only the FIRST
                 // chunk of a thinking phase ever renders.
-                boolean pin = isNearBottom();
                 currentThinkingRow.appendThought(entry);
-                if (pin) {
-                    scrollToEnd();
-                }
             }
+            return false;
         } else {
-            // A genuinely new row: renderRow pins to the bottom even while
-            // scrolled up (a new message arriving is a fresh anchor). v1
-            // judgment call - keep pinning for new rows.
-            renderRow(entry);
+            // A genuinely new row: rendered unconditionally (a new message
+            // arriving is a fresh anchor). v1 judgment call - keep pinning
+            // for new rows.
+            return renderRow(entry);
         }
     }
 
-    private void renderRow(JIPipeDesktopAcpChatLogEntry entry) {
+    /**
+     * Renders one entry as a form row (or folds it into the open tool
+     * group / thinking row). Never scrolls: within a coalesced batch the
+     * intermediate viewport states are not laid out, so scrolling is owned
+     * by {@link #applyQueuedEvents}.
+     *
+     * @param entry the entry to render
+     * @return whether the rendered row wants an unconditional scroll to the
+     *         bottom (a new plain row; grouped rows and thought rows only
+     *         pin when already near the bottom)
+     */
+    private boolean renderRow(JIPipeDesktopAcpChatLogEntry entry) {
         if (entry.getType() == null) {
-            return;
+            return false;
         }
         lastRenderedEntry = entry;
 
@@ -233,33 +483,27 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         if (entry.getType() == JIPipeDesktopAcpEntryType.TOOL_CALL && !entry.isToolCallUpdate()) {
             if (currentToolGroup == null) {
                 currentToolGroup = new ToolGroupRow();
-                // The chevron leads the row (the left-most element, OpenCode
-                // style), not a row icon.
-                formPanel.addToForm(currentToolGroup.header, currentToolGroup.chevron);
+                // The toggle leads the row (the left-most element, the same
+                // placement the thinking row uses), not a row icon.
+                formPanel.addToForm(currentToolGroup.header, currentToolGroup.toggle);
                 formPanel.addToForm(currentToolGroup, null);
             }
             currentToolGroup.addCall(entry);
-            if (isNearBottom()) {
-                scrollToEnd();
-            }
             lastContentHolder = null;
-            return;
+            return false;
         }
         if (entry.getType() == JIPipeDesktopAcpEntryType.TOOL_CALL && entry.isToolCallUpdate()) {
             if (currentToolGroup != null) {
                 currentToolGroup.updateCall(entry);
-                if (isNearBottom()) {
-                    scrollToEnd();
-                }
             }
             // An update without an open group (a history boundary or a
             // grouped neighbor already closed) renders as its own row: the
             // generic path below keeps it visible.
             else {
-                renderPlainRow(entry);
+                return renderPlainRow(entry);
             }
             lastContentHolder = null;
-            return;
+            return false;
         }
         currentToolGroup = null;
         currentThinkingRow = null;
@@ -270,18 +514,20 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
                 formPanel.addToForm(currentThinkingRow, null);
             }
             currentThinkingRow.appendThought(entry);
-            if (isNearBottom()) {
-                scrollToEnd();
-            }
             lastContentHolder = null;
-            return;
+            return false;
         }
         currentThinkingRow = null;
-        renderPlainRow(entry);
+        return renderPlainRow(entry);
     }
 
-    /** Renders one standard (non-grouped) row. */
-    private void renderPlainRow(JIPipeDesktopAcpChatLogEntry entry) {
+    /**
+     * Renders one standard (non-grouped) row.
+     *
+     * @return true: a new plain row wants an unconditional scroll to the
+     *         bottom (a new message arriving is a fresh anchor)
+     */
+    private boolean renderPlainRow(JIPipeDesktopAcpChatLogEntry entry) {
         lastContentHolder = null;
 
         JPanel entryPanel = UIUtils.boxHorizontal();
@@ -339,7 +585,7 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
                 lastContentHolder = contentPanel;
             }
         }
-        scrollToEnd();
+        return true;
     }
 
     /**
@@ -393,12 +639,17 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
      * for a run of tool executions). Collapsed, the header shows the number
      * of calls and the most recent one; expanded, one compact line per call
      * with its status icon. A TOOL_CALL opens a line, a TOOL_CALL_UPDATE
-     * updates the line with the same tool call id.
+     * updates the line with the same tool call id. The collapse control is
+     * the same stateless toggle button the thinking row uses.
      */
     private class ToolGroupRow extends JPanel {
 
         private final JPanel header = new JPanel(new BorderLayout(8, 0));
-        private final JLabel chevron = new JLabel("\u25B8");
+        private final CustomStateLessToggleButton toggle = new CustomStateLessToggleButton("",
+                JIPipe.RESOURCES.getIcon16("actions/caret-right.png"),
+                "",
+                JIPipe.RESOURCES.getIcon16("actions/caret-down.png"),
+                false);
         private final JLabel headerTitle = new JLabel();
         private final JPanel linesPanel = new JPanel();
         private final LinkedHashMap<String, CallLine> callsById = new LinkedHashMap<>();
@@ -413,25 +664,21 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
             linesPanel.setVisible(false);
             add(linesPanel, BorderLayout.CENTER);
 
+            UIUtils.makeButtonFlat25x25(toggle);
+            toggle.setOpaque(false);
+            toggle.setFocusPainted(false);
+            toggle.setToolTipText("Expand");
+            // The button owns its state (its own listener flips it and
+            // renders the icon): consume the toggled event instead of
+            // adding an action listener that would fight the flip.
+            toggle.getToggledEventEmitter().subscribe(e -> setExpanded(toggle.getState()));
+
             header.setOpaque(false);
             headerTitle.setForeground(ThemeUtils.getCurrentStyle().getTextMuted());
-            chevron.setForeground(ThemeUtils.getCurrentStyle().getTextMuted());
-            chevron.setFont(chevron.getFont().deriveFont(Font.BOLD, chevron.getFont().getSize2D() * 0.75f));
-            // Fixed size so the chevron (the left-most row element) has a
-            // stable, centered footprint against the title.
-            chevron.setPreferredSize(new Dimension(16, 16));
-            chevron.setVerticalAlignment(SwingConstants.CENTER);
             JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
             left.setOpaque(false);
             left.add(headerTitle);
             header.add(left, BorderLayout.WEST);
-            header.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            header.addMouseListener(new MouseAdapter() {
-                @Override
-                public void mouseClicked(MouseEvent e) {
-                    setExpanded(!expanded);
-                }
-            });
             refreshHeader();
         }
 
@@ -467,9 +714,15 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         private void setExpanded(boolean value) {
             expanded = value;
             linesPanel.setVisible(value);
-            chevron.setText(value ? "\u25BE" : "\u25B8");
+            toggle.setToolTipText(value ? "Collapse" : "Expand");
             revalidate();
             repaint();
+            // Like the thinking row: the row only repaints its own (new)
+            // bounds; the vacated area belongs to the parent row container.
+            Container parent = getParent();
+            if (parent != null) {
+                parent.repaint();
+            }
         }
 
         private void refreshHeader() {
@@ -554,7 +807,10 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
             toggle.setOpaque(false);
             toggle.setFocusPainted(false);
             toggle.setToolTipText("Expand");
-            toggle.addActionListener(e -> setExpanded(!expanded));
+            // The button owns its state (its own listener flips it and
+            // renders the icon): consume the toggled event instead of
+            // adding an action listener that would fight the flip.
+            toggle.getToggledEventEmitter().subscribe(e -> setExpanded(toggle.getState()));
 
             body.setEditable(false);
             body.setLineWrap(true);
@@ -625,8 +881,6 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
             if (value) {
                 updateBodyPreferredSize();
             }
-            toggle.setState(value);
-            toggle.updateState();
             toggle.setToolTipText(value ? "Collapse" : "Expand");
             revalidate();
             repaint();
