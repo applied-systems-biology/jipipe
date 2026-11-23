@@ -12,6 +12,9 @@ import org.hkijena.jipipe.api.data.JIPipeDataItemStore;
 import org.hkijena.jipipe.api.data.JIPipeDataSlot;
 import org.hkijena.jipipe.api.data.JIPipeOutputDataSlot;
 import org.hkijena.jipipe.api.automation.events.*;
+import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
+import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRun;
+import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRunSettings;
 import org.hkijena.jipipe.api.automation.pipeline_map.PipelineMap;
 import org.hkijena.jipipe.api.automation.pipeline_map.SegmentEdge;
 import org.hkijena.jipipe.api.automation.pipeline_map.SegmentNode;
@@ -537,17 +540,7 @@ public final class JIPipeAutomationAPI {
         JIPipeGraphNode node = project.getGraph().findNode(nodeId);
         if (node == null) throw new IllegalArgumentException("No node found for ID '" + nodeId + "'");
         InstrumentationJob job = ctx.getJobManager().createJob("run_node", "Run: " + node.getName(), ctx.getProgressInfo());
-        Thread runThread = new Thread(() -> {
-            try {
-                InstrumentationRunEngine engine = new InstrumentationRunEngine(project, ctx.getProgressInfo());
-                engine.runNodes(List.of(node), mode, job);
-                job.complete(null);
-            } catch (Exception e) {
-                job.fail(e.getMessage());
-            }
-        }, "automation-run-" + job.getId());
-        runThread.setDaemon(true);
-        runThread.start();
+        enqueueAsDesktopRun(ctx, job, List.of(node), mode);
         return job;
     }
 
@@ -559,17 +552,7 @@ public final class JIPipeAutomationAPI {
         List<JIPipeGraphNode> outputNodes = project.getGraph().getNodesWithinCompartment(compartment.getProjectCompartmentUUID())
                 .stream().filter(n -> n.getInfo() != null && n.getInfo().isRunnable()).toList();
         InstrumentationJob job = ctx.getJobManager().createJob("run_compartment", "Run compartment: " + compartment.getName(), ctx.getProgressInfo());
-        Thread runThread = new Thread(() -> {
-            try {
-                InstrumentationRunEngine engine = new InstrumentationRunEngine(project, ctx.getProgressInfo());
-                engine.runNodes(outputNodes, RunMode.PIPELINE_FILESYSTEM, job);
-                job.complete(null);
-            } catch (Exception e) {
-                job.fail(e.getMessage());
-            }
-        }, "automation-run-" + job.getId());
-        runThread.setDaemon(true);
-        runThread.start();
+        enqueueAsDesktopRun(ctx, job, outputNodes, RunMode.PIPELINE_FILESYSTEM);
         return job;
     }
 
@@ -577,18 +560,44 @@ public final class JIPipeAutomationAPI {
         JIPipeProject project = ctx.getProject();
         if (project == null) throw new IllegalStateException("No project available");
         InstrumentationJob job = ctx.getJobManager().createJob("run_pipeline", "Run pipeline", ctx.getProgressInfo());
-        Thread runThread = new Thread(() -> {
-            try {
-                InstrumentationRunEngine engine = new InstrumentationRunEngine(project, ctx.getProgressInfo());
-                engine.runPipeline(mode, job);
-                job.complete(null);
-            } catch (Exception e) {
-                job.fail(e.getMessage());
-            }
-        }, "automation-run-" + job.getId());
-        runThread.setDaemon(true);
-        runThread.start();
+        List<JIPipeGraphNode> outputNodes = project.getGraph().getGraphNodes().stream()
+                .filter(n -> n.getInfo() != null && n.getInfo().isRunnable()).toList();
+        enqueueAsDesktopRun(ctx, job, outputNodes, mode);
         return job;
+    }
+
+    /**
+     * Runs the given targets through the SAME path a user's run takes: a
+     * {@link org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRun}
+     * enqueued on the shared {@link org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor}.
+     * Every run indicator and the run/log panels listen to that queue's
+     * {@code JIPipeRunnable} lifecycle events, so an automation-triggered run
+     * is visible (queue spinner, run indicator, log panel) and can be
+     * cancelled exactly like a desktop run. The job mirrors the run lifecycle
+     * through the same wiring the cache operations use.
+     * <p>
+     * The targets are handed in as the pre-copied nodes of the quick run (the
+     * quick run copies the graph itself), matching what the desktop quick-run
+     * actions do.
+     */
+    private static void enqueueAsDesktopRun(AutomationContext ctx, InstrumentationJob job,
+                                            List<JIPipeGraphNode> targets, RunMode mode) {
+        JIPipeProject project = ctx.getProject();
+        JIPipeDesktopQuickRunSettings settings = new JIPipeDesktopQuickRunSettings(project);
+        boolean storeToCache = mode != RunMode.PIPELINE_DISCARD;
+        settings.setLoadFromCache(true);
+        settings.setStoreToCache(storeToCache);
+        settings.setSaveToDisk(mode == RunMode.PIPELINE_FILESYSTEM);
+        settings.setStoreIntermediateResults(mode == RunMode.CACHE_INTERMEDIATE);
+        settings.setExcludeSelected(mode == RunMode.UPDATE_PREDECESSOR_CACHE);
+        // Headless semantics of the automation runs: no separate log file per
+        // run; the progress store of the job's progress handle is the record.
+        settings.setSilent(true);
+        JIPipeDesktopQuickRun run = new JIPipeDesktopQuickRun(project, targets, settings);
+        run.setProgressInfo(job.getProgressInfo());
+        JIPipeQueuedRunnableExecutor executor = JIPipeQueuedRunnableExecutor.getInstance();
+        AutomationRunQueue.wireJobToExecutorLifecycle(job, run, executor);
+        executor.enqueue(run);
     }
 
     // ── Modifications ──

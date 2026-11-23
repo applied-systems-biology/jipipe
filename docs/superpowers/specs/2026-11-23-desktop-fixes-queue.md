@@ -43,6 +43,22 @@ Status legend: [ ] open, [x] done
   whole compartment).
 - [ ] Brainstorm (separate round): guide the agent to better node organization.
   DEFERRED by the user ("brainstorm, later").
+- [ ] Design (brainstorm, later): the x/y model itself. Agents struggle with it:
+  they reason in screen pixels while the tools take graph grid cells. Proposal to
+  work out: explicit coordinate spaces in the API (screen_x/screen_y vs
+  grid_x/grid_y) with automated conversion (zoom level, canvas origin, scroll
+  offset), and a multi-phase add/move flow where the agent is told about
+  collisions (and out-of-view placement) and may request a capture/preview of
+  where the node would land before committing the write.
+  Brainstorm later; the description fixes in 5352f74e57 are the stopgap.
+
+## E. Copy-instructions button missing on the MCP capability card (screenshot)
+- [ ] The AI store's MCP capability card shows only the Ready chip + Configure
+  button; the "Copy instructions for agent" button is gone. Also: the agent
+  rows show no action buttons (Debug agent row has no Chat button).
+  Suspected: the buttons' visibility is conditional (MCP endpoint state?) or
+  the footer components are lost in a rebuild path. Investigate
+  JIPipeDesktopCapabilityCard / JIPipeDesktopAISettingsStorePage.
 
 ## D. move_node does not refresh the compartment view
 - [x] After move_node the node's new position is not shown in the open

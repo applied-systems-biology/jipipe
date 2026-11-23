@@ -6,8 +6,8 @@ import org.hkijena.jipipe.api.automation.AsyncAutomationOperation;
 import org.hkijena.jipipe.api.automation.AutomationContext;
 import org.hkijena.jipipe.api.automation.AutomationOperationCategory;
 import org.hkijena.jipipe.api.automation.AutomationSchemaSpec;
+import org.hkijena.jipipe.api.automation.AutomationRunQueue;
 import org.hkijena.jipipe.api.automation.InstrumentationJob;
-import org.hkijena.jipipe.api.automation.InstrumentationJobStatus;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
@@ -78,78 +78,8 @@ public class CacheOperations {
         JIPipeDesktopQuickRunSettings settings = quickRunSettings(project, mode);
         JIPipeDesktopQuickRun run = new JIPipeDesktopQuickRun(project, targets, settings);
         JIPipeQueuedRunnableExecutor executor = JIPipeQueuedRunnableExecutor.getInstance();
-        wireJobToExecutorLifecycle(job, run, executor);
+        AutomationRunQueue.wireJobToExecutorLifecycle(job, run, executor);
         executor.enqueue(run);
-    }
-
-    /**
-     * Registers the job with the executor lifecycle of the given run and arms the job
-     * cancellation handler ({@link JIPipeQueuedRunnableExecutor#cancel} supports queued
-     * and running runs). Must be called BEFORE the run is enqueued: the executor starts
-     * an enqueued run synchronously when its queue is empty, so the started event can
-     * fire while {@code enqueue()} is still on the stack - a later subscription would
-     * miss it.
-     * <p>
-     * The executor re-emits the worker events of every run unconditionally, so the
-     * listeners filter by run identity (the shared queue also carries unrelated runs).
-     */
-    static void wireJobToExecutorLifecycle(InstrumentationJob job, JIPipeRunnable run, JIPipeQueuedRunnableExecutor executor) {
-        job.setCancellationHandler(() -> executor.cancel(run));
-        final JIPipeRunnable.StartedEventListener[] started = new JIPipeRunnable.StartedEventListener[1];
-        final JIPipeRunnable.FinishedEventListener[] finished = new JIPipeRunnable.FinishedEventListener[1];
-        final JIPipeRunnable.InterruptedEventListener[] interrupted = new JIPipeRunnable.InterruptedEventListener[1];
-        started[0] = event -> {
-            if (event.getRun() == run) {
-                job.setStatus(InstrumentationJobStatus.RUNNING);
-            }
-        };
-        finished[0] = event -> {
-            if (event.getRun() != run) {
-                return;
-            }
-            unsubscribeRunLifecycle(executor, started[0], finished[0], interrupted[0]);
-            if (isActive(job)) {
-                job.complete(null);
-            }
-        };
-        interrupted[0] = event -> {
-            if (event.getRun() != run) {
-                return;
-            }
-            unsubscribeRunLifecycle(executor, started[0], finished[0], interrupted[0]);
-            if (isActive(job)) {
-                Throwable exception = event.getException();
-                String message = exception == null ? "Cache run failed"
-                        : exception.getMessage() != null ? exception.getMessage() : exception.toString();
-                // Surface the run failure in the job's progress store (the automation layer's
-                // shared per-project chain): get_errors reports it from there. The job error
-                // alone is only visible via get_job_status.
-                job.getProgressInfo().log(exception != null ? exception : new RuntimeException(message));
-                job.fail(message);
-            }
-        };
-        executor.getStartedEventEmitter().subscribe(started[0]);
-        executor.getFinishedEventEmitter().subscribe(finished[0]);
-        executor.getInterruptedEventEmitter().subscribe(interrupted[0]);
-    }
-
-    /**
-     * The listeners must be removed on the first terminal event: they would otherwise
-     * fire for future runs of other jobs (the emitters are shared per executor).
-     * Unsubscribing from within a listener is safe: the emitter iterates a copy.
-     */
-    private static void unsubscribeRunLifecycle(JIPipeQueuedRunnableExecutor executor,
-                                                JIPipeRunnable.StartedEventListener started,
-                                                JIPipeRunnable.FinishedEventListener finished,
-                                                JIPipeRunnable.InterruptedEventListener interrupted) {
-        executor.getStartedEventEmitter().unsubscribe(started);
-        executor.getFinishedEventEmitter().unsubscribe(finished);
-        executor.getInterruptedEventEmitter().unsubscribe(interrupted);
-    }
-
-    private static boolean isActive(InstrumentationJob job) {
-        InstrumentationJobStatus status = job.getStatus();
-        return status == InstrumentationJobStatus.PENDING || status == InstrumentationJobStatus.RUNNING;
     }
 
     public static class UpdateCache implements AsyncAutomationOperation {

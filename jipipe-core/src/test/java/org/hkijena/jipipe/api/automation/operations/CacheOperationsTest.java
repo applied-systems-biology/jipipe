@@ -21,6 +21,7 @@ import org.hkijena.jipipe.api.DefaultJIPipeRunnable;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.automation.AutomationContext;
 import org.hkijena.jipipe.api.automation.AutomationOperationRegistry;
+import org.hkijena.jipipe.api.automation.AutomationRunQueue;
 import org.hkijena.jipipe.api.automation.InstrumentationEventBus;
 import org.hkijena.jipipe.api.automation.InstrumentationJob;
 import org.hkijena.jipipe.api.automation.InstrumentationJobManager;
@@ -366,7 +367,7 @@ public class CacheOperationsTest {
         JIPipeRunnable run = testCacheRun();
         InstrumentationJob job = new InstrumentationJobManager(new InstrumentationEventBus(), "test")
                 .createJob("update_cache", "Update cache (full)");
-        CacheOperations.wireJobToExecutorLifecycle(job, run, executor);
+        AutomationRunQueue.wireJobToExecutorLifecycle(job, run, executor);
 
         JIPipeRunnableWorker worker = new JIPipeRunnableWorker(run, true);
         JIPipeRunnableWorker otherWorker = new JIPipeRunnableWorker(testCacheRun(), true);
@@ -392,7 +393,7 @@ public class CacheOperationsTest {
         JIPipeRunnable run = testCacheRun();
         InstrumentationJob job = new InstrumentationJobManager(new InstrumentationEventBus(), "test")
                 .createJob("update_cache", "Update cache (full)");
-        CacheOperations.wireJobToExecutorLifecycle(job, run, executor);
+        AutomationRunQueue.wireJobToExecutorLifecycle(job, run, executor);
 
         JIPipeRunnableWorker worker = new JIPipeRunnableWorker(run, true);
         executor.getStartedEventEmitter().emit(new JIPipeRunnable.StartedEvent(run, worker));
@@ -409,7 +410,7 @@ public class CacheOperationsTest {
         JIPipeRunnable run = testCacheRun();
         InstrumentationJob job = new InstrumentationJobManager(new InstrumentationEventBus(), "test")
                 .createJob("update_cache", "Update cache (full)");
-        CacheOperations.wireJobToExecutorLifecycle(job, run, executor);
+        AutomationRunQueue.wireJobToExecutorLifecycle(job, run, executor);
 
         // cancel_job marks the job CANCELLED and runs the handler (executor.cancel),
         // which interrupts the run: the late interruption must not overwrite the state
