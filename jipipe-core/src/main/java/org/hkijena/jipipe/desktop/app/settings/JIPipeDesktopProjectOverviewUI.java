@@ -51,6 +51,8 @@ import org.hkijena.jipipe.desktop.commons.components.markup.JIPipeDesktopHTMLEdi
 import org.hkijena.jipipe.desktop.commons.components.markup.JIPipeDesktopHTMLEditorKit;
 import org.hkijena.jipipe.desktop.commons.components.markup.JIPipeDesktopMarkdownReader;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormHelpPanel;
+import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCard;
+import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCardGrid;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
 import org.hkijena.jipipe.desktop.commons.components.parameters.JIPipeDesktopDynamicParameterEditorDialog;
 import org.hkijena.jipipe.desktop.commons.components.parameters.JIPipeDesktopParameterFormPanel;
@@ -252,37 +254,33 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
     private void refreshCenterPanel() {
         centerPanel.clear();
 
-        JPanel tipsPanel = new JPanel();
-        tipsPanel.setLayout(new BoxLayout(tipsPanel, BoxLayout.X_AXIS));
+        JIPipeDesktopCardGrid tipsGrid = new JIPipeDesktopCardGrid();
+        tipsGrid.setMinCardWidth(260);
 
         if (!StringUtils.isNullOrEmpty(getProject().getMetadata().getDescription().toPlainText())) {
             addPanelToCenterPanel(JIPipe.RESOURCES.getIcon32("status/messagebox_info.png"), "Description", descriptionReader, UIUtils.makeButtonTransparent(UIUtils.createButton("", JIPipe.RESOURCES.getIcon16("actions/edit.png"), this::editProjectDescription)));
             descriptionReader.setText(getProject().getMetadata().getDescription().getHtml());
         } else {
-            addToTipsPanel(tipsPanel, "Write a description", "Write a workflow description to help people who are unfamiliar with your pipeline.",
+            addToTipsPanel(tipsGrid, "Write a description", "Write a workflow description to help people who are unfamiliar with your pipeline.",
                     UIUtils.makeButtonTransparent(UIUtils.createButton("Edit metadata", JIPipe.RESOURCES.getIcon16("actions/edit.png"), this::editProjectDescription)));
         }
 
         if (StringUtils.isNullOrEmpty(getProject().getMetadata().getLicense())) {
-            createLicenseTip(tipsPanel);
+            createLicenseTip(tipsGrid);
         }
 
         createRunSetsPanel();
         createRunCompartmentsPanel();
         createCompartmentsPanel();
 
-        createCompartmentsTipIfNeeded(tipsPanel);
-        createCompartmentsOutputTipIfNeeded(tipsPanel);
-        createArtifactUpgradeTipsIfNeeded(tipsPanel);
+        createCompartmentsTipIfNeeded(tipsGrid);
+        createCompartmentsOutputTipIfNeeded(tipsGrid);
+        createArtifactUpgradeTipsIfNeeded(tipsGrid);
 
-        // Handle the tips panel
-        if (tipsPanel.getComponentCount() > 0) {
-            tipsPanel.add(Box.createHorizontalGlue());
-            JScrollPane scrollPane = new JScrollPane(tipsPanel);
-            scrollPane.setOpaque(false);
-            scrollPane.setMinimumSize(new Dimension(300, 300));
-            scrollPane.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
-            centerPanel.addWideToForm(scrollPane);
+        // Handle the tips grid: the page's own scroll takes over (the old
+        // nested scroll pane with its hardcoded minimum size is gone).
+        if (tipsGrid.getComponentCount() > 0) {
+            centerPanel.addWideToForm(tipsGrid);
         }
         centerPanel.addVerticalGlue();
 
@@ -302,7 +300,7 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
         }
     }
 
-    private void createArtifactUpgradeTipsIfNeeded(JPanel tipsPanel) {
+    private void createArtifactUpgradeTipsIfNeeded(JIPipeDesktopCardGrid tipsGrid) {
         // Collect all environments
         List<JIPipeArtifactEnvironment> environments = new ArrayList<>();
         for (JIPipeProjectSettingsSheet settingsSheet : getProject().getSettingsSheets().values()) {
@@ -324,7 +322,7 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
         }
 
         if (!upgrades.isEmpty()) {
-            addToTipsPanel(tipsPanel, "Update third-party artifacts", "Your project has some non-optimal configurations regarding " + StringUtils.formatPluralS(upgrades.size(), "third-party artifact") +
+            addToTipsPanel(tipsGrid, "Update third-party artifacts", "Your project has some non-optimal configurations regarding " + StringUtils.formatPluralS(upgrades.size(), "third-party artifact") +
                             ". Alternatives were detected that may allow to utilize your hardware better or contain important bugfixes.",
                     UIUtils.makeButtonTransparent(UIUtils.createButton("Review updates", JIPipe.RESOURCES.getIcon16("actions/list-check.png"), () -> upgradeArtifacts(upgrades))));
         }
@@ -629,7 +627,7 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
 
     }
 
-    private void createCompartmentsOutputTipIfNeeded(JPanel tipsPanel) {
+    private void createCompartmentsOutputTipIfNeeded(JIPipeDesktopCardGrid tipsGrid) {
         int numHits = 0;
         for (JIPipeProjectCompartment compartment : getProject().getCompartments().values()) {
             if (compartment.getOutputNodes().isEmpty()) {
@@ -637,18 +635,18 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
             }
         }
         if (numHits > 0) {
-            addToTipsPanel(tipsPanel, "Let compartments output data", "If you setup at least one output for each compartment, you can pass data to other compartments. " +
+            addToTipsPanel(tipsGrid, "Let compartments output data", "If you setup at least one output for each compartment, you can pass data to other compartments. " +
                             "Additionally, you will be able to run the outputs from the Compartments view and from here.",
                     UIUtils.makeButtonTransparent(UIUtils.createButton("Show compartments", JIPipe.RESOURCES.getIcon16("actions/graph-compartments.png"), this::openCompartmentsEditor)));
         }
     }
 
-    private void createCompartmentsTipIfNeeded(JPanel tipsPanel) {
+    private void createCompartmentsTipIfNeeded(JIPipeDesktopCardGrid tipsGrid) {
         int nodeCount = getProject().getGraph().getNodeCount();
         int compartmentCount = getProject().getCompartments().size();
 
         if (nodeCount > 30 && compartmentCount == 1) {
-            addToTipsPanel(tipsPanel, "Consider organizing your project", "Use compartments to split your pipeline into smaller units, so it is easier " +
+            addToTipsPanel(tipsGrid, "Consider organizing your project", "Use compartments to split your pipeline into smaller units, so it is easier " +
                             "to navigate through your project.",
                     UIUtils.makeButtonTransparent(UIUtils.createButton("Show compartments", JIPipe.RESOURCES.getIcon16("actions/graph-compartments.png"), this::openCompartmentsEditor)));
         }
@@ -658,7 +656,7 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
         getDesktopProjectWorkbench().getDocumentTabPane().selectSingletonTab(JIPipeDesktopProjectWorkbench.TAB_COMPARTMENT_EDITOR);
     }
 
-    private void createLicenseTip(JPanel tipsPanel) {
+    private void createLicenseTip(JIPipeDesktopCardGrid tipsGrid) {
         JButton button = UIUtils.makeButtonTransparent(UIUtils.createButton("Choose a license", JIPipe.RESOURCES.getIcon16("actions/edit.png"), () -> {
         }));
         JPopupMenu popupMenu = UIUtils.addPopupMenuToButton(button);
@@ -698,37 +696,23 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
             UIUtils.desktopOpenURL("https://choosealicense.com/", true);
         }));
 
-        addToTipsPanel(tipsPanel, "Make your project reusable", "Set the license of your project (preferably to CC-BY-4.0), " +
+        addToTipsPanel(tipsGrid, "Make your project reusable", "Set the license of your project (preferably to CC-BY-4.0), " +
                 "so others can reuse it.", button);
     }
 
-    private void addToTipsPanel(JPanel tipsPanel, String title, String text, Component... ctaComponents) {
-        JPanel panel = new JPanel(new BorderLayout());
-        panel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createEmptyBorder(0, 0, 0, 16),
-                new RoundedLineBorder(UIUtils.getControlBorderColor(), 1, 4)
-        ));
-        JLabel titleLabel = new JLabel(title);
-        titleLabel.setIcon(JIPipe.RESOURCES.getIcon32("status/starred.png"));
-        titleLabel.setFont(titleLabel.getFont().deriveFont(Font.BOLD, ThemeUtils.getCurrentStyle().getFontSizeLarge()));
-        titleLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, 16, 0));
-        panel.add(titleLabel, BorderLayout.NORTH);
-        panel.add(UIUtils.createReadonlyBorderlessTextArea(text), BorderLayout.CENTER);
-
-        JToolBar toolBar = new JToolBar();
-        toolBar.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, UIUtils.getControlBorderColor()));
-        toolBar.setFloatable(false);
-        toolBar.add(Box.createHorizontalGlue());
+    /**
+     * One tip card: the star icon + bold title in the header, the tip text as
+     * the wrapping body, and the call-to-action buttons in the footer. The
+     * card sizes itself from its content; the grid decides the columns.
+     */
+    private void addToTipsPanel(JIPipeDesktopCardGrid tipsGrid, String title, String text, Component... ctaComponents) {
+        JIPipeDesktopCard card = new JIPipeDesktopCard();
+        card.setHeader(JIPipe.RESOURCES.getIcon32("status/starred.png"), title);
+        card.setBodyText(text);
         for (Component component : ctaComponents) {
-            toolBar.add(component);
+            card.addFooterComponent(component);
         }
-        panel.add(toolBar, BorderLayout.SOUTH);
-
-
-        panel.setPreferredSize(new Dimension(300, 250));
-        panel.setMaximumSize(new Dimension(300, 300));
-
-        tipsPanel.add(panel);
+        tipsGrid.addCard(card);
     }
 
     private void addPanelToCenterPanel(Icon icon, String title, Component center, Component... titleBarComponents) {
