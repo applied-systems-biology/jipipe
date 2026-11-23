@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 
 import javax.swing.JScrollPane;
 import javax.swing.ScrollPaneConstants;
+import java.awt.Container;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -156,5 +157,44 @@ class JIPipeDesktopCardGridLayoutTest {
         scrollPane.doLayout();
         assertTrue(grid.getPreferredSize().height > 400, "vertical content, height " + grid.getPreferredSize().height);
         assertTrue(grid.getPreferredSize().width <= 600, "no horizontal overflow");
+    }
+
+    @Test
+    void gridShrinksWhenItsViewportShrinks() {
+        JIPipeDesktopCardGrid grid = new JIPipeDesktopCardGrid();
+        grid.setMinCardWidth(260);
+        for (int i = 0; i < 12; i++) {
+            grid.addCard(card("Card " + i, "body text " + i));
+        }
+        JScrollPane scrollPane = new JScrollPane(grid,
+                ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        scrollPane.setSize(800, 400);
+        layoutFully(scrollPane);
+        assertTrue(grid.getWidth() > 0);
+
+        // Shrink the pane: the grid must follow (it must never pin at its
+        // historical maximum width) and collapse to list rows at 500 px
+        // (below two columns of 260 + one gap of 12 = 532).
+        scrollPane.setSize(500, 400);
+        layoutFully(scrollPane);
+        assertTrue(grid.getWidth() <= 500, "grid follows the viewport shrink: " + grid.getWidth());
+        assertEquals(JIPipeDesktopCardGrid.Mode.LIST, grid.getMode());
+    }
+
+    /**
+     * Two layout cascades (headless: no peer, so validate() is a no-op): the
+     * viewport assigns the width and sizes the view, then the reflowed
+     * preferred height settles the next pass - the same two passes a real
+     * scroll pane runs.
+     */
+    private static void layoutFully(JScrollPane scrollPane) {
+        for (int pass = 0; pass < 2; pass++) {
+            scrollPane.doLayout();
+            if (scrollPane.getViewport().getView() instanceof Container view) {
+                view.doLayout();
+            }
+            scrollPane.getViewport().doLayout();
+        }
     }
 }

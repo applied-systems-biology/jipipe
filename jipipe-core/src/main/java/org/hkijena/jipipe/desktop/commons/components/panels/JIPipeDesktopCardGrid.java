@@ -40,7 +40,7 @@ import java.util.List;
  * scrolling stays correct - the same contract {@code JIPipeDesktopWrapLayout}
  * uses.
  */
-public class JIPipeDesktopCardGrid extends JPanel {
+public class JIPipeDesktopCardGrid extends JPanel implements Scrollable {
 
     /**
      * The grid's view modes. The hosting section sets the default: CARD
@@ -161,6 +161,8 @@ public class JIPipeDesktopCardGrid extends JPanel {
      */
     public void addCard(JIPipeDesktopCard card) {
         add(card);
+        revalidate();
+        repaint();
     }
 
     /**
@@ -310,6 +312,43 @@ public class JIPipeDesktopCardGrid extends JPanel {
         return result;
     }
 
+    /**
+     * A grid always takes the viewport's width: the layout derives its
+     * columns from that width, so a horizontal scrollbar never appears and
+     * the grid reflows (and shrinks) with the pane. Without this, the
+     * viewport would keep the view at its historical preferred width and the
+     * grid could never shrink below the width it once had.
+     *
+     * @return true: the viewport width drives the view's width
+     */
+    @Override
+    public boolean getScrollableTracksViewportWidth() {
+        return true;
+    }
+
+    /**
+     * @return false: the grid's content height must scroll vertically
+     */
+    @Override
+    public boolean getScrollableTracksViewportHeight() {
+        return false;
+    }
+
+    @Override
+    public Dimension getPreferredScrollableViewportSize() {
+        return getPreferredSize();
+    }
+
+    @Override
+    public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) {
+        return 16;
+    }
+
+    @Override
+    public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
+        return orientation == SwingConstants.VERTICAL ? visibleRect.height : visibleRect.width;
+    }
+
     private class CardGridLayout implements LayoutManager2 {
 
         @Override
@@ -325,20 +364,26 @@ public class JIPipeDesktopCardGrid extends JPanel {
         @Override
         public Dimension preferredLayoutSize(Container target) {
             synchronized (target.getTreeLock()) {
-                if (cards().isEmpty()) {
+                List<JIPipeDesktopCard> children = cards();
+                if (children.isEmpty()) {
                     return new Dimension(0, 0);
                 }
                 int width = resolveAvailableWidth(target);
                 if (width <= 0) {
-                    // No width known yet: the single-row size (the fallback
-                    // both real hosts replace with a viewport width).
-                    int natural = 0;
-                    for (JIPipeDesktopCard card : cards()) {
-                        natural = Math.max(natural, card.getPreferredSize().width);
+                    // No width known yet: FlowLayout parity - every card on
+                    // one row at its natural size (the summed width, the
+                    // row's tallest height). Both real hosts replace this
+                    // path with a viewport width.
+                    int naturalWidth = 0;
+                    int maxHeight = 0;
+                    for (JIPipeDesktopCard card : children) {
+                        Dimension pref = card.getPreferredSize();
+                        naturalWidth += pref.width;
+                        maxHeight = Math.max(maxHeight, pref.height);
                     }
-                    return new Dimension(natural + getInsets().left + getInsets().right,
-                            cards().get(0).getPreferredSize().height
-                                    + getInsets().top + getInsets().bottom);
+                    naturalWidth += Math.max(0, children.size() - 1) * hgap;
+                    return new Dimension(naturalWidth + getInsets().left + getInsets().right,
+                            maxHeight + getInsets().top + getInsets().bottom);
                 }
                 Insets insets = target.getInsets();
                 int inner = width - insets.left - insets.right;
@@ -361,7 +406,16 @@ public class JIPipeDesktopCardGrid extends JPanel {
             synchronized (target.getTreeLock()) {
                 Insets insets = target.getInsets();
                 int inner = target.getWidth() - insets.left - insets.right;
-                stackHeight(Math.max(0, inner), true);
+                int totalHeight = stackHeight(Math.max(0, inner), true);
+                if (target.getParent() instanceof JViewport
+                        && target.getHeight() != totalHeight) {
+                    // The viewport sized this grid from the preferred height
+                    // of the PREVIOUS width (the width tracks the viewport on
+                    // every pass, the height lags one pass): request one more
+                    // pass with the fresh width. Converges: the next pass
+                    // computes the same height from the same width.
+                    target.revalidate();
+                }
             }
         }
 

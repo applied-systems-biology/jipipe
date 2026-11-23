@@ -48,6 +48,12 @@ public class JIPipeDesktopCard extends JPanel {
      */
     private static final int BLOCK_GAP = 8;
 
+    /**
+     * The LIST row's gap between header, body, and footer (the content
+     * pane's BorderLayout hgap, on BOTH sides of the body).
+     */
+    private static final int LIST_ROW_GAP = 12;
+
     private final JLabel iconLabel = new JLabel();
     private final JLabel titleLabel = new JLabel();
     private final JLabel subtitleLabel = new JLabel();
@@ -82,7 +88,7 @@ public class JIPipeDesktopCard extends JPanel {
         cardContentPane.setOpaque(false);
         cardContentPane.setLayout(new BoxLayout(cardContentPane, BoxLayout.Y_AXIS));
         listContentPane.setOpaque(false);
-        listContentPane.setLayout(new BorderLayout(12, 0));
+        listContentPane.setLayout(new BorderLayout(LIST_ROW_GAP, 0));
         applyVariantTint();
         assemble();
     }
@@ -198,8 +204,12 @@ public class JIPipeDesktopCard extends JPanel {
             return insets.top + headerSize.height + bodyHeight + footerSize.height + insets.bottom;
         }
         // LIST: one row; its height is the tallest block. The body wraps at
-        // the width left of the header (the BorderLayout's gap included).
-        int bodyAvailable = Math.max(0, available - headerSize.width - 12);
+        // the width the layout actually gives it: the header's (west) and the
+        // footer's (east) widths and the row gaps on BOTH sides of the body
+        // are taken, or a row with wide footer buttons would measure its text
+        // far wider than it renders and clip it.
+        int bodyAvailable = Math.max(0,
+                available - headerSize.width - footerSize.width - 2 * LIST_ROW_GAP);
         int bodyHeight = measuredBodyHeight(bodyAvailable);
         int rowHeight = Math.max(headerSize.height, Math.max(bodyHeight, footerSize.height));
         return insets.top + rowHeight + insets.bottom;
@@ -215,7 +225,7 @@ public class JIPipeDesktopCard extends JPanel {
         if (effectiveMode == JIPipeDesktopCardGrid.Mode.CARD) {
             naturalWidth = Math.max(headerSize.width, Math.max(bodySize.width, footerSize.width));
         } else {
-            naturalWidth = headerSize.width + 12 + bodySize.width + 12 + footerSize.width;
+            naturalWidth = headerSize.width + LIST_ROW_GAP + bodySize.width + LIST_ROW_GAP + footerSize.width;
         }
         int totalWidth = naturalWidth + insets.left + insets.right;
         return new Dimension(totalWidth, getPreferredHeight(totalWidth));
@@ -232,9 +242,10 @@ public class JIPipeDesktopCard extends JPanel {
             return 0;
         }
         if (body == bodyText) {
+            Dimension previous = bodyText.getSize();
             bodyText.setSize(Math.max(1, availableWidth), Short.MAX_VALUE);
             int height = bodyText.getPreferredSize().height;
-            bodyText.setSize(0, 0);
+            bodyText.setSize(previous);
             return height;
         }
         return body.getPreferredSize().height;

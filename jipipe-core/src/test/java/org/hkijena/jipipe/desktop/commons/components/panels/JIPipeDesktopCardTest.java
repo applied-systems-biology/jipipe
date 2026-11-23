@@ -15,7 +15,12 @@ package org.hkijena.jipipe.desktop.commons.components.panels;
 
 import org.junit.jupiter.api.Test;
 
+import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JTextArea;
+import javax.swing.JPanel;
+import java.awt.Component;
+import java.awt.Container;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -62,5 +67,61 @@ class JIPipeDesktopCardTest {
         withFooter.addFooterComponent(new JLabel("Ready"));
         assertTrue(withSubtitle.getPreferredHeight(400) > plain.getPreferredHeight(400));
         assertTrue(withFooter.getPreferredHeight(400) > plain.getPreferredHeight(400));
+    }
+
+    @Test
+    void listModeBodyIsMeasuredWithTheFooterAndBothGapsTaken() {
+        // The collapsed capability card's shape: header west, wrapping body
+        // center, footer with wide buttons east. The body must be measured at
+        // the width the layout actually gives it (the footer's width and BOTH
+        // BorderLayout gaps taken), or the text clips.
+        JIPipeDesktopCard card = new JIPipeDesktopCard();
+        card.setHeader(null, "MCP");
+        card.setBodyText("The combined prompt contains both attach transports and the agent picks whichever its client supports, so this description wraps across several lines at narrow row widths.");
+        JButton button = new JButton("Copy instructions for agent");
+        card.addFooterComponent(button);
+        card.setEffectiveMode(JIPipeDesktopCardGrid.Mode.LIST);
+        int width = 480;
+        card.setSize(width, card.getPreferredHeight(width));
+        layoutAll(card); // headless: no peer, so validate() is a no-op
+        JTextArea body = findTextArea(card);
+        int laidOutWidth = body.getWidth();
+        int laidOutHeight = body.getHeight();
+        assertTrue(laidOutWidth > 0 && laidOutWidth < width,
+                "the body shares the row with header and footer (laid out at " + laidOutWidth + ")");
+        // The laid-out body shows its whole text at the width it actually got.
+        body.setSize(laidOutWidth, Short.MAX_VALUE);
+        int needed = body.getPreferredSize().height;
+        assertTrue(needed <= laidOutHeight,
+                "no clipped text: needed " + needed + " but the body is " + laidOutHeight + " tall");
+    }
+
+    private static JTextArea findTextArea(Container container) {
+        for (Component child : container.getComponents()) {
+            if (child instanceof JTextArea textArea) {
+                return textArea;
+            }
+            if (child instanceof Container nested) {
+                JTextArea found = findTextArea(nested);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Headless layout cascade: a container without a native peer cannot
+     * {@code validate()}, so the levels are laid out explicitly, parents
+     * before children.
+     */
+    private static void layoutAll(Container container) {
+        container.doLayout();
+        for (Component child : container.getComponents()) {
+            if (child instanceof Container nested) {
+                layoutAll(nested);
+            }
+        }
     }
 }
