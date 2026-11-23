@@ -175,7 +175,7 @@ public class JIPipeDesktopAgentListItem extends JPanel {
      * background for that state. The chip is measured to the text in
      * {@link #paintComponent}, so it never assumes a text width.
      */
-    private static final class Chip extends JComponent {
+    static final class Chip extends JComponent {
         private final State state;
         private final Color foreground;
         private final Color background;

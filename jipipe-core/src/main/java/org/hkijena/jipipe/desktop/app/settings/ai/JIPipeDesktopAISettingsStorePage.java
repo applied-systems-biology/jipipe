@@ -24,6 +24,7 @@ import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityQuery;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopSettingsTab;
+import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCard;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCardGrid;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
@@ -210,19 +211,17 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
         List<AcpAgentCatalogEntry> entries = AcpAgentCatalog.loadCached(
                 runtime.getUserDir().resolve("ai/acp-registry.json"));
 
-        JPanel rows = new JPanel();
-        rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
-        rows.setOpaque(false);
+        JIPipeDesktopCardGrid rows = new JIPipeDesktopCardGrid();
+        rows.setMode(JIPipeDesktopCardGrid.Mode.LIST);
 
         // The built-in debug agent, first: always present (nothing to
         // install or uninstall), and its Chat action works - the picker
         // offers the same entry.
         AcpLaunchConfig debugConfig = runtime.resolveConfig(AcpDebugAgent.LAUNCH_CONFIG_ID);
         if (debugConfig != null) {
-            rows.add(new JIPipeDesktopAgentListItem(
-                    AcpDebugAgent.AGENT_NAME, "built-in",
-                    JIPipeDesktopAgentListItem.State.READY, "Chat", () ->
-                    projectWorkbench.startAIChatSession(debugConfig)));
+            rows.addCard(agentRow(AcpDebugAgent.AGENT_NAME, "built-in",
+                    new JIPipeDesktopAgentListItem.Chip(JIPipeDesktopAgentListItem.State.READY),
+                    "Chat", () -> projectWorkbench.startAIChatSession(debugConfig)));
         }
 
         // One row per catalog agent: the button carries the state, so no
@@ -249,42 +248,69 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
 
         for (AcpAgentCatalogEntry entry : installed) {
             String name = entry.name() != null ? entry.name() : entry.id();
-            rows.add(new JIPipeDesktopAgentListItem(
-                    name, entry.version(), JIPipeDesktopAgentListItem.State.READY, "Uninstall", () -> {
-                        if (!JIPipeDesktopDialogs.confirm(this, "Uninstall agent",
-                                "Remove the installed files of '" + name + "'?")) {
-                            return;
-                        }
-                        AcpAgentInstallRunner.uninstallAsync(runtime, entry.id(), name, this,
-                                () -> {
-                                    if (afterInstall != null) {
-                                        afterInstall.run();
-                                    }
-                                });
-                    }, false));
+            rows.addCard(agentRow(name, entry.version(), null, "Uninstall", () -> {
+                if (!JIPipeDesktopDialogs.confirm(this, "Uninstall agent",
+                        "Remove the installed files of '" + name + "'?")) {
+                    return;
+                }
+                AcpAgentInstallRunner.uninstallAsync(runtime, entry.id(), name, this,
+                        () -> {
+                            if (afterInstall != null) {
+                                afterInstall.run();
+                            }
+                        });
+            }));
         }
         for (AcpAgentCatalogEntry entry : installable) {
             final Runnable refresh = afterInstall;
-            rows.add(new JIPipeDesktopAgentListItem(
-                    entry.name() != null ? entry.name() : entry.id(), entry.version(),
-                    JIPipeDesktopAgentListItem.State.NOT_INSTALLED, "Install", () ->
+            rows.addCard(agentRow(entry.name() != null ? entry.name() : entry.id(), entry.version(),
+                    null, "Install", () ->
                     AcpAgentInstallRunner.installAsync(runtime, entry, workbench, this,
                             () -> {
                                 if (refresh != null) {
                                     refresh.run();
                                 }
                             },
-                            null), false));
+                            null)));
         }
         for (AcpAgentCatalogEntry entry : unavailable) {
             // No usable distribution on this machine: a disabled button states
             // the row's situation (never a dead action, never nothing).
-            rows.add(new JIPipeDesktopAgentListItem(
-                    entry.name() != null ? entry.name() : entry.id(), entry.version(),
-                    JIPipeDesktopAgentListItem.State.NOT_INSTALLED, "Unavailable", null, false));
+            rows.addCard(agentRow(entry.name() != null ? entry.name() : entry.id(), entry.version(),
+                    null, "Unavailable", null));
         }
         section.add(rows, BorderLayout.CENTER);
         return section;
+    }
+
+    /**
+     * One agent row as a list-mode card: the header carries the agent's name
+     * and its meta line (no icon - the rows carry none), the footer carries
+     * the optional state chip and the action button. A null action renders
+     * the DISABLED button with its label (the row states its situation
+     * without offering a dead action), the same rule the agent list item
+     * applies.
+     *
+     * @param name        the agent's display name
+     * @param meta        the meta line (version, "built-in"), may be null
+     * @param chip        the state chip, or null (the button carries the state)
+     * @param actionLabel the action button's text
+     * @param action      the action, or null for a disabled button
+     * @return the row card
+     */
+    private static JIPipeDesktopCard agentRow(String name, String meta,
+                                              JIPipeDesktopAgentListItem.Chip chip,
+                                              String actionLabel, Runnable action) {
+        JIPipeDesktopCard card = new JIPipeDesktopCard();
+        card.setHeader(null, name, meta);
+        if (chip != null) {
+            card.addFooterComponent(chip);
+        }
+        JButton button = UIUtils.createButton(actionLabel, null, action != null ? action : () -> {
+        });
+        button.setEnabled(action != null);
+        card.addFooterComponent(button);
+        return card;
     }
 
     /**
