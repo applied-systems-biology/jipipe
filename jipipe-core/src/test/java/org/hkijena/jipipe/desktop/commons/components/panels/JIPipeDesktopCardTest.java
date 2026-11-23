@@ -182,4 +182,47 @@ class JIPipeDesktopCardTest {
         layoutAll(card);
         assertEquals(11, boundsIn(card, value).x, "the body value sits at the card's padding inset");
     }
+
+    @Test
+    void cardsSurviveTheFirstFormPanelLayoutPassUnclipped() {
+        // The statistics page's reported whitespace: the page nests the grid
+        // and full-width chart cards in a FormPanel (GridBagLayout, scroll).
+        // On the FIRST layout pass after a rebuild the content is momentarily
+        // measured taller than the container, GridBagLayout recomputes with
+        // the components' MINIMUM sizes and (no row weights) centers the
+        // block: the cards collapsed to bare header strips and a large
+        // whitespace appeared above them, until a resize forced a second
+        // pass. The card's minimum size must equal its preferred size so the
+        // minimum-size pass cannot clip it.
+        JIPipeDesktopCardGrid grid = new JIPipeDesktopCardGrid();
+        grid.setMinCardWidth(260);
+        JIPipeDesktopCard value = new JIPipeDesktopCard();
+        value.setHeader(null, "Machine ID");
+        value.setBody(new JLabel("value"));
+        grid.addCard(value);
+
+        JIPipeDesktopFormPanel formPanel = new JIPipeDesktopFormPanel(JIPipeDesktopFormPanel.WITH_SCROLLING);
+        formPanel.addWideToForm(grid);
+        JIPipeDesktopCard chart = new JIPipeDesktopCard();
+        chart.setHeader(null, "History");
+        JPanel fakeChart = new JPanel();
+        fakeChart.setPreferredSize(new java.awt.Dimension(400, 250));
+        JPanel chartBody = new JPanel(new java.awt.BorderLayout());
+        chartBody.setOpaque(false);
+        chartBody.add(fakeChart, java.awt.BorderLayout.CENTER);
+        chart.setBody(chartBody);
+        formPanel.addWideToForm(chart);
+        formPanel.addVerticalGlue();
+
+        JPanel wrapper = new JPanel(new java.awt.BorderLayout());
+        wrapper.add(formPanel, java.awt.BorderLayout.CENTER);
+        wrapper.setSize(1600, 900);
+        wrapper.doLayout();
+        layoutAll(wrapper);
+
+        assertEquals(chart.getPreferredSize().height, chart.getHeight(),
+                "the chart card keeps its preferred height on the first pass");
+        assertTrue(boundsIn(formPanel, grid).y < 40,
+                "the content block is top-aligned, not centered (grid y = " + boundsIn(formPanel, grid).y + ")");
+    }
 }

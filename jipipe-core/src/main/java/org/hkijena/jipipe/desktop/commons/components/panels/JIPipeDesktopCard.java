@@ -253,6 +253,19 @@ public class JIPipeDesktopCard extends JPanel {
     }
 
     /**
+     * A card never consents to being smaller than its content: its minimum
+     * size is its preferred size (the same contract the grid's layout already
+     * applies). Form-panel hosts run a GridBagLayout minimum-size pass when
+     * the content is momentarily measured taller than the container (the
+     * first layout after a rebuild); with the layout default minimum the
+     * cards collapsed to bare header strips for that pass.
+     */
+    @Override
+    public Dimension getMinimumSize() {
+        return getPreferredSize();
+    }
+
+    /**
      * Measures the body's height at the given available width: the wrapping
      * text area is measured height-for-width (laid out at the width, then the
      * wrapped height is read back); other bodies report their natural

@@ -175,6 +175,11 @@ public class JIPipeDesktopStatisticsUI extends JIPipeDesktopProjectWorkbenchPane
                 valueGrid.addCard(createInfoCard(item));
             }
         }
+        // The glue row absorbs the extra vertical space (weighty 1): without
+        // it GridBagLayout centers the content block in the taller viewport,
+        // which read as a large whitespace above the cards until the next
+        // layout pass (a window resize) removed it.
+        cardsPanel.addVerticalGlue();
 
         cardsPanel.revalidate();
         cardsPanel.repaint();
