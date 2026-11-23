@@ -316,6 +316,30 @@ public class ArrangeOperationsTest {
     }
 
     @Test
+    void arrangeApplyNotifiesGraphChangeListeners() {
+        // Same contract as move_node's event: an open canvas applies the new
+        // positions only in its graph-changed handler, so the apply must emit
+        // the event exactly once. A preview writes nothing and must stay silent.
+        assumeTrue(hasNodeType(COMMENT_NODE_ID) && hasNodeType(TEXT_BOX_NODE_ID)
+                        && hasNodeType(DUMMY_ALGORITHM_NODE_ID),
+                "node types not registered - skipping");
+
+        Fixture fixture = createFixture();
+        java.util.concurrent.atomic.AtomicInteger changes = new java.util.concurrent.atomic.AtomicInteger();
+        fixture.project().getGraph().getGraphChangedEventEmitter().subscribeWeak(
+                event -> changes.incrementAndGet());
+
+        new ArrangeOperations.ArrangeNodes().execute(fixture.ctx(),
+                arrangeParams(compartmentRef(fixture), null));
+        assertEquals(0, changes.get(), "a preview must not emit a graph change event");
+
+        new ArrangeOperations.ArrangeNodes().execute(fixture.ctx(),
+                arrangeParams(compartmentRef(fixture), true));
+        assertEquals(1, changes.get(),
+                "the apply must publish exactly one graph change event so open canvases refresh");
+    }
+
+    @Test
     void arrangeExcludesNotes() {
         assumeTrue(hasNodeType(COMMENT_NODE_ID) && hasNodeType(TEXT_BOX_NODE_ID)
                         && hasNodeType(DUMMY_ALGORITHM_NODE_ID),

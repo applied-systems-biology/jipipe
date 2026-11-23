@@ -222,6 +222,28 @@ public class ModificationOperationsTest {
     }
 
     @Test
+    void moveNodeNotifiesGraphChangeListeners() {
+        // An open canvas learns a node's new position ONLY through the graph's
+        // change event (JIPipeDesktopGraphCanvasUI.onGraphChanged calls
+        // moveToStoredGridLocation on every node UI). A location write that
+        // emits nothing leaves the canvas stale until the user re-opens it.
+        assumeTrue(hasNodeType(COMMENT_NODE_ID), COMMENT_NODE_ID + " node type not registered - skipping");
+        JIPipeProject project = createProject();
+        AutomationContext ctx = createContext(project);
+        JIPipeProjectCompartment compartment = onlyCompartment(project);
+        JIPipeGraphNode node = JIPipe.createNode(COMMENT_NODE_ID);
+        project.getGraph().insertNode(node, compartment.getProjectCompartmentUUID());
+        java.util.concurrent.atomic.AtomicInteger changes = new java.util.concurrent.atomic.AtomicInteger();
+        project.getGraph().getGraphChangedEventEmitter().subscribeWeak(
+                event -> changes.incrementAndGet());
+
+        JIPipeAutomationAPI.moveNode(ctx, project.getGraph().getAliasIdOf(node), 3, 4);
+
+        assertEquals(1, changes.get(),
+                "the move must publish exactly one graph change event so open canvases refresh");
+    }
+
+    @Test
     void moveNodeUnknownNodeReturnsError() {
         JIPipeProject project = createProject();
         AutomationContext ctx = createContext(project);

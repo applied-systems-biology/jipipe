@@ -145,6 +145,12 @@ public class ArrangeOperations {
                 position.put("x", location.x);
                 position.put("y", location.y);
             }
+            if (apply) {
+                // One event after the whole layout was written: an open canvas
+                // applies the new positions only in its graph-changed handler
+                // (the same contract move_node fulfills).
+                graph.getGraphChangedEventEmitter().emit(new JIPipeGraph.GraphChangedEvent(graph));
+            }
             ObjectNode data = mapper.createObjectNode();
             data.set("positions", positions);
             data.put("applied", apply);

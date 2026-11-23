@@ -638,6 +638,12 @@ public final class JIPipeAutomationAPI {
         UUID compartmentUuid = graph.getCompartmentUUIDOf(node);
         Point previous = node.getNodeUILocationWithin(StringUtils.nullToEmpty(compartmentUuid));
         node.setNodeUILocationWithin(compartmentUuid, new Point(x, y));
+        // The graph change event is the ONLY way an open canvas learns the
+        // new position (its onGraphChanged re-reads the stored locations of
+        // every node UI): without it the view stays stale until the user
+        // re-opens the compartment. The drag path does not need it (the
+        // canvas repaints itself), the remote write does.
+        graph.getGraphChangedEventEmitter().emit(new JIPipeGraph.GraphChangedEvent(graph));
         ObjectNode data = mapper.createObjectNode();
         data.put("node", graph.getAliasIdOf(node));
         UUID uuid = graph.getUUIDOf(node);
