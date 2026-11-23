@@ -257,6 +257,32 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     }
 
     /**
+     * Rebuilds the New button's popup: the first item starts a session with
+     * the last-used agent (the same default {@link #startNewSessionDefault()}
+     * resolves); "Choose agent..." opens the agent picker. When no last
+     * agent resolves, only the picker item remains.
+     *
+     * @param menu the popup to rebuild
+     */
+    private void reloadNewSessionMenu(JPopupMenu menu) {
+        menu.removeAll();
+        String lastAgent = AIApplicationSettings.getInstance().getLastAcpAgent();
+        AcpLaunchConfig config = lastAgent != null && !lastAgent.isBlank()
+                ? ensureRuntime().resolveConfig(lastAgent)
+                : null;
+        if (config != null) {
+            JMenuItem last = new JMenuItem("New session (" + config.getName() + ")",
+                    JIPipe.RESOURCES.getIcon16("actions/document-new.png"));
+            last.addActionListener(e -> startNewSession(config));
+            menu.add(last);
+        }
+        JMenuItem choose = new JMenuItem("Choose agent...",
+                JIPipe.RESOURCES.getIcon16("actions/comments.png"));
+        choose.addActionListener(e -> startNewSessionWithPicker());
+        menu.add(choose);
+    }
+
+    /**
      * Opens the agent chooser dialog unconditionally (the public entry point
      * for an explicit agent choice): the picker is modal, so the current view
      * (session list or an open chat) stays put and is left unchanged when the
@@ -375,6 +401,15 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         showCard(CARD_CHAT);
         backToSessionListButton.setVisible(true);
         chatUI.getChatLog().setEntries(transcriptEntries(record));
+        // An empty transcript (a fresh session) renders one guidance entry:
+        // without it the chat is a blank wall and the prompt window is not
+        // discoverable. UI-only: it never enters the record's transcript, so
+        // a restored session does not repeat it.
+        if (record.getTranscript() == null || record.getTranscript().isEmpty()) {
+            chatUI.appendUiEntry(JIPipeDesktopAcpEntryType.NOTICE,
+                    "You can now type into the prompt window below to talk to "
+                            + agentNameOf(record) + ".");
+        }
         // The context indicator reflects the last usage the record saw
         // (usage updates are not transcript rows; see update()).
         AcpTranscriptEntry storedUsage = lastUsageEntry(record);
@@ -892,7 +927,6 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         // in the AI settings, not as a permanently visible label.
         JPanel header = new JPanel(new BorderLayout(8, 0));
         header.setOpaque(false);
-        header.setBorder(UIUtils.createEmptyBorder(6));
         header.add(backToSessionListButton, BorderLayout.WEST);
         JPanel titleBlock = new JPanel();
         titleBlock.setOpaque(false);
@@ -902,16 +936,25 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         titleBlock.add(headerTitle);
         titleBlock.add(headerMeta);
         header.add(titleBlock, BorderLayout.CENTER);
+        // The bottom border separates the header row from the card below it
+        // (the session list read as one block with the header before it).
+        header.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, ThemeUtils.getCurrentStyle().getBorderColor()),
+                UIUtils.createEmptyBorder(6)));
         JButton openSettingsButton = UIUtils.createIconOnlyButton("Open AI settings",
                 JIPipe.RESOURCES.getIcon16("actions/configure.png"), () ->
                         getDesktopProjectWorkbench().openSettingsSection(
                                 SettingsScope.APPLICATION, "org.hkijena.jipipe:ai-store"));
         // The new-session action lives here, to the RIGHT of the settings
         // gear, and is always available (from the list it starts a session;
-        // in an open chat it starts the next one).
+        // in an open chat it starts the next one). The button opens a
+        // reloadable popup: the first item starts a session with the
+        // last-used agent, "Choose agent..." opens the picker.
         this.newSessionButton = UIUtils.createButton("New",
-                JIPipe.RESOURCES.getIcon16("actions/document-new.png"),
-                this::startNewSessionDefault);
+                JIPipe.RESOURCES.getIcon16("actions/document-new.png"), null);
+        this.newSessionButton.setToolTipText("Start a new AI session");
+        UIUtils.addReloadablePopupMenuToButton(this.newSessionButton, new JPopupMenu(),
+                this::reloadNewSessionMenu);
         JPanel headerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
         headerActions.setOpaque(false);
         headerActions.add(openSettingsButton);

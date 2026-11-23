@@ -54,6 +54,12 @@ public class AcpDebugAgentProcess {
     private volatile String sessionId = "";
     private volatile String currentMode = "build";
     private volatile String currentModel = "mock-small";
+    /**
+     * The simulated context usage of the session (the usage_update feed):
+     * grows per turn so the chat toolbar's context ring is testable without
+     * a real agent.
+     */
+    private volatile long usedTokens = 12_345;
     private volatile boolean cancelled = false;
     /** The id of the outstanding {@code session/request_permission} request, or 0. */
     private volatile int outstandingPermissionRequestId = 0;
@@ -137,7 +143,10 @@ public class AcpDebugAgentProcess {
             case "session/new" -> sendResult(id, newSessionResult());
             case "session/load" -> {
                 sessionId = params.path("sessionId").asText(sessionId);
-                sendResult(id, mapper.createObjectNode());
+                // Same body shape as session/new: the client rebuilds its
+                // mode and model controls from the load response, so an
+                // empty body hides them on a restored session.
+                sendResult(id, sessionStateResult());
             }
             case "session/prompt" -> handlePrompt(id, params);
             case "session/set_mode" -> {
@@ -184,6 +193,15 @@ public class AcpDebugAgentProcess {
 
     private JsonNode newSessionResult() {
         sessionId = "debug-agent-session-" + nextSessionNumber.incrementAndGet();
+        return sessionStateResult();
+    }
+
+    /**
+     * The session state that both {@code session/new} and {@code
+     * session/load} answer with: the session id, the modes, and the config
+     * options. The load variant keeps the loaded session's id.
+     */
+    private JsonNode sessionStateResult() {
         ObjectNode result = mapper.createObjectNode();
         result.put("sessionId", sessionId);
 
@@ -268,6 +286,7 @@ public class AcpDebugAgentProcess {
                 case "/mcp" -> runMcp();
                 default -> runGreeting(prompt);
             }
+            reportUsage();
             sendResult(id, stopReasonResult(cancelled ? "cancelled" : "end_turn"));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -378,12 +397,29 @@ public class AcpDebugAgentProcess {
     }
 
     private void runUsage() {
+        sendUpdate(usageUpdate());
+        streamChunks(new String[]{"Usage update sent: 12,345 of 200,000 tokens."});
+    }
+
+    /**
+     * Reports the session's simulated context usage (one usage_update per
+     * turn, like a real agent): the used tokens grow by a fixed step per
+     * turn, the context window is constant.
+     */
+    private void reportUsage() {
+        if (cancelled) {
+            return;
+        }
+        usedTokens = Math.min(200_000, usedTokens + 1_500);
+        sendUpdate(usageUpdate());
+    }
+
+    private ObjectNode usageUpdate() {
         ObjectNode update = mapper.createObjectNode();
         update.put("sessionUpdate", "usage_update");
-        update.put("used", 12345);
-        update.put("size", 200000);
-        sendUpdate(update);
-        streamChunks(new String[]{"Usage update sent: 12,345 of 200,000 tokens."});
+        update.put("used", usedTokens);
+        update.put("size", 200_000);
+        return update;
     }
 
     private void runMcp() {

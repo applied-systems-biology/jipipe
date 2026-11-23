@@ -171,7 +171,17 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
             @Override
             public void mouseClicked(MouseEvent e) {
                 int index = sessionList.locationToIndex(e.getPoint());
-                if (index >= 0 && sessionSelectedCallback != null) {
+                if (index < 0) {
+                    return;
+                }
+                // locationToIndex answers the CLOSEST row: without the bounds
+                // check, a click into the empty space below the rows selects
+                // the last one.
+                Rectangle bounds = sessionList.getCellBounds(index, index);
+                if (bounds == null || !bounds.contains(e.getPoint())) {
+                    return;
+                }
+                if (sessionSelectedCallback != null) {
                     sessionSelectedCallback.accept(sessionList.getModel().getElementAt(index));
                 }
             }
@@ -185,14 +195,16 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
     }
 
     /**
-     * A row of the session list: the session title (or its truncated id) and
-     * its update time, with the agent's display name as the meta line. An
-     * inner (non-static) class: it reads the refresh-time agent names of its
-     * owning panel.
+     * A row of the session list: the agent indicator (the same left-hand
+     * accent bar the add-nodes panel's rows have), the session title (or its
+     * truncated id), and its update time, with the agent's display name as
+     * the meta line. An inner (non-static) class: it reads the refresh-time
+     * agent names of its owning panel.
      */
     private final class SessionListCellRenderer extends JPanel implements ListCellRenderer<AcpSessionRecord> {
         private final JLabel title = new JLabel();
         private final JLabel meta = new JLabel();
+        private final IndicatorBar indicator = new IndicatorBar();
 
         SessionListCellRenderer() {
             super(new BorderLayout(8, 0));
@@ -205,6 +217,7 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
             left.setOpaque(false);
             left.add(title, BorderLayout.NORTH);
             left.add(meta, BorderLayout.CENTER);
+            add(indicator, BorderLayout.WEST);
             add(left, BorderLayout.CENTER);
         }
 
@@ -220,7 +233,9 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
             if (value == null) {
                 title.setText("");
                 meta.setText("");
+                indicator.setColor(null);
             } else {
+                indicator.setColor(agentIndicatorColor(value.getLaunchConfigId()));
                 String titleText = value.getTitle() != null && !value.getTitle().isBlank()
                         ? value.getTitle()
                         : value.getId();
@@ -241,5 +256,49 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
                     : record.getCreatedAtEpochMs();
             return TIME_FORMAT.format(Instant.ofEpochMilli(time));
         }
+    }
+
+    /**
+     * The row's left-hand accent bar: a rounded vertical strip colored by
+     * the session's agent (the add-nodes panel's rows carry the same bar,
+     * colored by function). Height follows the row.
+     */
+    private static final class IndicatorBar extends JPanel {
+        private Color color;
+
+        IndicatorBar() {
+            setOpaque(false);
+            setPreferredSize(new Dimension(6, 36));
+        }
+
+        void setColor(Color color) {
+            this.color = color;
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            if (color == null) {
+                return;
+            }
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(color);
+            g2.fillRoundRect(0, 2, getWidth(), Math.max(0, getHeight() - 4), 6, 6);
+            g2.dispose();
+        }
+    }
+
+    /**
+     * @param launchConfigId the session's launch config id, may be null
+     * @return a stable, distinct accent color for the session's agent (the
+     *         hue derives from the id's hash, the saturation and brightness
+     *         are fixed pastel values)
+     */
+    private static Color agentIndicatorColor(String launchConfigId) {
+        int hash = (launchConfigId == null ? "" : launchConfigId).hashCode();
+        float hue = (Math.abs(hash) % 360) / 360f;
+        return Color.getHSBColor(hue, 0.35f, 0.80f);
     }
 }
