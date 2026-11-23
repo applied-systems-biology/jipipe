@@ -101,8 +101,27 @@ Status legend: [ ] open, [x] done
   132 KB base64 previews inline; export_graph_image missing (6-8 calls per
   compartment today). What worked: one-shot query_graph, screenshot pipeline,
   job-status progress, structured errors.
-- [ ] Work the ranked list top-down (item 1, set_parameter conversion, is a
-  direct fix - start there, not in a brainstorm).
+- [x] Item 1 DONE: set_parameter conversion fixed (8b0cb21c22) - the second
+  agent's bug list confirmed the root causes independently. See the analysis
+  doc's cross-check section for the merged findings.
+- [ ] Work the ranked list top-down. Remaining after item 1:
+- [ ] I-a. query_data returns empty results for cached slots that have data
+  (Cellpose ROI/Labels, ResultsTableData outputs) while export_data writes
+  the full data - clients cannot inspect cached data without exporting.
+- [ ] I-b. export_data must fail loudly: reject uncached slots with a hard
+  error (currently ok-shaped payload, zero files written), surface tool
+  failures as MCP errors (invalid format came back inside the payload), and
+  use unique filenames when multiple exports target one dir (silent
+  overwrite).
+- [ ] I-c. set_parameter key errors should enumerate the node's available
+  keys (or the nested prefix): flat `custom-annotation-matching` fails,
+  the working key is `jipipe:data-batch-generation/custom-annotation-matching`.
+- [ ] I-d. arrange_nodes PREVIEW timed out for a 20-node compartment
+  (advertised as cheap) - profile or bound it.
+- [ ] I-e. Schema stability across snapshots: remove_node's argument was
+  renamed `node` -> `node-id` between 2566 and 2596; renaming persisted
+  tool schemas breaks caching clients. Consider aliases or a deprecation
+  window (release-process consideration).
 
 ## E. Copy-instructions button missing on the MCP capability card (screenshot)
 - [x] The AI store's MCP capability card shows only the Ready chip + Configure

@@ -12,6 +12,34 @@ auto-placer, and the MCP performance item). Line references `L<n>` point into
 the session log. The full per-tool inventory and all evidence live in the
 analysis conversation; this doc records the conclusions and the ranked actions.
 
+## Cross-check against the second agent's bug list (2026-11-23)
+
+The user relayed an independent bug list from another agent session (some
+already filed as GitLab #1393). Cross-check result:
+
+- **Confirmed by both sessions**: set_parameter list params broken
+  (FIXED 8b0cb21c22 - their root cause matches: convertParameterValue
+  falls through returning the raw String), set_parameter enums broken
+  (FIXED 8b0cb21c22 - their root cause matches: Enum.valueOf with
+  toUpperCase), export_data silent no-op on uncached slots (ledgered
+  below, item 2), permission asks never surfaced (already #1393 bug 3).
+- **New, verified by the second session**:
+  - `query_data` returns empty results (rowCount 0) for cached slots that
+    DO have data (Cellpose ROI/Labels, ResultsTableData outputs) while
+    export_data writes the full data - clients cannot inspect cached data
+    without exporting (added to the queue as I-a).
+  - set_parameter key errors don't hint at nested paths: flat key
+    `custom-annotation-matching` fails; the working key is
+    `jipipe:data-batch-generation/custom-annotation-matching`; the error
+    should enumerate sibling keys (queue item I-b).
+  - `arrange_nodes` PREVIEW timed out for a 20-node compartment over MCP -
+    worth a look since the op is advertised as cheap (queue item I-c).
+  - Multiple exports to one target dir silently overwrite each other
+    (fixed `data.ome.tif` filename) - fold into the export_data item.
+- **Process note (not a bug)**: remove_node's argument was renamed
+  `node` -> `node-id` between snapshots 2566 and 2596; schema stability
+  across snapshots should be a release consideration (queue item I-d).
+
 ## Hard defects found (fix directly, not in a brainstorm)
 
 1. **`set_parameter` value conversion is broken for non-primitive types**
