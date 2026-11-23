@@ -184,6 +184,40 @@ class JIPipeDesktopCardTest {
     }
 
     @Test
+    void aWrappingFooterGrowsTheCardInsteadOfClippingItsButtons() {
+        // The MCP capability card's reported bug: chip + Configure + "Copy
+        // instructions for agent" need more width than a narrow column gives
+        // the footer, so FlowLayout wraps the last component onto a second
+        // row. The card's height must include that row: measured as a single
+        // row, the wrapped button was laid out at y=36 inside a 36px footer
+        // and clipped away entirely.
+        JIPipeDesktopCard card = new JIPipeDesktopCard();
+        card.setHeader(null, "MCP");
+        card.setBodyText("MCP service exposing JIPipe operations to agents");
+        card.addFooterComponent(new JLabel("Ready"));
+        card.addFooterComponent(new JButton("Configure"));
+        JButton copy = new JButton("Copy instructions for agent to connect this server");
+        card.addFooterComponent(copy);
+        int width = 325;
+        int height = card.getPreferredHeight(width);
+        card.setSize(width, height);
+        layoutAll(card);
+
+        assertTrue(copy.getWidth() > 0, "the copy button must be laid out");
+        assertEquals(height, card.getPreferredSize().height,
+                "the card's preferred size at its laid-out width must equal its measured height");
+        // The footer is the copy button's parent (the card content pane hosts
+        // the footer block directly)
+        Container footer = copy.getParent();
+        Rectangle footerInCard = SwingUtilities.convertRectangle(footer.getParent(), footer.getBounds(), card);
+        Rectangle buttonInCard = SwingUtilities.convertRectangle(footer, copy.getBounds(), card);
+        int bottomInCard = buttonInCard.y + buttonInCard.height;
+        assertTrue(bottomInCard <= card.getHeight(),
+                "the wrapped footer row must fit inside the card: button " + buttonInCard
+                        + " (footer " + footerInCard + ") vs card height " + card.getHeight());
+    }
+
+    @Test
     void cardsSurviveTheFirstFormPanelLayoutPassUnclipped() {
         // The statistics page's reported whitespace: the page nests the grid
         // and full-width chart cards in a FormPanel (GridBagLayout, scroll).

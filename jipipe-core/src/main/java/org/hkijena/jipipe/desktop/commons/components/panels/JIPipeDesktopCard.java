@@ -61,7 +61,7 @@ public class JIPipeDesktopCard extends JPanel {
     private final JPanel headerBlock = new JPanel();
     private JComponent body;
     private JTextArea bodyText;
-    private JPanel footerBlock;
+    private FooterPanel footerBlock;
     private final JPanel cardContentPane = new JPanel();
     private final JPanel listContentPane = new JPanel();
     private JIPipeDesktopCardGrid.Mode effectiveMode = JIPipeDesktopCardGrid.Mode.CARD;
@@ -172,7 +172,7 @@ public class JIPipeDesktopCard extends JPanel {
             // first and AFTER the last component, which would inset the row
             // against the card's padding. The spacing lives in the struts
             // between the components.
-            footerBlock = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+            footerBlock = new FooterPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
             footerBlock.setOpaque(false);
             // A sibling at the default 0.5 alignment would shift the content
             // pane's alignment frame (see the constructor comment)
@@ -222,7 +222,8 @@ public class JIPipeDesktopCard extends JPanel {
         Dimension footerSize = footerBlock != null ? footerBlock.getPreferredSize() : new Dimension();
         if (effectiveMode == JIPipeDesktopCardGrid.Mode.CARD) {
             int bodyHeight = measuredBodyHeight(available);
-            return insets.top + headerSize.height + bodyHeight + footerSize.height + insets.bottom;
+            int footerHeight = measuredFooterHeight(available);
+            return insets.top + headerSize.height + bodyHeight + footerHeight + insets.bottom;
         }
         // LIST: one row; its height is the tallest block. The body wraps at
         // the width the layout actually gives it: the header's (west) and the
@@ -249,7 +250,20 @@ public class JIPipeDesktopCard extends JPanel {
             naturalWidth = headerSize.width + LIST_ROW_GAP + bodySize.width + LIST_ROW_GAP + footerSize.width;
         }
         int totalWidth = naturalWidth + insets.left + insets.right;
-        return new Dimension(totalWidth, getPreferredHeight(totalWidth));
+        // The height must be measured at the width the card will ACTUALLY get.
+        // Once the grid has sized the card, the natural width (often the
+        // footer's single-row width) can be wider than the column, and a
+        // footer that fits one row at its natural width wraps at the narrower
+        // column width: measuring at the natural width reported a height
+        // without that row and clipped it.
+        int height = getPreferredHeight(totalWidth);
+        if (getWidth() > 0 && getWidth() < totalWidth) {
+            // Never report less than the height the card needs at the width it
+            // actually occupies: the parent may keep the card narrower than its
+            // natural width, and there a wrapping footer needs more rows.
+            height = Math.max(height, getPreferredHeight(getWidth()));
+        }
+        return new Dimension(totalWidth, height);
     }
 
     /**
@@ -283,6 +297,20 @@ public class JIPipeDesktopCard extends JPanel {
             return height;
         }
         return body.getPreferredSize().height;
+    }
+
+    /**
+     * Measures the footer's height at the given width by the same row
+     * breaking FlowLayout performs: a footer whose components need more width
+     * than the card offers grows to a second row. Measuring its single-row
+     * preferred height clipped the wrapped components (the MCP capability
+     * card's "Copy instructions" button disappeared entirely).
+     *
+     * @param availableWidth the card content width
+     * @return the footer's height, 0 without a footer
+     */
+    private int measuredFooterHeight(int availableWidth) {
+        return footerBlock != null ? footerBlock.getWrappedHeight(availableWidth) : 0;
     }
 
     /**
@@ -386,5 +414,81 @@ public class JIPipeDesktopCard extends JPanel {
         applyFooterMode();
         revalidate();
         repaint();
+    }
+
+    /**
+     * The footer row: a FlowLayout panel that reports the height of its
+     * WRAPPED rows for a given width. A plain FlowLayout panel always reports
+     * its single-row preferred height, so a BoxLayout parent (the card's
+     * content pane) would give it one row and the wrapped components were
+     * laid out below its bottom edge - the MCP capability card's "Copy
+     * instructions" button disappeared that way.
+     */
+    private static final class FooterPanel extends JPanel {
+
+        private static final long serialVersionUID = 1L;
+
+        FooterPanel(FlowLayout layout) {
+            super(layout);
+        }
+
+        /**
+         * The height of the rows the footer wraps into at the given width.
+         * Mirrors FlowLayout.layoutContainer's own row breaking exactly
+         * (it wraps against width - insets - hgap*2 and advances by
+         * vgap + rowHeight per row).
+         *
+         * @param availableWidth the width the footer will be laid out at
+         * @return the wrapped height, at least the single-row height
+         */
+        int getWrappedHeight(int availableWidth) {
+            FlowLayout layout = (FlowLayout) getLayout();
+            Insets insets = getInsets();
+            int maxWidth = Math.max(1, availableWidth - insets.left - insets.right - layout.getHgap() * 2);
+            int x = 0;
+            int rowHeight = 0;
+            int totalHeight = 0;
+            for (Component component : getComponents()) {
+                if (!component.isVisible()) {
+                    continue;
+                }
+                Dimension pref = component.getPreferredSize();
+                if (x == 0 || x + pref.width <= maxWidth) {
+                    if (x > 0) {
+                        x += layout.getHgap();
+                    }
+                    x += pref.width;
+                    rowHeight = Math.max(rowHeight, pref.height);
+                } else {
+                    x = pref.width;
+                    totalHeight += layout.getVgap() + rowHeight;
+                    rowHeight = pref.height;
+                }
+            }
+            totalHeight += rowHeight + insets.top + insets.bottom;
+            return totalHeight;
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            Dimension preferred = super.getPreferredSize();
+            // The hosting BoxLayout queries this BEFORE laying the footer out,
+            // so the footer's own width is still 0: use the width the
+            // container is about to give it, or a wrapping footer reports one
+            // row and its last components are clipped below its bottom edge.
+            int width = getWidth();
+            if (width <= 0 && getParent() != null) {
+                width = getParent().getWidth();
+            }
+            if (width > 0) {
+                preferred.height = Math.max(preferred.height, getWrappedHeight(width));
+            }
+            return preferred;
+        }
+
+        @Override
+        public Dimension getMinimumSize() {
+            return getPreferredSize();
+        }
     }
 }
