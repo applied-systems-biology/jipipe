@@ -67,10 +67,11 @@ public class ArrangeOperations {
 
         @Override
         public String getDescription() {
-            return "Arrange the algorithm nodes of a compartment in topological layers and return the proposed positions "
-                    + "(grid cells, 1 cell = 25 px). PREVIEW BY DEFAULT: nothing is written unless apply is true - "
-                    + "arranging rewrites every stored position in the compartment and is not recoverable, so inspect "
-                    + "the proposal first. Canvas notes and comments are excluded from the layout and keep their positions";
+            return "Arrange the algorithm nodes of a WHOLE COMPARTMENT in topological layers and return the proposed positions "
+                    + "(grid cells, 1 cell = 25 px). This rewrites every stored position: do not use it to fix a single "
+                    + "node - move_node places one node. PREVIEW BY DEFAULT: nothing is written unless apply is true - "
+                    + "arranging is not recoverable, so inspect the proposal first. Canvas notes and comments are "
+                    + "excluded from the layout and keep their positions";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()

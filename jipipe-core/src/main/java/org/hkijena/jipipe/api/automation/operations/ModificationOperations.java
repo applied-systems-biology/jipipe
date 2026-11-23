@@ -35,14 +35,14 @@ public class ModificationOperations {
 
         @Override
         public String getDescription() {
-            return "Add a node to a compartment";
+            return "Add a node to a compartment. x and y are GRAPH coordinates on the compartment canvas in grid cells (1 cell = 25 px), not screen pixels: a node placed far outside the visible area is still in the graph, and move_node brings it into view. The response reports the coordinates the node was placed at";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
                 .string("compartment-id", "Compartment to add the node to (UUID or alias); omit to add the node without a compartment")
                 .string("node-type-id", "The id of the node type to add, as returned by list_algorithms").required()
-                .integer("x", "Initial node position on the canvas (default 0)")
-                .integer("y", "Initial node position on the canvas (default 0)")
+                .integer("x", "Graph canvas column in grid cells (1 cell = 25 px), not screen pixels (default 0)")
+                .integer("y", "Graph canvas row in grid cells (1 cell = 25 px), not screen pixels (default 0)")
                 .build();
 
         @Override
@@ -67,9 +67,14 @@ public class ModificationOperations {
             int x = params.has("x") ? params.get("x").asInt() : 0;
             int y = params.has("y") ? params.get("y").asInt() : 0;
             String alias = JIPipeAutomationAPI.addNode(ctx, compartment, nodeType, x, y);
-            // Result payload key: the kebab-case convention applies to input parameters only
+            // Result payload key: the kebab-case convention applies to input parameters only.
+            // The placement coordinates are echoed so an out-of-view placement
+            // (e.g. screen pixels mistaken for graph cells) is visible in the
+            // result instead of only on the canvas.
             ObjectNode result = new ObjectMapper().createObjectNode();
             result.put("nodeId", alias);
+            result.put("x", x);
+            result.put("y", y);
             return result;
         }
     }
@@ -129,13 +134,13 @@ public class ModificationOperations {
 
         @Override
         public String getDescription() {
-            return "Move a node to a grid position (1 cell = 25 px). Works on any node, including canvas notes. No overlap checks are applied: notes may be placed on top of nodes. Use arrange_nodes for automatic topological layout. An open graph canvas shows the new position after its next refresh";
+            return "Move a single node to a grid position (1 cell = 25 px, graph coordinates, not screen pixels). Works on any node, including canvas notes, and shows immediately in an open canvas. This is the way to place ONE node (e.g. bringing a far-out node into view): reserve arrange_nodes for laying out a whole compartment. No overlap checks are applied: notes may be placed on top of nodes";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
                 .string("node", "The node id as used by query_graph (alias id or UUID)").required()
-                .integer("x", "Canvas column in grid cells (1 cell = 25 px)").required()
-                .integer("y", "Canvas row in grid cells (1 cell = 25 px)").required()
+                .integer("x", "Graph canvas column in grid cells (1 cell = 25 px), not screen pixels").required()
+                .integer("y", "Graph canvas row in grid cells (1 cell = 25 px), not screen pixels").required()
                 .build();
 
         @Override
