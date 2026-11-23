@@ -358,6 +358,9 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         // by the session close path.
         shownAskSessionId = null;
         chatUI.clearPermissionCard();
+        // The new session has not seen any context yet: its first prompt
+        // carries the context resource link again.
+        chatUI.resetContextAttachment();
         chatUI.setSessionControls(null);
         // The previous handle stops being promptable immediately: a prompt
         // sent while the new open job is in flight would otherwise reach the
@@ -458,7 +461,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         if (text == null || text.isBlank()) {
             return;
         }
-        sendPrompt(new AcpPromptSubmission(AcpPromptComposer.toBlocks(text, List.of(), null), text));
+        sendPrompt(new AcpPromptSubmission(AcpPromptComposer.toBlocks(text, List.of()), text));
     }
 
     /**

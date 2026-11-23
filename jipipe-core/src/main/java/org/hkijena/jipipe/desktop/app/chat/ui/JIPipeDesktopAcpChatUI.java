@@ -19,6 +19,7 @@ import org.hkijena.jipipe.api.acp.AcpTranscriptEntry;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchPanel;
+import org.hkijena.jipipe.desktop.app.chat.api.ChatContextTracker;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLog;
 import org.hkijena.jipipe.desktop.app.chat.api.AcpChatContext;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLogEntry;
@@ -48,6 +49,8 @@ import java.awt.dnd.DropTarget;
 import java.awt.dnd.DropTargetAdapter;
 import java.awt.dnd.DropTargetDropEvent;
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.function.Consumer;
@@ -101,6 +104,18 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     private Runnable handOverCallback;
     /** Builds the "chat sees what user sees" context (set by the owning panel). */
     private Supplier<AcpChatContext> contextProvider;
+
+    /**
+     * Tracks whether the session context changed since it last rode along
+     * with a prompt (the context resource link is only attached on change).
+     */
+    private final ChatContextTracker contextTracker = new ChatContextTracker();
+
+    /**
+     * The file name of the session context file inside the context
+     * directory.
+     */
+    private static final String CONTEXT_FILE_NAME = "session-context.md";
     /** The shortcut scope of the chat input (history keys); registered while shown. */
     private ShortcutScope shortcutScope;
     /** Guards the scope's register/unregister across add/remove notify cycles. */
@@ -616,12 +631,11 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     /**
      * Sends the composer's content: text segments and inline attachment
      * entities in document order. A slash command travels as-is (the agent
-     * parses the command from the prompt's first token, so no context block
-     * may precede it). Otherwise "chat sees what user sees" rides along as
-     * a leading context text block (there is no standard ACP method that
-     * pushes session context) - unless a resource link already carries the
-     * context (the IntelliJ pattern: the agent follows the link and reads
-     * the file itself), in which case the auto-generated block is noise.
+     * parses the command from the prompt's first token, so no context may
+     * precede it). Otherwise the session context rides along as a
+     * user-invisible resource link to a project-local file (the IntelliJ
+     * pattern: the agent follows the link and reads the file itself) - and
+     * only when the context changed since it last rode along.
      */
     private void sendChatInput() {
         List<Object> parts = composer.getParts();
@@ -633,14 +647,9 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         List<AcpSchema.ContentBlock> blocks;
         if (command) {
             // The whole command line travels as one text block.
-            blocks = AcpPromptComposer.toBlocks(transcriptText, List.of(), null);
+            blocks = AcpPromptComposer.toBlocks(transcriptText, List.of());
         } else {
-            String contextBlock = null;
-            if (contextProvider != null && !AcpPromptComposer.hasResourceLink(parts)) {
-                AcpChatContext context = contextProvider.get();
-                contextBlock = context != null ? context.toContextBlock() : null;
-            }
-            blocks = AcpPromptComposer.toPromptBlocks(parts, contextBlock);
+            blocks = AcpPromptComposer.toPromptBlocks(parts, buildContextAttachment());
         }
         composer.recordSent(transcriptText);
         composer.clearInput();
@@ -648,6 +657,80 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
             sendCallback.accept(new AcpPromptSubmission(blocks, transcriptText));
         }
         refreshBusyState();
+    }
+
+    /**
+     * Builds the session context's user-invisible attachment: a File
+     * attachment pointing at the project-local context file. The file is
+     * (re)written only when the context changed since it last rode along, so
+     * unchanged turns carry no duplicate link. A null or empty context, or a
+     * failed write, attaches nothing (and leaves the tracker untouched, so
+     * the next turn retries).
+     *
+     * @return the context attachment, or null
+     */
+    private AcpAttachment buildContextAttachment() {
+        if (contextProvider == null) {
+            return null;
+        }
+        AcpChatContext context = contextProvider.get();
+        if (context == null || !contextTracker.isChanged(context)) {
+            return null;
+        }
+        Path file = writeSessionContextFile(context);
+        if (file == null) {
+            return null;
+        }
+        contextTracker.markAttached(context);
+        return AcpAttachment.file(file);
+    }
+
+    /**
+     * Writes the session context file (a short markdown-ish text with the
+     * project, the open editor location, and the current selection).
+     *
+     * @param context the current context
+     * @return the written file's path, or null when the write failed (the
+     *         prompt then travels without the context link)
+     */
+    private Path writeSessionContextFile(AcpChatContext context) {
+        try {
+            Path directory = contextDirectory();
+            if (directory == null) {
+                return null;
+            }
+            Files.createDirectories(directory);
+            Path file = directory.resolve(CONTEXT_FILE_NAME);
+            Files.writeString(file, context.toFileContent() + "\n");
+            return file;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /**
+     * @return the directory the session context file lives in: the saved
+     *         project's directory (its {@code .jipipe} subdirectory, next to
+     *         the project file), or the global temporary directory for an
+     *         unsaved project; null when neither is available
+     */
+    private Path contextDirectory() {
+        if (getWorkbench() == null || getWorkbench().getProject() == null) {
+            return null;
+        }
+        if (getWorkbench().getProject().getProjectFile() != null) {
+            return getWorkbench().getProject().getProjectFile().getParent().resolve(".jipipe");
+        }
+        return JIPipe.getTemporaryBaseDirectory().resolve("ai-context");
+    }
+
+    /**
+     * Forgets the last attached context (a session switch): the new
+     * session's first prompt carries the context again. Must be called on
+     * the EDT.
+     */
+    public void resetContextAttachment() {
+        contextTracker.reset();
     }
 
     private void stopRequested() {

@@ -20,18 +20,19 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Composes the prompt's content blocks from the user's message, the current
- * attachments, and the context block ("chat sees what user sees"). Pure
- * block assembly, so the ordering contract is testable: context first, then
- * the attachments (protocol-native {@code resource_link} blocks for files
- * and directories, inline text for the rest), then the user's text.
+ * Composes the prompt's content blocks from the user's message and the
+ * current attachments, in a testable order: the session context link first
+ * (a user-invisible resource link to a project-local file, attached when the
+ * context changed), then the attachments (protocol-native {@code
+ * resource_link} blocks for files and directories, inline text for the
+ * rest), then the user's text.
  * <p>
  * There is no standard ACP method that pushes session context: the protocol
  * places for client-supplied information are the {@code session/new}
  * parameters ({@code cwd}, {@code additionalDirectories}, {@code mcpServers}),
  * the prompt's content blocks themselves, and the {@code _meta} extension
- * maps (which agents must opt into). The context therefore travels as a text
- * block - the one channel every agent reads.
+ * maps (which agents must opt into). The context therefore travels as a
+ * resource link to a file the agent reads itself (the IntelliJ pattern).
  */
 public final class AcpPromptComposer {
 
@@ -56,19 +57,14 @@ public final class AcpPromptComposer {
     /**
      * Composes the prompt's content blocks. Empty parts are omitted.
      *
-     * @param userText     the user's message (may be null or blank when only
-     *                     attachments are sent)
-     * @param attachments  the current attachments (may be null or empty)
-     * @param contextBlock the pre-formatted context block, or null/blank
+     * @param userText    the user's message (may be null or blank when only
+     *                    attachments are sent)
+     * @param attachments the current attachments (may be null or empty)
      * @return the content blocks (never null)
      */
     public static List<AcpSchema.ContentBlock> toBlocks(String userText,
-                                                        List<AcpAttachment> attachments,
-                                                        String contextBlock) {
+                                                        List<AcpAttachment> attachments) {
         List<AcpSchema.ContentBlock> blocks = new ArrayList<>();
-        if (contextBlock != null && !contextBlock.isBlank()) {
-            blocks.add(textBlock(contextBlock.strip()));
-        }
         if (attachments != null) {
             for (AcpAttachment attachment : attachments) {
                 blocks.add(blockOf(attachment));
@@ -84,18 +80,21 @@ public final class AcpPromptComposer {
      * Composes the prompt from the composer's ordered parts: text segments
      * and inline attachment entities, in the order the user wove them into
      * their sentence ("look at [a.png], currently we get y"). Empty text
-     * segments are dropped, text is stripped, and the context block (if any)
-     * rides ahead of everything.
+     * segments are dropped, text is stripped, and the context attachment (if
+     * any) rides ahead of everything as a resource link.
      *
-     * @param parts        the ordered parts (each entry a {@code String} or
-     *                     an {@code AcpAttachment}); other types are ignored
-     * @param contextBlock the pre-formatted context block, or null/blank
+     * @param parts             the ordered parts (each entry a {@code String}
+     *                          or an {@code AcpAttachment}); other types are
+     *                          ignored
+     * @param contextAttachment the session context as a user-invisible
+     *                          resource link (a File attachment pointing at
+     *                          the context file), or null
      * @return the content blocks (never null)
      */
-    public static List<AcpSchema.ContentBlock> toPromptBlocks(List<Object> parts, String contextBlock) {
+    public static List<AcpSchema.ContentBlock> toPromptBlocks(List<Object> parts, AcpAttachment contextAttachment) {
         List<AcpSchema.ContentBlock> blocks = new ArrayList<>();
-        if (contextBlock != null && !contextBlock.isBlank()) {
-            blocks.add(textBlock(contextBlock.strip()));
+        if (contextAttachment != null) {
+            blocks.add(blockOf(contextAttachment));
         }
         if (parts != null) {
             for (Object part : parts) {
@@ -107,27 +106,6 @@ public final class AcpPromptComposer {
             }
         }
         return blocks;
-    }
-
-    /**
-     * @param parts the ordered parts (each entry a {@code String} or an
-     *              {@code AcpAttachment})
-     * @return whether the parts carry at least one path-bearing attachment
-     *         (a {@code resource_link} block). Such a prompt is its own
-     *         context, the IntelliJ pattern: the agent follows the link and
-     *         reads the file itself, so the auto-generated context block
-     *         would only repeat what the links already say.
-     */
-    public static boolean hasResourceLink(List<Object> parts) {
-        if (parts == null) {
-            return false;
-        }
-        for (Object part : parts) {
-            if (part instanceof AcpAttachment attachment && isPathBearing(attachment)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**

@@ -59,7 +59,7 @@ class AcpDebugAgentSdkChainTest {
         Path attached = Path.of(tempUserDir.toString(), "attached-data.csv");
         java.nio.file.Files.writeString(attached, "col\n1\n");
         List<AcpSchema.ContentBlock> submissionBlocks = AcpPromptComposer.toBlocks("Analyze this",
-                List.of(AcpAttachment.file(attached)), null);
+                List.of(AcpAttachment.file(attached)));
         assertTrue(submissionBlocks.stream().anyMatch(b -> b instanceof AcpSchema.ResourceLink),
                 "the file attachment becomes a resource_link block");
         StringBuilder attachmentAnswer = new StringBuilder();
