@@ -24,6 +24,7 @@ import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityQuery;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopSettingsTab;
+import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCardGrid;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.utils.UIUtils;
@@ -51,9 +52,11 @@ import java.util.List;
  * dialog asks the tab to rebuild the right pane so the cards immediately
  * show the updated status.
  * <p>
- * The grid is a {@link FlowLayout} of cards: the first card's own preferred
- * size fixes the width of every card (no hardcoded text width), and the
- * layout wraps as the pane narrows.
+ * The capability cards render on the card toolkit's responsive grid ({@link
+ * org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCardGrid}):
+ * columns from the pane's width, equal card sizes per row, and a collapse to
+ * list rows when the pane is too narrow. The agent list renders as the same
+ * toolkit's list mode.
  */
 public class JIPipeDesktopAISettingsStorePage extends JPanel {
 
@@ -63,9 +66,11 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
     public static final String PAGE_AI_STORE = "ai-store";
 
     /**
-     * The gap between cards in the flow layout (a pure gap, not a text size).
+     * The capability cards' minimum width: narrow enough that a typical
+     * settings pane fits two columns after the form's label column, wide
+     * enough for a description line (a pure lower bound, not a text size).
      */
-    private static final int CARD_GAP = 10;
+    private static final int CARD_MIN_WIDTH = 260;
 
     /**
      * Creates the AI store page for the given workbench.
@@ -138,41 +143,28 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
     }
 
     /**
-     * The capability cards section: a flow layout of one card per
-     * capability of the {@code ai} domain. The first card's preferred size
-     * fixes the width of every card (measured, not assumed).
+     * The capability cards section: a responsive card grid with one card per
+     * capability of the {@code ai} domain. The grid derives its columns from
+     * the pane's width (cards at least {@link #CARD_MIN_WIDTH} wide) and
+     * collapses to list rows when too narrow; the cards' heights follow their
+     * content (equal per row).
      */
     private JComponent cardsSection(JIPipeDesktopWorkbench workbench, Runnable afterInstall) {
         JPanel section = new JPanel(new BorderLayout(8, 8));
         section.setOpaque(false);
         section.add(sectionHeader("Capabilities"), BorderLayout.NORTH);
 
-        JPanel flow = new JPanel(new FlowLayout(FlowLayout.LEFT, CARD_GAP, CARD_GAP));
-        flow.setOpaque(false);
-
         List<JIPipeCapability> aiCapabilities = capabilitiesOfDomain("ai");
-        // Build the cards with an unconstrained width first, so each card's
-        // preferred size is its natural (measured) width.
-        List<JIPipeDesktopCapabilityCard> cards = new ArrayList<>();
-        for (JIPipeCapability capability : aiCapabilities) {
-            JIPipeCapabilityQuery query = JIPipe.getCapabilities().query(capability.getId());
-            cards.add(new JIPipeDesktopCapabilityCard(workbench, capability, query, afterInstall));
-        }
-        if (cards.isEmpty()) {
+        if (aiCapabilities.isEmpty()) {
             return section;
         }
-        // Uniform grid width: the WIDEST card's measured width, so a card
-        // with a long description never clips regardless of iteration order.
-        int cardWidth = 0;
-        for (JIPipeDesktopCapabilityCard card : cards) {
-            cardWidth = Math.max(cardWidth, card.getPreferredSize().width);
+        JIPipeDesktopCardGrid grid = new JIPipeDesktopCardGrid();
+        grid.setMinCardWidth(CARD_MIN_WIDTH);
+        for (JIPipeCapability capability : aiCapabilities) {
+            JIPipeCapabilityQuery query = JIPipe.getCapabilities().query(capability.getId());
+            grid.addCard(new JIPipeDesktopCapabilityCard(workbench, capability, query, afterInstall));
         }
-        for (JIPipeDesktopCapabilityCard card : cards) {
-            card.setPreferredSize(new Dimension(cardWidth, card.getPreferredSize().height));
-            flow.add(card);
-        }
-        // FlowLayout(LEFT) already left-aligns and wraps the cards.
-        section.add(flow, BorderLayout.CENTER);
+        section.add(grid, BorderLayout.CENTER);
         return section;
     }
 

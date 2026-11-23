@@ -22,6 +22,7 @@ import org.hkijena.jipipe.api.servers.SharedServerDiscoveryFile;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.api.settings.SettingsScope;
+import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCard;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.plugins.automation.settings.MCPApplicationSettings;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopAIStoreApplicationSettings;
@@ -34,27 +35,26 @@ import java.awt.*;
 
 /**
  * One card of the AI store: a capability's name, description, a measured
- * status chip, a {@code requires}/{@code provides} mono line, and a single
- * action button.
+ * status chip, and its actions, rendered on the card toolkit's scaffold
+ * ({@link JIPipeDesktopCard}: header, wrapping body, footer).
  * <p>
  * The card is self-contained: it is built from a {@link JIPipeCapabilityQuery}
- * (read live at render time) and decides its own chip and action from the
+ * (read live at render time) and decides its own chip and actions from the
  * resolved status. A not-available capability offers "Set up", which opens
  * {@link JIPipeDesktopCapabilityInstallDialog} for that capability; an
  * available one offers "Configure", which deep-links the AI settings section.
- * The MCP card additionally offers two copy buttons (task 14): "Copy
- * instructions for agent" (the streamable-HTTP prompt) and "Copy stdio
- * fallback instructions" (the proxy command), built from the current MCP
- * settings so no values are invented. They appear only while the MCP layer
- * is available, because the prompts name the local endpoint (a dead endpoint
- * would get no instructions copied).
+ * The MCP card additionally offers one copy button (task 14): "Copy
+ * instructions for agent", which copies the COMBINED attach prompt (both
+ * transports; the agent picks the one its client supports), built from the
+ * current MCP settings so no values are invented. It appears only while the
+ * MCP layer is available, because the prompt names the local endpoint (a dead
+ * endpoint would get no instructions copied).
  * <p>
- * The card's width is not assumed: the store page measures the first card's
- * own preferred size and uses it for every card, so this component only
- * reports its natural preferred height and lets the page fix the width. The
- * status chip is measured with {@link FontMetrics} (no assumed text width).
+ * The card's width is decided by the store page's {@link JIPipeDesktopCardGrid};
+ * this component reports its measured preferred height (height-for-width via
+ * the scaffold) and owns no width.
  */
-public class JIPipeDesktopCapabilityCard extends JPanel {
+public class JIPipeDesktopCapabilityCard extends JIPipeDesktopCard {
 
     /**
      * A capability card.
@@ -70,97 +70,48 @@ public class JIPipeDesktopCapabilityCard extends JPanel {
                                        JIPipeCapability capability,
                                        JIPipeCapabilityQuery query,
                                        Runnable afterInstall) {
-        super(new GridBagLayout());
-        setOpaque(false);
-        setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(ThemeUtils.getCurrentStyle().getBorderColor(), 1),
-                UIUtils.createEmptyBorder(10)));
-
-        int row = 0;
-        // Row 1: the icon tile and the bold name side by side (a compact
-        // header instead of a full-height icon row).
-        JPanel nameRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        nameRow.setOpaque(false);
-        nameRow.setAlignmentX(LEFT_ALIGNMENT);
-        nameRow.add(iconTile(capability));
-        JLabel name = new JLabel(capability.getName());
-        name.setFont(name.getFont().deriveFont(Font.BOLD));
-        name.setForeground(UIManager.getColor("Label.foreground"));
-        nameRow.add(Box.createHorizontalStrut(4));
-        nameRow.add(name);
-        add(nameRow, rowConstraint(row++, 4));
         String description = capability.getDescription() == null ? "" : capability.getDescription();
-        JLabel desc = new JLabel(description);
-        desc.setAlignmentX(LEFT_ALIGNMENT);
-        desc.setForeground(UIManager.getColor("Label.disabledForeground"));
-        add(desc, rowConstraint(row++, 6));
+        setHeader(icon(capability), capability.getName());
+        setBodyText(description);
 
-        // Row 3: the status chip and, when present, the action button on one
-        // line (the former provides/requires mono line is gone).
         JIPipeCapabilityStatus.State state = query.status().state();
-        Chip chip = new Chip(statusLabel(state), statusColor(state), statusBackground(state));
-        JPanel statusRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        statusRow.setOpaque(false);
-        statusRow.setAlignmentX(LEFT_ALIGNMENT);
-        statusRow.add(chip);
+        addFooterComponent(new Chip(statusLabel(state), statusColor(state), statusBackground(state)));
         JButton action = createAction(workbench, capability.getId(), state, afterInstall);
         if (action != null) {
-            statusRow.add(action);
+            addFooterComponent(action);
         }
-        add(statusRow, rowConstraint(row++, 0));
-        // The MCP card additionally offers copyable "add the server" prompts
-        // for AI agents (task 14): the streamable-HTTP prompt (preferred) and
-        // the stdio-proxy fallback. The other cards carry no such actions.
-        // Shown only when the MCP layer is AVAILABLE: the prompts name the
-        // local endpoint, which is only reachable while the layer runs, so a
-        // not-available card (needs setup, blocked, missing, or the AI
-        // feature off) must not offer instructions to a dead endpoint.
+        // The MCP card additionally offers one copyable "add the server"
+        // prompt for AI agents: the COMBINED prompt (streamable HTTP
+        // preferred, the stdio proxy fallback), so the agent picks the
+        // transport its client supports. Shown only when the MCP layer is
+        // AVAILABLE: the prompt names the local endpoint, which is only
+        // reachable while the layer runs, so a not-available card (needs
+        // setup, blocked, missing, or the AI feature off) must not offer
+        // instructions to a dead endpoint.
         if ("ai:mcp".equals(capability.getId()) && state == JIPipeCapabilityStatus.State.AVAILABLE) {
-            JPanel copyRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-            copyRow.setOpaque(false);
-            copyRow.setAlignmentX(LEFT_ALIGNMENT);
-            copyRow.add(UIUtils.createButton("Copy instructions for agent", null,
-                    this::copyHttpPrompt));
-            copyRow.add(UIUtils.createButton("Copy stdio fallback instructions", null,
-                    this::copyStdioPrompt));
-            add(copyRow, rowConstraint(row, 8));
+            addFooterComponent(UIUtils.createButton("Copy instructions for agent", null,
+                    this::copyAgentInstructions));
         }
     }
 
     /**
-     * Copies the streamable-HTTP "add JIPipe's MCP server" prompt for an AI
-     * agent, built from the CURRENT MCP settings (the port, and the bearer
-     * token only when require-token is on, read from the shared token file).
-     * No values are invented: a missing token file degrades to a tokenless
-     * prompt.
+     * Copies the combined "add JIPipe's MCP server" prompt for an AI agent:
+     * both transports in one text (the streamable-HTTP endpoint with its
+     * bearer header when require-token is on, and the stdio proxy fallback
+     * with its token file), built from the CURRENT MCP settings so no values
+     * are invented.
      */
-    private void copyHttpPrompt() {
+    private void copyAgentInstructions() {
         try {
             String url = mcpEndpointUrl();
-            UIUtils.copyToClipboard(AcpMcpPromptGenerator.http(url, mcpTokenOrNull()));
+            UIUtils.copyToClipboard(AcpMcpPromptGenerator.combined(url,
+                    MCPStdioProxyMain.buildLaunchCommand(url),
+                    mcpTokenOrNull(), mcpTokenFilePathOrNull()));
         } catch (RuntimeException e) {
             // A copy failure (settings or file read) must not crash the card:
             // log it and leave the clipboard untouched.
             org.slf4j.LoggerFactory.getLogger(JIPipeDesktopCapabilityCard.class)
-                    .warn("Copying the MCP HTTP prompt failed: {}", e.toString(), e);
-        }
-    }
-
-    /**
-     * Copies the stdio-fallback prompt (the proxy launch command as a JSON
-     * command/args object, plus the token file when require-token is on and
-     * the file exists). The proxy command is built by
-     * {@link MCPStdioProxyMain#buildLaunchCommand} so the prompt always
-     * describes a runnable command.
-     */
-    private void copyStdioPrompt() {
-        try {
-            String url = mcpEndpointUrl();
-            UIUtils.copyToClipboard(
-                    AcpMcpPromptGenerator.stdio(MCPStdioProxyMain.buildLaunchCommand(url), mcpTokenFilePathOrNull()));
-        } catch (RuntimeException e) {
-            org.slf4j.LoggerFactory.getLogger(JIPipeDesktopCapabilityCard.class)
-                    .warn("Copying the MCP stdio prompt failed: {}", e.toString(), e);
+                    .warn("Copying the MCP instructions failed: {}", e.toString(), e);
         }
     }
 
@@ -239,29 +190,12 @@ public class JIPipeDesktopCapabilityCard extends JPanel {
     }
 
     /**
-     * A single-column grid constraint for one card row. The top inset is a
-     * pure vertical gap between rows (it does not encode a text size).
+     * The capability's standard icon for the header.
      */
-    private static GridBagConstraints rowConstraint(int row, int top) {
-        GridBagConstraints c = new GridBagConstraints();
-        c.gridx = 0;
-        c.gridy = row;
-        c.fill = GridBagConstraints.HORIZONTAL;
-        c.weightx = 1;
-        c.insets = new Insets(top, 0, 0, 0);
-        return c;
-    }
-
-    /**
-     * The capability's standard icon, shown as-is (no tile or backdrop).
-     */
-    private static JComponent iconTile(JIPipeCapability capability) {
-        Icon icon = capability.getIconPath() != null
+    private static Icon icon(JIPipeCapability capability) {
+        return capability.getIconPath() != null
                 ? JIPipe.RESOURCES.getIcon32(capability.getIconPath())
                 : JIPipe.RESOURCES.getIcon32("actions/ai.png");
-        JLabel label = new JLabel(icon);
-        label.setAlignmentX(LEFT_ALIGNMENT);
-        return label;
     }
 
     /**
