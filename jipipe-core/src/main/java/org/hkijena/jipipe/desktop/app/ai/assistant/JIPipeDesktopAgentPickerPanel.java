@@ -254,12 +254,7 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
      * @return true when the entry matches
      */
     public static boolean matchesFilter(AcpAgentCatalogEntry entry, String query) {
-        if (query == null || query.isBlank()) {
-            return true;
-        }
-        String needle = query.strip().toLowerCase();
-        String name = entry.name() != null ? entry.name() : entry.id();
-        return name.toLowerCase().contains(needle) || entry.id().toLowerCase().contains(needle);
+        return entry.matchesSearchQuery(query);
     }
 
     /**

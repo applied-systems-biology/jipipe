@@ -66,6 +66,24 @@ public record AcpAgentCatalogEntry(String id,
     }
 
     /**
+     * Whether this entry matches a search query: a blank query (null, empty,
+     * or whitespace-only) matches everything; otherwise the query must occur
+     * (case-insensitively) in this entry's name - falling back to the id when
+     * the name is null - or in its id.
+     *
+     * @param query the search query, may be null or blank (matches all)
+     * @return true when this entry matches the query
+     */
+    public boolean matchesSearchQuery(String query) {
+        if (query == null || query.isBlank()) {
+            return true;
+        }
+        String needle = query.strip().toLowerCase();
+        String displayName = name != null ? name : id;
+        return displayName.toLowerCase().contains(needle) || id.toLowerCase().contains(needle);
+    }
+
+    /**
      * @param kind the distribution kind ({@code npx}, {@code uvx}, {@code binary})
      * @return the distribution of that kind, or null when the agent does not
      *         declare one

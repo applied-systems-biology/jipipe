@@ -32,11 +32,15 @@ import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The AI store page: the merged settings page that replaces the AI category
@@ -48,7 +52,7 @@ import java.util.Map;
  * <li>an agent list for the capabilities of the {@code acp} domain (the
  * agents JIPipe can talk to through ACP), rendered as list-mode
  * {@link JIPipeDesktopCard} rows that reuse the agent list item's state
- * chip.</li>
+ * chip, with a search field that re-filters the rows on every keystroke.</li>
  * </ul>
  * <p>
  * The registry is re-queried on every (re)build of the page (the settings
@@ -199,6 +203,13 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
      * "Unavailable" button (never a dead action).</li>
      * </ul>
      * <p>
+     * Above the rows sits a search field (the AI panel picker's pattern):
+     * every keystroke rebuilds the grid from the rows' build data, keeping
+     * only the rows that match - the debug agent by its name, the catalog
+     * agents through {@link AcpAgentCatalogEntry#matchesSearchQuery(String)}.
+     * A non-blank query that matches nothing shows a "no match" note in the
+     * grid's place.
+     * <p>
      * The section is rebuilt on demand by the settings tab; after an install
      * or uninstall completes the runner's callback re-queries the cached
      * catalog and rebuilds the right pane, so the rows flip state without a
@@ -228,8 +239,10 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
         List<AcpAgentCatalogEntry> entries = AcpAgentCatalog.loadCached(
                 runtime.getUserDir().resolve("ai/acp-registry.json"));
 
-        JIPipeDesktopCardGrid rows = new JIPipeDesktopCardGrid();
-        rows.setMode(JIPipeDesktopCardGrid.Mode.LIST);
+        // The rows' immutable build data, collected once: the search
+        // re-filter rebuilds the cards from these specs on every keystroke
+        // (the picker's renderRows shape).
+        List<AgentRowSpec> specs = new ArrayList<>();
 
         // The built-in debug agent, first: always present (nothing to
         // install or uninstall), and its Chat action works - the picker
@@ -237,8 +250,7 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
         // lookup always falls back to the built-in icon.
         AcpLaunchConfig debugConfig = runtime.resolveConfig(AcpDebugAgent.LAUNCH_CONFIG_ID);
         if (debugConfig != null) {
-            rows.addCard(agentRow(iconCache.getIcon24(AcpDebugAgent.LAUNCH_CONFIG_ID),
-                    AcpDebugAgent.AGENT_NAME, "built-in",
+            specs.add(new AgentRowSpec(null, AcpDebugAgent.AGENT_NAME, "built-in",
                     new JIPipeDesktopAgentListItem.Chip(JIPipeDesktopAgentListItem.State.READY),
                     "Chat", () -> projectWorkbench.startAIChatSession(debugConfig)));
         }
@@ -267,8 +279,7 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
 
         for (AcpAgentCatalogEntry entry : installed) {
             String name = entry.name() != null ? entry.name() : entry.id();
-            JIPipeDesktopCard card = agentRow(iconCache.getIcon24(entry.id()), name,
-                    entry.version(), null, "Uninstall", () -> {
+            specs.add(new AgentRowSpec(entry, name, entry.version(), null, "Uninstall", () -> {
                 if (!JIPipeDesktopDialogs.confirm(this, "Uninstall agent",
                         "Remove the installed files of '" + name + "'?")) {
                     return;
@@ -279,35 +290,67 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
                                 afterInstall.run();
                             }
                         });
-            });
-            trackAgentIcon(iconCache, entry, name, card);
-            rows.addCard(card);
+            }));
         }
         for (AcpAgentCatalogEntry entry : installable) {
-            final Runnable refresh = afterInstall;
             String name = entry.name() != null ? entry.name() : entry.id();
-            JIPipeDesktopCard card = agentRow(iconCache.getIcon24(entry.id()), name,
-                    entry.version(), null, "Install", () ->
+            specs.add(new AgentRowSpec(entry, name, entry.version(), null, "Install", () ->
                     AcpAgentInstallRunner.installAsync(runtime, entry, workbench, this,
                             () -> {
-                                if (refresh != null) {
-                                    refresh.run();
+                                if (afterInstall != null) {
+                                    afterInstall.run();
                                 }
                             },
-                            null));
-            trackAgentIcon(iconCache, entry, name, card);
-            rows.addCard(card);
+                            null)));
         }
         for (AcpAgentCatalogEntry entry : unavailable) {
             // No usable distribution on this machine: a disabled button states
             // the row's situation (never a dead action, never nothing).
             String name = entry.name() != null ? entry.name() : entry.id();
-            JIPipeDesktopCard card = agentRow(iconCache.getIcon24(entry.id()), name,
-                    entry.version(), null, "Unavailable", null);
-            trackAgentIcon(iconCache, entry, name, card);
-            rows.addCard(card);
+            specs.add(new AgentRowSpec(entry, name, entry.version(), null, "Unavailable", null));
         }
-        section.add(rows, BorderLayout.CENTER);
+
+        // The search field (the picker's construction pattern): every
+        // keystroke rebuilds the rows from the specs.
+        JTextField searchField = new JTextField();
+        searchField.setToolTipText("Search agents by name or id");
+        searchField.putClientProperty("JTextField.placeholderText", "Search agents");
+        JToolBar toolBar = new JToolBar();
+        toolBar.setFloatable(false);
+        toolBar.add(searchField);
+
+        JIPipeDesktopCardGrid rows = new JIPipeDesktopCardGrid();
+        rows.setMode(JIPipeDesktopCardGrid.Mode.LIST);
+        // The rows' host: the card grid, or the "no match" note in its place.
+        JPanel listArea = new JPanel(new BorderLayout());
+        listArea.setOpaque(false);
+        listArea.add(rows, BorderLayout.CENTER);
+
+        Runnable refilter = () -> rebuildAgentRows(rows, listArea, iconCache, specs,
+                searchField.getText());
+        searchField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                refilter.run();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                refilter.run();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                refilter.run();
+            }
+        });
+
+        JPanel body = new JPanel(new BorderLayout(8, 8));
+        body.setOpaque(false);
+        body.add(toolBar, BorderLayout.NORTH);
+        body.add(listArea, BorderLayout.CENTER);
+        section.add(body, BorderLayout.CENTER);
+        refilter.run();
         return section;
     }
 
@@ -343,13 +386,103 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
     }
 
     /**
+     * One agent row's build data: the catalog entry (null for the built-in
+     * debug agent), the header name and meta line, the optional state chip,
+     * and the action button's label and action (a null action is the
+     * disabled "Unavailable" button). The cards are built from these specs on
+     * every rebuild, so a search re-filter only touches the Swing cards.
+     *
+     * @param entry       the catalog entry, or null for the debug agent row
+     * @param name        the display name
+     * @param meta        the meta line (version, "built-in"), may be null
+     * @param chip        the state chip, or null
+     * @param actionLabel the action button's text
+     * @param action      the action, or null for a disabled button
+     */
+    private record AgentRowSpec(AcpAgentCatalogEntry entry, String name, String meta,
+                                JIPipeDesktopAgentListItem.Chip chip,
+                                String actionLabel, Runnable action) {
+    }
+
+    /**
+     * Rebuilds the agent rows from the specs for the given search query: the
+     * grid's cards are dropped and re-added, filtered by
+     * {@link AcpAgentCatalogEntry#matchesSearchQuery(String)} (the debug
+     * agent row by its name), and a card is rebuilt (and its icon tracking
+     * re-registered) each time, so
+     * {@link #cardsByAgentId} always holds the CURRENT card of a visible
+     * agent and the icon cache's late callbacks update the right one. When
+     * nothing matches a non-blank query, the "no match" note replaces the
+     * grid.
+     *
+     * @param rows      the grid the cards go into
+     * @param listArea  the rows' host (the grid, or the note in its place)
+     * @param iconCache the ACP agent icon cache
+     * @param specs     the rows' build data, in display order
+     * @param query     the search query (null or blank shows everything)
+     */
+    private void rebuildAgentRows(JIPipeDesktopCardGrid rows, JPanel listArea,
+                                  AcpAgentIconCache iconCache, List<AgentRowSpec> specs,
+                                  String query) {
+        rows.removeAllCards();
+        // Agent ids whose card is currently displayed: every other tracking
+        // entry is stale (a filtered-out agent's callback must not touch
+        // anything).
+        Set<String> visibleIds = new HashSet<>();
+        int visible = 0;
+        for (AgentRowSpec spec : specs) {
+            if (!matchesQuery(spec, query)) {
+                continue;
+            }
+            ++visible;
+            JIPipeDesktopCard card = agentRow(iconCache.getIcon24(spec.entry() != null
+                            ? spec.entry().id() : AcpDebugAgent.LAUNCH_CONFIG_ID),
+                    spec.name(), spec.meta(), spec.chip(), spec.actionLabel(), spec.action());
+            if (spec.entry() != null) {
+                visibleIds.add(spec.entry().id());
+                trackAgentIcon(iconCache, spec.entry(), spec.name(), card);
+            }
+            rows.addCard(card);
+        }
+        cardsByAgentId.keySet().retainAll(visibleIds);
+
+        boolean noMatch = visible == 0 && query != null && !query.isBlank();
+        listArea.removeAll();
+        if (noMatch) {
+            JLabel note = new JLabel("No agent matches '" + query + "'");
+            note.setForeground(UIManager.getColor("Label.disabledForeground"));
+            note.setBorder(UIUtils.createEmptyBorder(4));
+            listArea.add(note, BorderLayout.CENTER);
+        } else {
+            listArea.add(rows, BorderLayout.CENTER);
+        }
+        listArea.revalidate();
+        listArea.repaint();
+    }
+
+    /**
+     * Whether one row matches the search query: the debug agent row (no
+     * entry) by its name, every catalog row through the entry's own search
+     * rule.
+     */
+    private static boolean matchesQuery(AgentRowSpec spec, String query) {
+        if (spec.entry() != null) {
+            return spec.entry().matchesSearchQuery(query);
+        }
+        if (query == null || query.isBlank()) {
+            return true;
+        }
+        return AcpDebugAgent.AGENT_NAME.toLowerCase().contains(query.strip().toLowerCase());
+    }
+
+    /**
      * Registers the icon-driven update of one catalog agent row: the cache
      * fetches a stale icon in the background and re-sets the card's header
      * with the fresh icon once the store succeeded. The callback is invoked
      * on the EDT by the cache (no wrapping needed here); it updates the card
      * only while the page still displays it ({@link #cardsByAgentId} holds
-     * exactly the displayed card per agent id, so a rebuilt section retires
-     * the stale callback's card).
+     * exactly the displayed card per agent id, so a rebuilt section - or a
+     * search re-filter - retires the stale callback's card).
      *
      * @param iconCache the ACP agent icon cache
      * @param entry     the row's catalog entry
