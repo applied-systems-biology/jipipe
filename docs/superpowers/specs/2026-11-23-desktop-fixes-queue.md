@@ -89,6 +89,9 @@ Status legend: [ ] open, [x] done
   - a KDB (intranet knowledge base) entry may also help, but the agent likely
     needs to be PROMPTED to check it.
   Brainstorm later with the x/y item (same category: agent guidance).
+  See also J (Skills make guidance discoverable instead of prompt-dependent)
+  and K (instruction layers steer agents away from inventing Python/Jython
+  workarounds).
 
 ## H. MCP tool-layer improvements (evidence: real 5-day agent session)
 - [x] Evidence base collected: the user's real session log
@@ -146,3 +149,80 @@ Status legend: [ ] open, [x] done
   JIPipeGraph.GraphChangedEvent (the canvas applies stored positions only in its
   graph-changed handler; the drag path needs no event, the remote write does).
   move_node and arrange_nodes(apply) emit exactly one event; pinned by tests.
+
+## J. Agent procedural knowledge: the MCP Skills extension SEP-2640 (design finding, brainstorm later)
+- [ ] Finding (user, 2026-11-24): MCP tells an agent WHAT it can do (tools);
+  Agent Skills teach it HOW to do it correctly (workflows, conventions,
+  debugging practices). A skill is a SKILL.md plus reference/example files,
+  discovered by name and description and loaded on demand (progressive
+  disclosure) instead of filling the context with documentation for every
+  possible operation.
+  VERIFIED 2026-11-24: SEP-2640 "Skills Extension" accepted 2026-09-01 (beta).
+  Extension id io.modelcontextprotocol/skills, advertised during capability
+  negotiation; methods skills/list (paginated; each entry = SKILL.md URI +
+  verbatim frontmatter + full file manifest with SHA-256 digests and sizes, or
+  "dynamic" for generated content) and skills/get (one entry by URI; MUST answer
+  even for skills a server does not list). Built ON the existing Resources
+  primitive (skill files are resources; optional resources/directory/read).
+  Advisory interoperability limits: 512 files / 16 MiB per skill. Client support
+  still sparse: OpenAI's importer matches it, MCP Inspector has client support,
+  C# SDK and FastMCP support are open issues.
+- [ ] Candidate JIPipe skills (from the finding): workflow-authoring,
+  image-analysis, project-maintenance, debugging, data-management. DESIGN RULE:
+  do NOT encode the node catalog in skills - the runtime knows nodes,
+  parameters, and data types dynamically (MCP tools/resources); skills carry
+  stable procedural knowledge only. Skills are instructions, not privileged
+  commands: treat remote skill content as untrusted.
+- [ ] Recommended dual access path: serve the native extension for compatible
+  hosts AND fallback MCP tools (e.g. list_guides / get_guide) from the SAME
+  skill files, no duplicated documentation.
+- [ ] The finding's closing question, answered: JIPipe's MCP layer IS embedded
+  in the running app (the broker fronts per-instance endpoints of open
+  projects; AutomationContext carries the live project). Project-specific
+  skills could be generated dynamically, but per the caution keep them to
+  stable conventions; the live graph stays queryable through tools.
+- [ ] Our concrete surfaces: MCPBrokerServer would advertise + serve the
+  extension. Our pinned SDK is io.modelcontextprotocol.sdk:mcp:2.2.0 - VERIFY
+  whether it supports protocol extensions at all (the TypeScript SDK only
+  shipped ext/skills in 2.4; may need to implement the methods by hand).
+  Same skill files could then shorten tool descriptions: the session log showed
+  tool signatures re-fetched at 2.6% of the whole log, and progressive
+  disclosure beats long descriptions.
+  Fits existing items: F (a KDB entry "needs prompting" - skills are
+  DISCOVERABLE guidance, no prompting needed), H (the how-layer above the tool
+  layer), and the x/y + auto-placer guidance could live in a
+  workflow-authoring skill. Brainstorm later.
+
+## K. Steering agents to JIPipe instead of Python (instruction layers, brainstorm later)
+- [ ] Finding (user, 2026-11-24): instructions steer, tool availability decides.
+  Three layers:
+  (1) PROJECT instructions: AGENTS.md at the project root - use JIPipe and its
+  MCP tools for image analysis; do NOT implement analysis in Python, ImageJ
+  macros, or shell scripts; explain the gap and ask before switching; Python
+  only when explicitly requested or for JIPipe/plugin development itself (keep
+  the two audiences separate).
+  (2) CLIENT/SESSION instructions: ACP v2 session.systemPrompt. VERIFIED
+  2026-11-24: the agent advertises session.systemPrompt; the client sends
+  {mode: "append"|"override", content: [text blocks]} on session/new and
+  session/resume; system-level weight (more than user turns); it does NOT
+  change tool availability, MCP servers, or permissions; "override" additionally
+  requires session.systemPrompt.mode.override to be advertised; resume should
+  resend the same prompt.
+  (3) Make the preferred path easy and gate the alternatives: restrict or
+  approval-gate the agent's Python/shell tools for analysis sessions where the
+  client allows it.
+- [ ] AGENTS.md is the portable project-instruction convention (CLAUDE.md only
+  for agents that expect it); neither is part of ACP itself, and all
+  instruction layers are nudges, not guardrails. Under systemPrompt override,
+  agents MAY still inject workspace context such as AGENTS.md and skill
+  listings (the spec says so explicitly).
+- [ ] Our surfaces: JIPipe is the ACP CLIENT for launched agents
+  (AcpSessionManager builds session/new). VERIFIED: we send NO systemPrompt
+  today, so layer 2 needs capability detection plus sending support. Our MCP
+  permission system already gates OUR tools per operation (Allow/Ask/Deny/Hide);
+  the missing piece is influencing the AGENT'S OWN tools (shell/Python), which
+  ACP does not let a client restrict.
+- [ ] Directly attacks item F's failure class (the agent invented a Jython
+  workaround after misreading the environment system): layers 1+2 say what to
+  prefer, layer 3 plus F's environment query tools remove the reason to
+  wander. Brainstorm later with F (same category: agent guidance).
