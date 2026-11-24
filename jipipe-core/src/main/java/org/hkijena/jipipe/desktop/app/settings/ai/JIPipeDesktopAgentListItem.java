@@ -171,6 +171,31 @@ public class JIPipeDesktopAgentListItem extends JPanel {
     }
 
     /**
+     * Sets the agent's icon: rendered left of the bold name label. A null
+     * icon clears it. The icon can be swapped in after the row was built (an
+     * agent's icon that only arrives from the background fetch), so callers
+     * do not have to rebuild the row to show it.
+     *
+     * @param icon the icon, may be null (clears the icon)
+     */
+    public void setIcon(Icon icon) {
+        this.name.setIcon(icon);
+    }
+
+    /**
+     * The row never stretches vertically: the rows sit in BoxLayout
+     * Y_AXIS columns (the agent picker's row stack), which grows components
+     * to fill the container. Capping the height at the preferred height
+     * keeps each row at its measured height and leaves the extra space below
+     * the last row; the width stays unbounded so the row still fills its
+     * container horizontally.
+     */
+    @Override
+    public Dimension getMaximumSize() {
+        return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+    }
+
+    /**
      * A measured status chip: the state's label on the theme's semantic
      * background for that state. The chip is measured to the text in
      * {@link #paintComponent}, so it never assumes a text width.

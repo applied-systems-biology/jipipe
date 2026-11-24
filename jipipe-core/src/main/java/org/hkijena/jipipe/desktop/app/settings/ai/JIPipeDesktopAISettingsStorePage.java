@@ -16,6 +16,7 @@ package org.hkijena.jipipe.desktop.app.settings.ai;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.acp.AcpAgentCatalog;
 import org.hkijena.jipipe.api.acp.AcpAgentCatalogEntry;
+import org.hkijena.jipipe.api.acp.AcpAgentIconCache;
 import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
 import org.hkijena.jipipe.api.acp.AcpDebugAgent;
 import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
@@ -33,7 +34,9 @@ import org.hkijena.jipipe.utils.UIUtils;
 import javax.swing.*;
 import java.awt.*;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The AI store page: the merged settings page that replaces the AI category
@@ -43,8 +46,9 @@ import java.util.List;
  * domain (embedding model, MCP server, ACP client), each card driven by a
  * live query of the capability registry, and</li>
  * <li>an agent list for the capabilities of the {@code acp} domain (the
- * agents JIPipe can talk to through ACP), rendered as self-contained
- * {@link JIPipeDesktopAgentListItem} rows.</li>
+ * agents JIPipe can talk to through ACP), rendered as list-mode
+ * {@link JIPipeDesktopCard} rows that reuse the agent list item's state
+ * chip.</li>
  * </ul>
  * <p>
  * The registry is re-queried on every (re)build of the page (the settings
@@ -72,6 +76,14 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
      * enough for a description line (a pure lower bound, not a text size).
      */
     private static final int CARD_MIN_WIDTH = 320;
+
+    /**
+     * The catalog agent rows' cards by agent id: the icon cache's update
+     * callbacks check it, so a card is only touched while the page still
+     * displays it (a rebuilt section puts the fresh card under the same id,
+     * which retires the stale callback's card).
+     */
+    private final Map<String, JIPipeDesktopCard> cardsByAgentId = new HashMap<>();
 
     /**
      * Creates the AI store page for the given workbench.
@@ -170,9 +182,13 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
     }
 
     /**
-     * The agents section: one {@link JIPipeDesktopAgentListItem} per agent of
+     * The agents section: one card per agent of
      * the ACP catalog cache (the runtime's cached registry), plus the
-     * built-in debug agent first. Catalog agents are manage-only (sessions
+     * built-in debug agent first. Each row carries the agent's icon at
+     * 24 px (from the runtime's {@link AcpAgentIconCache}: the cached icon,
+     * or the built-in fallback while nothing is cached; a stale icon is
+     * fetched in the background and the row's header is re-set when it
+     * arrives). Catalog agents are manage-only (sessions
      * start from the AI panel's picker), the action button carries the state
      * (no status chip), in installed-first order:
      * <ul>
@@ -205,6 +221,7 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
             return section;
         }
         AcpAgentRuntime runtime = projectWorkbench.getAcpAgentRuntime();
+        AcpAgentIconCache iconCache = runtime.getIconCache();
         // The catalog is read from its cache only (EDT-safe, no network): a
         // missing or empty cache means "no agents known yet" and the section
         // says so (the picker / a background refresh fills the cache).
@@ -216,10 +233,12 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
 
         // The built-in debug agent, first: always present (nothing to
         // install or uninstall), and its Chat action works - the picker
-        // offers the same entry.
+        // offers the same entry. Its pseudo id is never cached, so the icon
+        // lookup always falls back to the built-in icon.
         AcpLaunchConfig debugConfig = runtime.resolveConfig(AcpDebugAgent.LAUNCH_CONFIG_ID);
         if (debugConfig != null) {
-            rows.addCard(agentRow(AcpDebugAgent.AGENT_NAME, "built-in",
+            rows.addCard(agentRow(iconCache.getIcon24(AcpDebugAgent.LAUNCH_CONFIG_ID),
+                    AcpDebugAgent.AGENT_NAME, "built-in",
                     new JIPipeDesktopAgentListItem.Chip(JIPipeDesktopAgentListItem.State.READY),
                     "Chat", () -> projectWorkbench.startAIChatSession(debugConfig)));
         }
@@ -248,7 +267,8 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
 
         for (AcpAgentCatalogEntry entry : installed) {
             String name = entry.name() != null ? entry.name() : entry.id();
-            rows.addCard(agentRow(name, entry.version(), null, "Uninstall", () -> {
+            JIPipeDesktopCard card = agentRow(iconCache.getIcon24(entry.id()), name,
+                    entry.version(), null, "Uninstall", () -> {
                 if (!JIPipeDesktopDialogs.confirm(this, "Uninstall agent",
                         "Remove the installed files of '" + name + "'?")) {
                     return;
@@ -259,38 +279,47 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
                                 afterInstall.run();
                             }
                         });
-            }));
+            });
+            trackAgentIcon(iconCache, entry, name, card);
+            rows.addCard(card);
         }
         for (AcpAgentCatalogEntry entry : installable) {
             final Runnable refresh = afterInstall;
-            rows.addCard(agentRow(entry.name() != null ? entry.name() : entry.id(), entry.version(),
-                    null, "Install", () ->
+            String name = entry.name() != null ? entry.name() : entry.id();
+            JIPipeDesktopCard card = agentRow(iconCache.getIcon24(entry.id()), name,
+                    entry.version(), null, "Install", () ->
                     AcpAgentInstallRunner.installAsync(runtime, entry, workbench, this,
                             () -> {
                                 if (refresh != null) {
                                     refresh.run();
                                 }
                             },
-                            null)));
+                            null));
+            trackAgentIcon(iconCache, entry, name, card);
+            rows.addCard(card);
         }
         for (AcpAgentCatalogEntry entry : unavailable) {
             // No usable distribution on this machine: a disabled button states
             // the row's situation (never a dead action, never nothing).
-            rows.addCard(agentRow(entry.name() != null ? entry.name() : entry.id(), entry.version(),
-                    null, "Unavailable", null));
+            String name = entry.name() != null ? entry.name() : entry.id();
+            JIPipeDesktopCard card = agentRow(iconCache.getIcon24(entry.id()), name,
+                    entry.version(), null, "Unavailable", null);
+            trackAgentIcon(iconCache, entry, name, card);
+            rows.addCard(card);
         }
         section.add(rows, BorderLayout.CENTER);
         return section;
     }
 
     /**
-     * One agent row as a list-mode card: the header carries the agent's name
-     * and its meta line (no icon - the rows carry none), the footer carries
-     * the optional state chip and the action button. A null action renders
-     * the DISABLED button with its label (the row states its situation
-     * without offering a dead action), the same rule the agent list item
-     * applies.
+     * One agent row as a list-mode card: the header carries the agent's
+     * icon, name and meta line, the footer carries the optional state chip
+     * and the action button. A null action renders the DISABLED button with
+     * its label (the row states its situation without offering a dead
+     * action), the same rule the agent list item applies.
      *
+     * @param icon        the agent's icon (from the icon cache, which never
+     *                    returns null), or null for no icon
      * @param name        the agent's display name
      * @param meta        the meta line (version, "built-in"), may be null
      * @param chip        the state chip, or null (the button carries the state)
@@ -298,11 +327,11 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
      * @param action      the action, or null for a disabled button
      * @return the row card
      */
-    private static JIPipeDesktopCard agentRow(String name, String meta,
+    private static JIPipeDesktopCard agentRow(Icon icon, String name, String meta,
                                               JIPipeDesktopAgentListItem.Chip chip,
                                               String actionLabel, Runnable action) {
         JIPipeDesktopCard card = new JIPipeDesktopCard();
-        card.setHeader(null, name, meta);
+        card.setHeader(icon, name, meta);
         if (chip != null) {
             card.addFooterComponent(chip);
         }
@@ -311,6 +340,32 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
         button.setEnabled(action != null);
         card.addFooterComponent(button);
         return card;
+    }
+
+    /**
+     * Registers the icon-driven update of one catalog agent row: the cache
+     * fetches a stale icon in the background and re-sets the card's header
+     * with the fresh icon once the store succeeded. The callback is invoked
+     * on the EDT by the cache (no wrapping needed here); it updates the card
+     * only while the page still displays it ({@link #cardsByAgentId} holds
+     * exactly the displayed card per agent id, so a rebuilt section retires
+     * the stale callback's card).
+     *
+     * @param iconCache the ACP agent icon cache
+     * @param entry     the row's catalog entry
+     * @param name      the row's display name
+     * @param card      the row's card (the one put into {@link #cardsByAgentId})
+     */
+    private void trackAgentIcon(AcpAgentIconCache iconCache, AcpAgentCatalogEntry entry,
+                                String name, JIPipeDesktopCard card) {
+        cardsByAgentId.put(entry.id(), card);
+        iconCache.ensureCached(entry, () -> {
+            if (cardsByAgentId.get(entry.id()) == card) {
+                card.setHeader(iconCache.getIcon24(entry.id()), name, entry.version());
+                card.revalidate();
+                card.repaint();
+            }
+        });
     }
 
     /**

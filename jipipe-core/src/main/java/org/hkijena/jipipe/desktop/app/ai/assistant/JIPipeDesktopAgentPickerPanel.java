@@ -16,6 +16,7 @@ package org.hkijena.jipipe.desktop.app.ai.assistant;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.acp.AcpAgentCatalog;
 import org.hkijena.jipipe.api.acp.AcpAgentCatalogEntry;
+import org.hkijena.jipipe.api.acp.AcpAgentIconCache;
 import org.hkijena.jipipe.api.acp.AcpAgentInstaller;
 import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
 import org.hkijena.jipipe.api.acp.AcpDebugAgent;
@@ -300,6 +301,7 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
      * field) and re-renders.
      */
     private void renderRows() {
+        AcpAgentIconCache iconCache = runtime.getIconCache();
         rows.removeAll();
         List<PickerRow> pickerRows = new ArrayList<>();
         // The debug agent pseudo-row: built-in, always offered first.
@@ -321,6 +323,13 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
                         : matchesFilter(row.entry(), query))
                 .toList();
         for (PickerRow pickerRow : visible) {
+            if (!pickerRow.debugAgent()) {
+                // The row's icon may still need fetching: the cache invokes
+                // the callback on the EDT after a successful store, and the
+                // re-render then picks the icon up (a fresh cache never
+                // calls back, so this cannot loop).
+                iconCache.ensureCached(pickerRow.entry(), this::renderRows);
+            }
             rows.add(rowComponent(pickerRow));
         }
         statusLabel.setText(visible.isEmpty() ? "No agent matches '" + query + "'" : "");
@@ -378,6 +387,12 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
         JIPipeDesktopAgentListItem item = new JIPipeDesktopAgentListItem(
                 name, meta, pickerRow.state(),
                 pickerRow.action() != null ? actionLabel : null, pickerRow.action());
+        // The agent's icon at 16 px, left of the name: the debug agent's
+        // pseudo id is never cached, so its lookup always falls back to the
+        // built-in icon.
+        item.setIcon(runtime.getIconCache().getIcon16(pickerRow.debugAgent()
+                ? AcpDebugAgent.LAUNCH_CONFIG_ID
+                : pickerRow.entry().id()));
         if (pickerRow.action() != null) {
             item.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             item.addMouseListener(new MouseAdapter() {
