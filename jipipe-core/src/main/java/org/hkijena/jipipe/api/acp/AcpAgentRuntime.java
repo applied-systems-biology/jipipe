@@ -1,7 +1,9 @@
 package org.hkijena.jipipe.api.acp;
 
+import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.slf4j.Logger;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
+import org.hkijena.jipipe.api.run.JIPipeRunnable;
 import org.slf4j.LoggerFactory;
 
 import java.nio.file.Files;
@@ -9,6 +11,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
@@ -68,6 +71,14 @@ public final class AcpAgentRuntime {
 
     /** launchConfigId -> the resolved launch config (immutable once built). */
     private final Map<String, AcpLaunchConfig> configCache = new ConcurrentHashMap<>();
+
+    /**
+     * The lazy agent icon cache: fetches agent icons and pre-resizes them
+     * into the standard JIPipe sizes under {@code ai/acp-icons} in the user
+     * dir. Created on first use (it is only needed when a list with icons is
+     * built).
+     */
+    private AcpAgentIconCache iconCache;
 
     /**
      * @param userDir     the JIPipe user directory (catalog cache + installs live under it)
@@ -144,6 +155,60 @@ public final class AcpAgentRuntime {
      */
     public JIPipeQueuedRunnableExecutor getExecutor() {
         return aiExecutor;
+    }
+
+    /**
+     * @return the shared {@link AcpAgentIconCache} of this runtime, created
+     *         lazily on first use. It caches the agent icons under the user
+     *         dir ({@code ai/acp-icons}) and fetches them on this runtime's
+     *         "ACP client" executor: the cache takes a plain
+     *         {@link java.util.concurrent.Executor}, and this adapter wraps
+     *         every icon task in a {@link JIPipeRunnable} (fresh UUID and
+     *         progress info, the same shape as the picker's catalog fetch
+     *         job) so the queue can report and cancel it.
+     */
+    public synchronized AcpAgentIconCache getIconCache() {
+        if (iconCache == null) {
+            iconCache = new AcpAgentIconCache(userDir, this::enqueueIconJob);
+        }
+        return iconCache;
+    }
+
+    /**
+     * Enqueues one icon-cache task on the AI executor, wrapped in a
+     * {@link JIPipeRunnable} with the task label "Fetching agent icon".
+     */
+    private void enqueueIconJob(Runnable runnable) {
+        JIPipeRunnable job = new JIPipeRunnable() {
+            private final UUID uuid = UUID.randomUUID();
+            private JIPipeProgressInfo progressInfo = new JIPipeProgressInfo();
+
+            @Override
+            public UUID getRunUUID() {
+                return uuid;
+            }
+
+            @Override
+            public JIPipeProgressInfo getProgressInfo() {
+                return progressInfo;
+            }
+
+            @Override
+            public String getTaskLabel() {
+                return "Fetching agent icon";
+            }
+
+            @Override
+            public void setProgressInfo(JIPipeProgressInfo progressInfo) {
+                this.progressInfo = progressInfo;
+            }
+
+            @Override
+            public void run() {
+                runnable.run();
+            }
+        };
+        aiExecutor.enqueue(job);
     }
 
     /**
