@@ -35,6 +35,7 @@ import org.hkijena.jipipe.api.metadata.JIPipeAuthorMetadata;
 import org.hkijena.jipipe.api.metadata.JIPipeOrganizationMetadata;
 import org.hkijena.jipipe.api.nodes.JIPipeGraph;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphEdge;
+import org.hkijena.jipipe.api.nodes.JIPipeGraphEdgeControlPoint;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
 import org.hkijena.jipipe.api.nodes.annotation.JIPipeGraphCanvasNote;
@@ -1620,6 +1621,234 @@ public final class JIPipeAutomationAPI {
                     + " grid cells, got width " + resolvedWidth + ", height " + resolvedHeight);
         }
         return new Dimension(resolvedWidth, resolvedHeight);
+    }
+
+    /**
+     * Expands a compartment's canvas space: makes room by shifting EVERYTHING of that
+     * compartment (every node and note via its stored UI location, and every edge control
+     * point belonging to the compartment) by the requested delta. This is the same shift
+     * the canvas drag path performs when a move crosses the origin (the negative-expansion
+     * branch of the selection move), and the recovery path for the placement protocol's
+     * hard negative-coordinate rejection: the agent expands first, then retries the
+     * placement at the shifted position (positions_after = positions_before + delta).
+     * <p>
+     * The zoom gate applies (the placement protocol includes the canvas-space operations);
+     * with no view open it passes trivially. After the whole shift, exactly ONE canvas
+     * graph-changed event is emitted on the graph (the open canvas applies stored
+     * positions only in its graph-changed handler; the graph editor cursor is in-memory
+     * view state that the handler repositions, so there is nothing cursor-related to
+     * shift headlessly), and the automation
+     * {@link org.hkijena.jipipe.api.automation.events.GraphChangedEvent} is published (the
+     * staleness publisher). The compartment's tested spots are invalidated in the
+     * placement ledger ALWAYS (also for an empty compartment: the agent's coordinate
+     * bookkeeping shifts by the delta even when nothing moved). The project is marked
+     * modified through the view access (parity with the drag path) when one is registered
+     * and something actually moved.
+     * <p>
+     * An empty compartment (nothing stored to shift) still returns the REQUESTED delta
+     * for the agent's coordinate bookkeeping, but moves nothing and emits no event
+     * (nothing changed).
+     * <p>
+     * Error contract: every refusal throws ({@link IllegalArgumentException}).
+     *
+     * @param ctx            the automation context
+     * @param compartmentRef the compartment UUID, alias, or display name; blank expands
+     *                       the no-compartment space
+     * @param side           where to make room: "left" shifts everything right by
+     *                       (+cells, 0), "top" shifts everything down by (0, +cells),
+     *                       "both" shifts by (+cells, +cells)
+     * @param cells          how many grid cells of room to make (at least 1)
+     * @return the response {@code {delta: {dx, dy}}} in grid cells (positive = content
+     * moved right/down)
+     * @throws IllegalArgumentException for negative or zero cells, an unknown or missing
+     *                                  side, or a compartment reference that resolves to
+     *                                  no compartment
+     */
+    public static ObjectNode expandCanvas(AutomationContext ctx, String compartmentRef, String side, int cells) {
+        JIPipeGraph graph = ctx.getGraph();
+        if (graph == null) throw new IllegalStateException("No graph available");
+        final int dx;
+        final int dy;
+        switch (side == null ? "" : side) {
+            case "left":
+                dx = cells;
+                dy = 0;
+                break;
+            case "top":
+                dx = 0;
+                dy = cells;
+                break;
+            case "both":
+                dx = cells;
+                dy = cells;
+                break;
+            default:
+                throw new IllegalArgumentException("Unknown side: " + side + " (supported: left, top, both)");
+        }
+        if (cells < 1) {
+            throw new IllegalArgumentException("cells must be at least 1 grid cell, got: " + cells);
+        }
+        UUID compartmentUUID = resolveCanvasCompartmentUUID(ctx, compartmentRef);
+        String compartmentKey = StringUtils.nullToEmpty(compartmentUUID);
+        // The zoom gate applies to the canvas-space operations at call time
+        PlacementGate.requireZoom100(compartmentKey);
+
+        boolean moved = shiftCompartmentContent(graph, compartmentUUID, compartmentKey, dx, dy);
+        // The ledger invalidation ALWAYS runs (also for an empty compartment): the
+        // agent's coordinate bookkeeping shifts by the delta even when nothing moved
+        PlacementLedgers.forProject(ctx.getProjectId(), ctx.getEventBus()).invalidateCompartment(compartmentKey);
+        if (moved) {
+            PlacementViewAccess access = PlacementViews.get();
+            if (access != null) {
+                access.markProjectModified(compartmentKey);
+            }
+            // Exactly one canvas graph-changed event after the whole shift (the open
+            // canvas applies stored positions only in its graph-changed handler), then
+            // the automation staleness event
+            graph.getGraphChangedEventEmitter().emit(new JIPipeGraph.GraphChangedEvent(graph));
+            ctx.getEventBus().publish(new GraphChangedEvent(ctx.getProjectId()));
+        }
+        return deltaResponse(dx, dy);
+    }
+
+    /**
+     * Crops a compartment's canvas space: the headless equivalent of the canvas crop,
+     * the stored locations are normalized so the top-leftmost content sits at grid cell
+     * (1, 1) (one cell of margin). The minimum is computed over the node and note stored
+     * locations of the compartment (control points are NOT part of the minimum, the
+     * crop() math), and everything (nodes, notes, and the compartment's edge control
+     * points) shifts by the same delta.
+     * <p>
+     * The zoom gate applies (the placement protocol includes the canvas-space operations).
+     * After the whole shift, exactly ONE canvas graph-changed event is emitted on the
+     * graph, the automation
+     * {@link org.hkijena.jipipe.api.automation.events.GraphChangedEvent} is published (the
+     * staleness publisher), and the compartment's tested spots are invalidated in the
+     * placement ledger (coordinates moved under every previously tested spot).
+     * <p>
+     * The modified flag is PRESERVED (the crop() semantics: a coordinate normalization is
+     * not a content change), so no markProjectModified call is made.
+     * <p>
+     * An empty compartment (no stored locations) or one already at the margin changes
+     * nothing: delta {0, 0}, no events, and the tested spots stay fresh.
+     * <p>
+     * Error contract: every refusal throws ({@link IllegalArgumentException}).
+     *
+     * @param ctx            the automation context
+     * @param compartmentRef the compartment UUID, alias, or display name; blank crops the
+     *                       no-compartment space
+     * @return the response {@code {delta: {dx, dy}}} in grid cells (positive = content
+     * moved right/down)
+     * @throws IllegalArgumentException for a compartment reference that resolves to no
+     *                                  compartment
+     */
+    public static ObjectNode cropCanvas(AutomationContext ctx, String compartmentRef) {
+        JIPipeGraph graph = ctx.getGraph();
+        if (graph == null) throw new IllegalStateException("No graph available");
+        UUID compartmentUUID = resolveCanvasCompartmentUUID(ctx, compartmentRef);
+        String compartmentKey = StringUtils.nullToEmpty(compartmentUUID);
+        // The zoom gate applies to the canvas-space operations at call time
+        PlacementGate.requireZoom100(compartmentKey);
+
+        // The minimum over the stored node/note locations of the compartment (grid
+        // cells); control points are not part of the minimum (the crop() math)
+        int minX = Integer.MAX_VALUE;
+        int minY = Integer.MAX_VALUE;
+        for (JIPipeGraphNode node : graph.getNodesWithinCompartment(compartmentUUID)) {
+            Point location = node.getNodeUILocationWithin(compartmentKey);
+            if (location == null) {
+                continue;
+            }
+            minX = Math.min(minX, location.x);
+            minY = Math.min(minY, location.y);
+        }
+        if (minX == Integer.MAX_VALUE) {
+            // Empty compartment (nothing stored to shift): delta {0, 0}, no events
+            return deltaResponse(0, 0);
+        }
+        // The margin target is (1, 1) (one cell of margin, the crop() +GRID_WIDTH offset)
+        int dx = 1 - minX;
+        int dy = 1 - minY;
+        if (dx == 0 && dy == 0) {
+            // Already at the margin: nothing to shift, no events
+            return deltaResponse(0, 0);
+        }
+        shiftCompartmentContent(graph, compartmentUUID, compartmentKey, dx, dy);
+        // Exactly one canvas graph-changed event after the whole shift, then the
+        // automation staleness event; the compartment's tested spots are invalidated
+        // (coordinates moved under every previously tested spot). The modified flag is
+        // preserved: a coordinate normalization is not a content change, so no
+        // markProjectModified call happens (the crop() semantics).
+        graph.getGraphChangedEventEmitter().emit(new JIPipeGraph.GraphChangedEvent(graph));
+        ctx.getEventBus().publish(new GraphChangedEvent(ctx.getProjectId()));
+        PlacementLedgers.forProject(ctx.getProjectId(), ctx.getEventBus()).invalidateCompartment(compartmentKey);
+        return deltaResponse(dx, dy);
+    }
+
+    /**
+     * The canvas-space response envelope: {@code {delta: {dx, dy}}}.
+     */
+    private static ObjectNode deltaResponse(int dx, int dy) {
+        ObjectNode response = mapper.createObjectNode();
+        ObjectNode delta = response.putObject("delta");
+        delta.put("dx", dx);
+        delta.put("dy", dy);
+        return response;
+    }
+
+    /**
+     * Shifts everything of a compartment by (dx, dy) grid cells: every node and note via
+     * its stored UI location (nodes without a stored location have nothing to shift) and
+     * every edge control point belonging to the compartment (the same shift the canvas
+     * drag path's negative-expansion branch and the crop apply). Nodes outside the
+     * compartment and control points of other compartments are untouched.
+     *
+     * @return if anything actually moved
+     */
+    private static boolean shiftCompartmentContent(JIPipeGraph graph, UUID compartmentUUID, String compartmentKey,
+                                                   int dx, int dy) {
+        boolean moved = false;
+        for (JIPipeGraphNode node : graph.getNodesWithinCompartment(compartmentUUID)) {
+            Point location = node.getNodeUILocationWithin(compartmentKey);
+            if (location == null) {
+                continue;
+            }
+            node.setNodeUILocationWithin(compartmentKey, new Point(location.x + dx, location.y + dy));
+            moved = true;
+        }
+        for (JIPipeGraphEdge edge : graph.getGraph().edgeSet()) {
+            for (JIPipeGraphEdgeControlPoint controlPoint : edge.getControlPoints(compartmentKey)) {
+                Point point = controlPoint.toPoint();
+                controlPoint.set(new Point(point.x + dx, point.y + dy));
+                moved = true;
+            }
+        }
+        return moved;
+    }
+
+    /**
+     * Resolves the compartment reference of the canvas-space operations: blank (or null)
+     * is the no-compartment space (null UUID), an explicit reference must resolve (UUID,
+     * alias, or display name) and is refused otherwise: silently expanding or cropping
+     * the wrong space would corrupt the agent's coordinate bookkeeping.
+     *
+     * @param ctx            the automation context
+     * @param compartmentRef the compartment reference (may be null or blank)
+     * @return the compartment UUID, or null for the no-compartment space
+     * @throws IllegalStateException when no project is available
+     * @throws IllegalArgumentException when an explicit reference resolves to no compartment
+     */
+    private static UUID resolveCanvasCompartmentUUID(AutomationContext ctx, String compartmentRef) {
+        JIPipeProject project = ctx.getProject();
+        if (project == null) throw new IllegalStateException("No project available");
+        if (compartmentRef == null || compartmentRef.isBlank()) {
+            return null;
+        }
+        JIPipeProjectCompartment compartment = findCompartment(project, compartmentRef);
+        if (compartment == null) {
+            throw new IllegalArgumentException("Compartment not found: '" + compartmentRef + "'");
+        }
+        return compartment.getProjectCompartmentUUID();
     }
 
     public static void addConnection(AutomationContext ctx, String source, String sourceSlot, String target, String targetSlot) {

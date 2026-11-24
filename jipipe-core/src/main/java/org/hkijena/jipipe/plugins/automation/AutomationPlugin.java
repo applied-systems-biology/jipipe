@@ -106,6 +106,10 @@ public class AutomationPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerAutomationOperation("add_compartment", new ModificationOperations.AddCompartment());
         registerAutomationOperation("rename_compartment", new ModificationOperations.RenameCompartment());
 
+        // Canvas-space operations (the placement protocol's canvas space)
+        registerAutomationOperation("expand_canvas", new CanvasOperations.ExpandCanvas());
+        registerAutomationOperation("crop_canvas", new CanvasOperations.CropCanvas());
+
         // Slot operations
         registerAutomationOperation("add_slot", new SlotOperations.AddSlot());
         registerAutomationOperation("remove_slot", new SlotOperations.RemoveSlot());
