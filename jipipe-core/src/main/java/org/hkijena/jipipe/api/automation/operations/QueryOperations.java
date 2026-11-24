@@ -54,13 +54,17 @@ public class QueryOperations {
 
         @Override
         public String getDescription() {
-            return "Get nodes and connections for a compartment (or all if not specified)";
+            return "Get nodes and connections for a compartment (or all if not specified). Each node object also "
+                    + "reports gridWidth and gridHeight, the node's canvas footprint in grid cells (1 cell = 25 px): "
+                    + "the measured layout-cache footprint for algorithm and comment nodes, the declared "
+                    + "grid-width/grid-height parameters for text boxes (the same units query_notes uses). Both "
+                    + "fields are omitted when a footprint cannot be determined";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
                 .string("compartment-id", "Limit the result to this compartment (UUID, alias, or name); omit to return nodes and connections of all compartments")
                 .arrayOfEnumStrings("fields", "Whitelist of fields to include in each node object (they are emitted in the canonical order regardless of the request order); omit to include all fields", JIPipeAutomationAPI.QUERY_GRAPH_NODE_FIELDS)
-                .bool("omit-positions", "Drop the x and y fields from node objects, even when listed in fields")
+                .bool("omit-positions", "Drop the x and y fields from node objects, even when listed in fields (the footprint fields gridWidth and gridHeight are kept)")
                 .bool("connections-only", "Return only the connections: the nodes array is empty")
                 .build();
 

@@ -101,8 +101,12 @@ public final class JIPipeAutomationAPI {
     /**
      * The canonical node fields of the query_graph response, in emission order.
      * Shared by the API emission, the operation schema enum, and the unknown-field refusal.
+     * gridWidth/gridHeight are the node's canvas footprint in grid cells: the
+     * footprint cache measurement for algorithm and comment nodes, the declared
+     * grid-width/grid-height for text-box canvas notes. Both fields are omitted
+     * when a footprint cannot be determined.
      */
-    public static final List<String> QUERY_GRAPH_NODE_FIELDS = List.of("id", "name", "typeId", "compartmentId", "uuid", "x", "y");
+    public static final List<String> QUERY_GRAPH_NODE_FIELDS = List.of("id", "name", "typeId", "compartmentId", "uuid", "x", "y", "gridWidth", "gridHeight");
 
     public static JsonNode queryGraph(AutomationContext ctx, String compartmentIdStr) {
         return queryGraph(ctx, compartmentIdStr, null, false, false);
@@ -138,10 +142,13 @@ public final class JIPipeAutomationAPI {
             emittedFields.add(field);
         }
         if (!connectionsOnly) {
+            // One cache per call: every node object of the response is served
+            // from the same measurements
+            NodeFootprintCache footprintCache = new NodeFootprintCache();
             for (JIPipeGraphNode node : graph.getGraphNodes()) {
                 UUID nodeCompartment = graph.getCompartmentUUIDOf(node);
                 if (compartmentFilter != null && !compartmentFilter.equals(nodeCompartment)) continue;
-                nodes.add(buildGraphNodeObject(graph, node, nodeCompartment, emittedFields));
+                nodes.add(buildGraphNodeObject(graph, node, nodeCompartment, emittedFields, footprintCache));
             }
         }
         for (Map.Entry<JIPipeDataSlot, JIPipeDataSlot> edge : graph.getSlotEdges()) {
@@ -556,6 +563,9 @@ public final class JIPipeAutomationAPI {
         String typeIdFilter = normalizeFilter(typeId);
         if (typeIdFilter != null) typeIdFilter = typeIdFilter.toLowerCase();
         int total = 0;
+        // One cache per call: every match object of the response is served
+        // from the same measurements
+        NodeFootprintCache footprintCache = new NodeFootprintCache();
         for (JIPipeGraphNode node : graph.getGraphNodes()) {
             UUID nodeCompartment = graph.getCompartmentUUIDOf(node);
             if (compartmentFilter != null && !compartmentFilter.equals(nodeCompartment)) continue;
@@ -564,7 +574,7 @@ public final class JIPipeAutomationAPI {
             if (nameFilter != null && !node.getName().toLowerCase().contains(nameFilter)) continue;
             total++;
             if (total <= limit) {
-                matches.add(buildGraphNodeObject(graph, node, nodeCompartment, QUERY_GRAPH_NODE_FIELDS));
+                matches.add(buildGraphNodeObject(graph, node, nodeCompartment, QUERY_GRAPH_NODE_FIELDS, footprintCache));
             }
         }
         data.put("totalCount", total);
@@ -2417,15 +2427,20 @@ public final class JIPipeAutomationAPI {
      * Builds one node object of the query_graph response shape, emitting the
      * requested fields in the given order. Shared by queryGraph and findNodes
      * so both responses carry identical node objects.
+     * The footprint fields gridWidth/gridHeight (grid cells) resolve through
+     * {@link #nodeFootprint} and are omitted when the footprint cannot be
+     * determined.
      *
      * @param graph           the project graph
      * @param node            the node
      * @param nodeCompartment the node's compartment UUID (may be null)
      * @param fields          the fields to emit, in emission order
+     * @param footprintCache  the footprint cache serving the gridWidth/gridHeight measurements
      * @return the node object
      */
     private static ObjectNode buildGraphNodeObject(JIPipeGraph graph, JIPipeGraphNode node,
-                                                   UUID nodeCompartment, List<String> fields) {
+                                                   UUID nodeCompartment, List<String> fields,
+                                                   NodeFootprintCache footprintCache) {
         UUID uuid = graph.getUUIDOf(node);
         String alias = graph.getAliasIdOf(node);
         Point loc = node.getNodeUILocationWithin(nodeCompartment != null ? nodeCompartment.toString() : "");
@@ -2439,9 +2454,44 @@ public final class JIPipeAutomationAPI {
                 case "uuid" -> n.put("uuid", uuid != null ? uuid.toString() : null);
                 case "x" -> n.put("x", loc != null ? loc.x : 0);
                 case "y" -> n.put("y", loc != null ? loc.y : 0);
+                case "gridWidth", "gridHeight" -> {
+                    Dimension footprint = nodeFootprint(node, footprintCache);
+                    if (footprint != null) {
+                        n.put(field, "gridWidth".equals(field) ? footprint.width : footprint.height);
+                    }
+                }
             }
         }
         return n;
+    }
+
+    /**
+     * Resolves the canvas footprint of a node for the query_graph/find_nodes
+     * footprint fields, following the placement validator's split: a text-box
+     * canvas note reports its declared grid-width/grid-height parameters (the
+     * same values query_notes reports), every other node is measured by the
+     * footprint cache. Returns null when the footprint cannot be determined
+     * (a node without node info, or a cache measurement failure): the caller
+     * omits the fields rather than inventing values.
+     *
+     * @param node            the node
+     * @param footprintCache  the footprint cache serving the measurements
+     * @return the footprint in grid cells, or null when it cannot be determined
+     */
+    private static Dimension nodeFootprint(JIPipeGraphNode node, NodeFootprintCache footprintCache) {
+        if (node instanceof JIPipeGraphCanvasNote canvasNote) {
+            // Text-box notes declare their footprint themselves
+            return new Dimension(canvasNote.getGridWidth(), canvasNote.getGridHeight());
+        }
+        if (node.getInfo() == null) {
+            return null;
+        }
+        try {
+            return footprintCache.footprintOf(node.getInfo());
+        } catch (RuntimeException e) {
+            // Unmeasurable node type: omit the fields instead of inventing values
+            return null;
+        }
     }
 
     /**

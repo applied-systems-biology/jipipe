@@ -8,6 +8,8 @@ import org.hkijena.jipipe.api.automation.AutomationContext;
 import org.hkijena.jipipe.api.automation.AutomationOperation;
 import org.hkijena.jipipe.api.automation.AutomationOperationCategory;
 import org.hkijena.jipipe.api.automation.AutomationSchemaSpec;
+import org.hkijena.jipipe.api.automation.placement.NodeFootprintCache;
+import org.hkijena.jipipe.api.automation.placement.PlacementValidator;
 import org.hkijena.jipipe.api.data.JIPipeDataSlot;
 import org.hkijena.jipipe.api.nodes.JIPipeGraph;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
@@ -35,7 +37,8 @@ import java.util.UUID;
  * The existing auto-layout implementations (Sugiyama, MST) consume a live
  * {@link org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphCanvasUI}
  * and are not callable from headless automation contexts. arrange_nodes therefore applies
- * a deterministic layered fallback: columns by topological depth, constant vertical spacing.
+ * a deterministic layered fallback: columns by topological depth, spacing that adapts to
+ * the compartment's actual node footprints.
  * <p>
  * The operation does not require the event dispatch thread: the layout math and the
  * preview run on the caller's thread, so a preview cannot queue behind a busy UI (an
@@ -47,14 +50,14 @@ public class ArrangeOperations {
     private static final ObjectMapper mapper = new ObjectMapper();
 
     /**
-     * Horizontal distance between depth columns (pure gap between node tiles).
+     * The pure gap, in grid cells, between a node's border-expanded footprint
+     * and the next node in the same direction. The column and row strides are
+     * computed per compartment: the widest and tallest arranged node footprint
+     * plus the placement protocol's 1-cell hard border plus this gap. 3 cells
+     * (75 px) is a whole-cell gap that keeps arranged nodes visually separated
+     * beyond the mandatory border.
      */
-    private static final int COLUMN_SPACING = 380;
-
-    /**
-     * Vertical distance between nodes within a column (pure gap between node tiles).
-     */
-    private static final int ROW_SPACING = 160;
+    private static final int BASE_GAP_CELLS = 3;
 
     /**
      * Distance of the first column and row from the canvas origin.
@@ -90,7 +93,9 @@ public class ArrangeOperations {
         @Override
         public String getDescription() {
             return "Arrange the algorithm nodes of a WHOLE COMPARTMENT in topological layers and return the proposed positions "
-                    + "(grid cells, 1 cell = 25 px). This rewrites every stored position: do not use it to fix a single "
+                    + "(grid cells, 1 cell = 25 px). The column and row spacing adapts to the compartment's actual node "
+                    + "footprints: the widest and tallest arranged node plus a 1-cell border and a gap, so nodes never "
+                    + "overlap. This rewrites every stored position: do not use it to fix a single "
                     + "node - move_node places one node. PREVIEW BY DEFAULT: nothing is written unless apply is true - "
                     + "arranging is not recoverable, so inspect the proposal first. Canvas notes and comments are "
                     + "excluded from the layout and keep their positions";
@@ -147,6 +152,31 @@ public class ArrangeOperations {
                 return alias != null ? alias : String.valueOf(graph.getUUIDOf(node));
             }).thenComparing(node -> String.valueOf(graph.getUUIDOf(node))));
 
+            // Adaptive spacing: the strides make room for the compartment's
+            // actual node footprints (the widest arranged node defines the
+            // column stride, the tallest the row stride) plus the placement
+            // protocol's 1-cell hard border plus the base gap. Everything is
+            // in grid cells, the unit of the stored node UI locations (the
+            // same unit the placement validator reads), so a wide slot-heavy
+            // node can no longer overlap its neighbor, and the previous fixed
+            // 380/160-cell strides (which placed deep pipelines tens of
+            // thousands of pixels off-canvas) compact to the content. The
+            // cache measures each node type once per call.
+            NodeFootprintCache footprintCache = new NodeFootprintCache();
+            int maxWidthCells = 0;
+            int maxHeightCells = 0;
+            for (JIPipeGraphNode node : nodes) {
+                if (node.getInfo() == null) {
+                    throw new IllegalStateException("Cannot arrange: the node '" + node.getName()
+                            + "' has no node info, so its footprint cannot be measured");
+                }
+                Dimension footprint = footprintCache.footprintOf(node.getInfo());
+                maxWidthCells = Math.max(maxWidthCells, footprint.width);
+                maxHeightCells = Math.max(maxHeightCells, footprint.height);
+            }
+            int columnSpacing = maxWidthCells + PlacementValidator.HARD_BORDER_CELLS + BASE_GAP_CELLS;
+            int rowSpacing = maxHeightCells + PlacementValidator.HARD_BORDER_CELLS + BASE_GAP_CELLS;
+
             boolean apply = params.has("apply") && params.get("apply").asBoolean();
             Map<JIPipeGraphNode, Integer> depths = computeDepths(graph, nodes);
             Map<Integer, Integer> rowCounter = new HashMap<>();
@@ -157,7 +187,7 @@ public class ArrangeOperations {
             for (JIPipeGraphNode node : nodes) {
                 int column = depths.getOrDefault(node, 0);
                 int row = rowCounter.merge(column, 1, Integer::sum) - 1;
-                Point location = new Point(MARGIN + column * COLUMN_SPACING, MARGIN + row * ROW_SPACING);
+                Point location = new Point(MARGIN + column * columnSpacing, MARGIN + row * rowSpacing);
                 placements.add(new Placement(node, location));
                 ObjectNode position = positions.addObject();
                 String alias = graph.getAliasIdOf(node);

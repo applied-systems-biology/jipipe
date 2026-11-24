@@ -497,7 +497,7 @@ public class QueryOperationsTest {
         assertTrue(result.has("error"), "an unknown fields entry must be refused: " + result);
         String error = result.get("error").asText();
         assertTrue(error.contains("bogus"), error);
-        assertTrue(error.contains("id, name, typeId, compartmentId, uuid, x, y"), error);
+        assertTrue(error.contains("id, name, typeId, compartmentId, uuid, x, y, gridWidth, gridHeight"), error);
     }
 
     @Test
