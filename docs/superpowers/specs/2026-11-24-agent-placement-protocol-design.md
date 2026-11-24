@@ -1,7 +1,7 @@
 # Agent placement protocol: multi-step validated placement with capture guidance
 
 **Date**: 2026-11-24
-**Status**: draft, awaiting approval
+**Status**: approved (user, 2026-11-24)
 **Author**: design discussion, Ruman Gerst + agent
 **Evidence base**: `2026-11-23-mcp-session-log-analysis.md` (field session), queue item C of
 `2026-11-23-desktop-fixes-queue.md`, and the wi1383 unit contract
