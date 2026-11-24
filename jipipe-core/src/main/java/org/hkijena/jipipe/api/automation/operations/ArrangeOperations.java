@@ -15,7 +15,9 @@ import org.hkijena.jipipe.api.nodes.annotation.JIPipeGraphCanvasNote;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.plugins.core.nodes.JIPipeCommentNode;
 
+import javax.swing.SwingUtilities;
 import java.awt.*;
+import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -34,6 +36,11 @@ import java.util.UUID;
  * {@link org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphCanvasUI}
  * and are not callable from headless automation contexts. arrange_nodes therefore applies
  * a deterministic layered fallback: columns by topological depth, constant vertical spacing.
+ * <p>
+ * The operation does not require the event dispatch thread: the layout math and the
+ * preview run on the caller's thread, so a preview cannot queue behind a busy UI (an
+ * active run keeps the EDT busy and used to time the client out). Only the apply
+ * branch bridges its position writes and the one graph-changed event to the EDT.
  */
 public class ArrangeOperations {
 
@@ -54,15 +61,30 @@ public class ArrangeOperations {
      */
     private static final int MARGIN = 60;
 
+    /**
+     * Runs the runnable on the event dispatch thread (directly when already there,
+     * otherwise via invokeAndWait).
+     */
+    private static void runOnEdt(Runnable runnable) {
+        if (SwingUtilities.isEventDispatchThread()) {
+            runnable.run();
+            return;
+        }
+        try {
+            SwingUtilities.invokeAndWait(runnable);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Interrupted while waiting for the event dispatch thread", e);
+        } catch (InvocationTargetException e) {
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            throw new RuntimeException(cause.getMessage(), cause);
+        }
+    }
+
     public static class ArrangeNodes implements AutomationOperation {
         @Override
         public String getId() {
             return "arrange_nodes";
-        }
-
-        @Override
-        public boolean requiresEdt() {
-            return true;
         }
 
         @Override
@@ -129,13 +151,14 @@ public class ArrangeOperations {
             Map<JIPipeGraphNode, Integer> depths = computeDepths(graph, nodes);
             Map<Integer, Integer> rowCounter = new HashMap<>();
             ArrayNode positions = mapper.createObjectNode().putArray("positions");
+            record Placement(JIPipeGraphNode node, Point location) {
+            }
+            List<Placement> placements = new ArrayList<>();
             for (JIPipeGraphNode node : nodes) {
                 int column = depths.getOrDefault(node, 0);
                 int row = rowCounter.merge(column, 1, Integer::sum) - 1;
                 Point location = new Point(MARGIN + column * COLUMN_SPACING, MARGIN + row * ROW_SPACING);
-                if (apply) {
-                    node.setNodeUILocationWithin(compartmentUUID.toString(), location);
-                }
+                placements.add(new Placement(node, location));
                 ObjectNode position = positions.addObject();
                 String alias = graph.getAliasIdOf(node);
                 position.put("node", alias != null ? alias : String.valueOf(graph.getUUIDOf(node)));
@@ -147,10 +170,17 @@ public class ArrangeOperations {
                 position.put("y", location.y);
             }
             if (apply) {
-                // One event after the whole layout was written: an open canvas
-                // applies the new positions only in its graph-changed handler
-                // (the same contract move_node fulfills).
-                graph.getGraphChangedEventEmitter().emit(new JIPipeGraph.GraphChangedEvent(graph));
+                // The layout math above ran on the caller's thread; only the
+                // writes and the one event after the whole layout are
+                // EDT-confined (an open canvas applies the new positions only
+                // in its graph-changed handler, the same contract move_node
+                // fulfills).
+                runOnEdt(() -> {
+                    for (Placement placement : placements) {
+                        placement.node().setNodeUILocationWithin(compartmentUUID.toString(), placement.location());
+                    }
+                    graph.getGraphChangedEventEmitter().emit(new JIPipeGraph.GraphChangedEvent(graph));
+                });
             }
             ObjectNode data = mapper.createObjectNode();
             data.set("positions", positions);

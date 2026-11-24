@@ -383,6 +383,99 @@ public class ArrangeOperationsTest {
     }
 
     /**
+     * The I-d field repro: the dispatcher routes a requiresEdt operation
+     * wholly onto the event dispatch thread, where the call queues behind a
+     * busy UI (an active run) until the client times out - even the pure
+     * preview, whose layout math is trivial. The operation must NOT require
+     * the EDT; only the apply branch bridges its writes to the EDT.
+     */
+    @Test
+    void arrangeNodesDoesNotRequireTheEdt() {
+        assertFalse(new ArrangeOperations.ArrangeNodes().requiresEdt(),
+                "arrange_nodes must be dispatchable off the EDT (the dispatcher consults requiresEdt)");
+    }
+
+    /**
+     * The full operation (preview and apply) must run correctly on a plain
+     * worker thread: the preview writes nothing, the apply stores the
+     * positions and emits exactly one graph change event - emitted ON the
+     * event dispatch thread (the apply's writes bridge to the EDT), while
+     * the operation itself never needed to run there.
+     */
+    @Test
+    void arrangeRunsOffEdtAndBridgesTheApplyWritesOntoTheEdt() throws Exception {
+        assumeTrue(hasNodeType(COMMENT_NODE_ID) && hasNodeType(TEXT_BOX_NODE_ID)
+                        && hasNodeType(DUMMY_ALGORITHM_NODE_ID),
+                "node types not registered - skipping");
+
+        Fixture fixture = createFixture();
+        Map<String, Point> before = storedLocations(fixture);
+        assertFalse(java.awt.EventQueue.isDispatchThread(), "the test thread must not be the EDT");
+
+        // Phase 1: the preview on a worker thread
+        java.util.concurrent.atomic.AtomicReference<JsonNode> previewResult = new java.util.concurrent.atomic.AtomicReference<>();
+        runOnWorkerThread("arrange-preview-worker", () -> previewResult.set(
+                new ArrangeOperations.ArrangeNodes().execute(fixture.ctx(),
+                        arrangeParams(compartmentRef(fixture), null))));
+        JsonNode preview = previewResult.get();
+        assertFalse(preview.has("error"), () -> "the preview must not fail off the EDT: " + preview);
+        assertFalse(preview.get("applied").asBoolean(), "the preview must report applied == false");
+        assertEquals(2, preview.get("positions").size(), "the preview must return the two algorithm nodes");
+        for (Map.Entry<String, Point> entry : storedLocations(fixture).entrySet()) {
+            Point expected = before.get(entry.getKey());
+            assertEquals(expected.x, entry.getValue().x, "the preview must not move " + entry.getKey() + " in x");
+            assertEquals(expected.y, entry.getValue().y, "the preview must not move " + entry.getKey() + " in y");
+        }
+
+        // Phase 2: the apply on a worker thread
+        java.util.concurrent.atomic.AtomicInteger changes = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean eventOnEdt = new java.util.concurrent.atomic.AtomicBoolean();
+        fixture.project().getGraph().getGraphChangedEventEmitter().subscribeWeak(event -> {
+            changes.incrementAndGet();
+            eventOnEdt.set(java.awt.EventQueue.isDispatchThread());
+        });
+        java.util.concurrent.atomic.AtomicReference<JsonNode> applyResult = new java.util.concurrent.atomic.AtomicReference<>();
+        runOnWorkerThread("arrange-apply-worker", () -> applyResult.set(
+                new ArrangeOperations.ArrangeNodes().execute(fixture.ctx(),
+                        arrangeParams(compartmentRef(fixture), true))));
+        JsonNode apply = applyResult.get();
+        assertFalse(apply.has("error"), () -> "the apply must not fail off the EDT: " + apply);
+        assertTrue(apply.get("applied").asBoolean(), "the apply must report applied == true");
+        for (String alias : new String[]{fixture.firstAlias(), fixture.secondAlias()}) {
+            JsonNode position = returnedPosition(apply, alias);
+            assertNotNull(position, "the algorithm node " + alias + " must have a returned position");
+            Point stored = storedLocation(fixture, alias);
+            assertNotNull(stored, "the apply must store a location of " + alias);
+            assertEquals(position.get("x").asInt(), stored.x, "the stored location x of " + alias);
+            assertEquals(position.get("y").asInt(), stored.y, "the stored location y of " + alias);
+        }
+        assertEquals(1, changes.get(), "the apply must emit exactly one graph change event");
+        assertTrue(eventOnEdt.get(),
+                "the apply's graph change event must be emitted on the event dispatch thread");
+    }
+
+    /**
+     * Runs the runnable on a dedicated worker thread (explicitly not the EDT)
+     * and propagates a failure to the caller.
+     */
+    private static void runOnWorkerThread(String name, Runnable runnable) throws InterruptedException {
+        java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread worker = new Thread(() -> {
+            try {
+                runnable.run();
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+        }, name);
+        worker.start();
+        worker.join(30_000);
+        assertFalse(worker.isAlive(), name + " must finish");
+        if (failure.get() != null) {
+            throw new AssertionError(name + " failed", failure.get());
+        }
+    }
+
+    /**
      * A minimal algorithm with one input and one output slot, registered only
      * by this test: two connected instances are the smallest layout that
      * exercises a two-column topological layering of arrange_nodes. Lives in
