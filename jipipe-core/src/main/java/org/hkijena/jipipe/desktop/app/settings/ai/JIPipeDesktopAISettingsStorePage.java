@@ -71,7 +71,7 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
      * settings pane fits two columns after the form's label column, wide
      * enough for a description line (a pure lower bound, not a text size).
      */
-    private static final int CARD_MIN_WIDTH = 260;
+    private static final int CARD_MIN_WIDTH = 320;
 
     /**
      * Creates the AI store page for the given workbench.
