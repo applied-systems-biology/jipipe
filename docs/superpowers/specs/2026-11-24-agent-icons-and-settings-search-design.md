@@ -1,0 +1,90 @@
+# Agent icons in the agent lists + settings search (short design)
+
+Date: 2026-11-24
+Status: draft for approval
+Scope: small change (one focused UI round on branch 1376-acp-client-and-ai-panel)
+
+## Intent and why
+
+Agents (ACP registry catalog agents + the built-in debug agent) are listed in
+two places: the AI panel's agent picker (selector) and the AI settings store
+page's agents section. Both lists show text only. The user wants the agents'
+icons displayed in both lists, and a search field for the settings page's
+agent list (the picker already has one).
+
+## Where icons come from
+
+- The ACP wire protocol (SDK 0.81.0) carries no icon: `agentInfo` is
+  name/version/title only (`Implementation` in the SDK schema).
+- The ACP registry catalog JIPipe already fetches and caches carries
+  `iconUrl` per agent (`AcpAgentCatalogEntry.iconUrl`, may be null).
+  Icons come from there, not from a live ACP session.
+- The built-in debug agent has no catalog entry: it gets the fallback icon.
+
+## Goals
+
+- Both agent lists (picker + settings) render the agent icon.
+- Icons are pre-resized at fetch time into the standard JIPipe icon sizes
+  (16/24/32/64) and cached resized; Swing never scales on demand.
+- The cached-icon lookup mirrors the `JIPipeResourceManager` interface style:
+  `getIcon16/24/32/64(agentId)` returning a ready `ImageIcon`.
+- The settings agents section gains a search field with the picker's filter
+  semantics (case-insensitive match on name or id; reuses
+  `JIPipeDesktopAgentPickerPanel.matchesFilter`).
+
+## Non-goals
+
+- No icon picker / custom user icons for agents (a later item if wanted).
+- No icon changes to the AI capability cards (out of scope; agents only).
+- No protocol work: no `_meta` icon conventions with agents.
+
+## Approach (picked)
+
+One small service class, `AcpAgentIconCache` (package
+`org.hkijena.jipipe.api.acp`), plus wiring in the two lists.
+
+- **Cache layout:** under the ACP user dir (`ai/acp-icons/<agent-id>/`),
+  one PNG per standard size (`16.png`, `24.png`, `32.png`, `64.png`),
+  written once when the icon is fetched. Keyed by agent id; a changed
+  `iconUrl` in a refreshed catalog invalidates the entry (URL stored in a
+  small `source.txt` marker per agent).
+- **Fetch:** when a list is built, missing cache entries are fetched on the
+  ACP runtime's background executor (never the EDT), resized from the
+  downloaded image with Java2D at fetch time into the four sizes, and
+  written to the cache. Rows repaint when their icon arrives (EDT via
+  `invokeLater`).
+- **Lookup interface (mirrors `JIPipeResourceManager`):**
+  `getIcon16(agentId)`, `getIcon24(agentId)`, `getIcon32(agentId)`,
+  `getIcon64(agentId)` -> `ImageIcon`: reads the cached PNG of that size;
+  falls back to the built-in fallback icon (`actions/ai-chat.png` through
+  `JIPipe.RESOURCES`) when the agent has no icon, the fetch failed, or the
+  icon is not (yet) cached. Lookups are EDT-safe file reads; no Swing
+  scaling at use time.
+- **Wiring:** `JIPipeDesktopAgentListItem` gains an optional leading icon
+  (both UIs share this row); the settings page's agent rows pass the loaded
+  icon into `JIPipeDesktopCard.setHeader(icon, ...)`'s existing icon slot.
+  The picker passes 16px icons, the settings page 24px icons (cards are
+  larger).
+- **Search:** the settings agents section gains a toolbar search field like
+  the picker's (placeholder "Search agents", live filtering through
+  `matchesFilter`), filtering all three row groups (installed, installable,
+  unavailable) and hiding the section rows that do not match.
+
+## Constraints
+
+- No em/en dashes; registered IDs are stable string literals; headless
+  tests only (no Swing interaction tests; the user verifies visuals by eye).
+- Network fetches never run on the EDT (existing rule in the picker).
+- The cache is best-effort: any fetch/IO failure falls back to the built-in
+  icon silently (a missing icon must never break a list).
+
+## What is left to the builder
+
+- Exact fallback icon choice (proposed `actions/ai-chat.png`), the precise
+  Java2D scaling hints, and the settings search field placement follow the
+  existing picker patterns.
+- Test names and the file layout of the new cache class.
+
+## Deferred minors
+
+(none yet; recorded in the task report as they arise)
