@@ -260,3 +260,14 @@ Status legend: [ ] open, [x] done
   workaround after misreading the environment system): layers 1+2 say what to
   prefer, layer 3 plus F's environment query tools remove the reason to
   wander. Brainstorm later with F (same category: agent guidance).
+## L: Agent install feedback (user report 2026-11-24, follow-up round)
+
+- [ ] Clicking "Install" on the settings agent list gives NO visible
+  feedback: the install runs in the background and works, but the user
+  cannot tell anything happened (they retried and only later found out it
+  worked). Wanted: (a) a confirmation dialog when an install starts (name +
+  what will be installed), (b) an explicit refresh of the agents list when
+  it completes (the post-install rebuild exists but evidently does not
+  always fire or is not visible - root-cause which). Related surface:
+  `AcpAgentInstallRunner.installAsync`, the settings store page's
+  `afterInstall` callback. Same shape likely applies to Uninstall.
