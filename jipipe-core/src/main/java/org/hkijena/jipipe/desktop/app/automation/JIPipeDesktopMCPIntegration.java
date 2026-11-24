@@ -1363,8 +1363,8 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
      * mark. All view state is read and written on the EDT (the same marshalling the
      * screenshot source uses); the capture render never disturbs the live canvas (a
      * print-based off-screen render, no robot grab, no selection change; a zoom change
-     * for the render is restored afterwards). Every method also attaches the drag
-     * invalidation listeners (see {@link #attachCanvasInvalidationListeners()}): every
+     * for the render is restored afterwards). The zoom and render methods also attach
+     * the drag invalidation listeners (see {@link #attachCanvasInvalidationListeners()}): every
      * placement operation runs the zoom gate first, so the listeners are in place before
      * any ledger entry can exist.
      */

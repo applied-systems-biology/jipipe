@@ -29,7 +29,7 @@ public final class PlacementGate {
 
     /**
      * The zoom comparison tolerance. Zoom is set in 0.05 steps, so every
-     * zoom a user or agent can set differs from 1.0 by at least 0.05; the
+     * zoom the zoom step actions set differs from 1.0 by at least 0.05; the
      * tolerance only absorbs floating-point noise from zoom step
      * accumulation (around 1e-16 scale), which is far below any pixel-level
      * effect (1e-9 zoom deviation is 2.5e-8 px per 25 px cell) and cannot

@@ -37,10 +37,13 @@ import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNodeRunContext;
 import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
 import org.hkijena.jipipe.api.nodes.algorithm.JIPipeSimpleIteratingAlgorithm;
+import org.hkijena.jipipe.api.nodes.annotation.JIPipeGraphCanvasNote;
 import org.hkijena.jipipe.api.nodes.infos.JIPipeJavaNodeInfo;
 import org.hkijena.jipipe.api.nodes.iterationstep.JIPipeIterationContext;
 import org.hkijena.jipipe.api.nodes.iterationstep.JIPipeSingleIterationStep;
 import org.hkijena.jipipe.api.project.JIPipeProject;
+import org.hkijena.jipipe.plugins.canvasnotes.nodes.TextBoxGraphCanvasNote;
+import org.hkijena.jipipe.plugins.core.nodes.JIPipeCommentNode;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -80,11 +83,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public class PlaceNodeOperationTest {
 
     private static final String NARROW_NODE_ID = "test-placement-narrow-node";
+    private static final String COMMENT_NODE_ID = "jipipe:comment";
+    private static final String TEXT_BOX_NODE_ID = "graph-annotation-text-box";
     private static final JIPipeMutableDependency TEST_DEPENDENCY =
             new JIPipeMutableDependency("place-node-operation-test", "1.0.0", "place-node-operation-test");
     private static final ObjectMapper mapper = new ObjectMapper();
 
     private static boolean registeredNarrowNodeHere;
+    private static boolean registeredCommentNodeHere;
+    private static boolean registeredTextBoxNodeHere;
 
     private final List<Path> writtenCaptures = new ArrayList<>();
 
@@ -114,6 +121,10 @@ public class PlaceNodeOperationTest {
         // PlacementValidatorTest. Where another test class registered it, its
         // registration is kept.
         registeredNarrowNodeHere = registerIfAbsent(NARROW_NODE_ID, NarrowFootprintNode.class);
+        // The jipipe-core test JVM loads only the core plugins: register the
+        // note kinds add_node can create (PlacementValidatorTest pattern)
+        registeredCommentNodeHere = registerIfAbsent(COMMENT_NODE_ID, JIPipeCommentNode.class);
+        registeredTextBoxNodeHere = registerIfAbsent(TEXT_BOX_NODE_ID, TextBoxGraphCanvasNote.class);
     }
 
     @AfterAll
@@ -121,6 +132,14 @@ public class PlaceNodeOperationTest {
         if (registeredNarrowNodeHere) {
             JIPipe.getNodes().unregister(NARROW_NODE_ID);
             registeredNarrowNodeHere = false;
+        }
+        if (registeredCommentNodeHere) {
+            JIPipe.getNodes().unregister(COMMENT_NODE_ID);
+            registeredCommentNodeHere = false;
+        }
+        if (registeredTextBoxNodeHere) {
+            JIPipe.getNodes().unregister(TEXT_BOX_NODE_ID);
+            registeredTextBoxNodeHere = false;
         }
     }
 
@@ -185,10 +204,27 @@ public class PlaceNodeOperationTest {
                 position, commit, capture, connectFrom, connectTo);
     }
 
+    private static ObjectNode placeOfType(AutomationContext ctx, String compartmentKey, String nodeTypeId,
+                                          JsonNode position, boolean commit) {
+        return (ObjectNode) JIPipeAutomationAPI.placeNode(ctx, compartmentKey, nodeTypeId,
+                position, commit, false, null, null);
+    }
+
     private static JIPipeGraphNode addNarrowNode(JIPipeProject project, UUID compartmentUUID, int x, int y) {
         JIPipeGraphNode node = JIPipe.createNode(NARROW_NODE_ID);
         project.getGraph().insertNode(node, compartmentUUID);
         node.setNodeUILocationWithin(compartmentUUID, new Point(x, y));
+        return node;
+    }
+
+    private static JIPipeGraphNode addTextBoxNote(JIPipeProject project, UUID compartmentUUID, int x, int y,
+                                                  int gridWidth, int gridHeight) {
+        JIPipeGraphNode node = JIPipe.createNode(TEXT_BOX_NODE_ID);
+        project.getGraph().insertNode(node, compartmentUUID);
+        node.setNodeUILocationWithin(compartmentUUID, new Point(x, y));
+        JIPipeGraphCanvasNote note = (JIPipeGraphCanvasNote) node;
+        note.setGridWidth(gridWidth);
+        note.setGridHeight(gridHeight);
         return node;
     }
 
@@ -307,6 +343,48 @@ public class PlaceNodeOperationTest {
                         occupants.get(0).path("rect").path("height").asInt()),
                 "the occupant rect must be the footprint expanded by the border");
         assertEquals(1, compartmentNodes(project, compartmentUUID).size(),
+                "the tester phase must not write anything");
+    }
+
+    /**
+     * A comment-kind add_node (add_node can create note-kind types: comment
+     * nodes and text-box canvas notes) validates like a note: the candidate
+     * is blocked only by OTHER notes, so a spot under an algorithm node is
+     * free, and a spot overlapping an existing note collides with that note
+     * as occupant (the ground placeNote refuses note-on-note overlaps on, so
+     * add_node must not write them either).
+     */
+    @Test
+    void addNodeOfCommentKindValidatesLikeANote() {
+        JIPipeProject project = newProject();
+        UUID compartmentUUID = compartmentUUID(project);
+        addNarrowNode(project, compartmentUUID, 0, 0);
+        JIPipeGraphNode note = addTextBoxNote(project, compartmentUUID, 60, 20, 4, 3);
+        AutomationContext ctx = createContext(project);
+        String compartmentKey = compartmentUUID.toString();
+
+        // Under the algorithm node: notes are validated only against other
+        // notes (a note may sit under an algorithm node)
+        ObjectNode underAlgorithm = placeOfType(ctx, compartmentKey, COMMENT_NODE_ID, xyPosition(1, 1), false);
+        assertEquals("free", underAlgorithm.path("status").asText(),
+                "a comment-kind add_node under an algorithm node must be free, got: " + underAlgorithm);
+
+        // Overlapping the existing note: the note blocks as occupant (its
+        // unexpanded declared rect)
+        ObjectNode overlappingNote = placeOfType(ctx, compartmentKey, COMMENT_NODE_ID, xyPosition(61, 21), false);
+        assertEquals("collides", overlappingNote.path("status").asText(),
+                "a comment-kind add_node on an existing note must collide with it, got: " + overlappingNote);
+        JsonNode occupants = overlappingNote.path("occupants");
+        assertEquals(1, occupants.size(), "exactly the note must block, got: " + occupants);
+        assertEquals(project.getGraph().getAliasIdOf(note), occupants.get(0).path("nodeId").asText(),
+                "the occupant must be the existing note");
+        assertEquals(new GridRect(60, 20, 4, 3),
+                new GridRect(occupants.get(0).path("rect").path("x").asInt(),
+                        occupants.get(0).path("rect").path("y").asInt(),
+                        occupants.get(0).path("rect").path("width").asInt(),
+                        occupants.get(0).path("rect").path("height").asInt()),
+                "the note's unexpanded declared rect must be the occupant rect");
+        assertEquals(2, compartmentNodes(project, compartmentUUID).size(),
                 "the tester phase must not write anything");
     }
 

@@ -235,7 +235,7 @@ with a visual receipt.
     (extra response fields do not break schema-pinning clients the way renames do), and
     it lets the agent reason about neighbor extents instead of guessing them.
   - `arrange_nodes` spacing adapts to the compartment's actual footprints plus the
-    1-cell border (its fixed 380x160 px spacing can overlap wide slot-heavy nodes
+    1-cell border (its fixed 380x160 cells spacing can overlap wide slot-heavy nodes
     today). It keeps its preview/commit contract and stays OUTSIDE the ledger protocol:
     it repositions everything by design, so there is nothing to "test first".
 

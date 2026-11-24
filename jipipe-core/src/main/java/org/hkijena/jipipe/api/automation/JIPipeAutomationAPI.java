@@ -677,9 +677,18 @@ public final class JIPipeAutomationAPI {
     /**
      * Adds a node through the tested placement protocol (the new add_node).
      * <p>
+     * Note-kind node types (canvas notes and comment nodes, the validator's
+     * note convention) validate only against other notes: a note may sit
+     * under an algorithm node, and notes use their unexpanded rects (a
+     * text-box canvas note's footprint is its declared grid-width/grid-height).
+     * Their ledger target is {@code "note:"} plus the type id, the same
+     * convention {@link #placeNote} uses, so a note tested through add_node
+     * and one tested through create_note share freshness.
+     * <p>
      * The tester phase ({@code commit: false}, the default) creates NOTHING:
-     * it enforces the zoom gate, resolves the node's footprint from the
-     * layout cache, hard-rejects negative coordinates (never clipped, never
+     * it enforces the zoom gate, resolves the node's footprint (the layout
+     * cache; a text-box canvas note declares its own), hard-rejects negative
+     * coordinates (never clipped, never
      * auto-expanded), validates the candidate rect at the requested position
      * (for the near shape: at the spot the suggester resolved, which is
      * validator-free), computes the free-spot suggestion regardless of the
@@ -737,8 +746,27 @@ public final class JIPipeAutomationAPI {
         PlacementGate.requireZoom100(compartmentKey);
 
         PlacementPosition requested = parsePlacementPosition(position);
+        // The candidate's classification from the node type (the validator's
+        // note convention: canvas notes and comment nodes are notes): add_node
+        // can create note-kind types, and a note validates only against other
+        // notes (a note may sit under an algorithm node)
+        JIPipeGraphNode candidateTemplate = info.newInstance();
+        boolean candidateIsNote = candidateTemplate instanceof JIPipeGraphCanvasNote
+                || candidateTemplate instanceof JIPipeCommentNode;
         NodeFootprintCache footprintCache = new NodeFootprintCache();
-        Dimension footprint = footprintCache.footprintOf(info);
+        // The footprint: a text-box canvas note declares its own size (the
+        // validator's note convention), everything else is measured by the
+        // layout cache
+        Dimension footprint;
+        if (candidateTemplate instanceof JIPipeGraphCanvasNote canvasNote) {
+            footprint = new Dimension(canvasNote.getGridWidth(), canvasNote.getGridHeight());
+        } else {
+            footprint = footprintCache.footprintOf(info);
+        }
+        // The ledger target: note kinds use the same "note:" prefix target
+        // placeNote uses (the two doors share freshness), algorithm kinds the
+        // bare type id
+        String ledgerTarget = candidateIsNote ? "note:" + nodeTypeId : nodeTypeId;
         PlacementValidator validator = new PlacementValidator(footprintCache);
         PlacementSuggester suggester = new PlacementSuggester(footprintCache);
         PlacementLedgers.PlacementValidationLedger ledger =
@@ -777,7 +805,7 @@ public final class JIPipeAutomationAPI {
         GridRect candidate = new GridRect(finalX, finalY, footprint.width, footprint.height);
 
         if (!commit) {
-            PlacementValidator.Verdict verdict = validator.validate(graph, compartmentUUID, candidate, false);
+            PlacementValidator.Verdict verdict = validator.validate(graph, compartmentUUID, candidate, candidateIsNote);
             ObjectNode response = placementBaseResponse(verdict.free() ? "free" : "collides",
                     finalX, finalY, footprint);
             if (!verdict.free()) {
@@ -796,18 +824,18 @@ public final class JIPipeAutomationAPI {
                 response.set("capture", PlacementCapture.render(ctx.getProjectId(), compartmentKey,
                         candidate, null));
             }
-            ledger.markTested(compartmentKey, nodeTypeId, finalX, finalY);
+            ledger.markTested(compartmentKey, ledgerTarget, finalX, finalY);
             return response;
         }
 
         // The commit: only a tested, non-stale spot may be written
-        if (!ledger.isFresh(compartmentKey, nodeTypeId, finalX, finalY)) {
+        if (!ledger.isFresh(compartmentKey, ledgerTarget, finalX, finalY)) {
             throw new IllegalArgumentException("Placement refused: the position (x: " + finalX + ", y: " + finalY
                     + ") was not tested before: validate the position first (call without commit),"
                     + " then commit the same position");
         }
         // Re-validation closes the time-of-check to time-of-write gap
-        PlacementValidator.Verdict verdict = validator.validate(graph, compartmentUUID, candidate, false);
+        PlacementValidator.Verdict verdict = validator.validate(graph, compartmentUUID, candidate, candidateIsNote);
         if (!verdict.free()) {
             throw new IllegalArgumentException("Placement refused: the tested position (x: " + finalX
                     + ", y: " + finalY + ") collides now: " + describeOccupants(verdict.occupants())
@@ -818,7 +846,7 @@ public final class JIPipeAutomationAPI {
         String alias = addNode(ctx, compartmentId, nodeTypeId, finalX, finalY);
         // The entry is consumed AFTER the write: a second commit at the same
         // spot is refused until the spot is tested again
-        ledger.consume(compartmentKey, nodeTypeId, finalX, finalY);
+        ledger.consume(compartmentKey, ledgerTarget, finalX, finalY);
         PlacementViewAccess access = PlacementViews.get();
         if (access != null) {
             access.markProjectModified(compartmentKey);
@@ -1563,6 +1591,11 @@ public final class JIPipeAutomationAPI {
         // The write: the existing createNote logic (instance, parameters,
         // insert, stored location, NodeAddedEvent)
         ObjectNode created = createNote(ctx, compartmentRef, kind, title, content, finalX, finalY, width, height);
+        if (created.has("error")) {
+            // createNote's refusals travel as error envelopes: the placement
+            // protocol throws instead (the throw-don't-payload contract)
+            throw new IllegalStateException(created.path("error").asText());
+        }
         // The entry is consumed AFTER the write: a second commit at the same
         // spot is refused until the spot is tested again
         ledger.consume(compartmentKey, ledgerTarget, finalX, finalY);
@@ -1731,10 +1764,10 @@ public final class JIPipeAutomationAPI {
      * <p>
      * The zoom gate applies (the placement protocol includes the canvas-space operations).
      * After the whole shift, exactly ONE canvas graph-changed event is emitted on the
-     * graph, the automation
+     * graph, the compartment's tested spots are invalidated in the placement ledger
+     * (coordinates moved under every previously tested spot), and the automation
      * {@link org.hkijena.jipipe.api.automation.events.GraphChangedEvent} is published (the
-     * staleness publisher), and the compartment's tested spots are invalidated in the
-     * placement ledger (coordinates moved under every previously tested spot).
+     * staleness publisher).
      * <p>
      * The modified flag is PRESERVED (the crop() semantics: a coordinate normalization is
      * not a content change), so no markProjectModified call is made.
@@ -1784,14 +1817,15 @@ public final class JIPipeAutomationAPI {
             return deltaResponse(0, 0);
         }
         shiftCompartmentContent(graph, compartmentUUID, compartmentKey, dx, dy);
-        // Exactly one canvas graph-changed event after the whole shift, then the
-        // automation staleness event; the compartment's tested spots are invalidated
-        // (coordinates moved under every previously tested spot). The modified flag is
-        // preserved: a coordinate normalization is not a content change, so no
+        // Exactly one canvas graph-changed event after the whole shift; the
+        // compartment's tested spots are invalidated (coordinates moved under
+        // every previously tested spot) BEFORE the automation staleness event
+        // (the expand_canvas order). The modified flag is preserved: a
+        // coordinate normalization is not a content change, so no
         // markProjectModified call happens (the crop() semantics).
         graph.getGraphChangedEventEmitter().emit(new JIPipeGraph.GraphChangedEvent(graph));
-        ctx.getEventBus().publish(new GraphChangedEvent(ctx.getProjectId()));
         PlacementLedgers.forProject(ctx.getProjectId(), ctx.getEventBus()).invalidateCompartment(compartmentKey);
+        ctx.getEventBus().publish(new GraphChangedEvent(ctx.getProjectId()));
         return deltaResponse(dx, dy);
     }
 

@@ -48,8 +48,8 @@ import java.util.UUID;
  * <p>
  * The suggester suggests for ALGORITHM nodes: the tested rect is the given
  * footprint and only algorithm nodes can block it (a note may sit under an
- * algorithm node by convention). All spots are confirmed free by
- * {@link PlacementValidator} before they are returned. Ties (several
+ * algorithm node by convention). All spots are confirmed free by the validator
+ * or by construction. Ties (several
  * connected neighbors) break by alias sort, the
  * <code>ArrangeOperations</code> convention. The class is stateless apart
  * from the footprint cache and needs no EDT.
