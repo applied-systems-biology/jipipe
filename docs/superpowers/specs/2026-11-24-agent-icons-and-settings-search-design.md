@@ -87,4 +87,13 @@ One small service class, `AcpAgentIconCache` (package
 
 ## Deferred minors
 
-(none yet; recorded in the task report as they arise)
+Final-review triage (2026-11-24, after fix wave cebc334856 / 6dba325d5a). All CAN RIDE:
+
+- Safe-id predicate duplicated (`AcpAgentRuntime.uninstallSync` + `AcpAgentIconCache.isSafeId`) - extract one shared helper (sweep).
+- Narrow memo race: a `getIcon` read started before a store can memo the old icon until the next store or restart (cosmetic, sub-millisecond window; a generation counter would close it).
+- Per-file atomicity: a lookup mid-store can pair a new 16 px with an old 24 px for one render (the marker-last ordering keeps freshness correct).
+- Picker re-renders the whole list per arriving icon (fine at realistic catalog sizes; a per-row callback would be finer).
+- Settings toolbar lacks the picker's bottom divider line - the same affordance renders differently (eyeball item).
+- Empty catalog + blank query shows an empty grid while a section comment claims "the section says so" (pre-existing discrepancy, docs/eyeball item).
+- `changedUpdate` on a plain JTextField is dead code (mirrors the picker's pattern; comment or sweep).
+- Per-fetch `HttpClient` instantiation (pre-existing pattern, now reached less often).
