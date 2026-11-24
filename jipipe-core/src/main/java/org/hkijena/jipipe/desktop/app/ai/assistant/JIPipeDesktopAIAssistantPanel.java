@@ -1277,10 +1277,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         if (component instanceof JIPipeDesktopAgentPickerPanel picker) {
             picker.setHostDialog(dialog);
         }
-        Dimension size = new Dimension(480, 560);
-        if (window != null) {
-            size.height = Math.min(size.height, (int) (window.getSize().height * 0.85));
-        }
+        Dimension size = new Dimension(640, 560);
         JScrollPane scroll = new JScrollPane(component,
                 JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         scroll.setBorder(BorderFactory.createEmptyBorder());

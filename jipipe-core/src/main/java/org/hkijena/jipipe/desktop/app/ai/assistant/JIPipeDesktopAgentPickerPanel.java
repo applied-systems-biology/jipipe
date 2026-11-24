@@ -93,7 +93,7 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
      * The "only the built-in debug agent" hint: a label + a deep link into the
      * AI settings store, shown when no catalog agent is installed.
      */
-    private final JPanel installHint = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+    private final JPanel installHint = UIUtils.boxHorizontal();
 
     private Consumer<AcpLaunchConfig> configSelectedCallback;
     /** The ready rows' action label: "Start" for new sessions, "Switch" for a hand-over. */
@@ -487,12 +487,13 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
         // The "nothing installed yet" hint lives at the bottom of the list
         // card: the catalog is loaded (the offline card has its own deep
         // link), but no agent was installed through the settings screen.
-        JLabel hintLabel = new JLabel("Only the built-in debug agent is available. "
-                + "Install agents in the AI settings to add them here.");
+        JLabel hintLabel = new JLabel("No agents configured");
         hintLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
+        installHint.setBorder(UIUtils.createEmptyBorder(4));
         installHint.setOpaque(false);
         installHint.add(hintLabel);
-        installHint.add(UIUtils.createButton("Open AI settings",
+        installHint.add(Box.createHorizontalGlue());
+        installHint.add(UIUtils.createButton("Configure now",
                 JIPipe.RESOURCES.getIcon16("actions/configure.png"), () -> {
                     if (hostDialog != null) {
                         hostDialog.setVisible(false);
