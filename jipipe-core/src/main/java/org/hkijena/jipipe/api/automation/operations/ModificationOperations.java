@@ -196,13 +196,35 @@ public class ModificationOperations {
 
         @Override
         public String getDescription() {
-            return "Move a single node to a grid position (1 cell = 25 px, graph coordinates, not screen pixels). Works on any node, including canvas notes, and shows immediately in an open canvas. This is the way to place ONE node (e.g. bringing a far-out node into view): reserve arrange_nodes for laying out a whole compartment. No overlap checks are applied: notes may be placed on top of nodes";
+            return "Move a single node through the tested placement protocol. Call without commit (the default)"
+                    + " first: nothing is written, the response carries the verdict at the requested position"
+                    + " (free, or collides with the occupants), the node's current position, a free-spot"
+                    + " suggestion, and a capture image of the tested region (the proposed footprint outlined,"
+                    + " the node's current position marked). Then call with commit: true to move the node to the"
+                    + " tested position (the write re-validates immediately before it runs). Positions are GRAPH"
+                    + " coordinates in grid cells (1 cell = 25 px), not screen pixels; negative coordinates are"
+                    + " rejected (expand_canvas makes room). Works on any node, including canvas notes: notes"
+                    + " are validated only against other notes. This is the way to place ONE node (e.g. bringing"
+                    + " a far-out node into view): reserve arrange_nodes for laying out a whole compartment";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
                 .string("node", "The node id as used by query_graph (alias id or UUID)").required()
-                .integer("x", "Graph canvas column in grid cells (1 cell = 25 px), not screen pixels").required()
-                .integer("y", "Graph canvas row in grid cells (1 cell = 25 px), not screen pixels").required()
+                .freeFormObject("position", "Where to move the node: either {\"x\": int, \"y\": int} (GRAPH canvas"
+                        + " grid cells, 1 cell = 25 px, not screen pixels) or {\"near\": nodeId, \"side\":"
+                        + " \"left\"|\"right\"|\"above\"|\"below\"} to resolve the spot through the suggester."
+                        + " Required unless the deprecated flat x/y are given")
+                .bool("commit", "false (default) tests the move and writes NOTHING: the response carries the"
+                        + " verdict, the node's current position, the suggestion, and the capture. true moves"
+                        + " the node, but only to a position tested before in this project (re-validated"
+                        + " immediately before the write)").defaultsTo(false)
+                .bool("capture", "Attach the placement capture (a model-space render of the tested region with"
+                        + " the proposed footprint outlined and the node's current position marked) to the"
+                        + " tester response").defaultsTo(true)
+                .integer("x", "DEPRECATED legacy alias: flat graph canvas column in grid cells (default 0). If x or"
+                        + " y is present, the legacy unvalidated move runs and the response is marked"
+                        + " deprecated; use position instead")
+                .integer("y", "DEPRECATED legacy alias: flat graph canvas row in grid cells (default 0). See x")
                 .build();
 
         @Override
@@ -222,7 +244,23 @@ public class ModificationOperations {
 
         @Override
         public JsonNode execute(AutomationContext ctx, JsonNode params) {
-            return JIPipeAutomationAPI.moveNode(ctx, params.get("node").asText(), params.get("x").asInt(), params.get("y").asInt());
+            String nodeId = params.get("node").asText();
+            // The legacy flat integer x/y keep the old unvalidated path for one
+            // release cycle (the I-e deprecation rule): old behavior verbatim,
+            // marked deprecated in the response
+            if (params.has("x") || params.has("y")) {
+                int x = params.has("x") ? params.get("x").asInt() : 0;
+                int y = params.has("y") ? params.get("y").asInt() : 0;
+                ObjectNode result = JIPipeAutomationAPI.moveNode(ctx, nodeId, x, y);
+                result.put("deprecated", true);
+                return result;
+            }
+            // The tested placement protocol: position (required here), commit
+            // default false, capture default true
+            JsonNode position = params.get("position");
+            boolean commit = params.path("commit").asBoolean(false);
+            boolean capture = params.path("capture").asBoolean(true);
+            return JIPipeAutomationAPI.relocateNode(ctx, nodeId, position, commit, capture);
         }
     }
 

@@ -1054,6 +1054,246 @@ public final class JIPipeAutomationAPI {
     }
 
     /**
+     * Moves an existing node through the tested placement protocol (the new
+     * move_node). The protocol is the one of {@link #placeNode}: the tester
+     * phase (commit false) moves NOTHING, the commit phase writes only a
+     * tested, non-stale spot. The differences to an add: the target is an
+     * existing node (the ledger target is the node's canonical id, so the
+     * tester and the commit meet in the same entry even for different
+     * reference styles), the compartment is the node's own (no compartment
+     * parameter), the footprint is the footprint of the moved node's type (a
+     * text-box canvas note declares its own size), the response additionally
+     * carries current (the node's stored position before the move, JSON null
+     * when it has none, the same convention as the legacy move response's
+     * previous), and the capture carries BOTH outlines: the proposed rect at
+     * the tested spot and the node's current rect (the capture omits the
+     * current outline when the tested spot equals the current position). The
+     * moved node does not block itself: its current rect is vacated by the
+     * move, so a move that only overlaps the node's own present footprint is
+     * free.
+     * <p>
+     * The tester phase ({@code commit: false}) enforces the zoom gate,
+     * refuses a missing node, resolves the footprint, hard-rejects negative
+     * coordinates (never clipped, never auto-expanded), validates the
+     * candidate rect at the requested position (for the near shape: at the
+     * spot the suggester resolved, which is validator-free), computes the
+     * free-spot suggestion regardless of the verdict, renders the placement
+     * capture when the capture flag is set and a view access is registered,
+     * and marks the spot tested in the project's validation ledger. The
+     * response carries the verdict, the position, the footprint, the current
+     * position, the suggestion, and (when rendered) the capture.
+     * <p>
+     * The commit phase ({@code commit: true}) refuses an untested spot, and
+     * otherwise re-validates immediately before the write (the time-of-check
+     * to time-of-write gap), moves the node through the existing
+     * {@link #moveNode} logic (which emits exactly ONE canvas
+     * {@link org.hkijena.jipipe.api.nodes.JIPipeGraph.GraphChangedEvent}
+     * after the write: the canvas applies stored positions only in its
+     * graph-changed handler), consumes the ledger entry after the write,
+     * marks the project modified through the view access (when one is
+     * registered), and publishes the automation
+     * {@link org.hkijena.jipipe.api.automation.events.GraphChangedEvent} so
+     * the other tested spots go stale per the staleness rule.
+     * <p>
+     * Error contract: every refusal throws ({@link IllegalArgumentException});
+     * verdicts (free / collides) are normal tester responses.
+     *
+     * @param ctx      the automation context
+     * @param nodeId   the node id (alias id or UUID)
+     * @param position {@code {"x": int, "y": int}} (grid cells) or
+     *                 {@code {"near": nodeId, "side": left|right|above|below}}
+     * @param commit   false for the tester phase, true to write
+     * @param capture  if the tester phase attaches the placement capture
+     * @return the tester response, or the commit response (placed true, the
+     * moved node's id, the next free-spot suggestion)
+     */
+    public static ObjectNode relocateNode(AutomationContext ctx, String nodeId, JsonNode position,
+                                          boolean commit, boolean capture) {
+        JIPipeGraph graph = ctx.getGraph();
+        if (graph == null) throw new IllegalStateException("No graph available");
+        JIPipeGraphNode node = graph.findNode(nodeId);
+        if (node == null) throw new IllegalArgumentException("Node not found: " + nodeId);
+        UUID compartmentUUID = graph.getCompartmentUUIDOf(node);
+        // The compartment key convention of the placement package: the UUID
+        // string, the empty string for no compartment
+        String compartmentKey = compartmentUUID != null ? compartmentUUID.toString() : "";
+        // The zoom gate applies to the move operation at call time: the
+        // tester measures the grid, the commit writes it (both phases)
+        PlacementGate.requireZoom100(compartmentKey);
+        // The ledger target is the node's canonical id (the alias, the UUID
+        // string as fallback): the same convention the validator's occupant
+        // ids use, so a tester call with the UUID and a commit with the alias
+        // meet in the same ledger entry
+        String alias = graph.getAliasIdOf(node);
+        String targetId = alias != null ? alias : String.valueOf(graph.getUUIDOf(node));
+
+        PlacementPosition requested = parsePlacementPosition(position);
+        NodeFootprintCache footprintCache = new NodeFootprintCache();
+        // The footprint of the MOVED node's type: a text-box canvas note
+        // declares its own size (the validator's note convention), everything
+        // else is measured by the layout cache
+        Dimension footprint;
+        if (node instanceof JIPipeGraphCanvasNote canvasNote) {
+            footprint = new Dimension(canvasNote.getGridWidth(), canvasNote.getGridHeight());
+        } else {
+            footprint = footprintCache.footprintOf(node.getInfo());
+        }
+        // The note distinction of the validator: canvas notes and comment
+        // nodes are notes (a note candidate is blocked only by other notes)
+        boolean candidateIsNote = node instanceof JIPipeGraphCanvasNote || node instanceof JIPipeCommentNode;
+        PlacementValidator validator = new PlacementValidator(footprintCache);
+        PlacementSuggester suggester = new PlacementSuggester(footprintCache);
+        PlacementLedgers.PlacementValidationLedger ledger =
+                PlacementLedgers.forProject(ctx.getProjectId(), ctx.getEventBus());
+
+        // The node's current stored position and its rect (the capture's
+        // current outline); a node without a stored location has no current
+        // rect, so the capture carries the proposed outline only
+        Point current = node.getNodeUILocationWithin(compartmentKey);
+        GridRect currentRect = current != null
+                ? new GridRect(current.x, current.y, footprint.width, footprint.height) : null;
+
+        int finalX;
+        int finalY;
+        PlacementSuggester.Suggestion suggestion;
+        if (requested.isNear()) {
+            // The near shape resolves its spot through the suggester (a
+            // validator-free spot), so the requested spot IS the resolved one
+            suggestion = suggester.suggest(graph, compartmentUUID,
+                    new GridRect(0, 0, footprint.width, footprint.height), requested.near(), requested.side());
+            finalX = suggestion.pos().x();
+            finalY = suggestion.pos().y();
+            if (finalX < 0 || finalY < 0) {
+                throw new IllegalArgumentException("Placement refused: the free spot near '" + requested.near()
+                        + "' is at negative coordinates (x: " + finalX + ", y: " + finalY
+                        + "). Call expand_canvas first to make room, then retry the placement");
+            }
+        } else {
+            // Negative coordinates are hard-rejected: never clipped, never
+            // auto-expanded (the canvas-space rule)
+            if (requested.x() < 0 || requested.y() < 0) {
+                throw new IllegalArgumentException("Placement refused: negative coordinates (x: " + requested.x()
+                        + ", y: " + requested.y() + ") are hard-rejected. Call expand_canvas first to make room,"
+                        + " then retry the placement");
+            }
+            finalX = requested.x();
+            finalY = requested.y();
+            // The suggestion is computed for the tested footprint regardless
+            // of the verdict (no near reference: the content edge)
+            suggestion = suggester.suggest(graph, compartmentUUID,
+                    new GridRect(0, 0, footprint.width, footprint.height), null, null);
+        }
+        GridRect candidate = new GridRect(finalX, finalY, footprint.width, footprint.height);
+
+        if (!commit) {
+            PlacementValidator.Verdict verdict = moveVerdict(validator, graph, compartmentUUID, candidate,
+                    candidateIsNote, targetId);
+            ObjectNode response = placementBaseResponse(verdict.free() ? "free" : "collides",
+                    finalX, finalY, footprint);
+            if (!verdict.free()) {
+                ArrayNode occupants = response.putArray("occupants");
+                for (PlacementValidator.Occupant occupant : verdict.occupants()) {
+                    ObjectNode entry = occupants.addObject();
+                    entry.put("nodeId", occupant.nodeId());
+                    putGridRect(entry.putObject("rect"), occupant.rect());
+                }
+            }
+            ObjectNode suggestionNode = response.putObject("suggestion");
+            suggestionNode.put("x", suggestion.pos().x());
+            suggestionNode.put("y", suggestion.pos().y());
+            suggestionNode.put("reason", suggestion.reason());
+            putCurrentPosition(response, current);
+            if (capture && PlacementViews.get() != null) {
+                response.set("capture", PlacementCapture.render(ctx.getProjectId(), compartmentKey,
+                        candidate, currentRect));
+            }
+            ledger.markTested(compartmentKey, targetId, finalX, finalY);
+            return response;
+        }
+
+        // The commit: only a tested, non-stale spot may be written
+        if (!ledger.isFresh(compartmentKey, targetId, finalX, finalY)) {
+            throw new IllegalArgumentException("Placement refused: the position (x: " + finalX + ", y: " + finalY
+                    + ") was not tested before: validate the position first (call without commit),"
+                    + " then commit the same position");
+        }
+        // Re-validation closes the time-of-check to time-of-write gap (the
+        // node is still at its old position, so the moved node itself is
+        // excluded here the same way)
+        PlacementValidator.Verdict verdict = moveVerdict(validator, graph, compartmentUUID, candidate,
+                candidateIsNote, targetId);
+        if (!verdict.free()) {
+            throw new IllegalArgumentException("Placement refused: the tested position (x: " + finalX
+                    + ", y: " + finalY + ") collides now: " + describeOccupants(verdict.occupants())
+                    + ". Validate again (call without commit) and pick a free spot");
+        }
+        // The write: the existing moveNode logic (the stored location write
+        // and the exactly ONE canvas graph-changed event an open canvas
+        // needs to apply the new position)
+        moveNode(ctx, nodeId, finalX, finalY);
+        // The entry is consumed AFTER the write: a second commit at the same
+        // spot is refused until the spot is tested again
+        ledger.consume(compartmentKey, targetId, finalX, finalY);
+        PlacementViewAccess access = PlacementViews.get();
+        if (access != null) {
+            access.markProjectModified(compartmentKey);
+        }
+        // The move invalidates the OTHER tested spots: the ledger stales the
+        // project's entries on this event (the entry of this spot was
+        // consumed above)
+        ctx.getEventBus().publish(new GraphChangedEvent(ctx.getProjectId()));
+
+        ObjectNode response = placementBaseResponse("free", finalX, finalY, footprint);
+        // The commit's suggestion is computed AFTER the write: the next free
+        // spot for the moved node's type (never the just-written spot)
+        PlacementSuggester.Suggestion nextSuggestion = suggester.suggest(graph, compartmentUUID,
+                new GridRect(0, 0, footprint.width, footprint.height), null, null);
+        ObjectNode suggestionNode = response.putObject("suggestion");
+        suggestionNode.put("x", nextSuggestion.pos().x());
+        suggestionNode.put("y", nextSuggestion.pos().y());
+        suggestionNode.put("reason", nextSuggestion.reason());
+        putCurrentPosition(response, current);
+        response.put("placed", true);
+        response.put("nodeId", targetId);
+        return response;
+    }
+
+    /**
+     * Validates a move candidate: the same verdict an add would get, except
+     * the moved node does not block itself (its current rect is vacated by
+     * the move), so an occupant entry for the moved node's own id is dropped
+     * before the verdict is computed. The occupant ids follow the validator's
+     * id convention, which the caller passes in as the ledger target.
+     */
+    private static PlacementValidator.Verdict moveVerdict(PlacementValidator validator, JIPipeGraph graph,
+                                                          UUID compartmentUUID, GridRect candidate,
+                                                          boolean candidateIsNote, String movedNodeId) {
+        PlacementValidator.Verdict verdict = validator.validate(graph, compartmentUUID, candidate, candidateIsNote);
+        if (verdict.free()) {
+            return verdict;
+        }
+        List<PlacementValidator.Occupant> others = verdict.occupants().stream()
+                .filter(occupant -> !movedNodeId.equals(occupant.nodeId()))
+                .toList();
+        return new PlacementValidator.Verdict(others.isEmpty(), others);
+    }
+
+    /**
+     * Writes the current stored position of a moved node into the response
+     * (JSON null when the node has no stored location, the same convention
+     * as the legacy move response's previous).
+     */
+    private static void putCurrentPosition(ObjectNode response, Point current) {
+        if (current != null) {
+            ObjectNode currentObject = response.putObject("current");
+            currentObject.put("x", current.x);
+            currentObject.put("y", current.y);
+        } else {
+            response.putNull("current");
+        }
+    }
+
+    /**
      * Creates a canvas note in one call: a text box (kind "text-box", configured via
      * title, content, size, and position) or a comment (kind "comment", the title is
      * the node name). The compartment is resolved by UUID, alias, or display name via
