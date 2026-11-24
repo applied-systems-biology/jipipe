@@ -113,9 +113,10 @@ public final class AutomationOperationUtils {
 
     /**
      * The jipipe-mcp-export subdirectory of the system temp directory (default export target
-     * and always-present allowed root).
+     * and always-present allowed root; also the write target of the placement capture, which
+     * mints its unique file names inside this root).
      */
-    static Path systemExportRoot() {
+    public static Path systemExportRoot() {
         return Path.of(System.getProperty("java.io.tmpdir"), EXPORT_DIRECTORY_NAME).toAbsolutePath().normalize();
     }
 
