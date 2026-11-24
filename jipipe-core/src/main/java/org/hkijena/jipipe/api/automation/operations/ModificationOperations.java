@@ -17,6 +17,9 @@ import org.hkijena.jipipe.utils.json.schema.JsonBooleanSchema;
 import org.hkijena.jipipe.utils.json.schema.JsonObjectSchema;
 import org.hkijena.jipipe.utils.json.schema.JsonStringSchema;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Built-in modification operations.
  */
@@ -35,14 +38,36 @@ public class ModificationOperations {
 
         @Override
         public String getDescription() {
-            return "Add a node to a compartment. x and y are GRAPH coordinates on the compartment canvas in grid cells (1 cell = 25 px), not screen pixels: a node placed far outside the visible area is still in the graph, and move_node brings it into view. The response reports the coordinates the node was placed at";
+            return "Add a node to a compartment through the tested placement protocol. Call without commit"
+                    + " (the default) first: nothing is written, the response carries the verdict at the requested"
+                    + " position (free, or collides with the occupants), a free-spot suggestion, and a capture image"
+                    + " of the tested region. Then call with commit: true to write the node at the tested position"
+                    + " (the write re-validates immediately before it runs). Positions are GRAPH coordinates in grid"
+                    + " cells (1 cell = 25 px), not screen pixels; negative coordinates are rejected"
+                    + " (expand_canvas makes room). connect-from / connect-to wire the new node in the same commit"
+                    + " call";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
                 .string("compartment-id", "Compartment to add the node to (UUID or alias); omit to add the node without a compartment")
                 .string("node-type-id", "The id of the node type to add, as returned by list_algorithms").required()
-                .integer("x", "Graph canvas column in grid cells (1 cell = 25 px), not screen pixels (default 0)")
-                .integer("y", "Graph canvas row in grid cells (1 cell = 25 px), not screen pixels (default 0)")
+                .freeFormObject("position", "Where to place the node: either {\"x\": int, \"y\": int} (GRAPH canvas"
+                        + " grid cells, 1 cell = 25 px, not screen pixels) or {\"near\": nodeId, \"side\":"
+                        + " \"left\"|\"right\"|\"above\"|\"below\"} to resolve the spot through the suggester."
+                        + " Required unless the deprecated flat x/y are given")
+                .bool("commit", "false (default) tests the placement and writes NOTHING: the response carries the"
+                        + " verdict, the suggestion, and the capture. true writes the node, but only at a position"
+                        + " tested before in this project (re-validated immediately before the write)").defaultsTo(false)
+                .bool("capture", "Attach the placement capture (a model-space render of the tested region with the"
+                        + " proposed footprint outlined) to the tester response").defaultsTo(true)
+                .arrayOfStrings("connect-from", "Optional node ids whose first output slot is wired into the new"
+                        + " node's first input slot after the commit write (ignored by the tester)")
+                .arrayOfStrings("connect-to", "Optional node ids the new node's first output slot is wired into"
+                        + " (their first input slot) after the commit write (ignored by the tester)")
+                .integer("x", "DEPRECATED legacy alias: flat graph canvas column in grid cells (default 0). If x or"
+                        + " y is present, the legacy unvalidated placement runs and the response is marked"
+                        + " deprecated; use position instead")
+                .integer("y", "DEPRECATED legacy alias: flat graph canvas row in grid cells (default 0). See x")
                 .build();
 
         @Override
@@ -64,18 +89,55 @@ public class ModificationOperations {
         public JsonNode execute(AutomationContext ctx, JsonNode params) {
             String compartment = params.has("compartment-id") ? params.get("compartment-id").asText() : null;
             String nodeType = params.get("node-type-id").asText();
-            int x = params.has("x") ? params.get("x").asInt() : 0;
-            int y = params.has("y") ? params.get("y").asInt() : 0;
-            String alias = JIPipeAutomationAPI.addNode(ctx, compartment, nodeType, x, y);
-            // Result payload key: the kebab-case convention applies to input parameters only.
-            // The placement coordinates are echoed so an out-of-view placement
-            // (e.g. screen pixels mistaken for graph cells) is visible in the
-            // result instead of only on the canvas.
-            ObjectNode result = new ObjectMapper().createObjectNode();
-            result.put("nodeId", alias);
-            result.put("x", x);
-            result.put("y", y);
-            return result;
+            // The legacy flat integer x/y keep the old unvalidated path for one
+            // release cycle (the I-e deprecation rule): old behavior verbatim,
+            // marked deprecated in the response
+            if (params.has("x") || params.has("y")) {
+                int x = params.has("x") ? params.get("x").asInt() : 0;
+                int y = params.has("y") ? params.get("y").asInt() : 0;
+                String alias = JIPipeAutomationAPI.addNode(ctx, compartment, nodeType, x, y);
+                // Result payload key: the kebab-case convention applies to input parameters only.
+                // The placement coordinates are echoed so an out-of-view placement
+                // (e.g. screen pixels mistaken for graph cells) is visible in the
+                // result instead of only on the canvas.
+                ObjectNode result = new ObjectMapper().createObjectNode();
+                result.put("nodeId", alias);
+                result.put("x", x);
+                result.put("y", y);
+                result.put("deprecated", true);
+                return result;
+            }
+            // The tested placement protocol: position (required here), commit
+            // default false, capture default true
+            JsonNode position = params.get("position");
+            boolean commit = params.path("commit").asBoolean(false);
+            boolean capture = params.path("capture").asBoolean(true);
+            List<String> connectFrom = stringListValue(params, "connect-from");
+            List<String> connectTo = stringListValue(params, "connect-to");
+            return JIPipeAutomationAPI.placeNode(ctx, compartment, nodeType, position, commit, capture,
+                    connectFrom, connectTo);
+        }
+
+        /**
+         * Reads an optional string array parameter into a list (null when
+         * absent; refuses non-array values and non-string entries).
+         */
+        private static List<String> stringListValue(JsonNode params, String key) {
+            JsonNode array = params.get(key);
+            if (array == null || array.isNull()) {
+                return null;
+            }
+            if (!array.isArray()) {
+                throw new IllegalArgumentException(key + " must be an array of node ids");
+            }
+            List<String> values = new ArrayList<>();
+            for (JsonNode entry : array) {
+                if (!entry.isTextual()) {
+                    throw new IllegalArgumentException(key + " must contain node id texts");
+                }
+                values.add(entry.asText());
+            }
+            return values;
         }
     }
 

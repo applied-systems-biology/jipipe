@@ -20,6 +20,15 @@ import org.hkijena.jipipe.api.automation.pipeline_map.PipelineMap;
 import org.hkijena.jipipe.api.automation.pipeline_map.SegmentEdge;
 import org.hkijena.jipipe.api.automation.pipeline_map.SegmentNode;
 import org.hkijena.jipipe.api.automation.pipeline_map.SegmentStatusLogic;
+import org.hkijena.jipipe.api.automation.placement.GridRect;
+import org.hkijena.jipipe.api.automation.placement.NodeFootprintCache;
+import org.hkijena.jipipe.api.automation.placement.PlacementCapture;
+import org.hkijena.jipipe.api.automation.placement.PlacementGate;
+import org.hkijena.jipipe.api.automation.placement.PlacementLedgers;
+import org.hkijena.jipipe.api.automation.placement.PlacementSuggester;
+import org.hkijena.jipipe.api.automation.placement.PlacementValidator;
+import org.hkijena.jipipe.api.automation.placement.PlacementViewAccess;
+import org.hkijena.jipipe.api.automation.placement.PlacementViews;
 import org.hkijena.jipipe.api.automation.operations.AutomationOperationUtils;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
 import org.hkijena.jipipe.api.metadata.JIPipeAuthorMetadata;
@@ -59,6 +68,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.List;
+import java.util.StringJoiner;
 
 /**
  * Stateless service providing typed Java methods for all built-in automation operations.
@@ -651,6 +661,351 @@ public final class JIPipeAutomationAPI {
         if (node == null) throw new IllegalArgumentException("Node not found: " + nodeId);
         graph.removeNode(node, true);
         ctx.getEventBus().publish(new NodeRemovedEvent(ctx.getProjectId(), nodeId));
+    }
+
+    /**
+     * Adds a node through the tested placement protocol (the new add_node).
+     * <p>
+     * The tester phase ({@code commit: false}, the default) creates NOTHING:
+     * it enforces the zoom gate, resolves the node's footprint from the
+     * layout cache, hard-rejects negative coordinates (never clipped, never
+     * auto-expanded), validates the candidate rect at the requested position
+     * (for the near shape: at the spot the suggester resolved, which is
+     * validator-free), computes the free-spot suggestion regardless of the
+     * verdict, renders the placement capture when the capture flag is set and
+     * a view access is registered, and marks the spot tested in the project's
+     * validation ledger. The response carries the verdict, the position, the
+     * footprint, the suggestion, and (when rendered) the capture.
+     * <p>
+     * The commit phase ({@code commit: true}) writes only a spot the ledger
+     * holds as tested and non-stale: it re-validates immediately before the
+     * write (the time-of-check to time-of-write gap), creates the node with
+     * the same logic as {@link #addNode} at the tested spot, consumes the
+     * ledger entry after the write, marks the project modified through the
+     * view access (when one is registered), wires the optional
+     * connect-from / connect-to connections after the write (they move
+     * nothing), and publishes the automation
+     * {@link org.hkijena.jipipe.api.automation.events.GraphChangedEvent} so
+     * the other tested spots go stale per the staleness rule. The placement
+     * write itself emits no canvas graph-changed event: the creation events
+     * fire through the graph's own add paths, exactly as in {@link #addNode}.
+     * <p>
+     * Error contract: every refusal throws ({@link IllegalArgumentException});
+     * verdicts (free / collides) are normal tester responses.
+     *
+     * @param ctx           the automation context
+     * @param compartmentId the compartment reference (UUID or alias); blank
+     *                      adds the node without a compartment
+     * @param nodeTypeId    the node type id to add
+     * @param position      {@code {"x": int, "y": int}} (grid cells) or
+     *                      {@code {"near": nodeId, "side": left|right|above|below}}
+     * @param commit        false for the tester phase, true to write
+     * @param capture       if the tester phase attaches the placement capture
+     * @param connectFrom   node ids whose first output slot feeds the new
+     *                      node's first input slot (commit only), or null
+     * @param connectTo     node ids whose first input slot takes the new
+     *                      node's first output slot (commit only), or null
+     * @return the tester response, or the commit response (placed true, the
+     * placed node's id, the next free-spot suggestion, the wired slot names)
+     */
+    public static ObjectNode placeNode(AutomationContext ctx, String compartmentId, String nodeTypeId,
+                                       JsonNode position, boolean commit, boolean capture,
+                                       List<String> connectFrom, List<String> connectTo) {
+        JIPipeGraph graph = ctx.getGraph();
+        if (graph == null) throw new IllegalStateException("No graph available");
+        if (!JIPipe.getNodes().hasNodeInfoWithId(nodeTypeId)) {
+            throw new IllegalArgumentException("Unknown node type: " + nodeTypeId);
+        }
+        JIPipeNodeInfo info = JIPipe.getNodes().getInfoById(nodeTypeId);
+        UUID compartmentUUID = resolveCompartmentUUID(ctx, compartmentId);
+        // The compartment key convention of the placement package: the UUID
+        // string, the empty string for no compartment
+        String compartmentKey = compartmentUUID != null ? compartmentUUID.toString() : "";
+        // The zoom gate applies to the placement operation at call time: the
+        // tester measures the grid, the commit writes it (both phases)
+        PlacementGate.requireZoom100(compartmentKey);
+
+        PlacementPosition requested = parsePlacementPosition(position);
+        NodeFootprintCache footprintCache = new NodeFootprintCache();
+        Dimension footprint = footprintCache.footprintOf(info);
+        PlacementValidator validator = new PlacementValidator(footprintCache);
+        PlacementSuggester suggester = new PlacementSuggester(footprintCache);
+        PlacementLedgers.PlacementValidationLedger ledger =
+                PlacementLedgers.forProject(ctx.getProjectId(), ctx.getEventBus());
+
+        int finalX;
+        int finalY;
+        PlacementSuggester.Suggestion suggestion;
+        if (requested.isNear()) {
+            // The near shape resolves its spot through the suggester (a
+            // validator-free spot), so the requested spot IS the resolved one
+            suggestion = suggester.suggest(graph, compartmentUUID,
+                    new GridRect(0, 0, footprint.width, footprint.height), requested.near(), requested.side());
+            finalX = suggestion.pos().x();
+            finalY = suggestion.pos().y();
+            if (finalX < 0 || finalY < 0) {
+                throw new IllegalArgumentException("Placement refused: the free spot near '" + requested.near()
+                        + "' is at negative coordinates (x: " + finalX + ", y: " + finalY
+                        + "). Call expand_canvas first to make room, then retry the placement");
+            }
+        } else {
+            // Negative coordinates are hard-rejected: never clipped, never
+            // auto-expanded (the canvas-space rule)
+            if (requested.x() < 0 || requested.y() < 0) {
+                throw new IllegalArgumentException("Placement refused: negative coordinates (x: " + requested.x()
+                        + ", y: " + requested.y() + ") are hard-rejected. Call expand_canvas first to make room,"
+                        + " then retry the placement");
+            }
+            finalX = requested.x();
+            finalY = requested.y();
+            // The suggestion is computed for the tested footprint regardless
+            // of the verdict (no near reference: the content edge)
+            suggestion = suggester.suggest(graph, compartmentUUID,
+                    new GridRect(0, 0, footprint.width, footprint.height), null, null);
+        }
+        GridRect candidate = new GridRect(finalX, finalY, footprint.width, footprint.height);
+
+        if (!commit) {
+            PlacementValidator.Verdict verdict = validator.validate(graph, compartmentUUID, candidate, false);
+            ObjectNode response = placementBaseResponse(verdict.free() ? "free" : "collides",
+                    finalX, finalY, footprint);
+            if (!verdict.free()) {
+                ArrayNode occupants = response.putArray("occupants");
+                for (PlacementValidator.Occupant occupant : verdict.occupants()) {
+                    ObjectNode entry = occupants.addObject();
+                    entry.put("nodeId", occupant.nodeId());
+                    putGridRect(entry.putObject("rect"), occupant.rect());
+                }
+            }
+            ObjectNode suggestionNode = response.putObject("suggestion");
+            suggestionNode.put("x", suggestion.pos().x());
+            suggestionNode.put("y", suggestion.pos().y());
+            suggestionNode.put("reason", suggestion.reason());
+            if (capture && PlacementViews.get() != null) {
+                response.set("capture", PlacementCapture.render(ctx.getProjectId(), compartmentKey,
+                        candidate, null));
+            }
+            ledger.markTested(compartmentKey, nodeTypeId, finalX, finalY);
+            return response;
+        }
+
+        // The commit: only a tested, non-stale spot may be written
+        if (!ledger.isFresh(compartmentKey, nodeTypeId, finalX, finalY)) {
+            throw new IllegalArgumentException("Placement refused: the position (x: " + finalX + ", y: " + finalY
+                    + ") was not tested before: validate the position first (call without commit),"
+                    + " then commit the same position");
+        }
+        // Re-validation closes the time-of-check to time-of-write gap
+        PlacementValidator.Verdict verdict = validator.validate(graph, compartmentUUID, candidate, false);
+        if (!verdict.free()) {
+            throw new IllegalArgumentException("Placement refused: the tested position (x: " + finalX
+                    + ", y: " + finalY + ") collides now: " + describeOccupants(verdict.occupants())
+                    + ". Validate again (call without commit) and pick a free spot");
+        }
+        // The write: the existing addNode creation logic (instance, insert,
+        // stored location, NodeAddedEvent)
+        String alias = addNode(ctx, compartmentId, nodeTypeId, finalX, finalY);
+        // The entry is consumed AFTER the write: a second commit at the same
+        // spot is refused until the spot is tested again
+        ledger.consume(compartmentKey, nodeTypeId, finalX, finalY);
+        PlacementViewAccess access = PlacementViews.get();
+        if (access != null) {
+            access.markProjectModified(compartmentKey);
+        }
+        List<String> connected = connectPlacedNode(ctx, nodeTypeId, alias, connectFrom, connectTo);
+        // The placement write invalidates the OTHER tested spots: the ledger
+        // stales the project's entries on this event (the entry of this spot
+        // was consumed above; connections move nothing and publish no event)
+        ctx.getEventBus().publish(new GraphChangedEvent(ctx.getProjectId()));
+
+        ObjectNode response = placementBaseResponse("free", finalX, finalY, footprint);
+        // The commit's suggestion is computed AFTER the write: the next free
+        // spot for another node of this type (never the just-written spot)
+        PlacementSuggester.Suggestion nextSuggestion = suggester.suggest(graph, compartmentUUID,
+                new GridRect(0, 0, footprint.width, footprint.height), null, null);
+        ObjectNode suggestionNode = response.putObject("suggestion");
+        suggestionNode.put("x", nextSuggestion.pos().x());
+        suggestionNode.put("y", nextSuggestion.pos().y());
+        suggestionNode.put("reason", nextSuggestion.reason());
+        response.put("placed", true);
+        response.put("nodeId", alias);
+        if (!connected.isEmpty()) {
+            ArrayNode connectedNode = response.putArray("connected");
+            connected.forEach(connectedNode::add);
+        }
+        return response;
+    }
+
+    /**
+     * The parsed position parameter of the placement protocol: the explicit
+     * {@code {x, y}} spot or the {@code {near, side}} reference.
+     */
+    private record PlacementPosition(Integer x, Integer y, String near, String side) {
+
+        /**
+         * Returns if this is the near shape.
+         */
+        boolean isNear() {
+            return near != null;
+        }
+    }
+
+    /**
+     * Parses a placement position node: {@code {"x": int, "y": int}} or
+     * {@code {"near": nodeId, "side": ...}} (the side optional; unknown side
+     * values are ignored by the suggester). Anything else is refused: the
+     * tester cannot test a spot that is neither named explicitly nor by
+     * reference.
+     */
+    private static PlacementPosition parsePlacementPosition(JsonNode position) {
+        if (position == null || position.isNull() || !position.isObject()) {
+            throw new IllegalArgumentException("position is required and must be an object:"
+                    + " {\"x\": int, \"y\": int} (grid cells) or {\"near\": nodeId,"
+                    + " \"side\": \"left\"|\"right\"|\"above\"|\"below\"}");
+        }
+        boolean hasX = position.hasNonNull("x");
+        boolean hasY = position.hasNonNull("y");
+        boolean hasNear = position.hasNonNull("near");
+        if (hasX || hasY) {
+            if (hasNear) {
+                throw new IllegalArgumentException("position carries both coordinates and \"near\":"
+                        + " use one shape, either {\"x\": int, \"y\": int} or {\"near\": nodeId, \"side\": ...}");
+            }
+            JsonNode x = position.get("x");
+            JsonNode y = position.get("y");
+            if (!hasX || !hasY || !x.isIntegralNumber() || !x.canConvertToInt()
+                    || !y.isIntegralNumber() || !y.canConvertToInt()) {
+                throw new IllegalArgumentException("position {\"x\", \"y\"} needs both x and y as whole grid"
+                        + " cell integers, got: " + position);
+            }
+            return new PlacementPosition(x.asInt(), y.asInt(), null, null);
+        }
+        if (!hasNear) {
+            throw new IllegalArgumentException("position must carry either \"x\" and \"y\" (whole grid cell"
+                    + " integers) or \"near\" (a node id) with an optional \"side\", got: " + position);
+        }
+        JsonNode near = position.get("near");
+        if (near.asText().isBlank()) {
+            throw new IllegalArgumentException("position \"near\" must be a node id, got: " + position);
+        }
+        JsonNode side = position.get("side");
+        return new PlacementPosition(null, null, near.asText(),
+                side != null && side.isTextual() ? side.asText() : null);
+    }
+
+    /**
+     * Builds the shared placement response keys: status, position (requested
+     * and final are the same whole-cell spot for adds, rounded false), and
+     * the footprint.
+     */
+    private static ObjectNode placementBaseResponse(String status, int finalX, int finalY, Dimension footprint) {
+        ObjectNode response = mapper.createObjectNode();
+        response.put("status", status);
+        ObjectNode positionNode = response.putObject("position");
+        ObjectNode requestedNode = positionNode.putObject("requested");
+        requestedNode.put("x", finalX);
+        requestedNode.put("y", finalY);
+        ObjectNode finalNode = positionNode.putObject("final");
+        finalNode.put("x", finalX);
+        finalNode.put("y", finalY);
+        positionNode.put("rounded", false);
+        ObjectNode footprintNode = response.putObject("footprint");
+        footprintNode.put("width", footprint.width);
+        footprintNode.put("height", footprint.height);
+        return response;
+    }
+
+    /**
+     * Writes one grid rect into the given object (x, y, width, height).
+     */
+    private static void putGridRect(ObjectNode target, GridRect rect) {
+        target.put("x", rect.x());
+        target.put("y", rect.y());
+        target.put("width", rect.width());
+        target.put("height", rect.height());
+    }
+
+    /**
+     * Renders the occupants of a collision as human-readable text (the
+     * commit-time refusal message).
+     */
+    private static String describeOccupants(List<PlacementValidator.Occupant> occupants) {
+        StringJoiner joiner = new StringJoiner("; ");
+        for (PlacementValidator.Occupant occupant : occupants) {
+            GridRect rect = occupant.rect();
+            joiner.add(occupant.nodeId() + " (x: " + rect.x() + ", y: " + rect.y()
+                    + ", width: " + rect.width() + ", height: " + rect.height() + ")");
+        }
+        return joiner.toString();
+    }
+
+    /**
+     * Wires the optional connections of a committed add AFTER the write,
+     * through the same connect logic the add_connection operation uses:
+     * connect-from connects each source's first output slot into the new
+     * node's first input slot; connect-to connects the new node's first
+     * output slot into each target's first input slot. A missing node or a
+     * node without a slot on its side refuses the call (thrown), leaving the
+     * placed node in the graph.
+     *
+     * @param ctx         the automation context
+     * @param nodeTypeId  the placed node's type id (for error messages)
+     * @param alias       the placed node's alias id
+     * @param connectFrom the connect-from node ids, or null
+     * @param connectTo   the connect-to node ids, or null
+     * @return the wired slot names of the new node (input slot names from
+     * connect-from, then the output slot name from connect-to)
+     */
+    private static List<String> connectPlacedNode(AutomationContext ctx, String nodeTypeId, String alias,
+                                                  List<String> connectFrom, List<String> connectTo) {
+        List<String> connected = new ArrayList<>();
+        if ((connectFrom == null || connectFrom.isEmpty()) && (connectTo == null || connectTo.isEmpty())) {
+            return connected;
+        }
+        JIPipeGraph graph = ctx.getGraph();
+        JIPipeGraphNode node = graph.findNode(alias);
+        if (node == null) {
+            throw new IllegalStateException("The placed node " + alias + " (" + nodeTypeId
+                    + ") is not in the graph");
+        }
+        if (connectFrom != null) {
+            for (String sourceId : connectFrom) {
+                JIPipeGraphNode source = graph.findNode(sourceId);
+                if (source == null) throw new IllegalArgumentException("connect-from node not found: " + sourceId);
+                requirePlacementSlot(source, true, sourceId);
+                requirePlacementSlot(node, false, alias);
+                String sourceSlot = source.getOutputSlots().get(0).getName();
+                String targetSlot = node.getInputSlots().get(0).getName();
+                addConnection(ctx, sourceId, sourceSlot, alias, targetSlot);
+                connected.add(targetSlot);
+            }
+        }
+        if (connectTo != null) {
+            for (String targetId : connectTo) {
+                JIPipeGraphNode target = graph.findNode(targetId);
+                if (target == null) throw new IllegalArgumentException("connect-to node not found: " + targetId);
+                requirePlacementSlot(node, true, alias);
+                requirePlacementSlot(target, false, targetId);
+                String sourceSlot = node.getOutputSlots().get(0).getName();
+                String targetSlot = target.getInputSlots().get(0).getName();
+                addConnection(ctx, alias, sourceSlot, targetId, targetSlot);
+                connected.add(sourceSlot);
+            }
+        }
+        return connected;
+    }
+
+    /**
+     * Refuses a placement connection when the node has no first slot on its
+     * side of the wiring.
+     */
+    private static void requirePlacementSlot(JIPipeGraphNode node, boolean output, String nodeId) {
+        boolean hasSlot = output ? !node.getOutputSlots().isEmpty() : !node.getInputSlots().isEmpty();
+        if (!hasSlot) {
+            throw new IllegalArgumentException("Node " + nodeId + " has no " + (output ? "output" : "input")
+                    + " slot, so the placed node cannot be wired on its " + (output ? "output" : "input")
+                    + " side");
+        }
     }
 
     /**
