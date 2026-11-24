@@ -43,7 +43,7 @@ Status legend: [ ] open, [x] done
   whole compartment).
 - [ ] Brainstorm (separate round): guide the agent to better node organization.
   DEFERRED by the user ("brainstorm, later").
-- [ ] Design (brainstorm, later): the x/y model itself. Agents struggle with it:
+- [x] Design (brainstorm, later): the x/y model itself. Agents struggle with it:
   they reason in screen pixels while the tools take graph grid cells. Proposal to
   work out: explicit coordinate spaces in the API (screen_x/screen_y vs
   grid_x/grid_y) with automated conversion (zoom level, canvas origin, scroll
@@ -51,7 +51,21 @@ Status legend: [ ] open, [x] done
   collisions (and out-of-view placement) and may request a capture/preview of
   where the node would land before committing the write.
   Brainstorm later; the description fixes in 5352f74e57 are the stopgap.
-- [ ] Evidence (screenshot 2026-11-23 18_55_42, Fusarium_01 graph): the agent
+  DONE f9e7400979 (the agent placement protocol; design
+  docs/superpowers/specs/2026-11-24-agent-placement-protocol-design.md, plan
+  docs/superpowers/plans/2026-11-24-agent-placement-protocol.md): positions
+  are explicit {column, row} grid-cell objects (no screen-pixel path to
+  misuse); add_node/move_node run a tested two-phase flow (test returns the
+  proposed spot, a collision reason and a capture - the region render with
+  proposed/current outlines; commit re-validates against the current stored
+  positions), a zoom gate pins the placement view to 1.0, and flat x/y
+  parameters keep the old ungated behavior one release.
+  Still open: whole-graph export_graph_image (H ranked #5), the live-canvas
+  eyeball round (zoom gate against a real view, capture outlines, drag
+  invalidation in both editor-open and editor-closed variants; the Task 12
+  report lists them), and the parked whole-branch-review ruling (drag
+  invalidation for editors opened after the last attach).
+- [x] Evidence (screenshot 2026-11-23 18_55_42, Fusarium_01 graph): the agent
   built a CHAIN of five nodes bunched into one overlapping horizontal row -
   it cannot predict where the next node should go (no notion of the existing
   nodes' extents, incoming/outgoing edges, or free space). A smarter
@@ -59,6 +73,11 @@ Status legend: [ ] open, [x] done
   propose a free spot near its neighbors), or add_node auto-placing by default
   with the agent overriding explicitly. Same brainstorm as the x/y item; the
   real-session log analysis (ses_df67360e2ffeF5wtC2AQWLEHwa) will feed it.
+  DONE f9e7400979 (same placement protocol): suggest_position proposes a free
+  spot near the connected neighbors (right of the sources / left of the
+  targets, footprint collision checks), add_node/move_node accept that
+  position shape, and arrange_nodes adapts its stride to the actual node
+  footprints.
 
 ## G. Agent picker lists un-installed agents (+ follow-ups)
 - [x] Only one agent installed, yet all catalog agents appeared in "Choose
