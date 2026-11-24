@@ -243,4 +243,27 @@ class SetParameterValueConversionTest {
         assertEquals(1, ((ConversionTestNode) node).getSettings().getEnumList().size());
         assertEquals(DisplayEnum.SecondValue, ((ConversionTestNode) node).getSettings().getEnumList().get(0));
     }
+
+    /**
+     * The I-c field repro: a flat key ("custom-annotation-matching") failed
+     * while the working key is the nested
+     * "jipipe:data-batch-generation/custom-annotation-matching". The not-found
+     * error must enumerate the node's available parameter keys so an agent
+     * can discover the right path, and hint that sub-parameters need their
+     * full path.
+     */
+    @Test
+    void notFoundErrorEnumeratesAvailableKeys() {
+        JIPipeGraphNode node = createNode();
+        IllegalArgumentException error = expectFailure(node, "matching-method", "wrong");
+        String message = error.getMessage();
+        assertTrue(message.contains("matching-method"),
+                "the error must repeat the requested key: " + message);
+        assertTrue(message.contains("settings/matching-method"),
+                "the error must enumerate the available keys (the nested sibling): " + message);
+        assertTrue(message.contains("settings/string-list"),
+                "the error must enumerate the other keys too: " + message);
+        assertTrue(message.toLowerCase().contains("full path"),
+                "the error must hint that sub-parameters need their full path: " + message);
+    }
 }

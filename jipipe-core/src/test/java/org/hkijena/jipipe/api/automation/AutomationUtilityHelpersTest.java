@@ -101,4 +101,24 @@ class AutomationUtilityHelpersTest {
             setAllowedValues(List.of("alpha", "beta"));
         }
     }
+
+    @Test
+    void keySummarySortsAndJoinsKeys() {
+        String summary = JIPipeAutomationAPI.summarizeParameterKeys(
+                java.util.Set.of("b-key", "a-key", "c/key"));
+        assertEquals("a-key, b-key, c/key", summary);
+    }
+
+    @Test
+    void keySummaryCapsAtThirtyKeysAndCountsTheRest() {
+        java.util.Set<String> keys = new java.util.LinkedHashSet<>();
+        for (int i = 0; i < 35; i++) {
+            keys.add(String.format("key-%02d", i));
+        }
+        String summary = JIPipeAutomationAPI.summarizeParameterKeys(keys);
+        assertTrue(summary.contains("key-00, key-01"), "the summary must be sorted: " + summary);
+        assertTrue(summary.contains("key-29"), "the first 30 keys must be listed: " + summary);
+        assertFalse(summary.contains("key-30,"), "key 31 must not be listed: " + summary);
+        assertTrue(summary.contains("and 5 more"), "the summary must count the omitted keys: " + summary);
+    }
 }

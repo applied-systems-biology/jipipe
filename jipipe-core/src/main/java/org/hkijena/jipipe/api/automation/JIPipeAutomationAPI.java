@@ -834,11 +834,39 @@ public final class JIPipeAutomationAPI {
         JIPipeGraphNode node = graph.findNode(nodeId);
         if (node == null) throw new IllegalArgumentException("Node not found: " + nodeId);
         JIPipeParameterAccess access = JIPipeParameterTree.getParameters(node).get(key);
-        if (access == null) throw new IllegalArgumentException("Parameter not found: " + key);
+        if (access == null) {
+            // Discovery aid: enumerate the node's available keys so an agent
+            // can find the right path (the field repro used the flat key
+            // "custom-annotation-matching" while the working key is the nested
+            // "jipipe:data-batch-generation/custom-annotation-matching")
+            throw new IllegalArgumentException("Parameter not found: " + key
+                    + ". Available parameters of node '" + node.getDisplayName() + "'"
+                    + " (sub-parameters need their full path, e.g. 'collection/parameter'): "
+                    + summarizeParameterKeys(JIPipeParameterTree.getParameters(node).keySet()));
+        }
         Object converted = convertParameterValue(value, access.getFieldClass());
         access.set(converted);
         ctx.getEventBus().publish(new ParameterChangedEvent(ctx.getProjectId(), nodeId, key, value));
         return renderParameterValue(access);
+    }
+
+    /**
+     * Renders the available parameter keys of a node for the not-found error of
+     * set_parameter: sorted alphabetically and capped (the first 30 keys plus
+     * a count of the omitted rest), so the error stays readable even for nodes
+     * with huge parameter trees.
+     */
+    public static String summarizeParameterKeys(java.util.Collection<String> keys) {
+        List<String> sorted = keys.stream().sorted().toList();
+        int cap = 30;
+        StringJoiner joiner = new StringJoiner(", ");
+        for (int i = 0; i < Math.min(sorted.size(), cap); i++) {
+            joiner.add(sorted.get(i));
+        }
+        if (sorted.size() > cap) {
+            return joiner + " ... and " + (sorted.size() - cap) + " more";
+        }
+        return joiner.toString();
     }
 
     public static String addCompartment(AutomationContext ctx, String name) {
