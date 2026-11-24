@@ -95,6 +95,10 @@ public class NodeFootprintCache {
                     JIPipeDesktopWorkbench.class, JIPipeDesktopGraphCanvasUI.class, JIPipeGraphNode.class);
             JIPipeDesktopGraphNodeUI nodeUI = constructor.newInstance(workbench(), canvas(), node);
             int gridWidth = (int) Math.ceil(nodeUI.getWidth() / (double) JIPipeDesktopGraphCanvasGrid.GRID_WIDTH);
+            if (gridWidth <= 0) {
+                throw new RuntimeException("The measured footprint of node type '" + info.getId() + "' is " + gridWidth
+                        + " cells wide: the off-view layout pass produced no width");
+            }
             return new Dimension(gridWidth, FOOTPRINT_GRID_HEIGHT);
         } catch (InstantiationException | IllegalAccessException | InvocationTargetException | NoSuchMethodException e) {
             throw new RuntimeException("Could not measure the footprint of node type '" + info.getId() + "'", e);
