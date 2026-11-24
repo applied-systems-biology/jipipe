@@ -70,22 +70,24 @@
 - [ ] **Step 4: Run to verify GREEN** - same command, 8/8 pass.
 - [ ] **Step 5: Commit** - `git add` the three files; `feat(#1376): agent icon cache with pre-resized standard sizes`
 
-### Task 2: Icons in the picker and the settings agent rows
+### Task 2: Icons in the picker and the settings agent rows (+ picker row stretch fix)
 
 **Files:**
-- Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/desktop/app/settings/ai/JIPipeDesktopAgentListItem.java` (add `setIcon(Icon)`)
+- Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/desktop/app/settings/ai/JIPipeDesktopAgentListItem.java` (add `setIcon(Icon)` + vertical no-stretch cap)
 - Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/desktop/app/ai/assistant/JIPipeDesktopAgentPickerPanel.java`
 - Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/desktop/app/settings/ai/JIPipeDesktopAISettingsStorePage.java`
+- Test: `jipipe-core/src/test/java/org/hkijena/jipipe/desktop/app/settings/ai/JIPipeDesktopAgentListItemTest.java`
 
 **Interfaces:**
 - Consumes: `AcpAgentIconCache` exactly as produced by Task 1; `AcpDebugAgent.LAUNCH_CONFIG_ID` (the debug agent's pseudo agent id for lookups - it is never cached, so lookups always fall back).
-- Produces: `JIPipeDesktopAgentListItem.setIcon(Icon icon)` - sets the icon left of the bold name label (`name.setIcon(icon)`; null clears). No constructor change.
+- Produces: `JIPipeDesktopAgentListItem.setIcon(Icon icon)` - sets the icon left of the bold name label (`name.setIcon(icon)`; null clears). No constructor change. Also `getMaximumSize()` returns `(Integer.MAX_VALUE, getPreferredSize().height)` - the rows sit in BoxLayout Y_AXIS columns (the picker), which stretches components vertically to fill the container; the cap keeps each row at its measured height and the extra space below the last row.
 
 **Design decisions (binding):**
 - Picker (`rowComponent`): after building the item, set the 16 px icon - `item.setIcon(cache.getIcon16(row.debugAgent() ? AcpDebugAgent.LAUNCH_CONFIG_ID : row.entry().id()))`. The cache reference comes from `runtime.getIconCache()`.
 - Picker (`renderRows`): for each catalog entry rendered, call `cache.ensureCached(entry, this::renderRows)` (the EDT callback re-renders; rows built before arrival repaint then). Guard: `renderRows` is already EDT-only.
-- Settings (`agentsSection`): the page keeps a `Map<String, JIPipeDesktopCard> cardsByAgentId` for the catalog rows it built; `agentRow` gains an `Icon icon` parameter passed into `card.setHeader(icon, name, meta)`; the debug agent row uses `cache.getIcon24(AcpDebugAgent.LAUNCH_CONFIG_ID)`, catalog rows `cache.getIcon24(entry.id())` at 24 px. For each catalog row, `cache.ensureCached(entry, () -> SwingUtilities.invokeLater(...))` is NOT needed (ensureCached already invokes on EDT): the callback re-sets that card's header with the fresh `getIcon24` and calls `card.revalidate(); card.repaint();` - only when the card is still displayed (`cardsByAgentId` holds it).
-- No new tests: this task is UI wiring (headless-verify forbidden by the no-Swing-tests ruling); correctness rests on Task 1's tests, compilation, and the eyeball round.
+- Settings (`agentsSection`): the page keeps a `Map<String, JIPipeDesktopCard> cardsByAgentId` for the catalog rows it built; `agentRow` gains an `Icon icon` parameter passed into `card.setHeader(icon, name, meta)`; the debug agent row uses `cache.getIcon24(AcpDebugAgent.LAUNCH_CONFIG_ID)`, catalog rows `cache.getIcon24(entry.id())` at 24 px. For each catalog row, call `cache.ensureCached(entry, callback)` where the callback (already EDT-invoked by the cache) re-sets that card's header with the fresh `getIcon24` and calls `card.revalidate(); card.repaint();` - only when the card is still displayed (`cardsByAgentId` holds it). Do NOT wrap the callback body in another `invokeLater` (controller ruling: the cache already invokes on the EDT).
+- One headless test for the stretch cap (it is measurable geometry, not UI structure): `listItemDoesNotStretchVertically` in the new `JIPipeDesktopAgentListItemTest` - construct a `JIPipeDesktopAgentListItem`, assert `getMaximumSize().height == getPreferredSize().height` and `getMaximumSize().width == Integer.MAX_VALUE`.
+- The icons-in-lists wiring itself stays eyeball-round (no Swing interaction tests).
 
 - [ ] **Step 1: Implement** the three modifications above (small, mechanical).
 - [ ] **Step 2: Verify** - `mvn test -pl jipipe-core -Dtest='AcpAgentIconCacheTest'` still green, then `mvn compile -pl jipipe-core -q` clean.
