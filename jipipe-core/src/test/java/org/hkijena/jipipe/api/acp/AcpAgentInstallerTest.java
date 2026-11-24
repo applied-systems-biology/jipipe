@@ -3,6 +3,7 @@ package org.hkijena.jipipe.api.acp;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.*;
+import java.util.List;
 import java.security.MessageDigest;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -29,6 +30,34 @@ class AcpAgentInstallerTest {
         assertEquals(npx.toString(), config.getCommand());
         assertEquals(java.util.List.of("some-agent@1.0", "--acp"), config.getArgs());
         assertNull(AcpAgentInstaller.launchConfigFor(entry, null, null));
+    }
+
+    @Test
+    void binaryLaunchConfigUsesThePlatformArgs(@TempDir Path dir) {
+        // Regression pin for the acp:agent:opencode 60 s initialize timeout:
+        // the registry declares args: ["acp"] for opencode's binary. Launching
+        // without them starts the interactive TUI, which never answers ACP.
+        String json = "{\"agents\":[{\"id\":\"opencode\",\"name\":\"OpenCode\",\"version\":\"2.3.2\","
+                + "\"distribution\":{\"binary\":{\"" + AcpAgentInstaller.currentPlatformKey() + "\":"
+                + "{\"archive\":\"https://example.invalid/opencode.tar.gz\",\"cmd\":\"./opencode\","
+                + "\"args\":[\"acp\"],\"sha256\":\"00\"}}}}]}";
+        var entry = AcpAgentCatalog.parse(json).get(0);
+        Path binary = dir.resolve("opencode");
+
+        AcpLaunchConfig config = AcpAgentInstaller.launchConfigFor(entry, binary, null);
+        assertEquals(binary.toString(), config.getCommand());
+        assertEquals(List.of("acp"), config.getArgs());
+    }
+
+    @Test
+    void binaryLaunchConfigWithoutDeclaredArgsPassesNone(@TempDir Path dir) {
+        String json = "{\"agents\":[{\"id\":\"bare\",\"name\":\"Bare\",\"version\":\"1.0\","
+                + "\"distribution\":{\"binary\":{\"" + AcpAgentInstaller.currentPlatformKey() + "\":"
+                + "{\"archive\":\"https://example.invalid/bare.tar.gz\",\"cmd\":\"./bare\",\"sha256\":\"00\"}}}}]}";
+        var entry = AcpAgentCatalog.parse(json).get(0);
+
+        AcpLaunchConfig config = AcpAgentInstaller.launchConfigFor(entry, dir.resolve("bare"), null);
+        assertEquals(List.of(), config.getArgs());
     }
 
     @Test

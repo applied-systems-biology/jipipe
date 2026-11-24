@@ -45,7 +45,7 @@ class AcpAgentRuntimeLaunchConfigTest {
 
     private static AcpAgentCatalogEntry binaryAgent(String id, String cmd) {
         AcpAgentBinary platformBinary = new AcpAgentBinary(
-                "https://example.invalid/agent.zip", cmd, "0000");
+                "https://example.invalid/agent.zip", cmd, List.of(), "0000");
         AcpAgentDistribution binary = new AcpAgentDistribution(
                 "binary", null, List.of(), null,
                 Map.of(AcpAgentInstaller.currentPlatformKey(), platformBinary));

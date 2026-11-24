@@ -187,8 +187,8 @@ public final class AcpAgentCatalog {
                 if (archive == null || archive.isBlank()) {
                     continue;
                 }
-                platforms.put(field.getKey(),
-                        new AcpAgentBinary(archive, textOf(platform, "cmd"), textOf(platform, "sha256")));
+                platforms.put(field.getKey(), new AcpAgentBinary(archive,
+                        textOf(platform, "cmd"), stringListOf(platform, "args"), textOf(platform, "sha256")));
             }
             if (platforms.isEmpty()) {
                 return null;
@@ -200,15 +200,7 @@ public final class AcpAgentCatalog {
         if (packageName == null || packageName.isBlank()) {
             return null;
         }
-        List<String> args = new ArrayList<>();
-        JsonNode argsNode = payload.get("args");
-        if (argsNode != null && argsNode.isArray()) {
-            for (JsonNode arg : argsNode) {
-                if (arg != null && arg.isTextual()) {
-                    args.add(arg.asText());
-                }
-            }
-        }
+        List<String> args = stringListOf(payload, "args");
         Map<String, String> env = new LinkedHashMap<>();
         JsonNode envNode = payload.get("env");
         if (envNode != null && envNode.isObject()) {
@@ -222,6 +214,25 @@ public final class AcpAgentCatalog {
         }
         return new AcpAgentDistribution(kind, packageName, args,
                 env.isEmpty() ? null : env, Map.of());
+    }
+
+    /**
+     * @param node  a JSON object node
+     * @param field the name of a string array field
+     * @return the field's strings, or an empty list when it is absent or not
+     *         an array
+     */
+    private static List<String> stringListOf(JsonNode node, String field) {
+        List<String> values = new ArrayList<>();
+        JsonNode array = node.get(field);
+        if (array != null && array.isArray()) {
+            for (JsonNode value : array) {
+                if (value != null && value.isTextual()) {
+                    values.add(value.asText());
+                }
+            }
+        }
+        return values;
     }
 
     /**

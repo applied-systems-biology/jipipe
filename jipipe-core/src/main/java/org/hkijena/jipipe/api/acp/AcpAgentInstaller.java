@@ -240,7 +240,7 @@ public final class AcpAgentInstaller {
                     return null;
                 }
                 config.setCommand(installedCommandOrNull.toString());
-                config.setArgs(List.of());
+                config.setArgs(binaryArgs(entry));
             }
             case "npx" -> {
                 if (npxOrNull == null) {
@@ -277,6 +277,21 @@ public final class AcpAgentInstaller {
         args.add(distribution.packageName());
         args.addAll(distribution.args());
         return args;
+    }
+
+    /**
+     * @param entry the catalog entry
+     * @return the declared launch args of the platform binary the installer
+     *         extracted, or an empty list when the platform entry is absent
+     *         or declares none
+     */
+    private static List<String> binaryArgs(AcpAgentCatalogEntry entry) {
+        AcpAgentDistribution binary = entry.distribution("binary");
+        if (binary == null) {
+            return List.of();
+        }
+        AcpAgentBinary platformBinary = binary.platforms().get(currentPlatformKey());
+        return platformBinary != null ? platformBinary.args() : List.of();
     }
 
     /**

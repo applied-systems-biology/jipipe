@@ -2,6 +2,7 @@ package org.hkijena.jipipe.api.acp;
 
 import org.junit.jupiter.api.Test;
 import java.net.URI;
+import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AcpAgentCatalogTest {
@@ -22,6 +23,29 @@ class AcpAgentCatalogTest {
         assertEquals("linux-x86_64", list.get(0).distribution("binary").platforms().keySet().iterator().next());
         assertEquals("npx", list.get(1).distributionKind());
         assertEquals("agoragentic-mcp@1.3.0", list.get(1).distribution("npx").packageName());
+    }
+
+    @Test
+    void parsesTheBinaryPlatformArgs() {
+        // The registry declares per-platform args for binary agents (opencode: ["acp"],
+        // cursor: ["acp"], harn: ["serve", "acp"]); dropping them spawns the agent's
+        // interactive UI instead of its ACP server, which never answers initialize.
+        String json = """
+            {"agents":[{"id":"opencode","name":"OpenCode","version":"2.3.2","description":"x",
+             "distribution":{"binary":{"linux-x86_64":{"archive":"https://example.com/opencode.tar.gz",
+               "cmd":"./opencode","args":["acp"],"sha256":"abc"}}}}]}
+            """;
+        var entry = AcpAgentCatalog.parse(json).get(0);
+        assertEquals(List.of("acp"),
+                entry.distribution("binary").platforms().get("linux-x86_64").args());
+    }
+
+    @Test
+    void absentBinaryArgsParseAsEmpty() {
+        var entry = AcpAgentCatalog.parse(JSON).get(0);
+        assertEquals(List.of(),
+                entry.distribution("binary").platforms().get("linux-x86_64").args(),
+                "a platform without args must launch with none, not null");
     }
 
     @Test
