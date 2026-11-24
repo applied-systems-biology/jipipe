@@ -56,12 +56,16 @@ import java.util.function.Function;
  * {@code "<agentId>@<size>"}; fallbacks are never memoized, and a successful
  * store invalidates the agent's memo entries, so a row that fell back picks
  * the icon up on its next lookup after arrival.</li>
- * <li>Queued duplicate fetches collapse: both agent lists re-render on
- * every keystroke, so several tasks for the same not-yet-cached entry can
- * queue up on the single "ACP client" worker. Every queued task re-checks
- * freshness at its own start: the first successful store makes all later
- * queued duplicates notify their callers (EDT, via {@code invokeLater})
- * without fetching again.</li>
+ * <li>Queued duplicate fetches collapse when the tasks run one at a time,
+ * as they do on the wired runtime executor ({@code AcpAgentRuntime}
+ * enqueues the icon tasks on its single-worker "ACP client" queue): both
+ * agent lists re-render on every keystroke, so several tasks for the same
+ * not-yet-cached entry can queue up. Every queued task re-checks freshness
+ * at its own start: the first successful store makes all later queued
+ * duplicates notify their callers (EDT, via {@code invokeLater}) without
+ * fetching again. The re-check does not make concurrent racing fetches
+ * safe: with a multi-threaded executor, several tasks could all pass it
+ * before any store completes.</li>
  * </ul>
  * <p>
  * The HTTP fetch mirrors {@link AcpAgentCatalog}: a fresh {@link HttpClient}
