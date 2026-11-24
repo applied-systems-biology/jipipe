@@ -103,11 +103,13 @@ public class PlacementValidator {
      * Returns if the node counts as a note for the validation. This is the
      * same exclusion <code>ArrangeOperations</code> applies: canvas notes and
      * comment nodes are notes, everything else is an algorithm node.
+     * Package-visible so the suggester reuses the same classification for the
+     * compartment content bounds.
      *
      * @param node the node
      * @return if the node is a note
      */
-    private static boolean isNote(JIPipeGraphNode node) {
+    static boolean isNote(JIPipeGraphNode node) {
         return node instanceof JIPipeGraphCanvasNote || node instanceof JIPipeCommentNode;
     }
 
@@ -143,12 +145,13 @@ public class PlacementValidator {
     /**
      * Returns the display id of a node: the graph's alias id, falling back to
      * the UUID string (the same convention <code>ArrangeOperations</code> uses).
+     * Package-visible so the suggester names anchors the same way.
      *
      * @param graph the graph owning the node
      * @param node  the node
      * @return the node id
      */
-    private static String nodeIdOf(JIPipeGraph graph, JIPipeGraphNode node) {
+    static String nodeIdOf(JIPipeGraph graph, JIPipeGraphNode node) {
         String alias = graph.getAliasIdOf(node);
         return alias != null ? alias : String.valueOf(graph.getUUIDOf(node));
     }
