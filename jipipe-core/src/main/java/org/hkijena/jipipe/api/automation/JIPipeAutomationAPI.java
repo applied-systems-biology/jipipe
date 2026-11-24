@@ -1387,6 +1387,241 @@ public final class JIPipeAutomationAPI {
         return data;
     }
 
+    /**
+     * Creates a canvas note through the tested placement protocol (the new
+     * create_note). The protocol is the one of {@link #placeNode}, with the
+     * note differences: the footprint is the note's own (a text box declares
+     * its grid-width/grid-height, with the create_note defaults when absent; a
+     * comment is measured by the layout cache), the candidate is validated as
+     * a note (only OTHER notes block: a note may sit under an algorithm node,
+     * and notes use their unexpanded rects), the suggestion is always the
+     * content-edge fallback (notes have no connection neighbors, so the
+     * {@code near} shape of add_node and move_node is refused), and the
+     * capture carries the proposed outline only (a created note has no current
+     * rect).
+     * <p>
+     * The ledger target is {@code "note:"} plus the note's type id
+     * ({@code "note:graph-annotation-text-box"} for a text box,
+     * {@code "note:jipipe:comment"} for a comment): a stable string literal,
+     * so the tester and the commit meet in the same entry and the entry stays
+     * readable in logs. The zoom gate applies to both phases; negative
+     * coordinates are hard-rejected.
+     * <p>
+     * The tester phase ({@code commit: false}) creates NOTHING. The commit
+     * phase ({@code commit: true}) refuses an untested spot, re-validates
+     * immediately before the write (the time-of-check to time-of-write gap),
+     * creates the note through the existing {@link #createNote} logic (instance,
+     * parameters, insert, stored location, NodeAddedEvent), consumes the ledger
+     * entry after the write, marks the project modified through the view access
+     * (when one is registered), and publishes the automation
+     * {@link org.hkijena.jipipe.api.automation.events.GraphChangedEvent} so the
+     * other tested spots go stale per the staleness rule.
+     * <p>
+     * Error contract: every refusal throws ({@link IllegalArgumentException});
+     * verdicts (free / collides) are normal tester responses.
+     *
+     * @param ctx            the automation context
+     * @param compartmentRef the compartment UUID, alias, or display name (required)
+     * @param noteParams     the note fields: {@code kind} ("text-box" default or
+     *                       "comment"), {@code title}, {@code content},
+     *                       {@code width}, {@code height} (the last three
+     *                       text-box only), and {@code position} ({@code {"x":
+     *                       int, "y": int}} grid cells)
+     * @param commit         false for the tester phase, true to write
+     * @param capture        if the tester phase attaches the placement capture
+     * @return the tester response, or the commit response (placed true, the
+     * created note's id)
+     */
+    public static ObjectNode placeNote(AutomationContext ctx, String compartmentRef, JsonNode noteParams,
+                                       boolean commit, boolean capture) {
+        JIPipeProject project = ctx.getProject();
+        if (project == null) throw new IllegalStateException("No project available");
+        JIPipeProjectCompartment compartment = requireCompartment(project, compartmentRef);
+        UUID compartmentUUID = compartment.getProjectCompartmentUUID();
+        // The compartment key convention of the placement package: the UUID string
+        String compartmentKey = compartmentUUID.toString();
+        // The note fields (the create_note schema keys): the absent-vs-present
+        // distinction decides the text-box-only refusals and the declared defaults
+        String kind = noteParams != null && noteParams.hasNonNull("kind") ? noteParams.get("kind").asText() : "text-box";
+        boolean textBox = "text-box".equals(kind);
+        boolean comment = "comment".equals(kind);
+        if (!textBox && !comment) {
+            throw new IllegalArgumentException("Unknown kind: " + kind + " (supported: text-box, comment)");
+        }
+        String title = textValueOrNull(noteParams, "title");
+        String content = textValueOrNull(noteParams, "content");
+        Integer width = intValueOrNull(noteParams, "width");
+        Integer height = intValueOrNull(noteParams, "height");
+        if (comment) {
+            // Fail fast instead of silently ignoring text-box-only parameters
+            if (content != null) {
+                throw new IllegalArgumentException("content is only supported for kind text-box");
+            }
+            if (width != null) {
+                throw new IllegalArgumentException("width is only supported for kind text-box");
+            }
+            if (height != null) {
+                throw new IllegalArgumentException("height is only supported for kind text-box");
+            }
+        }
+        JIPipeGraph graph = ctx.getGraph();
+        if (graph == null) throw new IllegalStateException("No graph available");
+        String nodeTypeId = textBox ? "graph-annotation-text-box" : "jipipe:comment";
+        JIPipeNodeInfo info = JIPipe.getNodes().getInfoById(nodeTypeId);
+        if (info == null) {
+            throw new IllegalArgumentException("Node type not registered: " + nodeTypeId);
+        }
+        // The zoom gate applies to the note placement at call time: the tester
+        // measures the grid, the commit writes it (both phases)
+        PlacementGate.requireZoom100(compartmentKey);
+
+        PlacementPosition requested = parsePlacementPosition(noteParams == null ? null : noteParams.get("position"));
+        if (requested.isNear()) {
+            // Notes have no connection neighbors: the near shape is the
+            // add/move protocol's, not the note protocol's
+            throw new IllegalArgumentException("position \"near\" is not supported for notes: a note has no"
+                    + " connection neighbors. Use {\"x\": int, \"y\": int} (grid cells)");
+        }
+        // Negative coordinates are hard-rejected: never clipped, never
+        // auto-expanded (the canvas-space rule)
+        if (requested.x() < 0 || requested.y() < 0) {
+            throw new IllegalArgumentException("Placement refused: negative coordinates (x: " + requested.x()
+                    + ", y: " + requested.y() + ") are hard-rejected. Call expand_canvas first to make room,"
+                    + " then retry the placement");
+        }
+        int finalX = requested.x();
+        int finalY = requested.y();
+        Dimension footprint = noteFootprint(textBox, info, width, height);
+        GridRect candidate = new GridRect(finalX, finalY, footprint.width, footprint.height);
+        // The ledger target: "note:" plus the note's type id (a stable string
+        // literal, documented in the method Javadoc)
+        String ledgerTarget = "note:" + nodeTypeId;
+
+        NodeFootprintCache footprintCache = new NodeFootprintCache();
+        PlacementValidator validator = new PlacementValidator(footprintCache);
+        PlacementSuggester suggester = new PlacementSuggester(footprintCache);
+        PlacementLedgers.PlacementValidationLedger ledger =
+                PlacementLedgers.forProject(ctx.getProjectId(), ctx.getEventBus());
+
+        // The note distinction of the validator: only other notes block a note
+        // candidate (notes may sit under algorithm nodes; unexpanded rects)
+        PlacementValidator.Verdict verdict = validator.validate(graph, compartmentUUID, candidate, true);
+
+        if (!commit) {
+            ObjectNode response = placementBaseResponse(verdict.free() ? "free" : "collides",
+                    finalX, finalY, footprint);
+            if (!verdict.free()) {
+                ArrayNode occupants = response.putArray("occupants");
+                for (PlacementValidator.Occupant occupant : verdict.occupants()) {
+                    ObjectNode entry = occupants.addObject();
+                    entry.put("nodeId", occupant.nodeId());
+                    putGridRect(entry.putObject("rect"), occupant.rect());
+                }
+            }
+            // Notes have no connection neighbors: the suggestion is always the
+            // content-edge fallback (no near reference)
+            PlacementSuggester.Suggestion suggestion = suggester.suggest(graph, compartmentUUID,
+                    candidate, null, null);
+            ObjectNode suggestionNode = response.putObject("suggestion");
+            suggestionNode.put("x", suggestion.pos().x());
+            suggestionNode.put("y", suggestion.pos().y());
+            suggestionNode.put("reason", suggestion.reason());
+            if (capture && PlacementViews.get() != null) {
+                // A created note has no current rect: the capture carries the
+                // proposed outline only
+                response.set("capture", PlacementCapture.render(ctx.getProjectId(), compartmentKey,
+                        candidate, null));
+            }
+            ledger.markTested(compartmentKey, ledgerTarget, finalX, finalY);
+            return response;
+        }
+
+        // The commit: only a tested, non-stale spot may be written
+        if (!ledger.isFresh(compartmentKey, ledgerTarget, finalX, finalY)) {
+            throw new IllegalArgumentException("Placement refused: the position (x: " + finalX + ", y: " + finalY
+                    + ") was not tested before: validate the position first (call without commit),"
+                    + " then commit the same position");
+        }
+        // Re-validation closes the time-of-check to time-of-write gap
+        verdict = validator.validate(graph, compartmentUUID, candidate, true);
+        if (!verdict.free()) {
+            throw new IllegalArgumentException("Placement refused: the tested position (x: " + finalX
+                    + ", y: " + finalY + ") collides now: " + describeOccupants(verdict.occupants())
+                    + ". Validate again (call without commit) and pick a free spot");
+        }
+        // The write: the existing createNote logic (instance, parameters,
+        // insert, stored location, NodeAddedEvent)
+        ObjectNode created = createNote(ctx, compartmentRef, kind, title, content, finalX, finalY, width, height);
+        // The entry is consumed AFTER the write: a second commit at the same
+        // spot is refused until the spot is tested again
+        ledger.consume(compartmentKey, ledgerTarget, finalX, finalY);
+        PlacementViewAccess access = PlacementViews.get();
+        if (access != null) {
+            access.markProjectModified(compartmentKey);
+        }
+        // The note write invalidates the OTHER tested spots: the ledger stales
+        // the project's entries on this event (the entry of this spot was
+        // consumed above)
+        ctx.getEventBus().publish(new GraphChangedEvent(ctx.getProjectId()));
+
+        ObjectNode response = placementBaseResponse("free", finalX, finalY, footprint);
+        // The commit's suggestion is computed AFTER the write: the next free
+        // spot for another note of this kind (never the just-written spot)
+        PlacementSuggester.Suggestion nextSuggestion = suggester.suggest(graph, compartmentUUID,
+                candidate, null, null);
+        ObjectNode suggestionNode = response.putObject("suggestion");
+        suggestionNode.put("x", nextSuggestion.pos().x());
+        suggestionNode.put("y", nextSuggestion.pos().y());
+        suggestionNode.put("reason", nextSuggestion.reason());
+        response.put("placed", true);
+        response.put("nodeId", created.path("nodeId").asText());
+        return response;
+    }
+
+    /**
+     * Reads an optional text field of a note parameter object (null when
+     * absent or JSON null).
+     */
+    private static String textValueOrNull(JsonNode params, String key) {
+        return params != null && params.hasNonNull(key) ? params.get(key).asText() : null;
+    }
+
+    /**
+     * Reads an optional whole-cell integer field of a note parameter object
+     * (null when absent or JSON null; refuses non-integers).
+     */
+    private static Integer intValueOrNull(JsonNode params, String key) {
+        if (params == null || !params.hasNonNull(key)) {
+            return null;
+        }
+        JsonNode value = params.get(key);
+        if (!value.isIntegralNumber() || !value.canConvertToInt()) {
+            throw new IllegalArgumentException(key + " must be a whole number of grid cells, got: " + value);
+        }
+        return value.asInt();
+    }
+
+    /**
+     * Resolves the footprint of the note the protocol is about to place: a
+     * text box declares its size (the given width/height, with the node type's
+     * own defaults when absent, read from a fresh instance so the footprint
+     * matches the note the commit creates exactly), a comment is measured by
+     * the layout cache.
+     */
+    private static Dimension noteFootprint(boolean textBox, JIPipeNodeInfo info, Integer width, Integer height) {
+        if (!textBox) {
+            return new NodeFootprintCache().footprintOf(info);
+        }
+        JIPipeGraphCanvasNote template = (JIPipeGraphCanvasNote) info.newInstance();
+        int resolvedWidth = width != null ? width : template.getGridWidth();
+        int resolvedHeight = height != null ? height : template.getGridHeight();
+        if (resolvedWidth <= 0 || resolvedHeight <= 0) {
+            throw new IllegalArgumentException("Note size refused: width and height must be positive numbers of"
+                    + " grid cells, got width " + resolvedWidth + ", height " + resolvedHeight);
+        }
+        return new Dimension(resolvedWidth, resolvedHeight);
+    }
+
     public static void addConnection(AutomationContext ctx, String source, String sourceSlot, String target, String targetSlot) {
         JIPipeGraph graph = ctx.getGraph();
         if (graph == null) throw new IllegalStateException("No graph available");
@@ -1440,9 +1675,50 @@ public final class JIPipeAutomationAPI {
                     + summarizeParameterKeys(JIPipeParameterTree.getParameters(node).keySet()));
         }
         Object converted = convertParameterValue(value, access.getFieldClass());
+        // The note resize guard: a canvas note's declared size parameters change
+        // its occupied rect, so the protocol refuses (thrown) a resize whose
+        // resized rect would overlap ANOTHER note (only other notes block:
+        // notes may sit under algorithm nodes). Non-note nodes are unaffected.
+        if (("grid-width".equals(key) || "grid-height".equals(key))
+                && node instanceof JIPipeGraphCanvasNote canvasNote
+                && converted instanceof Number newSize) {
+            validateNoteResize(graph, node, canvasNote, key, newSize.intValue());
+        }
         access.set(converted);
         ctx.getEventBus().publish(new ParameterChangedEvent(ctx.getProjectId(), nodeId, key, value));
         return renderParameterValue(access);
+    }
+
+    /**
+     * The note resize guard of the agent placement protocol: set_parameter on
+     * a canvas note's grid-width/grid-height refuses (thrown) when the resized
+     * rect would overlap ANOTHER note. The resized rect is the changed
+     * dimension plus the unchanged other dimension at the note's stored
+     * position; the note itself does not block (its current rect is replaced
+     * by the resize), algorithm nodes never block (the validator's
+     * candidateIsNote semantics), and an unplaced note has no rect that could
+     * overlap.
+     */
+    private static void validateNoteResize(JIPipeGraph graph, JIPipeGraphNode node,
+                                           JIPipeGraphCanvasNote canvasNote, String key, int newSize) {
+        UUID compartmentUUID = graph.getCompartmentUUIDOf(node);
+        Point location = node.getNodeUILocationWithin(StringUtils.nullToEmpty(compartmentUUID));
+        if (location == null) {
+            return;
+        }
+        int width = "grid-width".equals(key) ? newSize : canvasNote.getGridWidth();
+        int height = "grid-height".equals(key) ? newSize : canvasNote.getGridHeight();
+        GridRect resized = new GridRect(location.x, location.y, width, height);
+        String alias = graph.getAliasIdOf(node);
+        String selfId = alias != null ? alias : String.valueOf(graph.getUUIDOf(node));
+        PlacementValidator.Verdict verdict = moveVerdict(new PlacementValidator(), graph, compartmentUUID,
+                resized, true, selfId);
+        if (!verdict.free()) {
+            throw new IllegalArgumentException("Resize refused: " + key + " " + newSize + " would make the note "
+                    + selfId + " at (x: " + location.x + ", y: " + location.y + ") overlap another note: "
+                    + describeOccupants(verdict.occupants())
+                    + ". Pick a smaller size, or move the note first (move_node)");
+        }
     }
 
     /**

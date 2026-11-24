@@ -277,7 +277,18 @@ public class ModificationOperations {
 
         @Override
         public String getDescription() {
-            return "Create a canvas note in one call: a text box (title, content, size, position) or a comment (title is the node name). Sizes and positions are grid cells (1 cell = 25 px). Edit the note later with set_parameter (text-title, text-content, grid-width, grid-height) and delete it with remove_node. The response reports width/height as grid cells; query_notes reports the same sizes in pixels";
+            return "Create a canvas note through the tested placement protocol. Call without commit (the default)"
+                    + " first: nothing is created, the response carries the verdict at the requested position"
+                    + " (free, or collides with the notes blocking it; notes are validated only against OTHER"
+                    + " notes, so a note may sit under an algorithm node), a free-spot suggestion, and a capture"
+                    + " image of the tested region. Then call with commit: true to create the note at the tested"
+                    + " position (the write re-validates immediately before it runs). The kind picks the note:"
+                    + " a text box (title, content, declared width/height) or a comment (the title is the node"
+                    + " name; its footprint comes from the node layout cache). Positions and sizes are grid cells"
+                    + " (1 cell = 25 px); negative coordinates are rejected (expand_canvas makes room). Edit the"
+                    + " note later with set_parameter (text-title, text-content, grid-width, grid-height; a note"
+                    + " resize that would overlap another note is refused) and delete it with remove_node. The"
+                    + " response reports width/height as grid cells; query_notes reports the same sizes in pixels";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
@@ -285,10 +296,21 @@ public class ModificationOperations {
                 .enumeration("kind", "The note kind: a text box has title, content, size, and position; a comment carries its title as the node name", "text-box", "comment").defaultsTo("text-box")
                 .string("title", "The note title (default: Text box for a text box, Comment for a comment)")
                 .string("content", "Text-box content; only valid for kind text-box")
-                .integer("x", "Canvas column in grid cells (1 cell = 25 px)").defaultsTo(0)
-                .integer("y", "Canvas row in grid cells (1 cell = 25 px)").defaultsTo(0)
+                .freeFormObject("position", "Where to place the note: {\"x\": int, \"y\": int} (GRAPH canvas grid"
+                        + " cells, 1 cell = 25 px, not screen pixels). Required unless the deprecated flat x/y are"
+                        + " given. Notes have no connection neighbors, so the {\"near\" shape of add_node and"
+                        + " move_node is not supported")
+                .bool("commit", "false (default) tests the placement and creates NOTHING: the response carries the"
+                        + " verdict, the suggestion, and the capture. true creates the note, but only at a position"
+                        + " tested before in this project (re-validated immediately before the write)").defaultsTo(false)
+                .bool("capture", "Attach the placement capture (a model-space render of the tested region with the"
+                        + " proposed footprint outlined) to the tester response").defaultsTo(true)
                 .integer("width", "Text-box width in grid cells; only valid for kind text-box")
                 .integer("height", "Text-box height in grid cells; only valid for kind text-box")
+                .integer("x", "DEPRECATED legacy alias: flat canvas column in grid cells (default 0). If x or y is"
+                        + " present, the legacy one-call creation runs and the response is marked deprecated; use"
+                        + " position instead")
+                .integer("y", "DEPRECATED legacy alias: flat canvas row in grid cells (default 0). See x")
                 .build();
 
         @Override
@@ -314,11 +336,33 @@ public class ModificationOperations {
             String kind = params.has("kind") ? params.get("kind").asText() : "text-box";
             String title = params.has("title") ? params.get("title").asText() : null;
             String content = params.has("content") ? params.get("content").asText() : null;
-            int x = params.has("x") ? params.get("x").asInt() : 0;
-            int y = params.has("y") ? params.get("y").asInt() : 0;
             Integer width = params.has("width") ? params.get("width").asInt() : null;
             Integer height = params.has("height") ? params.get("height").asInt() : null;
-            return JIPipeAutomationAPI.createNote(ctx, params.get("compartment").asText(), kind, title, content, x, y, width, height);
+            // The legacy flat integer x/y keep the old one-call creation for one
+            // release cycle (the I-e deprecation rule): old behavior verbatim,
+            // marked deprecated in the response
+            if (params.has("x") || params.has("y")) {
+                int x = params.has("x") ? params.get("x").asInt() : 0;
+                int y = params.has("y") ? params.get("y").asInt() : 0;
+                ObjectNode result = JIPipeAutomationAPI.createNote(ctx, params.get("compartment").asText(),
+                        kind, title, content, x, y, width, height);
+                result.put("deprecated", true);
+                return result;
+            }
+            // The tested placement protocol: position (required here), commit
+            // default false, capture default true. The note fields travel in
+            // noteParams, the position through the same placement position
+            // handling as add_node and move_node
+            ObjectNode noteParams = new ObjectMapper().createObjectNode();
+            noteParams.put("kind", kind);
+            if (title != null) noteParams.put("title", title);
+            if (content != null) noteParams.put("content", content);
+            if (width != null) noteParams.put("width", width);
+            if (height != null) noteParams.put("height", height);
+            noteParams.set("position", params.get("position"));
+            boolean commit = params.path("commit").asBoolean(false);
+            boolean capture = params.path("capture").asBoolean(true);
+            return JIPipeAutomationAPI.placeNote(ctx, params.get("compartment").asText(), noteParams, commit, capture);
         }
     }
 

@@ -146,8 +146,13 @@ public class ModificationOperationsTest {
     }
 
     private static ObjectNode createNoteParams(String compartment) {
+        // The legacy flat x/y exercise the deprecated one-call alias path: the
+        // tested placement protocol (position + commit + capture) is pinned in
+        // PlaceNoteOperationTest
         ObjectNode params = mapper.createObjectNode();
         params.put("compartment", compartment);
+        params.put("x", 0);
+        params.put("y", 0);
         return params;
     }
 
@@ -416,7 +421,9 @@ public class ModificationOperationsTest {
         // refuse text-box-only parameters on a comment. Declaring width/height defaults would
         // make the registry inject values on every comment creation, which would then fail
         // with "width is only supported for kind text-box". The schema therefore declares NO
-        // default on width/height (and no schema-defaults opt-out is needed).
+        // default on width/height (and no schema-defaults opt-out is needed). The position
+        // field is required for the tested placement protocol (PlaceNoteOperationTest); the
+        // flat x/y are the deprecated legacy aliases.
         JsonNode properties = new ModificationOperations.CreateNote().getSchemaSpec().toJsonSchema().get("properties");
         assertFalse(properties.get("width").has("default"),
                 "create_note width must not declare a default: " + properties.get("width"));
@@ -428,6 +435,12 @@ public class ModificationOperationsTest {
         assertEquals("Text-box height in grid cells; only valid for kind text-box",
                 properties.get("height").get("description").asText(),
                 "the height description must still state the text-box restriction");
+        assertFalse(properties.get("position").has("default"),
+                "the protocol position must not declare a default: " + properties.get("position"));
+        assertTrue(properties.get("x").get("description").asText().contains("DEPRECATED"),
+                "the flat x must be marked deprecated: " + properties.get("x"));
+        assertTrue(properties.get("y").get("description").asText().contains("DEPRECATED"),
+                "the flat y must be marked deprecated: " + properties.get("y"));
     }
 
     @Test
@@ -435,6 +448,7 @@ public class ModificationOperationsTest {
         // End-to-end pin of the new contract: absent width/height survive registry default
         // application (the schema declares none), so execute sees absence and a comment
         // creation without size succeeds instead of failing the text-box-only guard.
+        // The flat x/y put the call on the deprecated one-call alias path.
         AutomationOperationRegistry registry = JIPipe.getInstance().getAutomation().getOperationRegistry();
         JIPipeProject project = createProject();
         AutomationContext ctx = createContext(project);
@@ -464,6 +478,10 @@ public class ModificationOperationsTest {
 
     @Test
     void createNotePublishesOneEventWithFinalTitle() {
+        // Pins the one-call alias path's event contract: exactly ONE
+        // NodeAddedEvent carrying the final title (the tested placement
+        // protocol's commit reuses this logic; its event flow is pinned in
+        // PlaceNoteOperationTest.testThenCommitCreatesNote)
         assumeTrue(hasNodeType(TEXT_BOX_NODE_ID), TEXT_BOX_NODE_ID + " node type not registered - skipping");
         JIPipeProject project = createProject();
         AutomationContext ctx = createContext(project);
