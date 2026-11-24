@@ -10,6 +10,7 @@ import org.hkijena.jipipe.api.data.JIPipeData;
 import org.hkijena.jipipe.api.data.JIPipeDataInfo;
 import org.hkijena.jipipe.api.data.JIPipeDataItemStore;
 import org.hkijena.jipipe.api.data.JIPipeDataSlot;
+import org.hkijena.jipipe.api.data.JIPipeDataTable;
 import org.hkijena.jipipe.api.data.JIPipeOutputDataSlot;
 import org.hkijena.jipipe.api.automation.events.*;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
@@ -314,50 +315,76 @@ public final class JIPipeAutomationAPI {
         return data;
     }
 
+    /**
+     * Returns the data table of a node's slot: row count, column names, and the
+     * first rows. The project cache is resolved first (the data of a finished
+     * run lives there, because the run executes on a copy of the graph), then
+     * the live output slot, then the live input slot: the same resolution
+     * describe_data and export_data use. A slot without data anywhere fails
+     * with an error naming the slot instead of an empty table.
+     *
+     * @param ctx      the automation context
+     * @param nodeIdStr the node id (alias id or UUID)
+     * @param slotName the output or input slot name
+     * @param limit    the maximum number of rows to return
+     */
     public static JsonNode queryData(AutomationContext ctx, String nodeIdStr, String slotName, int limit) {
         JIPipeProject project = ctx.getProject();
         if (project == null) return mapper.createObjectNode().put("error", "No project loaded");
         JIPipeGraph graph = project.getGraph();
         JIPipeGraphNode node = graph.findNode(nodeIdStr);
         if (node == null) return mapper.createObjectNode().put("error", "Node not found: " + nodeIdStr);
-        JIPipeDataSlot slot = node.getOutputSlot(slotName);
-        if (slot == null) slot = node.getInputSlot(slotName);
-        if (slot == null) return mapper.createObjectNode().put("error", "Slot not found: " + slotName);
+        // The data of a finished run lives in the project cache (the run executes
+        // on a copy of the graph), so the cache is resolved first: the same
+        // resolution describe_data and export_data use. The live output or input
+        // slot is the fallback for slots whose data was never cached.
+        JIPipeDataTable table = project.getCache().query(node, node.getUUIDInParentGraph(), ctx.getProgressInfo()).get(slotName);
+        if (table == null) {
+            table = node.getOutputSlot(slotName);
+        }
+        if (table == null) {
+            table = node.getInputSlot(slotName);
+        }
+        if (table == null) return mapper.createObjectNode().put("error", "Slot not found: " + slotName);
+        if (table.getRowCount() == 0) {
+            return mapper.createObjectNode().put("error", "No cached data for slot '" + slotName
+                    + "' of node '" + nodeIdStr + "'");
+        }
         ObjectNode data = mapper.createObjectNode();
         data.put("nodeId", graph.getAliasIdOf(node));
-        data.put("slotName", slot.getName());
-        data.put("rowCount", slot.getRowCount());
+        data.put("slotName", slotName);
+        data.put("rowCount", table.getRowCount());
         ArrayNode columns = data.putArray("columns");
         columns.add("Name");
-        for (String col : slot.getTextAnnotationColumnNames()) columns.add(col);
-        for (String col : slot.getDataAnnotationColumnNames()) columns.add(col);
+        for (String col : table.getTextAnnotationColumnNames()) columns.add(col);
+        for (String col : table.getDataAnnotationColumnNames()) columns.add(col);
         // Data-annotation columns map to the registered data type id of their
         // values (first non-null cell of the column decides). A column whose
         // cells are all empty is kept in columns but has no entry here.
         ObjectNode dataAnnotationTypes = data.putObject("dataAnnotationTypes");
-        int rowCount = slot.getRowCount();
-        for (String col : slot.getDataAnnotationColumnNames()) {
-            String typeId = dataAnnotationTypeId(slot, col, rowCount);
+        int rowCount = table.getRowCount();
+        for (String col : table.getDataAnnotationColumnNames()) {
+            String typeId = dataAnnotationTypeId(table, col, rowCount);
             if (typeId != null) {
                 dataAnnotationTypes.put(col, typeId);
             }
         }
-        int maxRows = Math.min(slot.getRowCount(), limit);
+        int maxRows = Math.min(table.getRowCount(), limit);
         ArrayNode rows = data.putArray("rows");
         for (int row = 0; row < maxRows; row++) {
             ObjectNode r = rows.addObject();
             try {
-                String strRep = slot.getDataItemStore(row).getStringRepresentation();
+                String strRep = table.getDataItemStore(row).getStringRepresentation();
                 r.put("Name", strRep != null ? strRep : "row-" + row);
             } catch (Exception e) {
                 r.put("Name", "row-" + row);
             }
-            for (String col : slot.getTextAnnotationColumnNames()) {
-                var ann = slot.getTextAnnotationMap(row).get(col);
+            for (String col : table.getTextAnnotationColumnNames()) {
+                var ann = table.getTextAnnotationMap(row).get(col);
                 r.put(col, ann != null ? ann.getValue() : "");
             }
-            for (String col : slot.getDataAnnotationColumnNames()) {
-                JIPipeDataItemStore store = slot.getDataAnnotationItemStore(row, col);
+            for (String col : table.getDataAnnotationColumnNames()) {
+                JIPipeDataItemStore store = table.getDataAnnotationItemStore(row, col);
                 String strRep = null;
                 if (store != null) {
                     try {
@@ -378,9 +405,9 @@ public final class JIPipeAutomationAPI {
      * data class name when the class is not registered. Returns null when no
      * cell of the column has a value.
      */
-    private static String dataAnnotationTypeId(JIPipeDataSlot slot, String column, int rowCount) {
+    private static String dataAnnotationTypeId(JIPipeDataTable table, String column, int rowCount) {
         for (int row = 0; row < rowCount; row++) {
-            JIPipeDataItemStore store = slot.getDataAnnotationItemStore(row, column);
+            JIPipeDataItemStore store = table.getDataAnnotationItemStore(row, column);
             if (store == null) continue;
             Class<? extends JIPipeData> dataClass = store.getDataClass();
             String typeId = JIPipeDataInfo.getInstance(dataClass).getId();

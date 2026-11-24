@@ -28,7 +28,10 @@ import org.hkijena.jipipe.api.automation.InstrumentationJobManager;
 import org.hkijena.jipipe.api.automation.JIPipeAutomationAPI;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
 import org.hkijena.jipipe.api.data.JIPipeDataItemStore;
+import org.hkijena.jipipe.api.data.JIPipeDataSlotInfo;
 import org.hkijena.jipipe.api.data.JIPipeOutputDataSlot;
+import org.hkijena.jipipe.api.data.JIPipeSlotType;
+import org.hkijena.jipipe.api.data.thumbnails.JIPipeTextThumbnailData;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.nodes.annotation.JIPipeGraphCanvasNote;
 import org.hkijena.jipipe.api.nodes.infos.JIPipeJavaNodeInfo;
@@ -86,6 +89,10 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * column to the registered data type id), per-row data-annotation values as
  * string representations (empty string when a cell is empty), and the
  * unchanged response for a table that has text annotations only.
+ * Also tests the query_data cache-first resolution (the I-a fix): the data
+ * of a finished run lives in the project cache, so cache-only slots report
+ * their real rows and columns, non-tabular cached types report one real row,
+ * and a slot without data anywhere fails instead of a fake empty table.
  */
 public class QueryOperationsTest {
 
@@ -681,9 +688,9 @@ public class QueryOperationsTest {
     /**
      * A project with one compartment and one comment node whose live
      * "Comment" output slot carries the table rows for the query_data tests.
-     * query_data reads the slot of the node directly (output slots first, then
-     * input slots), so populating the live slot is the verified wiring; a
-     * project-cache entry would not be read by query_data.
+     * query_data resolves the project cache first and falls back to the slot
+     * of the node (output slots first, then input slots); these tests
+     * populate the live slot, which exercises the fallback wiring.
      */
     private record QueryDataFixture(JIPipeProject project, JIPipeGraphNode node) {
     }
@@ -777,6 +784,101 @@ public class QueryOperationsTest {
                 "the row must carry no data-annotation fields: " + row0);
         assertEquals("row-1", row0.get("Name").asText());
         assertEquals("t-1", row0.get("Tag").asText());
+    }
+
+    /**
+     * The I-a field repro: the data of a finished run lives in the project
+     * cache (the run executes on a copy of the graph and stores its outputs
+     * into the cache), while the live slots of the project's nodes stay
+     * empty. query_data must resolve the project cache first (the same
+     * resolution describe_data and export_data use) and report the real rows
+     * and columns; the old implementation read only the live slot and
+     * answered rowCount 0 with a fake Name-only table.
+     */
+    @Test
+    void queryDataReadsCachedDataFromTheProjectCache() {
+        assumeTrue(hasNodeType(COMMENT_NODE_ID), COMMENT_NODE_ID + " node type not registered - skipping");
+        QueryDataFixture fixture = createQueryDataFixture();
+        // The live "Comment" output slot stays empty: the state after a run
+        JIPipeOutputDataSlot cached = new JIPipeOutputDataSlot(
+                new JIPipeDataSlotInfo(StringData.class, JIPipeSlotType.Output, "Comment", ""), fixture.node());
+        cached.addData(new StringData("cached-1"),
+                List.of(new JIPipeTextAnnotation("Tag", "c-1")),
+                JIPipeTextAnnotationMergeMode.OverwriteExisting, new JIPipeProgressInfo());
+        cached.addData(new StringData("cached-2"),
+                List.of(new JIPipeTextAnnotation("Tag", "c-2")),
+                JIPipeTextAnnotationMergeMode.OverwriteExisting, new JIPipeProgressInfo());
+        fixture.project().getCache().store(fixture.node(), fixture.node().getUUIDInParentGraph(), cached,
+                "Comment", new JIPipeProgressInfo());
+        assertEquals(0, fixture.node().getOutputSlot("Comment").getRowCount(),
+                "fixture precondition: the live slot is empty, the data is cache-only");
+        AutomationContext ctx = createContext(fixture.project());
+
+        JsonNode result = new QueryOperations.QueryData().execute(ctx,
+                queryDataParams(fixture.project().getGraph().getAliasIdOf(fixture.node()), "Comment"));
+
+        assertFalse(result.has("error"), () -> "cached data must be reported: " + result);
+        assertEquals(2, result.get("rowCount").asInt(), "the cache-only rows must be reported");
+        JsonNode columns = result.get("columns");
+        assertEquals(2, columns.size(), "columns must be Name plus the cached annotation columns: " + columns);
+        assertEquals("Name", columns.get(0).asText());
+        assertEquals("Tag", columns.get(1).asText());
+        assertEquals(2, result.get("rows").size());
+        assertEquals("cached-1", result.get("rows").get(0).get("Name").asText());
+        assertEquals("c-1", result.get("rows").get(0).get("Tag").asText());
+        assertEquals("cached-2", result.get("rows").get(1).get("Name").asText());
+        assertEquals("c-2", result.get("rows").get(1).get("Tag").asText());
+    }
+
+    /**
+     * A non-tabular cached data type must produce a real row (the string
+     * representation as Name), never a silent empty table: the field session
+     * could not inspect ROI/Labels/ResultsTableData slots at all.
+     */
+    @Test
+    void queryDataReportsRowsForNonTabularCachedData() {
+        assumeTrue(hasNodeType(COMMENT_NODE_ID), COMMENT_NODE_ID + " node type not registered - skipping");
+        QueryDataFixture fixture = createQueryDataFixture();
+        JIPipeOutputDataSlot cached = new JIPipeOutputDataSlot(
+                new JIPipeDataSlotInfo(JIPipeTextThumbnailData.class, JIPipeSlotType.Output, "Comment", ""),
+                fixture.node());
+        cached.addData(new JIPipeTextThumbnailData("hello mcp"), new JIPipeProgressInfo());
+        fixture.project().getCache().store(fixture.node(), fixture.node().getUUIDInParentGraph(), cached,
+                "Comment", new JIPipeProgressInfo());
+        AutomationContext ctx = createContext(fixture.project());
+
+        JsonNode result = new QueryOperations.QueryData().execute(ctx,
+                queryDataParams(fixture.project().getGraph().getAliasIdOf(fixture.node()), "Comment"));
+
+        assertFalse(result.has("error"), () -> "cached data must be reported: " + result);
+        assertEquals(1, result.get("rowCount").asInt(), "the non-tabular entry must be one real row");
+        assertEquals(1, result.get("rows").size());
+        String expectedName = cached.getDataItemStore(0).getStringRepresentation();
+        assertEquals(expectedName, result.get("rows").get(0).get("Name").asText(),
+                "the Name must be the string representation of the cached data");
+    }
+
+    /**
+     * A slot without data anywhere (no cache entry, empty live slot) must
+     * fail with the describe_data message style instead of pretending an
+     * empty table (the old rowCount 0 response).
+     */
+    @Test
+    void queryDataFailsForSlotWithoutData() {
+        assumeTrue(hasNodeType(COMMENT_NODE_ID), COMMENT_NODE_ID + " node type not registered - skipping");
+        QueryDataFixture fixture = createQueryDataFixture();
+        assertEquals(0, fixture.node().getOutputSlot("Comment").getRowCount(),
+                "fixture precondition: the live slot is empty and nothing is cached");
+        AutomationContext ctx = createContext(fixture.project());
+
+        JsonNode result = new QueryOperations.QueryData().execute(ctx,
+                queryDataParams(fixture.project().getGraph().getAliasIdOf(fixture.node()), "Comment"));
+
+        assertTrue(result.has("error"), "a slot without data must fail instead of returning an empty table");
+        String error = result.get("error").asText();
+        assertTrue(error.contains("No cached data"), "the error must use the describe_data message style: " + error);
+        assertTrue(error.contains("Comment"), "the error must name the empty slot: " + error);
+        assertFalse(result.has("rowCount"), "no fake table fields may accompany the error");
     }
 
     @Test
