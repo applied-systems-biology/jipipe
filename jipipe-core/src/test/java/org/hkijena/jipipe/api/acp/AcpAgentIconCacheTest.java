@@ -94,6 +94,46 @@ class AcpAgentIconCacheTest {
     }
 
     @Test
+    void queuedDuplicateFetchIsSkippedWhenAlreadyFresh() throws InterruptedException {
+        RecordingExecutor executor = new RecordingExecutor();
+        AcpAgentIconCache cache = new AcpAgentIconCache(tempDir, executor);
+        AcpAgentCatalogEntry entry = entry("dup-agent", "https://example.invalid/dup.png");
+        CountDownLatch callbacks = new CountDownLatch(2);
+        AtomicInteger offEdtCallbacks = new AtomicInteger();
+        Runnable onLoaded = () -> {
+            if (!SwingUtilities.isEventDispatchThread()) {
+                offEdtCallbacks.incrementAndGet();
+            }
+            callbacks.countDown();
+        };
+
+        // Two callers over a cold cache: each enqueues a task (the duplicate
+        // is not dropped at enqueue time, so no caller loses its callback).
+        // The fetch succeeds through the package-private stub (no network),
+        // so the first task's own run performs the store before the second
+        // task runs - the real shape on the single "ACP client" worker.
+        cache.fetchOverride = uri -> sourceImage();
+        cache.ensureCached(entry, onLoaded);
+        cache.ensureCached(entry, onLoaded);
+        assertEquals(2, executor.tasks.size(), "both callers must be enqueued");
+        assertEquals(0, cache.getFetchAttemptCount(), "enqueueing alone must not fetch");
+
+        executor.tasks.get(0).run();
+        assertEquals(1, cache.getFetchAttemptCount(), "the first task must attempt exactly one fetch");
+        assertTrue(cache.isFresh("dup-agent", "https://example.invalid/dup.png"),
+                "the first task's store must make the entry fresh");
+
+        executor.tasks.get(1).run();
+        assertEquals(1, cache.getFetchAttemptCount(),
+                "a queued duplicate must re-check freshness and not fetch again");
+
+        // Both callers are notified: the first task's own success callback
+        // plus the duplicate's skipped-task callback (EDT only).
+        assertTrue(callbacks.await(5, TimeUnit.SECONDS), "both onLoaded callbacks must run");
+        assertEquals(0, offEdtCallbacks.get(), "the callbacks must run on the EDT");
+    }
+
+    @Test
     void storeScaledWritesAllStandardSizes() throws IOException {
         AcpAgentIconCache cache = new AcpAgentIconCache(tempDir, Runnable::run);
         cache.storeScaledAndNotify("test-agent", "https://example.invalid/icon.png", sourceImage(), null);

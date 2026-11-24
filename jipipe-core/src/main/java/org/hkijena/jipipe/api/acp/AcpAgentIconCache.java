@@ -21,6 +21,8 @@ import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 /**
  * The ACP agent icon cache: fetches an agent's icon URL once, pre-resizes it
@@ -54,6 +56,12 @@ import java.util.concurrent.Executor;
  * {@code "<agentId>@<size>"}; fallbacks are never memoized, and a successful
  * store invalidates the agent's memo entries, so a row that fell back picks
  * the icon up on its next lookup after arrival.</li>
+ * <li>Queued duplicate fetches collapse: both agent lists re-render on
+ * every keystroke, so several tasks for the same not-yet-cached entry can
+ * queue up on the single "ACP client" worker. Every queued task re-checks
+ * freshness at its own start: the first successful store makes all later
+ * queued duplicates notify their callers (EDT, via {@code invokeLater})
+ * without fetching again.</li>
  * </ul>
  * <p>
  * The HTTP fetch mirrors {@link AcpAgentCatalog}: a fresh {@link HttpClient}
@@ -79,6 +87,20 @@ public class AcpAgentIconCache {
 
     private final Path iconsRoot;
     private final Executor backgroundExecutor;
+
+    /**
+     * How often a fetch was attempted (the HTTP one and the test override
+     * alike). Package private: the duplicate-collapse contract's observable
+     * ("exactly one attempt for N queued duplicates of the same entry").
+     */
+    private final AtomicInteger fetchAttempts = new AtomicInteger();
+
+    /**
+     * Package-private test seam: when non-null, replaces the HTTP fetch
+     * (headless tests stub this instead of hitting the network). Production
+     * leaves it null.
+     */
+    Function<URI, BufferedImage> fetchOverride;
 
     /**
      * Memoized successful file reads, keyed {@code "<agentId>@<size>"}.
@@ -131,7 +153,18 @@ public class AcpAgentIconCache {
             URI uri = URI.create(iconUrl);
             backgroundExecutor.execute(() -> {
                 try {
-                    BufferedImage source = fetchIcon(uri);
+                    // Re-check at the task's own start: the single "ACP
+                    // client" worker runs queued tasks in order, so an earlier
+                    // task for the same entry (a list re-rendered on every
+                    // keystroke stacks identical tasks) may already have
+                    // stored it. This task then never fetches; its caller
+                    // still gets its callback (EDT, the entry became
+                    // available), so no caller is left on the fallback icon.
+                    if (isFresh(agentId, iconUrl)) {
+                        notifyLoaded(onLoaded);
+                        return;
+                    }
+                    BufferedImage source = fetch(uri);
                     if (source != null) {
                         storeScaledAndNotify(agentId, iconUrl, source, onLoaded);
                     }
@@ -218,28 +251,10 @@ public class AcpAgentIconCache {
      * the agent's memo entries, and invokes {@code onLoaded} on the EDT.
      * Package private: the seam where the EDT callback contract lives, and
      * the test entry point that keeps the tests network-free.
-     * <p>
-     * The three-argument form stores without a callback.
-     *
-     * @param agentId the agent id
-     * @param iconUrl the icon URL the source was fetched from (written to
-     *                the marker file)
-     * @param source  the downloaded source image
-     */
-    void storeScaledAndNotify(String agentId, String iconUrl, BufferedImage source) {
-        storeScaledAndNotify(agentId, iconUrl, source, null);
-    }
-
-    /**
-     * The store-and-notify seam with the callback: writes all standard sizes
-     * and the marker file (atomically per PNG, so an EDT read never sees a
-     * torn image), then invalidates the memo entries of the agent, then hands
-     * {@code onLoaded} to the EDT. Any failure is swallowed silently (a
-     * partial store leaves the freshness check false, so the next
-     * {@code ensureCached} retries).
      *
      * @param agentId  the agent id
-     * @param iconUrl  the icon URL the source was fetched from
+     * @param iconUrl  the icon URL the source was fetched from (written to
+     *                 the marker file)
      * @param source   the downloaded source image
      * @param onLoaded the callback after a successful store, or null
      */
@@ -382,6 +397,39 @@ public class AcpAgentIconCache {
             // ATOMIC_MOVE across file systems is unsupported: fall back to a
             // plain replace (same directory, so this is unlikely).
             Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /**
+     * @return how often a fetch was attempted so far (production and test
+     *         stubs alike); the duplicate-collapse contract's observable
+     */
+    int getFetchAttemptCount() {
+        return fetchAttempts.get();
+    }
+
+    /**
+     * Runs one fetch attempt, counting it. Package private test seam: when
+     * {@code fetchOverride} is set, the stub replaces the HTTP fetch (no
+     * network in tests).
+     */
+    private BufferedImage fetch(URI uri) throws IOException, InterruptedException {
+        fetchAttempts.incrementAndGet();
+        Function<URI, BufferedImage> override = fetchOverride;
+        if (override != null) {
+            return override.apply(uri);
+        }
+        return fetchIcon(uri);
+    }
+
+    /**
+     * Hands {@code onLoaded} (if any) to the EDT: the callback contract of a
+     * skipped duplicate task (the entry became available, the caller must
+     * not stay on the fallback icon).
+     */
+    private static void notifyLoaded(Runnable onLoaded) {
+        if (onLoaded != null) {
+            SwingUtilities.invokeLater(onLoaded);
         }
     }
 
