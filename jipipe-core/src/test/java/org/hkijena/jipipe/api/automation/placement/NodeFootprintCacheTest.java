@@ -30,8 +30,10 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.awt.*;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -126,7 +128,7 @@ class NodeFootprintCacheTest {
     }
 
     @Test
-    void widerSlotLabelProducesWiderFootprint() {
+    void footprintReflectsSlotLabelWidth() {
         NodeFootprintCache cache = new NodeFootprintCache();
         Dimension narrow = cache.footprintOf(infoOf(NARROW_NODE_ID));
         Dimension wide = cache.footprintOf(infoOf(WIDE_NODE_ID));
@@ -152,5 +154,21 @@ class NodeFootprintCacheTest {
         cache.invalidate();
         cache.footprintOf(infoOf(NARROW_NODE_ID));
         assertEquals(2, cache.measurements, "invalidate() must clear the cache so the next call remeasures");
+    }
+
+    /**
+     * GridRect's overlap contract that the placement validator builds its
+     * verdicts on: a rectangle with a non-positive size covers no cells and
+     * must therefore never intersect, even where the raw inequality test
+     * would report an overlap.
+     */
+    @Test
+    void emptyGridRectsNeverIntersect() {
+        GridRect real = new GridRect(3, 0, 4, 3);
+        assertFalse(new GridRect(5, 0, 0, 3).intersects(real), "a zero-width rect must not intersect");
+        assertFalse(new GridRect(5, 0, -2, 3).intersects(real), "a negative-width rect must not intersect");
+        assertEquals(Optional.empty(), new GridRect(5, 0, 0, 3).intersection(real),
+                "the intersection with an empty rect must be empty");
+        assertTrue(real.intersects(new GridRect(5, 0, 2, 3)), "a positive-size overlap must still intersect");
     }
 }

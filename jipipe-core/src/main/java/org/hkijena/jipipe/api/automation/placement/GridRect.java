@@ -47,8 +47,8 @@ public record GridRect(int x, int y, int width, int height) {
      * @return if the rectangles intersect
      */
     public boolean intersects(GridRect other) {
-        return x < other.x + other.width && other.x < x + width
-                && y < other.y + other.height && other.y < y + height;
+        return Math.max(x, other.x) < Math.min(x + width, other.x + other.width)
+                && Math.max(y, other.y) < Math.min(y + height, other.y + other.height);
     }
 
     /**
