@@ -8,6 +8,7 @@ import org.hkijena.jipipe.api.automation.AutomationContext;
 import org.hkijena.jipipe.api.automation.AutomationOperation;
 import org.hkijena.jipipe.api.automation.AutomationOperationCategory;
 import org.hkijena.jipipe.api.automation.AutomationSchemaSpec;
+import org.hkijena.jipipe.api.automation.JIPipeAutomationAPI;
 import org.hkijena.jipipe.api.automation.placement.NodeFootprintCache;
 import org.hkijena.jipipe.api.automation.placement.PlacementValidator;
 import org.hkijena.jipipe.api.data.JIPipeDataSlot;
@@ -200,6 +201,12 @@ public class ArrangeOperations {
                 position.put("y", location.y);
             }
             if (apply) {
+                // The history entry: the UI's "Auto-layout all nodes" menu item snapshots before
+                // applying (the layout menu of JIPipeDesktopGraphEditorUI), so the agent's arrange
+                // carries the entry too. Written before the layout is applied, the entry restores
+                // the pre-arrange positions.
+                JIPipeAutomationAPI.snapshotAgentHistory(ctx, "arrange_nodes",
+                        "Arranged " + placements.size() + " nodes in '" + compartment.getName() + "'");
                 // The layout math above ran on the caller's thread; only the
                 // writes and the one event after the whole layout are
                 // EDT-confined (an open canvas applies the new positions only

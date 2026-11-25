@@ -755,7 +755,12 @@ public final class JIPipeAutomationAPI {
      * ledger entry after the write, marks the project modified through the
      * view access (when one is registered), wires the optional
      * connect-from / connect-to connections after the write (they move
-     * nothing), and publishes the automation
+     * nothing; each wired connection is its own graph mutation and writes its
+     * own history entry, so a commit with connections lands one
+     * {@code Agent: add_node} entry plus one {@code Agent: add_connection}
+     * entry per connection, each individually restorable: the same trail a
+     * user leaves when placing a node and then connecting it), and publishes
+     * the automation
      * {@link org.hkijena.jipipe.api.automation.events.GraphChangedEvent} so
      * the other tested spots go stale per the staleness rule. The placement
      * write itself emits no canvas graph-changed event: the creation events
@@ -2257,7 +2262,8 @@ public final class JIPipeAutomationAPI {
                                           JIPipeAuthorMetadata.List authors, JIPipeAuthorMetadata.List acknowledgements) {
         JIPipeProject project = ctx.getProject();
         if (project == null) throw new IllegalStateException("No project available");
-        snapshotAgentHistory(ctx, "set_project_metadata", "Updated the project metadata");
+        snapshotAgentHistory(ctx, "set_project_metadata",
+                "Updated the project metadata (the history journal restores graphs only, not metadata)");
         if (name != null) project.getMetadata().setName(name);
         if (description != null) project.getMetadata().setDescription(new HTMLText(description));
         if (license != null) project.getMetadata().setLicense(license);

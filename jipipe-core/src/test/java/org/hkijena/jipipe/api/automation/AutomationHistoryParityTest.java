@@ -21,6 +21,7 @@ import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
 import org.hkijena.jipipe.api.project.JIPipeProject;
+import org.hkijena.jipipe.api.automation.operations.ArrangeOperations;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -199,5 +200,60 @@ public class AutomationHistoryParityTest {
                 "the first entry restores the state before the first mutation: both added nodes are gone");
         assertNull(project.getGraph().findNode(alias1), "the first added node is gone");
         assertNull(project.getGraph().findNode(alias2), "the second added node is gone");
+    }
+
+    /**
+     * The UI's "Auto-layout all nodes" menu item snapshots ("Auto-layout") before applying the
+     * layout, so the agent's arrange_nodes with apply true carries the entry too; the preview
+     * (apply false, the default) writes nothing, like the tester phases of the placement protocol.
+     */
+    @Test
+    void arrangeNodesWritesHistoryOnlyWhenApplied() {
+        JIPipeNodeInfo info = findInstantiableNodeInfo();
+        assumeTrue(info != null, "no instantiable node type found in this environment");
+        JIPipeProject project = new JIPipeProject();
+        JIPipeProjectCompartment compartment = project.addCompartment("Arrange");
+        AutomationContext ctx = createContext(project);
+        String compartmentId = compartment.getProjectCompartmentUUID().toString();
+        JIPipeAutomationAPI.addNode(ctx, compartmentId, info.getId(), 0, 0);
+        ObjectMapper mapper = new ObjectMapper();
+        int before = project.getHistoryJournal().getSnapshots().size();
+
+        // The preview applies nothing: no entry
+        var preview = mapper.createObjectNode().put("compartment", compartmentId).put("apply", false);
+        ArrangeOperations.ArrangeNodes arrange = new ArrangeOperations.ArrangeNodes();
+        arrange.execute(ctx, preview);
+        assertEquals(before, project.getHistoryJournal().getSnapshots().size(),
+                "the arrange preview writes no journal entry");
+
+        // The apply writes the positions: exactly one entry
+        var applied = mapper.createObjectNode().put("compartment", compartmentId).put("apply", true);
+        arrange.execute(ctx, applied);
+        var snapshots = project.getHistoryJournal().getSnapshots();
+        assertEquals(before + 1, snapshots.size(), "the applied arrange writes exactly one journal entry");
+        assertEquals("Agent: arrange_nodes", snapshots.get(snapshots.size() - 1).getName());
+    }
+
+    /**
+     * A no-op mutation writes no journal entry: expanding the canvas of an empty compartment
+     * changes nothing (delta {0, 0}), so there is nothing to undo and no entry belongs in the
+     * panel.
+     */
+    @Test
+    void expandCanvasOfAnEmptyCompartmentWritesNoEntry() {
+        JIPipeProject project = new JIPipeProject();
+        JIPipeProjectCompartment compartment = project.addCompartment("Empty");
+        AutomationContext ctx = createContext(project);
+        String compartmentId = compartment.getProjectCompartmentUUID().toString();
+        int before = project.getHistoryJournal().getSnapshots().size();
+
+        var response = JIPipeAutomationAPI.expandCanvas(ctx, compartmentId, "both", 3);
+
+        assertEquals(3, response.path("delta").path("dx").asInt(),
+                "the requested delta is still reported (the agent's coordinate bookkeeping)");
+        assertEquals(3, response.path("delta").path("dy").asInt(),
+                "the requested delta is still reported (the agent's coordinate bookkeeping)");
+        assertEquals(before, project.getHistoryJournal().getSnapshots().size(),
+                "a no-op expand writes no journal entry");
     }
 }
