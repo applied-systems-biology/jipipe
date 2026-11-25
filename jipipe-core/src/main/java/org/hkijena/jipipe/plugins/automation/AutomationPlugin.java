@@ -113,6 +113,12 @@ public class AutomationPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerAutomationOperation("graph.remove_compartment", new CompartmentOperations.RemoveCompartment());
         getService().getAutomation().getPermissionService()
                 .setDefaultState("graph.remove_compartment", AutomationPermissionState.Ask);
+        // graph.disconnect_compartment carries its own permission default for the same
+        // reason: severing a compartment connection cascades into other compartments
+        // (visibility recompute, forced disconnects, IO interface transfer).
+        registerAutomationOperation("graph.disconnect_compartment", new CompartmentOperations.DisconnectCompartment());
+        getService().getAutomation().getPermissionService()
+                .setDefaultState("graph.disconnect_compartment", AutomationPermissionState.Ask);
 
         // Canvas-space operations (the placement protocol's canvas space)
         registerAutomationOperation("expand_canvas", new CanvasOperations.ExpandCanvas());

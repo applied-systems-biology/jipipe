@@ -30,10 +30,13 @@ import org.hkijena.jipipe.api.automation.placement.PlacementValidator;
 import org.hkijena.jipipe.api.automation.placement.PlacementViewAccess;
 import org.hkijena.jipipe.api.automation.placement.PlacementViews;
 import org.hkijena.jipipe.api.automation.operations.AutomationOperationUtils;
+import org.hkijena.jipipe.api.compartments.algorithms.IOInterfaceAlgorithm;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
+import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartmentOutput;
 import org.hkijena.jipipe.api.metadata.JIPipeAuthorMetadata;
 import org.hkijena.jipipe.api.metadata.JIPipeOrganizationMetadata;
 import org.hkijena.jipipe.api.nodes.JIPipeGraph;
+import org.hkijena.jipipe.api.nodes.JIPipeGraphConnection;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphEdge;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphEdgeControlPoint;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
@@ -1933,6 +1936,16 @@ public final class JIPipeAutomationAPI {
         JIPipeGraphNode targetNode = graph.findNode(target);
         if (sourceNode == null) throw new IllegalArgumentException("Source node not found: " + source);
         if (targetNode == null) throw new IllegalArgumentException("Target node not found: " + target);
+        // A live compartment boundary is not a plain edge: severing it here would skip
+        // the boundary cascade (visibility recompute, forced disconnects, IO interface
+        // transfer) and leave the pipeline in a broken half-state. Refuse before the
+        // graph is touched and route the agent to the dedicated operation. After a
+        // disconnect the boundary is a plain IOInterfaceAlgorithm and stays freely
+        // editable through this operation.
+        if (sourceNode instanceof JIPipeProjectCompartmentOutput) {
+            throw new IllegalArgumentException("The connection starts at a compartment boundary node ('" + source
+                    + "'). Use the graph.disconnect_compartment operation to sever the compartment connection so the boundary cascade runs.");
+        }
         graph.disconnect(sourceNode.getOutputSlot(sourceSlot), targetNode.getInputSlot(targetSlot), true);
         ctx.getEventBus().publish(new ConnectionChangedEvent(ctx.getProjectId(), source, sourceSlot, target, targetSlot, "removed"));
     }
@@ -2062,6 +2075,96 @@ public final class JIPipeAutomationAPI {
         String name = compartment.getName();
         project.removeCompartment(compartment);
         ctx.getEventBus().publish(new CompartmentChangedEvent(ctx.getProjectId(), compartmentUuid, name, "removed"));
+    }
+
+    /**
+     * Disconnects two compartments the UI way: severs the compartment graph edge from
+     * the source compartment's output slot to the target compartment's first input slot
+     * and lets the project's own {@code updateCompartmentVisibility()} run the boundary
+     * cascade. The cascade recomputes the boundary output's visibility, force-disconnects
+     * the invalidated main-graph edges, and inserts an {@link IOInterfaceAlgorithm} where
+     * the boundary fed the target compartment. One {@link ConnectionChangedEvent} with
+     * the action {@code "removed"} is published for the severed compartment connection.
+     *
+     * @param ctx                 the automation context
+     * @param sourceCompartmentId the source compartment reference (UUID or alias)
+     * @param targetCompartmentId the target compartment reference (UUID or alias)
+     * @param outputSlotName      the source compartment's output slot name to sever, or
+     *                            null when the compartment has exactly one output slot
+     * @throws IllegalArgumentException when a compartment reference cannot be resolved,
+     *                                  the output slot does not exist, or no compartment
+     *                                  connection runs between the compartments
+     * @throws IllegalStateException    when the boundary cascade did not run
+     */
+    public static void disconnectCompartment(AutomationContext ctx, String sourceCompartmentId,
+                                             String targetCompartmentId, String outputSlotName) {
+        JIPipeProject project = ctx.getProject();
+        if (project == null) throw new IllegalStateException("No project available");
+        JIPipeProjectCompartment source = findCompartment(project, sourceCompartmentId);
+        if (source == null) throw new IllegalArgumentException("Compartment not found: " + sourceCompartmentId);
+        JIPipeProjectCompartment target = findCompartment(project, targetCompartmentId);
+        if (target == null) throw new IllegalArgumentException("Compartment not found: " + targetCompartmentId);
+
+        // Resolve the source's output slot: by name, or the single output when the name is omitted
+        JIPipeDataSlot sourceSlot;
+        if (outputSlotName == null || outputSlotName.isBlank()) {
+            if (source.getOutputSlots().size() != 1) {
+                throw new IllegalArgumentException("The source compartment '" + sourceCompartmentId
+                        + "' has " + source.getOutputSlots().size() + " output slots: the output slot name must be given");
+            }
+            sourceSlot = source.getFirstOutputSlot();
+        } else {
+            sourceSlot = source.getOutputSlot(outputSlotName);
+            if (sourceSlot == null) {
+                throw new IllegalArgumentException("The source compartment '" + sourceCompartmentId
+                        + "' has no output slot named '" + outputSlotName + "'");
+            }
+        }
+        JIPipeDataSlot targetSlot = target.getFirstInputSlot();
+        JIPipeGraph compartmentGraph = project.getCompartmentGraph();
+        if (!compartmentGraph.getOutputOutgoingTargetSlots(sourceSlot).contains(targetSlot)) {
+            throw new IllegalArgumentException("No compartment connection from '" + sourceCompartmentId
+                    + "' (output slot '" + sourceSlot.getName() + "') to '" + targetCompartmentId + "'");
+        }
+
+        // Snapshot the main-graph edges the disconnect invalidates: the boundary output
+        // node's edges into the target compartment. updateCompartmentVisibility()
+        // force-disconnects exactly these and inserts the IO interface at the boundary.
+        JIPipeGraph graph = project.getGraph();
+        List<JIPipeGraphConnection> invalidated = new ArrayList<>();
+        JIPipeProjectCompartmentOutput boundaryNode = source.getOutputNode(sourceSlot.getName());
+        if (boundaryNode != null) {
+            for (JIPipeOutputDataSlot outputSlot : boundaryNode.getOutputSlots()) {
+                for (JIPipeDataSlot outgoingTarget : graph.getOutputOutgoingTargetSlots(outputSlot)) {
+                    if (Objects.equals(outgoingTarget.getNode().getCompartmentUUIDInParentGraph(),
+                            target.getProjectCompartmentUUID())) {
+                        invalidated.add(graph.getConnection(outputSlot, outgoingTarget));
+                    }
+                }
+            }
+        }
+
+        compartmentGraph.disconnect(compartmentGraph.getConnection(sourceSlot, targetSlot), true);
+
+        // The project's own listener ran updateCompartmentVisibility() on the compartment
+        // graph change: fail loud instead of reporting a false success when the boundary
+        // cascade did not happen (the invalidated edges stay connected or the IO interface
+        // transfer is missing).
+        if (!invalidated.isEmpty()) {
+            boolean edgesGone = invalidated.stream().allMatch(connection ->
+                    !graph.getOutputOutgoingTargetSlots(connection.getSource()).contains(connection.getTarget()));
+            boolean ioInterfacePresent = graph.getGraphNodes().stream().anyMatch(node -> node instanceof IOInterfaceAlgorithm
+                    && Objects.equals(node.getCompartmentUUIDInParentGraph(), target.getProjectCompartmentUUID()));
+            if (!edgesGone || !ioInterfacePresent) {
+                throw new IllegalStateException("Disconnecting '" + sourceCompartmentId + "' from '"
+                        + targetCompartmentId + "' did not run the boundary cascade: the invalidated main-graph edges " +
+                        "or the IO interface transfer are missing");
+            }
+        }
+
+        ctx.getEventBus().publish(new ConnectionChangedEvent(ctx.getProjectId(),
+                source.getProjectCompartmentUUID().toString(), sourceSlot.getName(),
+                target.getProjectCompartmentUUID().toString(), "input", "removed"));
     }
 
     /**
