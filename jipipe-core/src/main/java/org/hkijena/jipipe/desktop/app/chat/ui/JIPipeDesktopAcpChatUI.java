@@ -449,6 +449,7 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
                 JIPipeFileChooserApplicationSettings.LastDirectoryKey.Data,
                 "Export transcript",
                 new HTMLText("Exports the transcript of the session shown in the chat."),
+                AcpTranscriptExport.suggestFileName(record, extension),
                 asJson ? PathUtils.EXTENSION_FILTER_JSON : PathUtils.EXTENSION_FILTER_MD);
         if (target == null) {
             return;

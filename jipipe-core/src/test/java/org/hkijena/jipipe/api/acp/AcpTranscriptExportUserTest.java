@@ -1,8 +1,10 @@
 package org.hkijena.jipipe.api.acp;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.List;
 
 import static org.hkijena.jipipe.api.acp.AcpTranscriptEntryType.AGENT_MESSAGE;
@@ -53,8 +55,16 @@ class AcpTranscriptExportUserTest {
     void jsonRoundTripsTheTranscript() throws Exception {
         AcpSessionRecord r = recordWith(List.of(chunk("a1", "m1", AGENT_MESSAGE, "Hi")));
         String json = AcpTranscriptExport.toJson(r);
-        assertEquals(1, new ObjectMapper().readTree(json).path("transcript").size());
-        assertTrue(new ObjectMapper().readTree(json).path("session").path("title").asText().equals(r.getTitle()));
+        ObjectMapper mapper = new ObjectMapper();
+        JsonNode root = mapper.readTree(json);
+        assertEquals(1, root.path("transcript").size());
+        assertTrue(root.path("session").path("title").asText().equals(r.getTitle()));
+        // The entries survive a read through the same stack the ai-sessions
+        // persistence part uses (a plain mapper, readerForListOf).
+        List<AcpTranscriptEntry> entries = mapper.readerForListOf(AcpTranscriptEntry.class).readValue(root.get("transcript"));
+        assertEquals(1, entries.size());
+        assertEquals(AcpTranscriptEntryType.AGENT_MESSAGE, entries.get(0).type());
+        assertEquals("Hi", entries.get(0).text());
     }
 
     @Test
@@ -80,11 +90,21 @@ class AcpTranscriptExportUserTest {
         AcpSessionRecord r = recordWith(List.of(
                 chunk("a1", null, AGENT_MESSAGE, "one"),
                 chunk("a2", null, AGENT_MESSAGE, "two")));
-        String md = AcpTranscriptExport.toUserMarkdown(r);
-        // A null message id never merges (the chat log's live merge rule):
-        // each chunk is its own "### Agent" block, the texts stay apart.
+        // Fail fast instead of hanging the suite if the merge loop ever
+        // regresses into an endless walk (null message ids never merge).
+        String md = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> AcpTranscriptExport.toUserMarkdown(r));
         assertEquals(2, md.lines().filter(l -> l.equals("### Agent")).count());
         assertFalse(md.contains("onetwo"));
+    }
+
+    @Test
+    void chunksWithDifferentMessageIdsDoNotMerge() {
+        AcpSessionRecord r = recordWith(List.of(
+                chunk("a1", "m1", AGENT_MESSAGE, "first"),
+                chunk("a2", "m2", AGENT_MESSAGE, "second")));
+        String md = AcpTranscriptExport.toUserMarkdown(r);
+        assertEquals(2, md.lines().filter(l -> l.equals("### Agent")).count());
+        assertFalse(md.contains("firstsecond"));
     }
 
     @Test
