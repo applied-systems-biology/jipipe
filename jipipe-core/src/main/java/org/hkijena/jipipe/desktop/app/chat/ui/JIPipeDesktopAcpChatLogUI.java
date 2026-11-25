@@ -39,6 +39,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * Renders the ACP chat log: one form row per {@link JIPipeDesktopAcpChatLogEntry}
@@ -173,6 +174,24 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
     /** The open thinking block (consecutive AGENT_THOUGHT entries), or null. */
     private ThinkingRow currentThinkingRow;
 
+    /**
+     * The working-label supplier (driven by the chat UI's busy state), or
+     * null when no working row should show. The supplier is called on the
+     * EDT only (every caller of {@link #syncWorkingRow} runs there).
+     */
+    private Supplier<String> workingLabel = null;
+
+    /**
+     * The currently shown working row (the render-only spinner at the end
+     * of the transcript), or null. The row NEVER enters the chat log model
+     * and is not part of {@link #renderedRowComponents}: it is detached
+     * before every batch applies (so streamed rows land before it and the
+     * per-entry component accounting stays exact) and re-added last after
+     * it. The instance survives a detach/re-add cycle, so the elapsed clock
+     * measures one busy episode.
+     */
+    private JIPipeDesktopAcpWorkingRow workingRow;
+
     public JIPipeDesktopAcpChatLogUI(JIPipeDesktopWorkbench workbench) {
         super(workbench);
         this.applyTimer.setRepeats(false);
@@ -207,9 +226,89 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         }
         renderedCap = MAX_RENDERED_ROWS;
         renderWindow(Math.max(0, chatLog.getEntries().size() - renderedCap));
+        // renderWindow's wholesale clear also detached the working row:
+        // re-align it with the current working label (it keeps its elapsed
+        // clock; a reload within one busy episode does not restart it).
+        syncWorkingRow(formPanel.getContentPanel());
         // A history load lands at the bottom (the rows no longer scroll
         // individually).
         scrollToEnd();
+    }
+
+    /**
+     * Sets the working-label supplier: while it returns a non-null label,
+     * the working row (a render-only spinner with the elapsed time) shows
+     * as the LAST row of the transcript; a null result removes it. The row
+     * never enters the chat log model (render-only: it is never persisted).
+     * <p>
+     * Must be called on the EDT.
+     *
+     * @param supplier the label supplier, or null (no working row)
+     */
+    public void setWorkingSupplier(Supplier<String> supplier) {
+        this.workingLabel = supplier;
+        syncWorkingRow(formPanel.getContentPanel());
+    }
+
+    /**
+     * Aligns the working row with the current working label: a null label
+     * removes the row; a non-null label creates it (once per busy episode,
+     * the elapsed clock starts at its construction) or updates the label of
+     * the existing one, and ensures it is the LAST component of the content
+     * panel. The row is added directly to the content panel with the same
+     * GridBagLayout constraints the rows use (a wide row); its gridy is
+     * beyond every entry row (empty grid rows have zero height - the same
+     * property the form's front-trimming relies on), so it stays last no
+     * matter how many entries are rendered.
+     *
+     * @param contentPanel the form panel's content panel
+     * ({@code formPanel.getContentPanel()})
+     */
+    private void syncWorkingRow(JPanel contentPanel) {
+        String label = workingLabel == null ? null : workingLabel.get();
+        if (label == null) {
+            if (workingRow != null) {
+                contentPanel.remove(workingRow);
+                workingRow = null;
+                contentPanel.revalidate();
+                contentPanel.repaint();
+            }
+            return;
+        }
+        if (workingRow == null) {
+            workingRow = new JIPipeDesktopAcpWorkingRow(label);
+        } else {
+            // A label change while busy (e.g. the agent's display name
+            // arriving mid-open): update the row in place; the elapsed
+            // clock keeps running.
+            workingRow.setLabel(label);
+        }
+        if (workingRow.getParent() != contentPanel) {
+            GridBagConstraints constraints = new GridBagConstraints();
+            constraints.gridx = 0;
+            constraints.gridy = contentPanel.getComponentCount();
+            constraints.gridwidth = 2;
+            constraints.weightx = 1;
+            constraints.fill = GridBagConstraints.HORIZONTAL;
+            constraints.insets = UIUtils.UI_PADDING;
+            contentPanel.add(workingRow, constraints);
+            contentPanel.revalidate();
+            contentPanel.repaint();
+        }
+    }
+
+    /**
+     * Detaches the working row from the content panel without discarding
+     * the instance (no revalidation: the caller applies a batch right
+     * after, whose own revalidate covers the change). Called immediately
+     * before a batch applies, so streamed rows land before the row and the
+     * per-entry component accounting ({@link #renderedRowComponents})
+     * stays exact; {@link #syncWorkingRow} re-adds it at the end.
+     */
+    private void detachWorkingRow() {
+        if (workingRow != null && workingRow.getParent() != null) {
+            formPanel.getContentPanel().remove(workingRow);
+        }
     }
 
     @Override
@@ -256,6 +355,11 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         }
         boolean pin = isNearBottom();
         boolean anyUnconditionalScroll = false;
+        // The working row is detached while the batch applies: streamed
+        // rows land before it, and the per-entry component accounting
+        // (renderedRowComponents, read by the front trim) stays exact.
+        // syncWorkingRow re-adds it as the last row below.
+        detachWorkingRow();
         for (QueuedEntriesEvent queued : batch) {
             anyUnconditionalScroll |= applyEntries(queued.cleared(), queued.entries());
         }
@@ -267,6 +371,7 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         JPanel contentPanel = formPanel.getContentPanel();
         contentPanel.revalidate();
         contentPanel.repaint();
+        syncWorkingRow(contentPanel);
         if (pin || anyUnconditionalScroll) {
             scrollToEnd();
         }
@@ -339,6 +444,9 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         int oldY = viewport.getViewPosition().y;
         renderedCap += EXPAND_STEP;
         renderWindow(Math.max(0, windowStart - EXPAND_STEP));
+        // renderWindow's wholesale clear also detached the working row:
+        // re-align it with the current working label.
+        syncWorkingRow(formPanel.getContentPanel());
         // The restore needs the POST-layout height: run after the revalidate
         // triggered by the rebuild has been processed.
         SwingUtilities.invokeLater(() -> {

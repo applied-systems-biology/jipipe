@@ -97,6 +97,15 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     private final CircularProgressIcon usageIcon = new CircularProgressIcon(16);
     /** The session the controls currently drive, or null. */
     private AcpSessionManager.AcpSession sessionControlsHandle;
+    /**
+     * The display name of the agent the displayed session runs on (pushed
+     * by the owning panel, which resolves it from the agent catalog - the
+     * session handle only carries a launch config id, not a name), or null
+     * when unknown. Feeds the working row's label; the busy state also
+     * covers session OPENING, where the name arrives after the supplier
+     * was set, so a name change re-pushes the working label.
+     */
+    private String agentName;
     /** Runs a blocking session call off the EDT (set by the owning panel). */
     private Consumer<Runnable> offEDTRunner;
     /** The agent hand-over action (set by the owning panel; opens the picker). */
@@ -602,10 +611,16 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
      * @param name the agent's display name, or null/empty to hide
      */
     public void setAgentName(String name) {
+        this.agentName = name;
         agentButton.setText(name != null && !name.isEmpty() ? name : "");
         agentButton.setVisible(name != null && !name.isEmpty());
         sessionControlsPanel.revalidate();
         sessionControlsPanel.repaint();
+        // The working row's label names the agent: re-push the working
+        // supplier so a row that is already shown while busy picks the new
+        // name up (the busy state covers session OPENING, where the name
+        // arrives after the supplier was first set).
+        chatLogUI.setWorkingSupplier(busySupplier.get() ? () -> workingLabel() : null);
     }
 
     /**
@@ -858,6 +873,22 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         agentButton.setEnabled(!busy);
         attachButton.setEnabled(!busy);
         commandsButton.setEnabled(!busy);
+        // The visible working feedback: a render-only spinner row at the
+        // end of the transcript while the agent works (or the session is
+        // still opening); a null supplier removes it.
+        chatLogUI.setWorkingSupplier(busy ? () -> workingLabel() : null);
+    }
+
+    /**
+     * @return the working row's label: the agent's display name when known
+     * (pushed by the owning panel via {@link #setAgentName(String)}; the
+     * session handle itself only carries a launch config id, not a display
+     * name), the generic form otherwise
+     */
+    private String workingLabel() {
+        return agentName != null && !agentName.isEmpty()
+                ? agentName + " is working..."
+                : "The agent is working...";
     }
 
     /**
