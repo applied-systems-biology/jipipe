@@ -79,16 +79,17 @@ git commit -m "feat(#1376): live session metadata and the picker search control"
 
 **Files:**
 - Create: `jipipe-core/src/main/java/org/hkijena/jipipe/api/automation/operations/CompartmentOperations.java`
-- Create: `jipipe-core/src/main/java/org/hkijena/jipipe/api/automation/events/CompartmentRemovedEvent.java`
 - Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/api/automation/JIPipeAutomationAPI.java` (add `removeCompartment`, fix `removeNode`)
 - Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/api/automation/permissions/AutomationPermissionService.java`
 - Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/plugins/automation/AutomationPlugin.java` (register the operation)
-- Test: `jipipe-core/src/test/java/org/hkijena/jipipe/api/automation/AutomationPermissionServiceTest.java`
+- Test: `jipipe-core/src/test/java/org/hkijena/jipipe/api/automation/permissions/AutomationPermissionServiceTest.java` (extend, it exists)
 - Test: `jipipe-core/src/test/java/org/hkijena/jipipe/api/automation/CompartmentRemovalTest.java`
 
 **Interfaces:**
-- Consumes: `JIPipeProject.removeCompartment(JIPipeProjectCompartment)` (already emits `CompartmentRemovedEvent` on the project emitter), `JIPipeGraph.findNode`, `TaxonomyView.behaviorFlags`.
-- Produces: operation id `graph.remove_compartment`; `AutomationPermissionService#setDefaultState(String operationId, AutomationPermissionState state)`; `JIPipeAutomationAPI.removeCompartment(AutomationContext ctx, String compartmentId) -> void`.
+- Consumes: `JIPipeProject.removeCompartment(JIPipeProjectCompartment)` (already emits `CompartmentRemovedEvent` on the project emitter), `JIPipeProject.findCompartment(String)`, `TaxonomyView.behaviorFlags`, the existing bus event `CompartmentChangedEvent(projectId, compartmentId, name, action)` (actions "added"/"renamed" already published).
+- Produces: operation id `graph.remove_compartment`; `AutomationPermissionService#setDefaultState(String operationId, AutomationPermissionState state)`; `JIPipeAutomationAPI.removeCompartment(AutomationContext ctx, String compartmentId) -> void`; bus event action `"removed"`.
+
+**Controller amendment (2026-11-25, pre-dispatch):** the plan originally created a new `CompartmentRemovedEvent` bus event class; ruled against - the existing `CompartmentChangedEvent` already carries an `action` field and is published with "added" and "renamed" today, so removal publishes `CompartmentChangedEvent(..., "removed")`. Consistent vocabulary, one fewer class.
 
 - [ ] **Step 1: Write the failing permission test**
 
@@ -131,8 +132,10 @@ void removalEmitsTheProjectEventAndTheBusEvent() {
     ctx.getEventBus().subscribe(event -> busEvents.add(event));
     JIPipeAutomationAPI.removeCompartment(ctx, compartmentAlias);
     assertEquals(1, uiEvents.size(), "the open workbench is told (UI refresh)");
-    assertTrue(busEvents.stream().anyMatch(e -> e instanceof CompartmentRemovedEvent && Objects.equals(((CompartmentRemovedEvent) e).getCompartmentId(), compartmentId.toString())));
-    assertTrue(graph.getCompartments().isEmpty());
+    assertTrue(busEvents.stream().anyMatch(e -> e instanceof CompartmentChangedEvent
+            && "removed".equals(((CompartmentChangedEvent) e).getAction())
+            && compartmentId.toString().equals(((CompartmentChangedEvent) e).getCompartmentId())));
+    assertTrue(project.getCompartments().isEmpty());
 }
 
 @Test
@@ -148,9 +151,7 @@ void removingANonRemovableNodeReportsAnError() {
 
 - [ ] **Step 5: Implement the event part**
 
-`CompartmentRemovedEvent` (bus event, mirrors `NodeRemovedEvent`): fields `projectId`, `compartmentId`, `nodeIds`.
-
-`JIPipeAutomationAPI.removeCompartment(AutomationContext ctx, String compartmentId)`: resolve the compartment through the same alias/UUID resolution `resolveCompartmentUUID` performs, then call `ctx.getProject().removeCompartment(compartment)` (this drives the UI emitter through the workbench's subscription) and publish one `CompartmentRemovedEvent` on `ctx.getEventBus()` with the removed node ids.
+`JIPipeAutomationAPI.removeCompartment(AutomationContext ctx, String compartmentId)`: resolve the compartment through `ctx.getProject().findCompartment(compartmentId)` (null: `IllegalArgumentException("Compartment not found: ...")`, the same shape the rename operation uses), capture its UUID and node aliases for the event, then call `ctx.getProject().removeCompartment(compartment)` (this drives the UI emitter through the workbench's subscription) and publish one `CompartmentChangedEvent(ctx.getProjectId(), uuid, name, "removed")` on `ctx.getEventBus()`.
 
 `JIPipeAutomationAPI.removeNode`: call `graph.removeNode(node, true)` and then verify the node is gone (`ctx.getGraph().findNode(nodeId) == null`). Only then publish `NodeRemovedEvent`; otherwise throw `IllegalStateException("Node '" + nodeId + "' was not removed")`, which the operation layer surfaces as a failed dispatch (the same contract `IllegalArgumentException` follows for bad parameters). Note in the Javadoc that the guard is latent today: `TaxonomyView.behaviorFlags(...).canExtract()` is true for every registered node and false only for `JIPipeEmptyNodeInfo`, but the unconditional event publish was still wrong.
 
