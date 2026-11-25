@@ -38,6 +38,10 @@ fix wave get picked up where they are still real (see "Inventory quickies").
 - Agent-set session titles appear in the session list without a manual refresh;
   `session_info_update.updatedAt` lands on the record; unknown session updates
   are debug-logged.
+- The agent picker's search field uses the same dedicated search control as the
+  settings agent page (`JIPipeDesktopSearchTextField`), for consistency.
+- Compartment removal from MCP asks for its own permission (default Ask) and
+  refreshes the open UI and connected agents.
 
 ## Non-goals and anti-goals
 
@@ -79,49 +83,89 @@ Considered: (a) prompt-injection, (b) writing files only when absent,
   Claude Code works even if it ignores imports). The skill files are fully
   managed and always overwritten.
 
-#### Skills segmentation (seven skills, progressive disclosure)
+#### Skills segmentation (taxonomy-anchored, progressive disclosure)
 
 Users ask different kinds of JIPipe questions, and one skill for all of them
 would be loaded whole for a question that needs one section. The split follows
-user intent - which tool family the agent leans on, what "done" looks like,
-which mistakes to preempt - and aligns with two taxonomies the product already
-carries: the MCP operation categories (Query 40 / Modify 25 / Execute 9 /
-Render 6) and the knowledge base domains. Skill names and descriptions are
-stable identifiers: they are persisted in the provisioned skill files and are
-the selection surface the agent sees.
+**user intent - which tool family the agent leans on** - and is anchored on two
+taxonomies the product already carries: the 13 top-level function branches
+(`jipipe:function:*`) and the six `HueCategory` hue families. Both are stable
+identifiers, both are verifiable (the function ids are stable literals, the
+hue families are an enum), and both are already how the node picker groups
+nodes.
 
-| Skill | Covers | MCP lean, knowledge domains |
-|---|---|---|
-| `jipipe-pipelines` | Find nodes, set parameters, connect slots, arrange, templates | Query + Modify; core-semantics, parameters |
-| `jipipe-data-sources` | File/folder/URL sources, formats, import/export, result writing | Query + Modify; data-management, file-formats |
-| `jipipe-running` | Run, watch, fix: batch runs, cache, progress, logs, diagnostics | Execute + Diagnostics; running-pipelines, mistake entries |
-| `jipipe-tables` | Tables, columns, statistics, grouping, table-to-image handoffs | Query + Modify; tables |
-| `jipipe-quantification` | Segmentation, ROIs, objects, regions, filaments, tracking, measurement | Query + Modify; bioimage-analysis |
-| `jipipe-expressions` | Expression language in nodes, rules, scripts, table expressions | Query; expressions, plugin-dev |
-| `jipipe-gui` | The app itself: screenshots, viewer, panel state, selections | Render + UI operations |
+The segmentation was checked against the 60 real workflows in
+`/data/JIPipe/Example workflows` (10,236 nodes, 319 distinct node types):
+
+- EVERY workflow (60/60) reads data in, segments or thresholds, and writes
+  tables out. A cut that made "data in / science / tables out" separate skills
+  would force three loads for one question and defeat progressive disclosure.
+  Hence the cross-cutting rules (data in, export out, tables, annotations)
+  live in ONE shared skill.
+- Segmentation, ROIs, and classification dominate real usage (`ij1-threshold-auto2d`
+  250 uses, `ij1-analyze-find-particles2d` 117, `annotate-split-by-annotation`
+  125), which justifies a dedicated analysis skill.
+- ML appears in 41/60 workflows and scripting in 21/60 - real but thematic, so
+  they get a skill of their own.
+
+| Skill | Hue family / function branches | Covers | MCP lean |
+|---|---|---|---|
+| `jipipe-pipelines` | graph, templates, misc | Graph structure, compartments, parameters, templates, arranging | Query + Modify |
+| `jipipe-data-tables` | DATA + EXCHANGE | Sources/import, annotations, tables, statistics, export | Query + Modify |
+| `jipipe-image-analysis` | GEOMETRY + ANALYSIS | Filtering, thresholding, segmentation, ROIs, particles, measurement, tracking | Query + Modify |
+| `jipipe-machine-learning` | INTELLIGENCE | Cellpose, ONNX, model training, prediction, classification | Query + Modify |
+| `jipipe-scripting` | INTELLIGENCE + TEXT & MARKUP | Expressions, scripts, rules, text/markup nodes | Query + Modify |
+| `jipipe-visualization` | VISUALIZATION | Plots, figures, tables-to-plots | Query + Render + Modify |
+| `jipipe-app` | (none) | The GUI itself: screenshots, viewer, panels, selections, operations discovery | Render + UI |
+
+Seven skills, each with a clearly stated "when to use" in its description, and
+a **routing index** in `AGENTS.md`: a five-line table mapping a user request to
+the skill(s) to load. Because real questions cross skills (whole pipeline
+builds), the index explicitly says "load the 2-3 skills your request touches."
+
+**Knowledge-base pointers (the user's point).** The knowledge base is not
+visible to the agent by default; a skill is only useful if it says what depth
+is available. Every skill body opens with a "Deeper knowledge" line naming the
+`KdbDomain` domains it draws on and the `KdbEntryKind` kinds to expect for that
+domain (concepts, patterns, mistakes, decision trees), and instructs the agent
+to call `search_knowledge` with the domain before answering a non-trivial
+question. The index in `AGENTS.md` repeats this once: "your skills point at
+knowledge-base domains; search them, do not guess." The builder verifies the
+domain names against `KdbDomain` and the kinds against `KdbEntryKind`.
+
+**Real workflows as evidence, not content.** `/data/JIPipe/Example workflows`
+is a machine outside the repo and must not be a runtime dependency. It is a
+BUILD-TIME source: the builder mines it once to write each skill's "typical
+pipeline shape" section (the node chains that recur, e.g. `import-file-list`
+to threshold to particles to measure to `table-*` to `iji-export-table`), and
+cites the workflow names the shape came from. The provisioned skill contains
+only the distilled shapes; a stale example directory changes nothing at
+runtime.
 
 Deliberate cuts: no skill per knowledge domain (eleven domains include
 `plugin-dev` and `project-management`, different audiences folded into
-`expressions` and `pipelines`); no skill for the MCP operation catalog itself
-(the agent discovers tools through the protocol, not through a skill).
+`pipelines` and `data-tables`); no skill per function branch (13 branches, but
+five of them are always loaded together in practice - see the 60/60 finding);
+no skill for the MCP operation catalog itself (the agent discovers tools
+through the protocol; `jipipe-app` covers finding them).
 
 Progressive disclosure is the point of the split, so nothing loads eagerly:
 
-- The `AGENTS.md` managed block issues NO skill list and no skill names. It
-  states one rule: before a JIPipe task, call `list_skills` and load the
-  matching skill with `load_skill`. Adding or renaming a skill therefore never
-  changes `AGENTS.md` (no re-provisioning churn).
-- `list_skills` and `load_skill` are NEW MCP operations (category Meta) that
-  serve the provisioned skills that actually exist on disk: `list_skills`
-  returns name + description + "when to use", `load_skill` returns the full
-  body. The agent selects on the description and goes deeper through
-  `search_knowledge`.
+- `AGENTS.md` names no skill bodies. It carries the routing index (scenario to
+  skill name) and one rule: load the matching skill before starting a JIPipe
+  task. Adding a skill later is an index edit plus a new file, not a rewrite.
+- opencode discovers skills through its `skill` tool (`.opencode/skills/*/SKILL.md`
+  is listed in the tool description), so listing seven is cheap and expected.
+- To ALSO serve agents whose ACP client does not do skill discovery, the same
+  set is reachable through the MCP `list_skills` / `load_skill` operations
+  (below), and each skill body states that fallback.
 - Each skill ships behavior rules, not only facts: which operations to prefer,
   and which shortcuts to avoid. Example (`jipipe-pipelines`): the graph is read
   through `query_graph` / `query_node`; there is never a reason to unzip the
   project file to learn node ids or parameters (that shortcut is exactly what
-  happened in live testing). Example (`jipipe-running`): never reimplement a
-  node's logic in a script; run the pipeline and read diagnostics.
+  happened in live testing: `unzip ... .jipx` then `json.load`). Example
+  (`jipipe-image-analysis`): never reimplement a node's logic in a script; run
+  the pipeline and read diagnostics.
 
 The skill bodies are separate classpath resources under
 `org/hkijena/jipipe/api/acp/context/skills/<skill-id>/SKILL.md` (frontmatter:
@@ -141,8 +185,8 @@ The `AGENTS.md` block and the skill bodies live as classpath resources under
 facts against a real `.jipx` before finalizing the text (the screenshot shows
 `project/graph.json` and `project/dependencies.json` inside the zip; confirm the
 JSON keys, the node id field name, and the offline docs location in an
-installed JIPipe), and verify that the knowledge domains named in each skill
-match `KdbDomain`.
+installed JIPipe), verify the knowledge domains named in each skill against
+`KdbDomain`, and mine the example workflows for the recurring node chains.
 
 ### Transcript export
 
@@ -255,6 +299,35 @@ other operation; they appear in the MCP tool catalog automatically
 This item lands BEFORE the provisioning item in build order, so the skills have
 a transport when they first ship.
 
+### Compartment removal: dedicated permission + missing events (user-reported)
+
+Two confirmed defects on the compartment removal path:
+
+1. **No dedicated permission.** `AutomationPermissionService` derives the state
+   purely from `isReadOnly()` (read-only Allow, everything else Ask), with
+   per-operation overrides in the settings map. Compartment removal has no
+   operation of its own today and, on the paths where it is reachable, inherits
+   a generic Modify grant. Fix: a dedicated operation id
+   `graph.remove_compartment` (stable literal, appended to the permission
+   settings), default **Ask** even when the user granted broad Modify access.
+2. **It does not emit the events the UI listens to.** Removing nodes through
+   MCP publishes `NodeRemovedEvent`, but compartment removal publishes nothing
+   on `ctx.getEventBus()` and does not raise the project's
+   `compartmentRemovedEventEmitter`, so the open workbench (which subscribes at
+   `JIPipeDesktopProjectWorkbench:308` / `:668`) is never told. Fix: the new
+   operation raises both - one `CompartmentRemovedEvent` on the project
+   emitter (client-side UI refresh, the same path the project's own
+   `removeCompartment` takes) per removed compartment, and one
+   `CompartmentRemovedEvent` (automation event, new) on the event bus for
+   connected agents.
+
+Also verify the existing `removeNode` MCP path: `JIPipeAutomationAPI.removeNode`
+calls `graph.removeNode(node, true)`, which returns early WITHOUT removing
+anything when `TaxonomyView.behaviorFlags(...).canExtract()` is false, yet it
+publishes `NodeRemovedEvent` unconditionally. The operation must report a
+`failed`/`denied` error instead of a false success. This is a contract bug
+found while tracing the compartment path and rides with this item.
+
 ### Inventory quickies
 
 - `session_info_update.updatedAt`: parsed (ISO-8601) into the record's updated
@@ -279,12 +352,13 @@ a transport when they first ship.
 
 ## Build order
 
-1. Inventory quickies (small, independent).
-2. Working spinner.
-3. Transcript export.
-4. Skill discovery operations (`list_skills`, `load_skill`).
-5. Context provisioning (`AGENTS.md` / `CLAUDE.md` block + the seven skills).
-6. Auth flow.
+1. Inventory quickies + picker search control (small, independent).
+2. Compartment removal permission and events (engine + operation + tests).
+3. Working spinner.
+4. Transcript export.
+5. Skill discovery operations (`list_skills`, `load_skill`).
+6. Context provisioning (`AGENTS.md` / `CLAUDE.md` block + the seven skills).
+7. Auth flow.
 
 ## Test plan
 
@@ -293,6 +367,9 @@ a transport when they first ship.
   seven skills, each with a matching directory name and non-empty frontmatter).
 - Skill operations: `list_skills` returns the provisioned set for a temp context
   directory; `load_skill` round-trips a body and fails closed on an unknown id.
+- Compartment removal: the permission resolves to Ask by default even with a
+  broad Modify grant; removal raises the project emitter event and the bus
+  event; `removeNode` on a non-extractable node reports an error, not success.
 - Exporter: markdown chunk-merge rendering; JSON round-trip.
 - Auth: debug-agent chain test (agent-method leg end to end); terminal runner
   test against the debug agent's login mode.
