@@ -469,29 +469,3 @@ Accepted deviations from "user files are untouched" (documented, pinned by tests
 Eye-test list for the project owner (the standing no-Swing-tests ruling): live opencode session (seven skills listed by the agent, `AGENTS.md`/`CLAUDE.md`/`.opencode/skills/` appear in the project directory, the blob-images prompt uses `query_graph` instead of unzipping); the working spinner under `/slow`; the export dialog with its suggested file name; the auth dialog walkthrough with opencode logged out (agent-type and, if available, terminal-type login; the interactive input row); session titles updating live in the session list.
 
 Deferred at wave close (the ledger in .superpowers/sdd holds the full per-task list; highlights): the UI's own async undo race (pre-existing, needs the owner's decision on the Feb 2025 perf tradeoff); interactive TUI logins via the dialog (token/URL/device-code flows work; full TUI needs the agent's own terminal); the auth timeout diagnostic wording and the EDT pipe-write nit; catalog symlink containment is lexical; the arrange/metadata/rot-check precision nits.
-
-- **Agent capability parity (user principle, 2026-11-25):** the agent can only
-  do things the user can do. The capability surface audit passed: every
-  registered operation maps to a UI action (node/graph/parameter/compartment
-  edits, runs, cache, viewer, screenshots, knowledge, capabilities, projects),
-  destructive operations default to Ask, and the compartment gates are
-  dedicated operations with pinned defaults. ONE violation found: automation
-  mutations write NO entries into the project history journal (the UI's
-  connect/disconnect/node edits snapshot before mutating; the automation layer
-  has zero history calls), so agent changes are invisible to the history panel
-  and not undoable. Fix: every mutating operation snapshots through
-  `ctx.getProject().getHistoryJournal().snapshot("Agent: <operation>",
-  description, compartment, null)` before it mutates, so agent actions are
-  restorable exactly like user actions. Becomes Task 2c (pending user
-  approval).
-
-APPROVED by the user (2026-11-25, "yes fix those"): Task 2c is in the plan
-(history-journal snapshots before every mutating operation, name format
-"Agent: <operation id>"); dispatches after Task 3's review.
-
-Deferred (with reasons):
-
-- Client-side `terminal/*`: feature-sized subsystem, no current consumer.
-- Attachment gating on `promptCapabilities`: nothing to gate; attachments are
-  path references.
-- Auth-state display in picker/settings.
