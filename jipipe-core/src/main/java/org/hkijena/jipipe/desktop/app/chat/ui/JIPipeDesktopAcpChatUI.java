@@ -15,7 +15,9 @@ package org.hkijena.jipipe.desktop.app.chat.ui;
 
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.acp.AcpSessionManager;
+import org.hkijena.jipipe.api.acp.AcpSessionRecord;
 import org.hkijena.jipipe.api.acp.AcpTranscriptEntry;
+import org.hkijena.jipipe.api.acp.AcpTranscriptExport;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchPanel;
@@ -29,6 +31,7 @@ import org.hkijena.jipipe.desktop.app.shortcuts.ShortcutScope;
 import org.hkijena.jipipe.api.shortcuts.JIPipeShortcutActions;
 import org.hkijena.jipipe.api.shortcuts.JIPipeShortcutRegistry;
 import org.hkijena.jipipe.api.shortcuts.JIPipeShortcutSettings;
+import org.hkijena.jipipe.utils.PathUtils;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
@@ -49,6 +52,7 @@ import java.awt.dnd.DropTargetAdapter;
 import java.awt.dnd.DropTargetDropEvent;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -86,6 +90,12 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     private final JButton attachButton;
     /** The commands action: a popup with the agent's slash commands. */
     private final JButton commandsButton;
+    /**
+     * The export action: a popup offering the transcript as JSON or
+     * Markdown. Hidden while no session record is shown (the export always
+     * needs the record).
+     */
+    private final JButton exportButton;
     /** The mode control (OpenChamber-style flat button with a popup menu). */
     private final JButton modeButton = new JButton();
     /** The model control (the agent's model picker). */
@@ -132,6 +142,12 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     private Consumer<AcpPromptSubmission> sendCallback;
     private Consumer<Void> cancelCallback;
     private Supplier<Boolean> busySupplier = () -> false;
+    /**
+     * The active session record's supplier (set by the owning panel, which
+     * owns the record): the export action reads the record through it. Null
+     * or a null record hides the export button.
+     */
+    private Supplier<AcpSessionRecord> activeRecordSupplier;
 
     /**
      * Creates the chat UI.
@@ -152,6 +168,10 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         this.commandsButton = UIUtils.createIconOnlyButton("Commands",
                 JIPipe.RESOURCES.getIcon16("actions/terminal.png"), this::showCommandsMenu);
         UIUtils.makeButtonBorderlessWithoutMargin(commandsButton);
+        this.exportButton = UIUtils.createIconOnlyButton("Export transcript",
+                JIPipe.RESOURCES.getIcon16("actions/document-save.png"), this::showExportMenu);
+        UIUtils.makeButtonBorderlessWithoutMargin(exportButton);
+        this.exportButton.setVisible(false);
         this.chatToolBar = new JToolBar();
         initialize();
     }
@@ -253,6 +273,7 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         usageLabel.setVisible(false);
         sessionControlsPanel.add(attachButton);
         sessionControlsPanel.add(commandsButton);
+        sessionControlsPanel.add(exportButton);
         sessionControlsPanel.add(Box.createHorizontalStrut(4));
         sessionControlsPanel.add(modeButton);
         sessionControlsPanel.add(modelButton);
@@ -380,6 +401,62 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         AcpChatContext context = contextProvider.get();
         if (context != null && context.selectionAttachment() != null) {
             composer.insertAttachment(context.selectionAttachment());
+        }
+    }
+
+    /**
+     * The export dropdown: the shown session's transcript as JSON or as
+     * Markdown. Each entry opens a save dialog (JIPipeDesktop's save
+     * wrapper: chooser settings, fallback, last-directory memory) and
+     * writes the rendered document as UTF-8.
+     */
+    private void showExportMenu() {
+        AcpSessionRecord record = activeRecordSupplier == null ? null : activeRecordSupplier.get();
+        if (record == null) {
+            return;
+        }
+        JPopupMenu menu = new JPopupMenu();
+        javax.swing.JMenuItem json = new javax.swing.JMenuItem("Export as JSON",
+                JIPipe.RESOURCES.getIcon16("actions/code.png"));
+        json.addActionListener(e -> exportTranscript(record, true));
+        menu.add(json);
+        javax.swing.JMenuItem markdown = new javax.swing.JMenuItem("Export as Markdown",
+                JIPipe.RESOURCES.getIcon16("actions/document-save-as.png"));
+        markdown.addActionListener(e -> exportTranscript(record, false));
+        menu.add(markdown);
+        menu.show(exportButton, 0, exportButton.getHeight());
+    }
+
+    /**
+     * Renders and saves the transcript of the given record: the content is
+     * rendered first (a render failure shows the error without opening a
+     * dialog), then the save dialog asks for the target, then the file is
+     * written as UTF-8. A write failure shows an error dialog.
+     *
+     * @param record the session record to export
+     * @param asJson true for the JSON document, false for Markdown
+     */
+    private void exportTranscript(AcpSessionRecord record, boolean asJson) {
+        String content;
+        try {
+            content = asJson ? AcpTranscriptExport.toJson(record) : AcpTranscriptExport.toUserMarkdown(record);
+        } catch (Exception e) {
+            UIUtils.showErrorDialog(getDesktopWorkbench(), this, e);
+            return;
+        }
+        String extension = asJson ? "json" : "md";
+        Path target = JIPipeDesktop.saveFile(this, getWorkbench(),
+                JIPipeFileChooserApplicationSettings.LastDirectoryKey.Data,
+                "Export transcript",
+                new HTMLText("Exports the transcript of the session shown in the chat."),
+                asJson ? PathUtils.EXTENSION_FILTER_JSON : PathUtils.EXTENSION_FILTER_MD);
+        if (target == null) {
+            return;
+        }
+        try {
+            Files.writeString(target, content, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            UIUtils.showErrorDialog(getDesktopWorkbench(), this, e);
         }
     }
 
@@ -861,6 +938,19 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         refreshBusyState();
     }
 
+    /**
+     * Sets the active session record's supplier: the export action renders
+     * the record it returns. The owning panel feeds the record currently
+     * shown in the chat card (null on the session list card).
+     *
+     * @param activeRecordSupplier the supplier, or null (the export button
+     *                             stays hidden)
+     */
+    public void setActiveRecordSupplier(Supplier<AcpSessionRecord> activeRecordSupplier) {
+        this.activeRecordSupplier = activeRecordSupplier;
+        refreshBusyState();
+    }
+
     private void refreshBusyState() {
         boolean busy = busySupplier.get();
         setInputEnabled(!busy);
@@ -873,6 +963,11 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         agentButton.setEnabled(!busy);
         attachButton.setEnabled(!busy);
         commandsButton.setEnabled(!busy);
+        exportButton.setEnabled(!busy);
+        // The export needs a record: visible only while one is shown (the
+        // panel pushes this via setSessionControls/setBusySupplier on every
+        // session switch).
+        exportButton.setVisible(activeRecordSupplier != null && activeRecordSupplier.get() != null);
         // The visible working feedback: a render-only spinner row at the
         // end of the transcript while the agent works (or the session is
         // still opening); a null supplier removes it.

@@ -197,6 +197,11 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         this.chatUI.setOffEDTRunner(this::runOffEDT);
         this.chatUI.setHandOverCallback(this::openHandOverPicker);
         this.chatUI.setContextProvider(this::buildChatContext);
+        // The export action reads the record shown in the chat card through
+        // this supplier (the volatile activeRecord, set by openSession and
+        // cleared by showSessionList), so the toolbar's export button can
+        // hide itself on the list card and offer exactly the shown session.
+        this.chatUI.setActiveRecordSupplier(() -> activeRecord);
         this.backToSessionListButton = UIUtils.createIconOnlyButton("Back to session list",
                 JIPipe.RESOURCES.getIcon16("actions/arrow-left.png"), this::showSessionList);
         this.backToSessionListButton.setVisible(false);
