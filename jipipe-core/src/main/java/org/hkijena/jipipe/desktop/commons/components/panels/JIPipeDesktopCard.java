@@ -57,6 +57,7 @@ public class JIPipeDesktopCard extends JPanel {
     private final JLabel iconLabel = new JLabel();
     private final JLabel titleLabel = new JLabel();
     private final JLabel subtitleLabel = new JLabel();
+    private final JLabel inlineMetaLabel = new JLabel();
     private final JPanel titleRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
     private final JPanel headerBlock = new JPanel();
     private JComponent body;
@@ -79,6 +80,7 @@ public class JIPipeDesktopCard extends JPanel {
         titleLabel.setFont(titleLabel.getFont().deriveFont(Font.BOLD));
         titleLabel.setForeground(UIManager.getColor("Label.foreground"));
         subtitleLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
+        inlineMetaLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
         iconLabel.setVerticalAlignment(SwingConstants.CENTER);
 
         titleRow.setOpaque(false);
@@ -126,6 +128,25 @@ public class JIPipeDesktopCard extends JPanel {
         iconLabel.setIcon(icon);
         titleLabel.setText(title != null ? title : "");
         subtitleLabel.setText(subtitle != null ? subtitle : "");
+        inlineMetaLabel.setText("");
+        assemble();
+    }
+
+    /**
+     * Sets the header with the meta rendered INLINE after the title (a muted
+     * label on the title row, e.g. a version next to an agent name) instead
+     * of the stacked subtitle line. Null values omit their part; any stacked
+     * subtitle is cleared.
+     *
+     * @param icon       the header icon, or null for none
+     * @param title      the header title
+     * @param inlineMeta the inline meta text, or null for none
+     */
+    public void setHeaderInlineMeta(Icon icon, String title, String inlineMeta) {
+        iconLabel.setIcon(icon);
+        titleLabel.setText(title != null ? title : "");
+        subtitleLabel.setText("");
+        inlineMetaLabel.setText(inlineMeta != null ? inlineMeta : "");
         assemble();
     }
 
@@ -357,6 +378,10 @@ public class JIPipeDesktopCard extends JPanel {
             titleRow.add(Box.createHorizontalStrut(BLOCK_GAP));
         }
         titleRow.add(titleLabel);
+        if (!inlineMetaLabel.getText().isEmpty()) {
+            titleRow.add(Box.createHorizontalStrut(BLOCK_GAP));
+            titleRow.add(inlineMetaLabel);
+        }
         headerBlock.add(titleRow);
         if (!subtitleLabel.getText().isEmpty()) {
             headerBlock.add(subtitleLabel);

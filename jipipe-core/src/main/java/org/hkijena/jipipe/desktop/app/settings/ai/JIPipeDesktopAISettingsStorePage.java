@@ -204,7 +204,8 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
      * (no status chip), in installed-first order:
      * <ul>
      * <li>the built-in debug agent first: "Chat";</li>
-     * <li>installed agents (name order): "Uninstall";</li>
+     * <li>installed agents (name order): "Chat" (opens an AI chat session
+     *     directly, the same entry the picker offers) + "Uninstall";</li>
      * <li>installable-but-not-installed agents (name order): "Install";</li>
      * <li>agents with no usable distribution (name order): a disabled
      * "Unavailable" button (never a dead action).</li>
@@ -259,7 +260,7 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
         if (debugConfig != null) {
             specs.add(new AgentRowSpec(null, AcpDebugAgent.AGENT_NAME, "built-in",
                     new JIPipeDesktopAgentListItem.Chip(JIPipeDesktopAgentListItem.State.READY),
-                    "Chat", () -> projectWorkbench.startAIChatSession(debugConfig)));
+                    "Chat", () -> projectWorkbench.startAIChatSession(debugConfig), null));
         }
 
         // One row per catalog agent: the button carries the state, so no
@@ -286,6 +287,11 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
 
         for (AcpAgentCatalogEntry entry : installed) {
             String name = entry.name() != null ? entry.name() : entry.id();
+            // Installed agents can open a chat directly (the same entry the
+            // picker offers); the launch config resolves through the
+            // installed gate, so a null config (files removed mid-session)
+            // simply renders no Chat button.
+            AcpLaunchConfig chatConfig = runtime.launchConfigFor(entry);
             specs.add(new AgentRowSpec(entry, name, entry.version(), null, "Uninstall", () -> {
                 if (!JIPipeDesktopDialogs.confirm(this, "Uninstall agent",
                         "Remove the installed files of '" + name + "'?")) {
@@ -297,7 +303,7 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
                                 afterInstall.run();
                             }
                         });
-            }));
+            }, chatConfig != null ? () -> projectWorkbench.startAIChatSession(chatConfig) : null));
         }
         for (AcpAgentCatalogEntry entry : installable) {
             String name = entry.name() != null ? entry.name() : entry.id();
@@ -308,13 +314,13 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
                                     afterInstall.run();
                                 }
                             },
-                            null)));
+                            null), null));
         }
         for (AcpAgentCatalogEntry entry : unavailable) {
             // No usable distribution on this machine: a disabled button states
             // the row's situation (never a dead action, never nothing).
             String name = entry.name() != null ? entry.name() : entry.id();
-            specs.add(new AgentRowSpec(entry, name, entry.version(), null, "Unavailable", null));
+            specs.add(new AgentRowSpec(entry, name, entry.version(), null, "Unavailable", null, null));
         }
 
         // The search field (the picker's construction pattern): every
@@ -379,11 +385,14 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
      */
     private static JIPipeDesktopCard agentRow(Icon icon, String name, String meta,
                                               JIPipeDesktopAgentListItem.Chip chip,
-                                              String actionLabel, Runnable action) {
+                                              String actionLabel, Runnable action, Runnable chatAction) {
         JIPipeDesktopCard card = new JIPipeDesktopCard();
-        card.setHeader(icon, name, meta);
+        card.setHeaderInlineMeta(icon, name, meta);
         if (chip != null) {
             card.addFooterComponent(chip);
+        }
+        if (chatAction != null) {
+            card.addFooterComponent(UIUtils.createButton("Chat", null, chatAction));
         }
         JButton button = UIUtils.createButton(actionLabel, null, action != null ? action : () -> {
         });
@@ -395,8 +404,9 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
     /**
      * One agent row's build data: the catalog entry (null for the built-in
      * debug agent), the header name and meta line, the optional state chip,
-     * and the action button's label and action (a null action is the
-     * disabled "Unavailable" button). The cards are built from these specs on
+     * the action button's label and action (a null action is the disabled
+     * "Unavailable" button), and the optional Chat action (installed agents;
+     * null renders no Chat button). The cards are built from these specs on
      * every rebuild, so a search re-filter only touches the Swing cards.
      *
      * @param entry       the catalog entry, or null for the debug agent row
@@ -405,10 +415,11 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
      * @param chip        the state chip, or null
      * @param actionLabel the action button's text
      * @param action      the action, or null for a disabled button
+     * @param chatAction  the Chat action, or null for no Chat button
      */
     private record AgentRowSpec(AcpAgentCatalogEntry entry, String name, String meta,
                                 JIPipeDesktopAgentListItem.Chip chip,
-                                String actionLabel, Runnable action) {
+                                String actionLabel, Runnable action, Runnable chatAction) {
     }
 
     /**
@@ -444,7 +455,8 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
             ++visible;
             JIPipeDesktopCard card = agentRow(iconCache.getIcon24(spec.entry() != null
                             ? spec.entry().id() : AcpDebugAgent.LAUNCH_CONFIG_ID),
-                    spec.name(), spec.meta(), spec.chip(), spec.actionLabel(), spec.action());
+                    spec.name(), spec.meta(), spec.chip(), spec.actionLabel(), spec.action(),
+                    spec.chatAction());
             if (spec.entry() != null) {
                 visibleIds.add(spec.entry().id());
                 trackAgentIcon(iconCache, spec.entry(), spec.name(), card);
@@ -501,7 +513,7 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
         cardsByAgentId.put(entry.id(), card);
         iconCache.ensureCached(entry, () -> {
             if (cardsByAgentId.get(entry.id()) == card) {
-                card.setHeader(iconCache.getIcon24(entry.id()), name, entry.version());
+                card.setHeaderInlineMeta(iconCache.getIcon24(entry.id()), name, entry.version());
                 card.revalidate();
                 card.repaint();
             }

@@ -20,8 +20,9 @@ import javax.swing.*;
 import java.awt.*;
 
 /**
- * One row of the AI store's agent list: the agent's name and meta line on the
- * left, a status chip and an optional action button on the right.
+ * One row of the AI store's agent list: the agent's name with its meta
+ * (inline after the name) on the left, a status chip and an optional action
+ * button on the right.
  * <p>
  * The row is self-contained (its state, text and action are all plain values)
  * so the same component is reused by the AI chat's agent picker (ACP client
@@ -144,8 +145,17 @@ public class JIPipeDesktopAgentListItem extends JPanel {
         this.name.setFont(this.name.getFont().deriveFont(Font.BOLD));
         this.meta = new JLabel(meta == null ? "" : meta);
         this.meta.setForeground(UIManager.getColor("Label.disabledForeground"));
-        JPanel left = UIUtils.boxVertical(this.name, this.meta);
+        // The meta renders INLINE after the name (a version next to an agent
+        // name), not stacked below it: a stacked second line starts at the
+        // row's left edge (under the icon) instead of in line with the name.
+        JPanel left = new JPanel();
+        left.setLayout(new BoxLayout(left, BoxLayout.X_AXIS));
         left.setOpaque(false);
+        left.add(this.name);
+        if (this.meta.getText() != null && !this.meta.getText().isEmpty()) {
+            left.add(Box.createHorizontalStrut(6));
+            left.add(this.meta);
+        }
         add(left, BorderLayout.WEST);
 
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
