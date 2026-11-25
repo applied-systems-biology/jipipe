@@ -2153,7 +2153,12 @@ public final class JIPipeAutomationAPI {
         if (!invalidated.isEmpty()) {
             boolean edgesGone = invalidated.stream().allMatch(connection ->
                     !graph.getOutputOutgoingTargetSlots(connection.getSource()).contains(connection.getTarget()));
+            // A compartment's own boundary output node is an IOInterfaceAlgorithm subclass:
+            // in an A to B to C chain B carries one, so it must not satisfy the check. The
+            // cascade inserts a plain IOInterfaceAlgorithm (JIPipe.createNode at
+            // updateCompartmentVisibility), never a CompartmentOutput.
             boolean ioInterfacePresent = graph.getGraphNodes().stream().anyMatch(node -> node instanceof IOInterfaceAlgorithm
+                    && !(node instanceof JIPipeProjectCompartmentOutput)
                     && Objects.equals(node.getCompartmentUUIDInParentGraph(), target.getProjectCompartmentUUID()));
             if (!edgesGone || !ioInterfacePresent) {
                 throw new IllegalStateException("Disconnecting '" + sourceCompartmentId + "' from '"
