@@ -3,6 +3,7 @@ package org.hkijena.jipipe.plugins.automation;
 import org.hkijena.jipipe.JIPipeJavaPlugin;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.automation.operations.*;
+import org.hkijena.jipipe.api.automation.permissions.AutomationPermissionState;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityProvider;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityStatus;
 import org.hkijena.jipipe.api.capabilities.JIPipeInstallHint;
@@ -105,6 +106,13 @@ public class AutomationPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerAutomationOperation("set_project_metadata", new ModificationOperations.SetProjectMetadata());
         registerAutomationOperation("add_compartment", new ModificationOperations.AddCompartment());
         registerAutomationOperation("rename_compartment", new ModificationOperations.RenameCompartment());
+        // graph.remove_compartment carries its own permission default: removing a whole
+        // compartment is not covered by grants of other graph edit operations. Ask is
+        // already the generic fallback; the pin keeps the default explicit against a
+        // future change of the generic rule.
+        registerAutomationOperation("graph.remove_compartment", new CompartmentOperations.RemoveCompartment());
+        getService().getAutomation().getPermissionService()
+                .setDefaultState("graph.remove_compartment", AutomationPermissionState.Ask);
 
         // Canvas-space operations (the placement protocol's canvas space)
         registerAutomationOperation("expand_canvas", new CanvasOperations.ExpandCanvas());

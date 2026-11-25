@@ -82,6 +82,7 @@ public class AutomationOperationsSchemaTest {
             "set_project_metadata",
             "add_compartment",
             "rename_compartment",
+            "graph.remove_compartment",
             // Canvas-space operations
             "expand_canvas",
             "crop_canvas",

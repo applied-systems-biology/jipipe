@@ -665,12 +665,32 @@ public final class JIPipeAutomationAPI {
         return alias;
     }
 
+    /**
+     * Removes a node from the graph and publishes the automation {@link NodeRemovedEvent}
+     * only when the graph actually dropped the node: {@code graph.removeNode(node, true)}
+     * returns silently without removing anything when the node's taxonomy behavior flags
+     * forbid extraction ({@code TaxonomyView.behaviorFlags(info).canExtract()}, false for
+     * the internal graph functions such as comments, wrappers, and groups). The refused
+     * removal is surfaced as {@link IllegalStateException}, which the operation layer
+     * reports as a failed dispatch, never as a false success with an event.
+     *
+     * @param ctx    the automation context
+     * @param nodeId the node reference (alias id or UUID)
+     * @throws IllegalArgumentException when no node matches the reference
+     * @throws IllegalStateException    when the graph refused the removal
+     */
     public static void removeNode(AutomationContext ctx, String nodeId) {
         JIPipeGraph graph = ctx.getGraph();
         if (graph == null) throw new IllegalStateException("No graph available");
         JIPipeGraphNode node = graph.findNode(nodeId);
         if (node == null) throw new IllegalArgumentException("Node not found: " + nodeId);
         graph.removeNode(node, true);
+        // graph.removeNode(node, true) bails out silently when the node's behavior
+        // flags forbid extraction. Verify the removal before reporting success: a
+        // refused removal must never publish NodeRemovedEvent.
+        if (graph.findNode(nodeId) != null) {
+            throw new IllegalStateException("Node '" + nodeId + "' was not removed");
+        }
         ctx.getEventBus().publish(new NodeRemovedEvent(ctx.getProjectId(), nodeId));
     }
 
@@ -2019,6 +2039,29 @@ public final class JIPipeAutomationAPI {
         var compartment = project.addCompartment(name);
         ctx.getEventBus().publish(new CompartmentChangedEvent(ctx.getProjectId(), compartment.getProjectCompartmentUUID().toString(), name, "added"));
         return compartment.getProjectCompartmentUUID().toString();
+    }
+
+    /**
+     * Removes a compartment: {@link JIPipeProject#removeCompartment(JIPipeProjectCompartment)}
+     * drives the removal and emits the project's compartment-removed event (the open
+     * workbench subscribes to that emitter and refreshes the UI), and one automation
+     * {@link CompartmentChangedEvent} with the action {@code "removed"} is published on
+     * the event bus, the same event the add and rename paths publish with
+     * {@code "added"} and {@code "renamed"}.
+     *
+     * @param ctx           the automation context
+     * @param compartmentId the compartment reference (UUID or alias)
+     * @throws IllegalArgumentException when no compartment matches the reference
+     */
+    public static void removeCompartment(AutomationContext ctx, String compartmentId) {
+        JIPipeProject project = ctx.getProject();
+        if (project == null) throw new IllegalStateException("No project available");
+        var compartment = project.findCompartment(compartmentId);
+        if (compartment == null) throw new IllegalArgumentException("Compartment not found: " + compartmentId);
+        String compartmentUuid = compartment.getProjectCompartmentUUID().toString();
+        String name = compartment.getName();
+        project.removeCompartment(compartment);
+        ctx.getEventBus().publish(new CompartmentChangedEvent(ctx.getProjectId(), compartmentUuid, name, "removed"));
     }
 
     /**
