@@ -430,6 +430,7 @@ found while tracing the compartment path and rides with this item.
 1. Inventory quickies + picker search control (small, independent).
 2. Compartment removal permission and events (engine + operation + tests).
 2b. Compartment disconnect: dedicated operation + permission, boundary guard, cascade pinned by tests.
+2c. History-journal parity: every agent mutation lands in the undo history (approved 2026-11-25; dispatches after Task 3's review since only one implementer runs at a time).
 3. Working spinner.
 4. Transcript export.
 5. Skill discovery operations (`list_skills`, `load_skill`).
@@ -467,6 +468,10 @@ found while tracing the compartment path and rides with this item.
   description, compartment, null)` before it mutates, so agent actions are
   restorable exactly like user actions. Becomes Task 2c (pending user
   approval).
+
+APPROVED by the user (2026-11-25, "yes fix those"): Task 2c is in the plan
+(history-journal snapshots before every mutating operation, name format
+"Agent: <operation id>"); dispatches after Task 3's review.
 
 Deferred (with reasons):
 

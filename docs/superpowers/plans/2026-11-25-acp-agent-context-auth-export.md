@@ -290,6 +290,67 @@ git commit -m "feat(#1376): show a working spinner at the end of the transcript"
 
 ---
 
+### Task 2c: History-journal parity for agent mutations (user principle: the agent can only do things the user can do)
+
+**Files:**
+- Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/api/automation/JIPipeAutomationAPI.java` (snapshot helper + calls in the mutation methods)
+- Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/api/automation/operations/ModificationOperations.java` (snapshot in operations that mutate directly)
+- Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/api/automation/operations/CompartmentOperations.java` (snapshot in rename/remove/disconnect)
+- Test: `jipipe-core/src/test/java/org/hkijena/jipipe/api/automation/AutomationHistoryParityTest.java`
+
+**Interfaces:**
+- Consumes: `JIPipeProject.getHistoryJournal()` -> `JIPipeProjectHistoryJournal.snapshot(String name, String description, UUID compartment, Icon icon)` (the same journal the UI's undo/history panel renders; the canvas snapshots before connect/disconnect - the parity target).
+- Produces: `static void JIPipeAutomationAPI.snapshotAgentHistory(AutomationContext ctx, String operationId, String description)` - resolves the project (null project: return silently, matching the ops that tolerate no project), calls `snapshot("Agent: " + operationId, description, compartmentOrNull, null)`.
+
+**Controller rulings baked in:**
+- Snapshot BEFORE the mutation (the UI's `snapshotBeforeConnect/Disconnect` precedent), so the journal entry restores the pre-mutation state.
+- Name format exactly `"Agent: " + operationId` (e.g. `Agent: add_node`) so the history panel distinguishes agent actions at a glance.
+- Every operation whose execute mutates project state snapshots: `add_node`, `place_node` (commit branch only), `create_note`/`place_note`, `add_connection`, `remove_connection`, `remove_node`, `move_node`, `set_parameter`, `add_compartment`, `rename_compartment`, `graph.remove_compartment`, `graph.disconnect_compartment`, `add_slot`, `remove_slot`, `expand_canvas`, `arrange_nodes`, `set_project_metadata`. The implementer enumerates the final list from the registry (`isReadOnly() == false` plus any read-only-category op that still writes) and reports it.
+- A mutating operation that later fails (e.g. `disconnect_compartment`'s fail-loud post-check) still leaves its snapshot: the journal then holds a restorable pre-state, which is the desired behavior, not a leak.
+
+- [ ] **Step 1: Write the failing test**
+
+```java
+@Test
+void agentMutationsLandInTheHistoryJournal() {
+    int before = project.getHistoryJournal().getSnapshots().size(); // or the journal's list accessor
+    JIPipeAutomationAPI.addNode(ctx, compartmentId, nodeType, 0, 0);
+    JIPipeAutomationAPI.removeNode(ctx, alias);
+    assertTrue(project.getHistoryJournal().getSnapshots().size() > before);
+    assertTrue(project.getHistoryJournal().getSnapshots().stream()
+            .anyMatch(s -> s.getName().startsWith("Agent: add_node")));
+}
+
+@Test
+void readOnlyOperationsDoNotSnapshot() {
+    int before = project.getHistoryJournal().getSnapshots().size();
+    JIPipeAutomationAPI.queryGraph(ctx); // or any representative read-only call
+    assertEquals(before, project.getHistoryJournal().getSnapshots().size());
+}
+```
+
+(Adjust accessors to the real journal API; the assertions, not the accessor names, are the contract.)
+
+- [ ] **Step 2: Run, confirm failure** (no `Agent:` entries).
+
+- [ ] **Step 3: Implement** the helper and thread it through every mutating site; report the final op list.
+
+- [ ] **Step 4: Run the test class green** plus the Task 2/2b classes (`CompartmentRemovalTest`, `CompartmentDisconnectTest`, `AutomationPermissionServiceTest`) to prove no interference.
+
+Run: `mvn test -pl jipipe-core -Dtest='AutomationHistoryParityTest,CompartmentRemovalTest,CompartmentDisconnectTest,AutomationPermissionServiceTest' -Dsurefire.failIfNoSpecifiedTests=false`
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add jipipe-core/src/main/java/org/hkijena/jipipe/api/automation/JIPipeAutomationAPI.java \
+        jipipe-core/src/main/java/org/hkijena/jipipe/api/automation/operations/ModificationOperations.java \
+        jipipe-core/src/main/java/org/hkijena/jipipe/api/automation/operations/CompartmentOperations.java \
+        jipipe-core/src/test/java/org/hkijena/jipipe/api/automation/AutomationHistoryParityTest.java
+git commit -m "feat(#1376): agent mutations land in the undo history like user actions"
+```
+
+---
+
 ### Task 4: Transcript export (JSON and Markdown)
 
 **Files:**
