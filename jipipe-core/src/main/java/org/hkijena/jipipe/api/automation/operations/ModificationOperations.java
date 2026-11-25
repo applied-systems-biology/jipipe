@@ -762,6 +762,8 @@ public class ModificationOperations {
             String name = params.get("name").asText();
             var comp = project.findCompartment(compartment);
             if (comp == null) throw new IllegalArgumentException("Compartment not found: " + compartment);
+            JIPipeAutomationAPI.snapshotAgentHistory(ctx, "rename_compartment",
+                    "Renamed compartment '" + compartment + "' to '" + name + "'");
             comp.setCustomName(name);
             ctx.getEventBus().publish(new CompartmentChangedEvent(
                     ctx.getProjectId(), comp.getProjectCompartmentUUID().toString(), name, "renamed"));

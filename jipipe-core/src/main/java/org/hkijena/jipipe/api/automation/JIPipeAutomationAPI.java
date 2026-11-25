@@ -654,6 +654,32 @@ public final class JIPipeAutomationAPI {
 
     // ── Modifications ──
 
+    /**
+     * Writes the history journal entry of an agent mutation: called BEFORE the mutation, it
+     * captures the pre-mutation state into the same journal the UI's canvas snapshots into
+     * before a user connect/disconnect, so agent actions appear in the history panel and are
+     * undoable exactly like user actions (the capability parity principle: the agent can only do
+     * things the user can do, and what a user action does to the history, an agent action does
+     * too). The capture is synchronous (the journal's snapshotSync), so the entry deterministically
+     * holds the pre-mutation state even though the mutation follows immediately.
+     * <p>
+     * The entry name is {@code "Agent: " + operationId} (the operation's stable registry id), so
+     * the history panel distinguishes agent actions at a glance; the description is one short
+     * line summarizing the parameters. A null project silently returns (matching the operations
+     * that tolerate no project); a dummy journal absorbs the call.
+     *
+     * @param ctx         the automation context
+     * @param operationId the operation's stable registry id (e.g. "add_node")
+     * @param description the one-line parameter summary
+     */
+    public static void snapshotAgentHistory(AutomationContext ctx, String operationId, String description) {
+        JIPipeProject project = ctx.getProject();
+        if (project == null) {
+            return;
+        }
+        project.getHistoryJournal().snapshotSync("Agent: " + operationId, description, null, null);
+    }
+
     public static String addNode(AutomationContext ctx, String compartmentId, String nodeTypeId, int x, int y) {
         JIPipeGraph graph = ctx.getGraph();
         if (graph == null) throw new IllegalStateException("No graph available");
@@ -661,6 +687,7 @@ public final class JIPipeAutomationAPI {
         if (info == null) throw new IllegalArgumentException("Unknown node type: " + nodeTypeId);
         JIPipeGraphNode node = info.newInstance();
         UUID compartmentUuid = resolveCompartmentUUID(ctx, compartmentId);
+        snapshotAgentHistory(ctx, "add_node", "Added node '" + nodeTypeId + "' at (x: " + x + ", y: " + y + ")");
         graph.insertNode(node, compartmentUuid);
         node.setNodeUILocationWithin(compartmentUuid != null ? compartmentUuid.toString() : "", new Point(x, y));
         String alias = graph.getAliasIdOf(node);
@@ -687,6 +714,7 @@ public final class JIPipeAutomationAPI {
         if (graph == null) throw new IllegalStateException("No graph available");
         JIPipeGraphNode node = graph.findNode(nodeId);
         if (node == null) throw new IllegalArgumentException("Node not found: " + nodeId);
+        snapshotAgentHistory(ctx, "remove_node", "Removed node '" + nodeId + "'");
         graph.removeNode(node, true);
         // graph.removeNode(node, true) bails out silently when the node's behavior
         // flags forbid extraction. Verify the removal before reporting success: a
@@ -1091,6 +1119,7 @@ public final class JIPipeAutomationAPI {
         if (node == null) return mapper.createObjectNode().put("error", "Node not found: " + nodeId);
         UUID compartmentUuid = graph.getCompartmentUUIDOf(node);
         Point previous = node.getNodeUILocationWithin(StringUtils.nullToEmpty(compartmentUuid));
+        snapshotAgentHistory(ctx, "move_node", "Moved node '" + nodeId + "' to (x: " + x + ", y: " + y + ")");
         node.setNodeUILocationWithin(compartmentUuid, new Point(x, y));
         // The graph change event is the ONLY way an open canvas learns the
         // new position (its onGraphChanged re-reads the stored locations of
@@ -1429,6 +1458,7 @@ public final class JIPipeAutomationAPI {
             finalName = node.getName();
         }
         UUID compartmentUuid = compartment.getProjectCompartmentUUID();
+        snapshotAgentHistory(ctx, "create_note", "Created note '" + kind + "' at (x: " + x + ", y: " + y + ")");
         graph.insertNode(node, compartmentUuid);
         node.setNodeUILocationWithin(compartmentUuid.toString(), new Point(x, y));
         String alias = graph.getAliasIdOf(node);
@@ -1759,6 +1789,10 @@ public final class JIPipeAutomationAPI {
         // The zoom gate applies to the canvas-space operations at call time
         PlacementGate.requireZoom100(compartmentKey);
 
+        boolean hasContent = compartmentHasShiftableContent(graph, compartmentUUID, compartmentKey);
+        if (hasContent) {
+            snapshotAgentHistory(ctx, "expand_canvas", "Expanded the canvas by (dx: " + dx + ", dy: " + dy + ")");
+        }
         boolean moved = shiftCompartmentContent(graph, compartmentUUID, compartmentKey, dx, dy);
         // The ledger invalidation ALWAYS runs (also for an empty compartment): the
         // agent's coordinate bookkeeping shifts by the delta even when nothing moved
@@ -1864,6 +1898,27 @@ public final class JIPipeAutomationAPI {
     }
 
     /**
+     * Returns whether a shift of the compartment's content would move anything: any node or
+     * note with a stored location, or any edge control point of the compartment. The same
+     * predicate {@link #shiftCompartmentContent} reports as its result, evaluated WITHOUT
+     * writing, so a caller that snapshots before the shift can skip the snapshot when the
+     * shift is a no-op.
+     */
+    private static boolean compartmentHasShiftableContent(JIPipeGraph graph, UUID compartmentUUID, String compartmentKey) {
+        for (JIPipeGraphNode node : graph.getNodesWithinCompartment(compartmentUUID)) {
+            if (node.getNodeUILocationWithin(compartmentKey) != null) {
+                return true;
+            }
+        }
+        for (JIPipeGraphEdge edge : graph.getGraph().edgeSet()) {
+            if (!edge.getControlPoints(compartmentKey).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Shifts everything of a compartment by (dx, dy) grid cells: every node and note via
      * its stored UI location (nodes without a stored location have nothing to shift) and
      * every edge control point belonging to the compartment (the same shift the canvas
@@ -1925,6 +1980,8 @@ public final class JIPipeAutomationAPI {
         JIPipeGraphNode targetNode = graph.findNode(target);
         if (sourceNode == null) throw new IllegalArgumentException("Source node not found: " + source);
         if (targetNode == null) throw new IllegalArgumentException("Target node not found: " + target);
+        snapshotAgentHistory(ctx, "add_connection", "Connected '" + source + "' (" + sourceSlot
+                + ") to '" + target + "' (" + targetSlot + ")");
         graph.connect(sourceNode.getOutputSlot(sourceSlot), targetNode.getInputSlot(targetSlot));
         ctx.getEventBus().publish(new ConnectionChangedEvent(ctx.getProjectId(), source, sourceSlot, target, targetSlot, "added"));
     }
@@ -1946,6 +2003,8 @@ public final class JIPipeAutomationAPI {
             throw new IllegalArgumentException("The connection starts at a compartment boundary node ('" + source
                     + "'). Use the graph.disconnect_compartment operation to sever the compartment connection so the boundary cascade runs.");
         }
+        snapshotAgentHistory(ctx, "remove_connection", "Disconnected '" + source + "' (" + sourceSlot
+                + ") from '" + target + "' (" + targetSlot + ")");
         graph.disconnect(sourceNode.getOutputSlot(sourceSlot), targetNode.getInputSlot(targetSlot), true);
         ctx.getEventBus().publish(new ConnectionChangedEvent(ctx.getProjectId(), source, sourceSlot, target, targetSlot, "removed"));
     }
@@ -1990,6 +2049,7 @@ public final class JIPipeAutomationAPI {
                 && converted instanceof Number newSize) {
             validateNoteResize(graph, node, canvasNote, key, newSize.intValue());
         }
+        snapshotAgentHistory(ctx, "set_parameter", "Set '" + key + "' of node '" + nodeId + "'");
         access.set(converted);
         ctx.getEventBus().publish(new ParameterChangedEvent(ctx.getProjectId(), nodeId, key, value));
         return renderParameterValue(access);
@@ -2049,6 +2109,7 @@ public final class JIPipeAutomationAPI {
     public static String addCompartment(AutomationContext ctx, String name) {
         JIPipeProject project = ctx.getProject();
         if (project == null) throw new IllegalStateException("No project available");
+        snapshotAgentHistory(ctx, "add_compartment", "Added compartment '" + name + "'");
         var compartment = project.addCompartment(name);
         ctx.getEventBus().publish(new CompartmentChangedEvent(ctx.getProjectId(), compartment.getProjectCompartmentUUID().toString(), name, "added"));
         return compartment.getProjectCompartmentUUID().toString();
@@ -2073,6 +2134,7 @@ public final class JIPipeAutomationAPI {
         if (compartment == null) throw new IllegalArgumentException("Compartment not found: " + compartmentId);
         String compartmentUuid = compartment.getProjectCompartmentUUID().toString();
         String name = compartment.getName();
+        snapshotAgentHistory(ctx, "graph.remove_compartment", "Removed compartment '" + compartmentId + "'");
         project.removeCompartment(compartment);
         ctx.getEventBus().publish(new CompartmentChangedEvent(ctx.getProjectId(), compartmentUuid, name, "removed"));
     }
@@ -2144,6 +2206,8 @@ public final class JIPipeAutomationAPI {
             }
         }
 
+        snapshotAgentHistory(ctx, "graph.disconnect_compartment", "Disconnected '" + sourceCompartmentId
+                + "' from '" + targetCompartmentId + "'");
         compartmentGraph.disconnect(compartmentGraph.getConnection(sourceSlot, targetSlot), true);
 
         // The project's own listener ran updateCompartmentVisibility() on the compartment
@@ -2193,6 +2257,7 @@ public final class JIPipeAutomationAPI {
                                           JIPipeAuthorMetadata.List authors, JIPipeAuthorMetadata.List acknowledgements) {
         JIPipeProject project = ctx.getProject();
         if (project == null) throw new IllegalStateException("No project available");
+        snapshotAgentHistory(ctx, "set_project_metadata", "Updated the project metadata");
         if (name != null) project.getMetadata().setName(name);
         if (description != null) project.getMetadata().setDescription(new HTMLText(description));
         if (license != null) project.getMetadata().setLicense(license);
