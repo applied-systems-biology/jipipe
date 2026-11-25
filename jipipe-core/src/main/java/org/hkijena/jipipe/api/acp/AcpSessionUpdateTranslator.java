@@ -81,9 +81,11 @@ public class AcpSessionUpdateTranslator {
                     usage.size() == null ? null : String.valueOf(usage.size()),
                     costAmount(usage), costCurrency(usage)));
         }
-        // Available commands, mode updates, config options, session info, and
-        // any variant this SDK does not model (UnknownSessionUpdate) are not
-        // part of the transcript render model.
+        // Commands, mode updates, config options, and session info are
+        // control-plane updates: the session handle captures them
+        // (AcpSession.captureProtocolState) before the transcript path, so
+        // they are state, not transcript text. Any variant this SDK does not
+        // model (UnknownSessionUpdate) stays ignored, per the protocol.
         return Optional.empty();
     }
 

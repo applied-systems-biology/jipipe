@@ -49,6 +49,15 @@ class AcpDebugAgentSdkChainTest {
         assertEquals("mock-small", ((AcpSchema.SessionConfigSelect) modelOption).currentValue(),
                 "the model select carries the current value");
 
+        // The agent's slash commands arrive through the protocol's
+        // available_commands_update (the chat's commands popup reads them
+        // from the handle - NOT from a hardcoded per-agent map).
+        assertFalse(handle.getCommands().isEmpty(), "the agent advertises its slash commands");
+        assertTrue(handle.getCommands().stream().anyMatch(c -> "help".equals(c.name())),
+                "the command names arrive without the leading slash: " + handle.getCommands());
+        assertTrue(handle.getCommands().stream().allMatch(c -> c.description() != null),
+                "every advertised command carries a description");
+
         // A mode switch round-trip through the REAL SDK
         handle.setMode("plan");
         assertEquals("plan", handle.getModes().currentModeId(), "set_mode updates the local state");

@@ -33,7 +33,6 @@ import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
 import org.hkijena.jipipe.api.acp.AcpAttachment;
-import org.hkijena.jipipe.api.acp.AcpDebugAgentProcess;
 import org.hkijena.jipipe.api.acp.AcpPromptSubmission;
 import org.hkijena.jipipe.api.acp.AcpPromptComposer;
 import org.hkijena.jipipe.desktop.JIPipeDesktop;
@@ -265,18 +264,38 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     }
 
     /**
-     * The commands popup: one item per slash command of the agent's command
-     * registry. Picking one inserts it into the composer (the agent parses
-     * the command from the prompt's first token).
+     * The commands popup: one item per slash command the agent advertised
+     * through the protocol's {@code available_commands_update} (read live
+     * from the session handle - the list can arrive after the session
+     * opened, and each update replaces the previous one). Picking one
+     * inserts it into the composer (the agent parses the command from the
+     * prompt's first token). An agent that advertised nothing shows a
+     * disabled note instead of another agent's commands.
      */
     private void showCommandsMenu() {
+        AcpSessionManager.AcpSession handle = sessionControlsHandle;
+        if (handle == null) {
+            return;
+        }
         JPopupMenu menu = new JPopupMenu();
-        for (var command : AcpDebugAgentProcess.COMMANDS.entrySet()) {
-            javax.swing.JMenuItem item = new javax.swing.JMenuItem(
-                    command.getKey() + "  -  " + command.getValue(),
-                    JIPipe.RESOURCES.getIcon16("actions/terminal.png"));
-            item.addActionListener(e -> insertCommand(command.getKey()));
+        List<AcpSchema.AvailableCommand> commands = handle.getCommands();
+        if (commands.isEmpty()) {
+            javax.swing.JMenuItem item = new javax.swing.JMenuItem("The agent offers no commands");
+            item.setEnabled(false);
             menu.add(item);
+        } else {
+            for (AcpSchema.AvailableCommand command : commands) {
+                String label = "/" + command.name()
+                        + (command.description() == null || command.description().isBlank()
+                        ? "" : "  -  " + command.description());
+                javax.swing.JMenuItem item = new javax.swing.JMenuItem(label,
+                        JIPipe.RESOURCES.getIcon16("actions/terminal.png"));
+                if (command.input() != null && command.input().hint() != null) {
+                    item.setToolTipText(command.input().hint());
+                }
+                item.addActionListener(e -> insertCommand("/" + command.name()));
+                menu.add(item);
+            }
         }
         menu.show(commandsButton, 0, commandsButton.getHeight());
     }

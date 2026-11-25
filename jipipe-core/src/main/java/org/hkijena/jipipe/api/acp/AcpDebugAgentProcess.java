@@ -140,13 +140,17 @@ public class AcpDebugAgentProcess {
     private void handleRequest(String method, JsonNode id, JsonNode params) {
         switch (method) {
             case "initialize" -> sendResult(id, initializeResult(params));
-            case "session/new" -> sendResult(id, newSessionResult());
+            case "session/new" -> {
+                sendResult(id, newSessionResult());
+                sendCommandsUpdate();
+            }
             case "session/load" -> {
                 sessionId = params.path("sessionId").asText(sessionId);
                 // Same body shape as session/new: the client rebuilds its
                 // mode and model controls from the load response, so an
                 // empty body hides them on a restored session.
                 sendResult(id, sessionStateResult());
+                sendCommandsUpdate();
             }
             case "session/prompt" -> handlePrompt(id, params);
             case "session/set_mode" -> {
@@ -764,6 +768,27 @@ public class AcpDebugAgentProcess {
         ObjectNode result = mapper.createObjectNode();
         result.put("stopReason", stopReason);
         return result;
+    }
+
+    /**
+     * Advertises the agent's slash commands through the protocol's
+     * {@code available_commands_update} (sent after session/new and
+     * session/load; each update is the full list and replaces the previous
+     * one). The command names travel WITHOUT the leading slash - the client
+     * adds it. The chat's commands popup reads this list from the session
+     * handle; the registry below is the agent's own source of truth, never
+     * the GUI's.
+     */
+    private void sendCommandsUpdate() {
+        ObjectNode update = mapper.createObjectNode();
+        update.put("sessionUpdate", "available_commands_update");
+        ArrayNode commands = update.putArray("availableCommands");
+        for (var entry : COMMANDS.entrySet()) {
+            ObjectNode command = commands.addObject();
+            command.put("name", entry.getKey().substring(1));
+            command.put("description", entry.getValue());
+        }
+        sendUpdate(update);
     }
 
     private void sendUpdate(JsonNode update) {

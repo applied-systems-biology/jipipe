@@ -247,6 +247,12 @@ public class AcpSessionManager {
             if (handle.isClosed()) {
                 return;
             }
+            // Control-plane updates (commands, agent-side mode/config/title
+            // changes) land on the handle's state before the transcript path;
+            // the translator drops them, so capture short-circuits it.
+            if (handle.captureProtocolState(notification.update())) {
+                return;
+            }
             onSessionUpdate(record, sessionId, notification);
         };
         // Reopening a record whose previous handle is still open replaces it:
@@ -482,6 +488,14 @@ public class AcpSessionManager {
         private volatile AcpSchema.SessionModeState modes;
         /** The session's config options (the agent's answer), or null. */
         private volatile List<AcpSchema.SessionConfigOption> configOptions;
+        /**
+         * The slash commands the agent advertised through the protocol's
+         * {@code available_commands_update} (a full-replace list: each
+         * update carries EVERY command the session offers now). Empty until
+         * the agent sends one - an agent that advertises nothing offers no
+         * commands, which is exactly what the chat's commands popup shows.
+         */
+        private volatile List<AcpSchema.AvailableCommand> commands = List.of();
 
         /** The update consumer this handle owns, set after construction. */
         private volatile Consumer<AcpSchema.SessionNotification> consumer;
@@ -541,6 +555,48 @@ public class AcpSessionManager {
          */
         public List<AcpSchema.SessionConfigOption> getConfigOptions() {
             return configOptions;
+        }
+
+        /**
+         * @return the slash commands the agent advertised through the
+         *         protocol (never null, possibly empty)
+         */
+        public List<AcpSchema.AvailableCommand> getCommands() {
+            return commands;
+        }
+
+        /**
+         * Captures the protocol's control-plane updates the transcript model
+         * does not render: the agent's slash commands (full replace), an
+         * agent-initiated mode switch, changed config options, and the
+         * session title. Package private: the update wiring in {@code open}
+         * drives it before the transcript path.
+         *
+         * @param update the session update
+         * @return true when the update was a control update (the transcript
+         *         translator drops these; the caller can skip it)
+         */
+        boolean captureProtocolState(AcpSchema.SessionUpdate update) {
+            if (update instanceof AcpSchema.AvailableCommandsUpdate commandsUpdate) {
+                List<AcpSchema.AvailableCommand> received = commandsUpdate.availableCommands();
+                commands = received == null ? List.of() : List.copyOf(received);
+                return true;
+            }
+            if (update instanceof AcpSchema.CurrentModeUpdate modeUpdate) {
+                modes = withCurrentMode(modes, modeUpdate.currentModeId());
+                return true;
+            }
+            if (update instanceof AcpSchema.ConfigOptionUpdate optionUpdate) {
+                configOptions = applyConfigOptions(configOptions, optionUpdate.configOptions());
+                return true;
+            }
+            if (update instanceof AcpSchema.SessionInfoUpdate infoUpdate) {
+                if (infoUpdate.title() != null) {
+                    record.setTitle(infoUpdate.title());
+                }
+                return true;
+            }
+            return false;
         }
 
         /**
