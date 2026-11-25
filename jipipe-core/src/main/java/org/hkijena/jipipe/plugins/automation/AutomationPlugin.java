@@ -151,6 +151,11 @@ public class AutomationPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerAutomationOperation("get_knowledge_entry", new KnowledgeOperations.GetKnowledgeEntry());
         registerAutomationOperation("list_knowledge_domains", new KnowledgeOperations.ListKnowledgeDomains());
 
+        // Skill discovery operations (read-back of the skills provisioned into
+        // the project work directory)
+        registerAutomationOperation("list_skills", new SkillOperations.ListSkills());
+        registerAutomationOperation("load_skill", new SkillOperations.LoadSkill());
+
         // Data operations
         registerAutomationOperation("describe_data", new DataOperations.DescribeData());
         registerAutomationOperation("export_data", new DataOperations.ExportData());

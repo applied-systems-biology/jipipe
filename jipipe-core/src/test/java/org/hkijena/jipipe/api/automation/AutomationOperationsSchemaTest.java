@@ -109,6 +109,9 @@ public class AutomationOperationsSchemaTest {
             "search_knowledge",
             "get_knowledge_entry",
             "list_knowledge_domains",
+            // Skill discovery operations (#1376)
+            "list_skills",
+            "load_skill",
             // Data operations
             "describe_data",
             "export_data",
