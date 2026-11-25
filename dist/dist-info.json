@@ -78,7 +78,8 @@
     "jackson-annotations-2.21.jar": "https://repo1.maven.org/maven2/com/fasterxml/jackson/core/jackson-annotations/2.21/jackson-annotations-2.21.jar",
     "acp-annotations-0.81.0.jar": "https://repo1.maven.org/maven2/com/agentclientprotocol/acp-annotations/0.81.0/acp-annotations-0.81.0.jar",
     "acp-core-0.81.0.jar": "https://repo1.maven.org/maven2/com/agentclientprotocol/acp-core/0.81.0/acp-core-0.81.0.jar",
-    "acp-json-jackson3-0.81.0.jar": "https://repo1.maven.org/maven2/com/agentclientprotocol/acp-json-jackson3/0.81.0/acp-json-jackson3-0.81.0.jar"
+    "acp-json-jackson3-0.81.0.jar": "https://repo1.maven.org/maven2/com/agentclientprotocol/acp-json-jackson3/0.81.0/acp-json-jackson3-0.81.0.jar",
+    "jsvg-2.2.0.jar": "https://repo1.maven.org/maven2/com/github/weisj/jsvg/2.2.0/jsvg-2.2.0.jar"
   },
   "contrib-dependencies": [
     "jipipe-ro-crate-java-2.1.0"

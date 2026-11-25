@@ -250,6 +250,10 @@
             <artifactId>jfreesvg</artifactId>
         </dependency>
         <dependency>
+            <groupId>com.github.weisj</groupId>
+            <artifactId>jsvg</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.scijava</groupId>
             <artifactId>script-editor</artifactId>
         </dependency>

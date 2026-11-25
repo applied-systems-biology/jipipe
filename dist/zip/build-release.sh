@@ -318,6 +318,10 @@ if [ ! -e "./dependencies/acp-json-jackson3-0.81.0.jar" ]; then
 	mkdir -p "./dependencies"
 	wget -O ./dependencies/acp-json-jackson3-0.81.0.jar https://repo1.maven.org/maven2/com/agentclientprotocol/acp-json-jackson3/0.81.0/acp-json-jackson3-0.81.0.jar || exit 1
 fi
+if [ ! -e "./dependencies/jsvg-2.2.0.jar" ]; then
+	mkdir -p "./dependencies"
+	wget -O ./dependencies/jsvg-2.2.0.jar https://repo1.maven.org/maven2/com/github/weisj/jsvg/2.2.0/jsvg-2.2.0.jar || exit 1
+fi
 
 rm -r package
 mkdir -p package/plugins/JIPipe

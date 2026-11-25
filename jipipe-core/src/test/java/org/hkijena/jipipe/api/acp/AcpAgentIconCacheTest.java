@@ -5,11 +5,13 @@ import org.junit.jupiter.api.io.TempDir;
 
 import javax.imageio.ImageIO;
 import javax.swing.SwingUtilities;
+import javax.swing.UIManager;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -24,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -261,5 +264,39 @@ class AcpAgentIconCacheTest {
         // The lookup then falls back to the built-in icon.
         assertNotNull(cache.getIcon16("test-agent"));
         assertEquals(16, cache.getIcon16("test-agent").getIconWidth());
+    }
+
+    @Test
+    void svgIconsAreRasterized() {
+        // The registry serves agent icons ONLY as SVG, which ImageIO cannot
+        // decode: without a rasterizing decode path every agent icon
+        // silently falls back to the built-in icon (the "no icons" bug).
+        // The monochrome glyphs are drawn with fill="currentColor"; jsvg's
+        // own default renders them WHITE (invisible on the light cards), so
+        // currentColor must resolve to the theme's label foreground.
+        String svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\">"
+                + "<rect x=\"2\" y=\"2\" width=\"20\" height=\"20\" fill=\"currentColor\"/></svg>";
+        BufferedImage image = AcpAgentIconCache.decodeIcon(svg.getBytes(StandardCharsets.UTF_8));
+        assertNotNull(image, "an SVG icon must rasterize");
+        Color expected = UIManager.getColor("Label.foreground");
+        if (expected == null) {
+            expected = Color.BLACK;
+        }
+        boolean found = false;
+        for (int y = 0; y < image.getHeight() && !found; y++) {
+            for (int x = 0; x < image.getWidth() && !found; x++) {
+                int argb = image.getRGB(x, y);
+                found = (argb >>> 24) != 0
+                        && (argb & 0x00FFFFFF) == (expected.getRGB() & 0x00FFFFFF);
+            }
+        }
+        assertTrue(found, "currentColor must resolve to the theme's label foreground");
+    }
+
+    @Test
+    void garbageIconBytesDecodeToNull() {
+        // The silent-fallback contract: undecodable bytes yield null (the
+        // lookups then serve the built-in icon), never an exception.
+        assertNull(AcpAgentIconCache.decodeIcon("this is not an image".getBytes(StandardCharsets.UTF_8)));
     }
 }

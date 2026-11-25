@@ -1,10 +1,17 @@
 package org.hkijena.jipipe.api.acp;
 
+import com.github.weisj.jsvg.SVGDocument;
+import com.github.weisj.jsvg.parser.LoaderContext;
+import com.github.weisj.jsvg.parser.SVGLoader;
+import com.github.weisj.jsvg.view.FloatSize;
 import org.hkijena.jipipe.JIPipe;
 
 import javax.imageio.ImageIO;
 import javax.swing.ImageIcon;
+import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.UIManager;
+import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
@@ -83,6 +90,13 @@ public class AcpAgentIconCache {
      * The built-in fallback icon (relative to the JIPipe icon resources).
      */
     private static final String FALLBACK_ICON = "actions/ai-chat.png";
+
+    /**
+     * The square canvas an SVG icon is rasterized onto before the store
+     * derives the standard sizes from it (a pure oversampling target for
+     * crisp downscaling, not a rendered text size).
+     */
+    private static final int SVG_RENDER_SIZE = 128;
 
     /**
      * The marker file name that carries the fetched icon URL.
@@ -459,6 +473,83 @@ public class AcpAgentIconCache {
         if (body == null || body.length == 0) {
             return null;
         }
-        return ImageIO.read(new ByteArrayInputStream(body));
+        return decodeIcon(body);
+    }
+
+    /**
+     * The icon body's raster image: raster formats through ImageIO, SVG
+     * documents through the jsvg rasterizer (the ACP registry serves agent
+     * icons ONLY as SVG, which ImageIO cannot decode). Package private: the
+     * test seam of the decode path.
+     *
+     * @param body the downloaded icon bytes
+     * @return the raster image, or null when the body is empty or
+     *         undecodable (the callers then leave the fallback icon in
+     *         place; never throws)
+     */
+    static BufferedImage decodeIcon(byte[] body) {
+        try {
+            BufferedImage raster = ImageIO.read(new ByteArrayInputStream(body));
+            if (raster != null) {
+                return raster;
+            }
+            return decodeSvg(body);
+        } catch (Throwable t) {
+            // The silent-fallback contract: an undecodable body is a missing
+            // icon, never an error.
+            return null;
+        }
+    }
+
+    /**
+     * Rasterizes an SVG document onto a square ARGB canvas at {@link
+     * #SVG_RENDER_SIZE} (the store's downscale then derives the standard
+     * sizes from it, the same path a large PNG takes). The document's
+     * {@code currentColor} resolves to the theme's label foreground: the
+     * registry's monochrome glyphs are drawn with {@code fill=
+     * "currentColor"}, and jsvg's own default renders them WHITE (invisible
+     * on the light cards).
+     *
+     * @param body the SVG document's bytes
+     * @return the raster, or null when the document cannot be parsed or
+     *         carries no usable size
+     */
+    private static BufferedImage decodeSvg(byte[] body) {
+        Color currentColor = UIManager.getColor("Label.foreground");
+        if (currentColor == null) {
+            currentColor = Color.BLACK;
+        }
+        String currentColorHex = String.format("#%02x%02x%02x",
+                currentColor.getRed(), currentColor.getGreen(), currentColor.getBlue());
+        LoaderContext context = LoaderContext.builder()
+                .preProcessor(element -> {
+                    // The root svg element only: an icon that carries its own
+                    // color property keeps it.
+                    if (element.parent() == null && element.attribute("color") == null) {
+                        element.setAttribute("color", currentColorHex);
+                    }
+                })
+                .build();
+        SVGDocument document = new SVGLoader().load(new ByteArrayInputStream(body), null, context);
+        if (document == null) {
+            return null;
+        }
+        FloatSize size = document.size();
+        if (size == null || size.width <= 0 || size.height <= 0) {
+            return null;
+        }
+        BufferedImage canvas = new BufferedImage(SVG_RENDER_SIZE, SVG_RENDER_SIZE, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D graphics = canvas.createGraphics();
+        try {
+            graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            double scale = Math.min((double) SVG_RENDER_SIZE / size.width,
+                    (double) SVG_RENDER_SIZE / size.height);
+            graphics.scale(scale, scale);
+            document.render(null, graphics);
+        } finally {
+            graphics.dispose();
+        }
+        return canvas;
     }
 }
