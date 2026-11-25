@@ -51,6 +51,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * {@code JIPIPE_DEBUG_AGENT_LOGIN=1} the process prints its program arguments
  * (plus the value of {@code JIPIPE_DEBUG_AGENT_LOGIN_MARK}, when set) and
  * exits 0 immediately: the terminal-login leg a client runs interactively.
+ * With {@code JIPIPE_DEBUG_AGENT_LOGIN_STDIN=1} that leg additionally reads
+ * one line from stdin and prints it back ({@code login-stdin: ...}): the
+ * stdin-write path a client's {@code writeLine} feeds.
  */
 public class AcpDebugAgentProcess {
 
@@ -107,6 +110,16 @@ public class AcpDebugAgentProcess {
             String mark = System.getenv("JIPIPE_DEBUG_AGENT_LOGIN_MARK");
             if (mark != null) {
                 System.out.println("login-env: " + mark);
+            }
+            // The stdin leg: read one line and print it back, so a client's
+            // stdin-write path is testable headlessly (no platform coupling).
+            if ("1".equals(System.getenv("JIPIPE_DEBUG_AGENT_LOGIN_STDIN"))) {
+                BufferedReader stdin = new BufferedReader(
+                        new InputStreamReader(System.in, StandardCharsets.UTF_8));
+                String written = stdin.readLine();
+                if (written != null) {
+                    System.out.println("login-stdin: " + written);
+                }
             }
             System.out.println("login-ok");
             System.out.flush();

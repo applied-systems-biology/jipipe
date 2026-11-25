@@ -26,6 +26,7 @@ import java.awt.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The login dialog for an agent that demands authentication before sessions
@@ -48,6 +49,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * code.</li>
  * </ul>
  * <p>
+ * <b>Interactive logins through a pipe.</b> The terminal login's stdin is a
+ * pipe, not a terminal: the input row below the output pane feeds it one
+ * line at a time (the Send action writes the line and a newline to the
+ * process's stdin), and it is enabled only while a terminal login runs
+ * (agent-type methods have no process to feed). Token prompts, URLs, and
+ * device-code confirmations work this way. <b>Full-screen interactive TUI
+ * logins are not supported</b>: their terminal manipulation does not work
+ * through a pipe. For such a login, run the agent's own login command in a
+ * terminal, then retry the session.
+ * <p>
  * <b>Threading.</b> {@link #showLogin} must be called on the event dispatch
  * thread (it runs the modal loop). No worker thread ever blocks on this
  * dialog: the login work runs on a daemon worker, and every Swing touch hops
@@ -65,6 +76,11 @@ public class JIPipeDesktopAcpAuthDialog extends JDialog {
     private final List<JRadioButton> radioButtons = new ArrayList<>();
     private final JPanel methodsPanel = new JPanel();
     private final JTextArea outputArea = new JTextArea();
+    /** The running terminal login whose stdin the input row feeds (null when none runs). */
+    private final AtomicReference<AcpTerminalLoginRunner.LoginProcess> activeLogin = new AtomicReference<>();
+    /** One line for the login process (enabled only while a terminal login runs). */
+    private final JTextField loginInput = new JTextField();
+    private final JButton sendButton;
     private final JButton loginButton;
     private final JButton cancelButton;
 
@@ -108,10 +124,28 @@ public class JIPipeDesktopAcpAuthDialog extends JDialog {
         center.add(methodsPanel, BorderLayout.NORTH);
         JLabel outputTitle = new JLabel("Login output");
         outputTitle.setFont(outputTitle.getFont().deriveFont(Font.BOLD));
+        // The input row: a terminal login runs with a pipe for stdin, so the
+        // lines it asks for (a token, a code) are typed here and sent to the
+        // process. Enabled only while a terminal login runs; agent-type
+        // methods have no process to feed and leave it disabled.
+        JLabel inputTitle = new JLabel("<html>If the login asks for input (a token, a code), type it here: "
+                + "Send writes the line to the login process.</html>");
+        sendButton = UIUtils.createButton("Send", null, this::sendLoginInput);
+        sendButton.setEnabled(false);
+        loginInput.setEnabled(false);
+        JPanel inputRow = new JPanel(new BorderLayout(8, 0));
+        inputRow.setOpaque(false);
+        inputRow.add(loginInput, BorderLayout.CENTER);
+        inputRow.add(sendButton, BorderLayout.EAST);
+        JPanel inputBlock = new JPanel(new BorderLayout(0, 4));
+        inputBlock.setOpaque(false);
+        inputBlock.add(inputTitle, BorderLayout.NORTH);
+        inputBlock.add(inputRow, BorderLayout.CENTER);
         JPanel outputBlock = new JPanel(new BorderLayout(0, 4));
         outputBlock.setOpaque(false);
         outputBlock.add(outputTitle, BorderLayout.NORTH);
         outputBlock.add(outputPane, BorderLayout.CENTER);
+        outputBlock.add(inputBlock, BorderLayout.SOUTH);
         center.add(outputBlock, BorderLayout.CENTER);
         contentPane.add(center, BorderLayout.CENTER);
 
@@ -256,9 +290,24 @@ public class JIPipeDesktopAcpAuthDialog extends JDialog {
     /**
      * The terminal-type leg: the agent binary runs again, interactively, and
      * exit 0 reconnects the agent before the dialog closes with success.
+     * The process's stdin is a pipe: while it runs, the input row feeds it
+     * one line per Send (token prompts, URL and device-code confirmations).
+     * A full-screen TUI login does not work through a pipe; the timeout
+     * diagnostic names the alternative (the agent's own login command in a
+     * terminal).
      */
     private void runTerminalLogin(AcpSchema.AuthMethodTerminal method) {
-        int exitCode = AcpTerminalLoginRunner.run(config, method, this::appendLine);
+        AcpTerminalLoginRunner.LoginProcess login = AcpTerminalLoginRunner.start(config, method, this::appendLine);
+        activeLogin.set(login);
+        SwingUtilities.invokeLater(() -> setLoginInputEnabled(true));
+        int exitCode = login.waitFor();
+        activeLogin.set(null);
+        SwingUtilities.invokeLater(() -> setLoginInputEnabled(false));
+        if (login.endedAtTimeout()) {
+            appendLine("The login process did not finish within " + AcpTerminalLoginRunner.TIMEOUT_SECONDS
+                    + " seconds; if it asked for input, type it above, or run the agent's login command "
+                    + "in your own terminal.");
+        }
         if (exitCode != 0) {
             String exit = "The login process ended with exit code " + exitCode;
             SwingUtilities.invokeLater(() -> loginFailed(exit));
@@ -299,6 +348,34 @@ public class JIPipeDesktopAcpAuthDialog extends JDialog {
         for (JRadioButton radio : radioButtons) {
             radio.setEnabled(enabled);
         }
+    }
+
+    /**
+     * Enables or disables the login process's input row (field and Send).
+     * Separate from {@link #setControlsEnabled}: the row follows the
+     * terminal login's lifetime, not the method buttons'.
+     */
+    private void setLoginInputEnabled(boolean enabled) {
+        loginInput.setEnabled(enabled);
+        sendButton.setEnabled(enabled);
+    }
+
+    /**
+     * The Send action: writes the typed line to the login process's stdin
+     * (the process reads line by line). A no-op when no terminal login runs
+     * or the line is blank.
+     */
+    private void sendLoginInput() {
+        AcpTerminalLoginRunner.LoginProcess login = activeLogin.get();
+        if (login == null) {
+            return;
+        }
+        String line = loginInput.getText();
+        if (line == null || line.isBlank()) {
+            return;
+        }
+        login.writeLine(line);
+        loginInput.setText("");
     }
 
     /**

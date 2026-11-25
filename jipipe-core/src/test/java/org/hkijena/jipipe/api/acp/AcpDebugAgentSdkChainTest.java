@@ -51,7 +51,10 @@ class AcpDebugAgentSdkChainTest {
 
         // The agent's slash commands arrive through the protocol's
         // available_commands_update (the chat's commands popup reads them
-        // from the handle - NOT from a hardcoded per-agent map).
+        // from the handle - NOT from a hardcoded per-agent map). The update
+        // is asynchronous: it can land after open() returns, so await it
+        // instead of racing it.
+        awaitAdvertisedCommands(handle);
         assertFalse(handle.getCommands().isEmpty(), "the agent advertises its slash commands");
         assertTrue(handle.getCommands().stream().anyMatch(c -> "help".equals(c.name())),
                 "the command names arrive without the leading slash: " + handle.getCommands());
@@ -88,6 +91,22 @@ class AcpDebugAgentSdkChainTest {
         assertTrue(received.toString().contains("Available commands"), "the /help answer must arrive");
         handle.close();
         connection.close();
+    }
+
+    /**
+     * Bounded await for the agent's asynchronous available_commands_update:
+     * the advertisement can land after open() returns (it raced the
+     * assertion here once). Polls every 50 ms up to 5 seconds; a
+     * still-empty command list fails with the reason named. The assertions
+     * after the await are unchanged - only the wait is new.
+     */
+    private static void awaitAdvertisedCommands(AcpSessionManager.AcpSession handle) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (handle.getCommands().isEmpty() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50);
+        }
+        assertFalse(handle.getCommands().isEmpty(),
+                "the agent's available_commands_update did not arrive within 5 seconds");
     }
 
     /**

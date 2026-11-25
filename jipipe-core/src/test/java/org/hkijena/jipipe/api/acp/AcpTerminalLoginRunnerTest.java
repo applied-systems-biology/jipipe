@@ -51,4 +51,35 @@ class AcpTerminalLoginRunnerTest {
         assertTrue(lines.stream().anyMatch(line -> line.contains("login-ok")),
                 "the process signals its success: " + lines);
     }
+
+    /**
+     * The stdin-write gate: the runner hands out a {@link LoginProcess}
+     * whose {@code writeLine} feeds the login process's stdin while it runs
+     * (an interactive login asks for a token, a URL confirmation). The debug
+     * agent's login leg with {@code JIPIPE_DEBUG_AGENT_LOGIN_STDIN=1} reads
+     * one line from stdin and echoes it back, so the round trip is asserted
+     * headlessly with no platform coupling.
+     */
+    @Test
+    void writesALineToTheLoginProcessStdin(@TempDir Path tempUserDir) throws Exception {
+        AcpLaunchConfig config = AcpDebugAgent.launchConfig(tempUserDir);
+        AcpSchema.AuthMethod method = new ObjectMapper().readValue(
+                "{\"type\":\"terminal\",\"id\":\"terminal-login\",\"name\":\"Terminal login\","
+                        + "\"description\":\"Sign in from the terminal\","
+                        + "\"args\":[],"
+                        + "\"env\":{\"JIPIPE_DEBUG_AGENT_LOGIN\":\"1\","
+                        + "\"JIPIPE_DEBUG_AGENT_LOGIN_STDIN\":\"1\"}}",
+                AcpSchema.AuthMethod.class);
+        AcpSchema.AuthMethodTerminal terminal = (AcpSchema.AuthMethodTerminal) method;
+
+        List<String> lines = new CopyOnWriteArrayList<>();
+        AcpTerminalLoginRunner.LoginProcess login = AcpTerminalLoginRunner.start(config, terminal, lines::add);
+        login.writeLine("paste-token-12345");
+        int exitCode = login.waitFor();
+
+        assertEquals(0, exitCode, "the login process exits 0");
+        assertFalse(login.endedAtTimeout(), "the login was not killed at the timeout");
+        assertTrue(lines.stream().anyMatch(line -> line.contains("login-stdin: paste-token-12345")),
+                "the written line (with its newline) reached the process stdin: " + lines);
+    }
 }

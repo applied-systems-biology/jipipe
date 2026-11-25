@@ -37,6 +37,16 @@ import java.util.function.Consumer;
  * run is bounded: a process that outlives {@link #TIMEOUT_SECONDS} is killed
  * and the run reports a non-zero exit code.
  * <p>
+ * <b>Stdin is a pipe.</b> The login process has no terminal: its stdin is a
+ * pipe the caller can feed line by line through
+ * {@link LoginProcess#writeLine} (token prompts, "paste your token" flows,
+ * URL and device-code confirmations). A plain {@link #run} leaves the pipe
+ * unwritten, so a login that asks for keystrokes hangs until the timeout.
+ * <b>Full-screen interactive TUI logins are not supported</b>: their
+ * terminal manipulation (cursor moves, full-screen redraws) does not work
+ * through a pipe. For such a login, the user runs the agent's own login
+ * command in a real terminal.
+ * <p>
  * Blocking: call it from a worker thread, never the event dispatch thread.
  */
 public final class AcpTerminalLoginRunner {
@@ -62,6 +72,9 @@ public final class AcpTerminalLoginRunner {
      * environment (inheriting this JVM's environment like the launch config
      * says), with the method's {@code env} entries added on top, overriding
      * same-named launch config entries (the protocol's rule).
+     * <p>
+     * The process's stdin is a pipe no one writes to: use {@link #start}
+     * when the login may ask for input.
      *
      * @param config     the agent's launch config (command and arguments)
      * @param method     the terminal-type auth method (args and env)
@@ -73,6 +86,30 @@ public final class AcpTerminalLoginRunner {
      * @throws IllegalArgumentException when the config has no command
      */
     public static int run(AcpLaunchConfig config, AcpSchema.AuthMethodTerminal method, Consumer<String> outputLine) {
+        return start(config, method, outputLine).waitFor();
+    }
+
+    /**
+     * Starts the login process without waiting for it: the returned
+     * {@link LoginProcess} lets the caller feed the process's stdin while it
+     * runs ({@link LoginProcess#writeLine}) and then block for the exit code
+     * ({@link LoginProcess#waitFor}). The command and environment are built
+     * like {@link #run} documents; the reader thread for the merged output
+     * starts here.
+     *
+     * @param config     the agent's launch config (command and arguments)
+     * @param method     the terminal-type auth method (args and env)
+     * @param outputLine the consumer of the merged stdout/stderr lines; called
+     *                   from the reader thread, so the consumer must be
+     *                   thread-safe and must not block long
+     * @return the handle of the login process; when the process could not be
+     *         started, a failed handle whose {@link LoginProcess#waitFor}
+     *         reports {@link #EXIT_CODE_TIMEOUT} (the reason went to the
+     *         output consumer)
+     * @throws IllegalArgumentException when the config has no command
+     */
+    public static LoginProcess start(AcpLaunchConfig config, AcpSchema.AuthMethodTerminal method,
+                                     Consumer<String> outputLine) {
         if (config == null) {
             throw new IllegalArgumentException("Config must not be null");
         }
@@ -102,33 +139,105 @@ public final class AcpTerminalLoginRunner {
         } catch (Exception e) {
             String detail = e.getMessage() == null ? e.toString() : e.getMessage();
             accept(outputLine, "Cannot start the login process: " + detail);
-            return EXIT_CODE_TIMEOUT;
+            return LoginProcess.failed();
         }
         // The reader runs beside the wait so a chatty login cannot deadlock
         // the run (a full pipe would block the process on write).
         Thread reader = new Thread(() -> readLines(process, outputLine), "ACP terminal login reader");
         reader.setDaemon(true);
         reader.start();
-        boolean finished;
-        try {
-            finished = process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            process.destroyForcibly();
-            accept(outputLine, "The login was interrupted");
-            return EXIT_CODE_TIMEOUT;
+        return new LoginProcess(process, reader, outputLine);
+    }
+
+    /**
+     * The handle of a started login process: feeds the process's stdin (the
+     * lines an interactive login asks for) and waits for the exit code.
+     * Engine level, thread-safe: {@code writeLine} can be called from any
+     * thread while the login runs.
+     */
+    public static final class LoginProcess {
+
+        private final Process process;
+        private final Thread reader;
+        private final Consumer<String> outputLine;
+        private volatile boolean endedAtTimeout = false;
+
+        private LoginProcess(Process process, Thread reader, Consumer<String> outputLine) {
+            this.process = process;
+            this.reader = reader;
+            this.outputLine = outputLine;
         }
-        if (!finished) {
-            process.destroyForcibly();
-            accept(outputLine, "The login process was ended at the " + TIMEOUT_SECONDS + " seconds bound");
-            return EXIT_CODE_TIMEOUT;
+
+        private static LoginProcess failed() {
+            return new LoginProcess(null, null, line -> {
+            });
         }
-        try {
-            reader.join(5_000L);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+
+        /**
+         * Whether the process was killed at the {@link #TIMEOUT_SECONDS}
+         * bound (the caller can tell a timeout apart from an exit code).
+         */
+        public boolean endedAtTimeout() {
+            return endedAtTimeout;
         }
-        return process.exitValue();
+
+        /**
+         * Writes one line to the process's stdin: the line, a newline, and a
+         * flush (the process reads line by line). A no-op when the process
+         * never started or has ended meanwhile (its stdin pipe is closed):
+         * the exit code carries the result, a late write is not an error.
+         *
+         * @param line the line to write, without a trailing newline
+         */
+        public void writeLine(String line) {
+            if (process == null) {
+                return;
+            }
+            try {
+                process.getOutputStream()
+                        .write((line + "\n").getBytes(StandardCharsets.UTF_8));
+                process.getOutputStream().flush();
+            } catch (Exception e) {
+                // The process ended and its stdin pipe is closed: a late
+                // write is a no-op, the exit code carries the result.
+            }
+        }
+
+        /**
+         * Blocks until the process ends (or the timeout kills it) and
+         * returns the exit code. The reader thread is joined briefly so the
+         * streamed output is complete when this returns.
+         *
+         * @return the process exit code, or {@link #EXIT_CODE_TIMEOUT} when
+         *         the process was killed at the timeout (or never started,
+         *         or the wait was interrupted)
+         */
+        public int waitFor() {
+            if (process == null) {
+                return EXIT_CODE_TIMEOUT;
+            }
+            boolean finished;
+            try {
+                finished = process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                process.destroyForcibly();
+                accept(outputLine, "The login was interrupted");
+                return EXIT_CODE_TIMEOUT;
+            }
+            if (!finished) {
+                endedAtTimeout = true;
+                process.destroyForcibly();
+                accept(outputLine, "The login process was ended at the " + TIMEOUT_SECONDS + " seconds bound");
+                return EXIT_CODE_TIMEOUT;
+            }
+            try {
+                reader.join(5_000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return process.exitValue();
+        }
     }
 
     private static void readLines(Process process, Consumer<String> outputLine) {

@@ -149,9 +149,9 @@ class AcpAgentContextShipSetTest {
      * The enumeration below is the whole check: this test walks the pinned ids
      * and loads each resource, so it cannot see an orphan skill directory
      * under {@code context/skills/} that is not in the provisioner's
-     * SKILL_IDS. An orphan cannot ship silently unless someone extends
-     * SKILL_IDS without adding the resource - both pins share one owner (the
-     * constant), so keep them in sync when adding a skill.
+     * SKILL_IDS. The drift between this list and the provisioner's constant
+     * is closed by {@link #provisionerSkillIdsMatchTheShipSet()}: extending
+     * one side without the other fails there.
      */
     @Test
     void shipsExactlyTheSevenSkills() throws IOException {
@@ -161,6 +161,17 @@ class AcpAgentContextShipSetTest {
             assertTrue(seen.add(id), "duplicate skill id " + id);
         }
         assertEquals(EXPECTED_IDS.size(), seen.size(), "the ship set must contain exactly the seven pinned ids");
+    }
+
+    /**
+     * The parity pin: the provisioner's SKILL_IDS and this test's
+     * EXPECTED_IDS are two hand-ordered lists that must stay the same list
+     * (both orderings are load-bearing, so the comparison is order-sensitive).
+     */
+    @Test
+    void provisionerSkillIdsMatchTheShipSet() {
+        assertEquals(EXPECTED_IDS, AcpAgentContextProvisioner.SKILL_IDS,
+                "the provisioner's SKILL_IDS must be exactly the pinned ship set, in the same order");
     }
 
     @Test

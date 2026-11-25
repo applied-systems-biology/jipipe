@@ -98,7 +98,8 @@ public class ArrangeOperations {
                     + "footprints: the widest and tallest arranged node plus a 1-cell border and a gap, so nodes never "
                     + "overlap. This rewrites every stored position: do not use it to fix a single "
                     + "node - move_node places one node. PREVIEW BY DEFAULT: nothing is written unless apply is true - "
-                    + "arranging is not recoverable, so inspect the proposal first. Canvas notes and comments are "
+                    + "an apply records the previous positions in the undo history, but inspect the proposal first. "
+                    + "Canvas notes and comments are "
                     + "excluded from the layout and keep their positions";
         }
 
