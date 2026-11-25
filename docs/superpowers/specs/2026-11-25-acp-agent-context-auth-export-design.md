@@ -454,6 +454,22 @@ found while tracing the compartment path and rides with this item.
 
 ## Deferred (with reasons)
 
+- Client-side `terminal/*`: feature-sized subsystem, no current consumer.
+- Attachment gating on `promptCapabilities`: nothing to gate; attachments are path references.
+- Auth-state display in picker/settings.
+
+## Wave record (2026-11-25)
+
+All nine tasks shipped; final whole-wave review returned "with fixes", and the fix wave (63baee1dd0) closed every finding (re-review: all addressed, no new Critical/Important). Suites at close: core 2047 run / 0 failures (2 known env-conditional skips), launcher 173 / 0 failures. Commits: d046db225a..63baee1dd0 (20 + the fix wave).
+
+Shipped: picker search control; live session metadata (titles, updatedAt) with sink disposal; unknown-update debug log; compartment removal and disconnect as dedicated Ask-permission operations with real events and the boundary guard; history-journal parity (`snapshotSync`, "Agent: <op>" entries, rapid-fire safe); the working spinner; transcript export (JSON/Markdown with suggested file name); the skill read-back operations (`list_skills`, `load_skill`) and traversal-safe catalog; provisioning of AGENTS.md/CLAUDE.md plus the seven skills (content facts pinned against the registry dump and the knowledge enums); the auth flow (`authMethods`, `auth.terminal`, non-fallbackable typed exception, visible terminal login with an interactive stdin row, connection restart) with the debug agent's two simulated legs.
+
+Accepted deviations from "user files are untouched" (documented, pinned by tests): the upsert normalizes AGENTS.md/CLAUDE.md line endings to LF (text preserved; CRLF pinned by test), and a stray begin marker without its end marker causes the NEXT run to treat everything from the stray marker to the end marker as managed (documented; keep marker pairs balanced). The upsert writes only when content differs.
+
+Eye-test list for the project owner (the standing no-Swing-tests ruling): live opencode session (seven skills listed by the agent, `AGENTS.md`/`CLAUDE.md`/`.opencode/skills/` appear in the project directory, the blob-images prompt uses `query_graph` instead of unzipping); the working spinner under `/slow`; the export dialog with its suggested file name; the auth dialog walkthrough with opencode logged out (agent-type and, if available, terminal-type login; the interactive input row); session titles updating live in the session list.
+
+Deferred at wave close (the ledger in .superpowers/sdd holds the full per-task list; highlights): the UI's own async undo race (pre-existing, needs the owner's decision on the Feb 2025 perf tradeoff); interactive TUI logins via the dialog (token/URL/device-code flows work; full TUI needs the agent's own terminal); the auth timeout diagnostic wording and the EDT pipe-write nit; catalog symlink containment is lexical; the arrange/metadata/rot-check precision nits.
+
 - **Agent capability parity (user principle, 2026-11-25):** the agent can only
   do things the user can do. The capability surface audit passed: every
   registered operation maps to a UI action (node/graph/parameter/compartment
