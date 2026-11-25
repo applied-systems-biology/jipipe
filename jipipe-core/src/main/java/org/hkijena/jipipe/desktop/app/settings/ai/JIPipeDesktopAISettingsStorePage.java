@@ -27,6 +27,7 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopSettingsTab;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCard;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCardGrid;
+import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopViewportTrackingPanel;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.utils.UIUtils;
@@ -111,7 +112,13 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
     }
 
     private JComponent buildContent(JIPipeDesktopWorkbench workbench, Runnable afterInstall) {
-        JPanel content = new JPanel(new GridBagLayout());
+        // The content must track the scroll viewport's width (the FormPanel
+        // pattern): a plain panel keeps the view at its historical maximum
+        // width (the wrapping text areas' self-referential preferred widths),
+        // so the page grew with the pane and never shrank back - the agents
+        // search row was the visible symptom.
+        JPanel content = new JIPipeDesktopViewportTrackingPanel();
+        content.setLayout(new GridBagLayout());
         content.setOpaque(false);
         content.setBorder(UIUtils.createEmptyBorder(8));
 
