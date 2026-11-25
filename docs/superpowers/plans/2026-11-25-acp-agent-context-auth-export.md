@@ -174,6 +174,78 @@ git commit -m "fix(#1376): compartment removal asks for its own permission and r
 
 ---
 
+### Task 2b: Compartment disconnect - dedicated operation, permission, boundary guard
+
+**Files:**
+- Create: `jipipe-core/src/main/java/org/hkijena/jipipe/api/automation/operations/CompartmentDisconnectOperations.java` (or fold into `CompartmentOperations.java` from Task 2 if it exists by then - prefer folding)
+- Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/api/automation/JIPipeAutomationAPI.java` (add `disconnectCompartment`, guard the generic connection removal)
+- Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/plugins/automation/AutomationPlugin.java`
+- Test: `jipipe-core/src/test/java/org/hkijena/jipipe/api/automation/CompartmentDisconnectTest.java`
+
+**Interfaces:**
+- Consumes: `JIPipeProject.getCompartmentGraph()`, `JIPipeGraph.disconnect(JIPipeGraphConnection, boolean)`, `updateCompartmentVisibility()` (runs on compartment graph change), `IOInterfaceAlgorithm`, `ConnectionChangedEvent(projectId, source, sourceSlot, target, targetSlot, action)`.
+- Produces: operation id `graph.disconnect_compartment`; `JIPipeAutomationAPI.disconnectCompartment(AutomationContext ctx, String sourceCompartmentId, String targetCompartmentId, String outputSlotName)` (slot name nullable when the source has exactly one output).
+
+**Controller rulings baked in (from the spec):** removal (Task 2) and disconnect are separate operations, each default Ask. The generic connection-removal operation refuses edges whose source node is a `JIPipeProjectCompartmentOutput`, directing the agent to `graph.disconnect_compartment`; plain `IOInterfaceAlgorithm` nodes stay freely editable. UI behavior unchanged.
+
+- [ ] **Step 1: Write the failing tests**
+
+```java
+@Test
+void disconnectRunsTheCompartmentCascadeAndEmitsEvents() {
+    // compartment A with one output feeding compartment B through the boundary node
+    List<Object> busEvents = new ArrayList<>();
+    ctx.getEventBus().subscribe(busEvents::add);
+    JIPipeAutomationAPI.disconnectCompartment(ctx, compartmentA, compartmentB, null);
+    // cascade: the boundary node's main-graph edges into B are gone
+    assertTrue(graph.getOutputOutgoingTargetSlots(boundaryOutputSlot).isEmpty(),
+            "the invalidated main-graph edges are force-disconnected");
+    // transfer: an IOInterfaceAlgorithm now sits at the boundary in B
+    assertTrue(graph.getGraphNodes().stream().anyMatch(n -> n instanceof IOInterfaceAlgorithm
+            && n.getCompartmentUUIDInParentGraph().equals(compartmentBUuid)));
+    // bus: one ConnectionChangedEvent with action "removed" for the severed compartment connection
+    assertTrue(busEvents.stream().anyMatch(e -> e instanceof ConnectionChangedEvent
+            && "removed".equals(((ConnectionChangedEvent) e).getAction())));
+}
+
+@Test
+void genericConnectionRemovalRefusesLiveBoundaryEdges() {
+    assertThrows(IllegalArgumentException.class,
+            () -> JIPipeAutomationAPI.removeConnection(ctx, boundaryNodeId, outputSlotName, targetNodeId, inputSlotName),
+            "the agent must be routed to graph.disconnect_compartment");
+}
+
+@Test
+void ioInterfaceEdgesStayEditable() {
+    // after the disconnect, removing an IOInterface edge through the generic op succeeds
+    assertDoesNotThrow(() -> JIPipeAutomationAPI.removeConnection(ctx, ioInterfaceId, out, targetId, in));
+}
+```
+
+- [ ] **Step 2: Run, confirm failure** (`disconnectCompartment` missing).
+
+- [ ] **Step 3: Implement**
+
+`disconnectCompartment`: resolve both compartments (`findCompartment`), locate the compartment graph edge from the source's output slot (by name, or the single output) to the target's first input slot (missing edge: `IllegalArgumentException` naming both compartments); snapshot the main-graph edges that will be invalidated; call `compartmentGraph.disconnect(connection, true)` - the project's own listener runs `updateCompartmentVisibility()`, which force-disconnects and inserts the IO interface; verify the cascade happened (an `IOInterfaceAlgorithm` exists in the target compartment where the boundary fed it) and throw `IllegalStateException` if not; publish one `ConnectionChangedEvent(projectId, sourceCompartmentUuid, outputSlotName, targetCompartmentUuid, "input", "removed")`.
+
+Generic connection removal guard: in the operation that disconnects main-graph edges, when the source node is a `JIPipeProjectCompartmentOutput`, throw `IllegalArgumentException("... use graph.disconnect_compartment ...")` BEFORE touching the graph.
+
+- [ ] **Step 4: Run the test class, green** (plus the Task 2 classes to prove no interference).
+
+Run: `mvn test -pl jipipe-core -Dtest='CompartmentDisconnectTest,CompartmentRemovalTest,AutomationPermissionServiceTest' -Dsurefire.failIfNoSpecifiedTests=false`
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add jipipe-core/src/main/java/org/hkijena/jipipe/api/automation/operations/CompartmentOperations.java \
+        jipipe-core/src/main/java/org/hkijena/jipipe/api/automation/JIPipeAutomationAPI.java \
+        jipipe-core/src/main/java/org/hkijena/jipipe/plugins/automation/AutomationPlugin.java \
+        jipipe-core/src/test/java/org/hkijena/jipipe/api/automation/CompartmentDisconnectTest.java
+git commit -m "feat(#1376): compartment disconnect runs the real cascade behind its own permission"
+```
+
+---
+
 ### Task 3: Working spinner at the transcript end
 
 **Files:**

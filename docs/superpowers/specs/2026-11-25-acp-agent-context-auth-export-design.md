@@ -42,6 +42,9 @@ fix wave get picked up where they are still real (see "Inventory quickies").
   settings agent page (`JIPipeDesktopSearchTextField`), for consistency.
 - Compartment removal from MCP asks for its own permission (default Ask) and
   refreshes the open UI and connected agents.
+- Compartment disconnect through MCP runs the real cascade (visibility,
+  forced disconnects, IO-interface transfer) behind its own Ask permission, and
+  the generic connection-removal path no longer bypasses it at a live boundary.
 
 ## Non-goals and anti-goals
 
@@ -316,6 +319,54 @@ other operation; they appear in the MCP tool catalog automatically
 This item lands BEFORE the provisioning item in build order, so the skills have
 a transport when they first ship.
 
+### Compartment disconnect: dedicated permission, the real cascade, and the boundary guard (user-reported, severity raised by the user)
+
+Compartment DISCONNECT is not compartment removal. Users sever a
+compartment-to-compartment connection (the compartment graph edge from the
+source compartment's output to the target compartment), which cascades:
+the output node's visibility is recomputed, main-graph edges that are no longer
+valid are force-disconnected, and an `IOInterfaceAlgorithm` node is inserted at
+the affected boundary (the transfer to IO interface). This cascade lives in
+`JIPipeProject.updateCompartmentVisibility()`, driven by every compartment
+graph change. Because it restructures OTHER compartments, disconnect is a
+higher-severity operation than a plain node disconnect.
+
+Two defects on the MCP path:
+
+1. **No dedicated operation or permission.** External MCP always operates on
+   the main graph (`AutomationContext.getGraph()`; the graph override is
+   internal-only), so an agent disconnects compartments by severing a
+   `JIPipeProjectCompartmentOutput` boundary edge with the generic connection
+   operation. That end-run skips the cascade entirely: no visibility update, no
+   IO interface transfer, no compartment events - the pipeline is left in the
+   broken half-state the user reported. Fix, two parts:
+   - a dedicated operation `graph.disconnect_compartment` (stable literal,
+     default **Ask**) that performs the disconnect the UI way: sever the
+     compartment graph edge, let `updateCompartmentVisibility()` run the
+     cascade, and publish one
+     `ConnectionChangedEvent(projectId, sourceCompartment, sourceSlotName,
+     targetCompartment, targetSlotName, "removed")` per severed connection
+     (the existing bus event vocabulary; no new class);
+   - a guard on the generic connection-removal operation: when the edge's
+     source node is a `JIPipeProjectCompartmentOutput` (a live compartment
+     boundary; after a disconnect the boundary is a plain `IOInterfaceAlgorithm`
+     and stays freely editable), refuse with an error directing the agent to
+     `graph.disconnect_compartment`. UI behavior is unchanged: this governs the
+     agent path only.
+2. **Event discipline (the deja lesson from the move_node fix):** automation
+   mutations must leave the graph-event state such that open canvases refresh.
+   The compartment graph disconnect fires its own `GraphChangedEvent` (the
+   project listener cascades), and the cascade's final main-graph
+   `GraphChangedEvent` refreshes the pipeline canvas. The new task pins both
+   with tests: after `graph.disconnect_compartment`, the target compartment
+   contains an `IOInterfaceAlgorithm` where the boundary was, the invalidated
+   main-graph edges are gone, and both graph-changed events fired.
+
+Ruling (user-confirmed): compartment REMOVAL keeps its own dedicated
+permission (`graph.remove_compartment`, Task 2) and is unaffected by this
+item; disconnect gets its own operation, its own permission, and the boundary
+guard.
+
 ### Compartment removal: dedicated permission + missing events (user-reported)
 
 Two confirmed defects on the compartment removal path:
@@ -371,6 +422,7 @@ found while tracing the compartment path and rides with this item.
 
 1. Inventory quickies + picker search control (small, independent).
 2. Compartment removal permission and events (engine + operation + tests).
+2b. Compartment disconnect: dedicated operation + permission, boundary guard, cascade pinned by tests.
 3. Working spinner.
 4. Transcript export.
 5. Skill discovery operations (`list_skills`, `load_skill`).
