@@ -167,6 +167,23 @@ Progressive disclosure is the point of the split, so nothing loads eagerly:
   (`jipipe-image-analysis`): never reimplement a node's logic in a script; run
   the pipeline and read diagnostics.
 
+**Validation by visualization (user requirement from a colleague's procedure).**
+An agent result the user cannot see is not validated. The analysis-carrying
+skills (`jipipe-image-analysis`, `jipipe-data-tables`,
+`jipipe-machine-learning`) each carry a mandatory "Validate visually" section:
+after each analysis stage, the agent adds or points to a visual artifact - a
+plot node on the measured table, an overlay/export of the segmentation on the
+input image, a histogram of the result distribution - and names the concrete
+mechanics (the plotting nodes, the Render/Viewer/Screenshot MCP operations) so
+both the agent and the user can check what the pipeline actually produces,
+before the agent declares the task done. `jipipe-visualization` is the
+mechanics home (HOW to plot well); the rule of WHEN (always, at validation
+points) lives in the analysis skills. The `AGENTS.md` managed block states the
+culture once, generically: prefer pipelines whose intermediate and final
+results are visible (plots, overlays, exports); numbers without a view are not
+validation. The ship-set test pins the section's presence in the three
+analysis skills.
+
 The skill bodies are separate classpath resources under
 `org/hkijena/jipipe/api/acp/context/skills/<skill-id>/SKILL.md` (frontmatter:
 name, description); the provisioner writes each into
