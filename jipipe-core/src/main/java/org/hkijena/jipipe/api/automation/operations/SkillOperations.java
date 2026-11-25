@@ -17,20 +17,23 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.hkijena.jipipe.api.acp.AcpAgentContextDirectories;
 import org.hkijena.jipipe.api.acp.AcpAgentSkillCatalog;
 import org.hkijena.jipipe.api.automation.AutomationContext;
 import org.hkijena.jipipe.api.automation.AutomationOperation;
 import org.hkijena.jipipe.api.automation.AutomationOperationCategory;
 import org.hkijena.jipipe.api.automation.AutomationSchemaSpec;
+import org.hkijena.jipipe.api.project.JIPipeProject;
 
 import java.nio.file.Path;
 import java.util.List;
 
 /**
  * Built-in skill discovery operations: the read-back of the agent skills the
- * provisioner writes into the project work directory
- * ({@code .opencode/skills/<id>/SKILL.md}). Both operations are read-only;
- * a missing work directory or skills directory is an empty result, never an error.
+ * provisioner writes into the ACP context directory (the project's workspace
+ * base directory, the same cwd new ACP sessions get, via
+ * {@link AcpAgentContextDirectories}). Both operations are read-only; a
+ * missing context directory or skills directory is an empty result, never an error.
  */
 public class SkillOperations {
 
@@ -117,12 +120,13 @@ public class SkillOperations {
     }
 
     /**
-     * The catalog's context directory: the open project's work directory.
-     * A null project or work directory (unsaved project) fails closed in the
-     * catalog (empty results), so no null check is needed here.
+     * The catalog's context directory: the open project's ACP context directory
+     * (the workspace base directory, the agent cwd). A null project fails
+     * closed in the catalog (empty results), so no directory is resolved here.
      */
     private static Path contextDirectory(AutomationContext ctx) {
-        return ctx.getProject() == null ? null : ctx.getProject().getWorkDirectory();
+        JIPipeProject project = ctx.getProject();
+        return project == null ? null : AcpAgentContextDirectories.contextDirectory(project);
     }
 
     private static String availableIds(AutomationContext ctx) {

@@ -35,10 +35,10 @@ import org.hkijena.jipipe.api.project.JIPipeArchiveProjectToDirectoryRun;
 import org.hkijena.jipipe.api.project.JIPipeArchiveProjectToZIPRun;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
+import org.hkijena.jipipe.api.acp.AcpAgentContextDirectories;
 import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
 import org.hkijena.jipipe.api.acp.AcpTranscriptEntry;
 import org.hkijena.jipipe.api.project.jipx.JIPipeProjectFairCheck;
-import org.hkijena.jipipe.api.project.jipx.JIPipeProjectWorkspace;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
 import org.hkijena.jipipe.api.service.events.JIPipePluginRegisteredEvent;
 import org.hkijena.jipipe.api.service.events.JIPipePluginRegisteredEventListener;
@@ -844,14 +844,11 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
     /**
      * The working directory for new ACP sessions: the project's workspace
      * base directory when available, else the project's temporary base
-     * directory.
+     * directory. Delegates to the shared ACP context directory helper, so the
+     * agent cwd and the automation read-backs resolve the same tree.
      */
     private Path resolveAcpCwd() {
-        JIPipeProjectWorkspace workspace = getProject().getWorkspace();
-        if (workspace != null && workspace.getBaseDirectory() != null) {
-            return workspace.getBaseDirectory();
-        }
-        return getProject().getTemporaryBaseDirectory();
+        return AcpAgentContextDirectories.contextDirectory(getProject());
     }
 
     /**

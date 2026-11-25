@@ -16,6 +16,7 @@ package org.hkijena.jipipe.api.acp;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -24,14 +25,16 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 /**
- * Reads back the agent skills provisioned into a context directory (the
- * project work directory): {@code <contextDir>/.opencode/skills/<id>/SKILL.md}
- * as the provisioner writes it. Plain Java (no Swing), path-based, so tests
- * can point it at a temporary directory.
+ * Reads back the agent skills provisioned into a context directory (the ACP
+ * context directory, see {@link AcpAgentContextDirectories}):
+ * {@code <contextDir>/.opencode/skills/<id>/SKILL.md} as the provisioner
+ * writes it. Plain Java (no Swing), path-based, so tests can point it at a
+ * temporary directory.
  * <p>
  * Every failure fails closed: a null context directory, a missing skills
- * directory, an unreadable file, an unknown id, and a malformed frontmatter
- * yield an empty list or an empty Optional, never a throw.
+ * directory, an unreadable file, an unknown id, an id that is not a plain
+ * directory name or resolves outside the skills root, and a malformed
+ * frontmatter yield an empty list or an empty Optional, never a throw.
  */
 public final class AcpAgentSkillCatalog {
 
@@ -89,14 +92,19 @@ public final class AcpAgentSkillCatalog {
      *
      * @param contextDir the context directory (may be null or without a skills directory)
      * @param id         the skill id (the directory name, as {@link #list(Path)} reports it)
-     * @return the body, or empty when the id is unknown or the skill file is malformed
+     * @return the body, or empty when the id is unknown, refused (not a plain
+     *         directory name inside the skills root), or the skill file is malformed
      */
     public static Optional<String> body(Path contextDir, String id) {
         Path skillsRoot = skillsRoot(contextDir);
-        if (skillsRoot == null || !isPlainDirectoryName(id)) {
+        if (skillsRoot == null) {
             return Optional.empty();
         }
-        return parse(skillsRoot.resolve(id).resolve("SKILL.md")).map(ParsedSkill::body);
+        Path skillDirectory = containedChild(skillsRoot, id);
+        if (skillDirectory == null) {
+            return Optional.empty();
+        }
+        return parse(skillDirectory.resolve("SKILL.md")).map(ParsedSkill::body);
     }
 
     private static Path skillsRoot(Path contextDir) {
@@ -108,12 +116,34 @@ public final class AcpAgentSkillCatalog {
     }
 
     /**
-     * @param id a candidate skill id
-     * @return true when the id is a plain directory name (no path traversal:
-     *         non-blank, no path separators, no parent references)
+     * Resolves a skill id to its directory under the skills root, refusing
+     * everything that could leave the root. The containment check is on the
+     * NORMALIZED path (not on the id's spelling), which also covers Windows
+     * drive and device prefixes such as {@code "C:Users"}, where resolving
+     * would jump out of the root on a rooted drive-relative path.
+     *
+     * @param skillsRoot the skills root (absolute or relative, not null)
+     * @param id         a candidate skill id
+     * @return the directory, or null when the id is blank, not a plain
+     *         directory name, invalid on this platform, or resolves
+     *         outside the skills root
      */
-    private static boolean isPlainDirectoryName(String id) {
-        return id != null && !id.isBlank() && !id.contains("/") && !id.contains("\\") && !id.contains("..");
+    private static Path containedChild(Path skillsRoot, String id) {
+        if (id == null || id.isBlank() || id.contains("/") || id.contains("\\")) {
+            return null;
+        }
+        Path directory;
+        try {
+            Path root = skillsRoot.toAbsolutePath().normalize();
+            Path resolved = root.resolve(id).normalize();
+            if (!resolved.startsWith(root) || root.equals(resolved)) {
+                return null;
+            }
+            directory = resolved;
+        } catch (InvalidPathException e) {
+            return null;
+        }
+        return directory;
     }
 
     /**
