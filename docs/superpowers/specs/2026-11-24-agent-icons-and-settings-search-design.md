@@ -129,3 +129,36 @@ Additional deferred minors from this wave (all CAN RIDE):
 - Other plain-panel scroll hosts may carry the same width ratchet (the project
   overview's center panel was not audited); a sweep could migrate them to
   `JIPipeDesktopViewportTrackingPanel`.
+
+## Chat commands + unpresented protocol info (2026-11-25)
+
+`a40606d899`: the chat's commands popup iterated the mock agent's hardcoded
+`AcpDebugAgentProcess.COMMANDS` for every agent. ACP answers exactly this with
+the `available_commands_update` session update (full-replace list, names
+without the slash, optional input hints). The session handle now captures the
+protocol's control-plane updates before the transcript path
+(`AcpSession.captureProtocolState`): the command list (the popup reads it
+live), agent-initiated mode switches and config option changes (previously
+only client-initiated answers updated the state), and the session title. The
+debug agent advertises its own commands through the same update; an agent
+that advertises nothing shows a disabled note. Chain test pins the
+advertising end to end.
+
+Still NOT surfaced through the ACP GUI (the user's inventory question; all
+CAN RIDE until one becomes a work item):
+
+- `authMethods` from the initialize response: agents advertise their login
+  methods (opencode: `opencode auth login`) and the protocol has
+  `session/authenticate` - we surface neither, so an unauthenticated agent
+  just fails prompts without guidance.
+- Agent capabilities have no GUI consumers (`supportsLoadSession`, `supportsResume`,
+  `supportsCloseSession`, `supportsMcpHttp`, `supportsEmbeddedContext`): the
+  session list offers its actions regardless of what the agent supports, and
+  attachment features are not gated on `promptCapabilities`.
+- `session_info_update.updatedAt` is dropped (only the title is captured).
+- `UnknownSessionUpdate` is silently ignored (correct per protocol; a debug
+  log line would make agent extensions visible during development).
+- Client-side `terminal/*` (agents running commands in client terminals) is
+  not offered at all - a feature, not just display.
+- The `session_info_update` title lands on the record, but the session list
+  panel only re-reads it on its own refresh.
