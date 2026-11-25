@@ -97,3 +97,35 @@ Final-review triage (2026-11-24, after fix wave cebc334856 / 6dba325d5a). All CA
 - Empty catalog + blank query shows an empty grid while a section comment claims "the section says so" (pre-existing discrepancy, docs/eyeball item).
 - `changedUpdate` on a plain JTextField is dead code (mirrors the picker's pattern; comment or sweep).
 - Per-fetch `HttpClient` instantiation (pre-existing pattern, now reached less often).
+
+## User bug wave 2026-11-25 (four bugs, all fixed on the branch)
+
+- `24f261912b` OpenCode ACP session timeout: the installer dropped the registry's
+  per-platform binary args (`opencode acp`), so the interactive TUI was spawned
+  and never answered initialize. `AcpAgentBinary` carries args now; 13 of 23
+  binary agents in the live registry were affected.
+- `c08decbc63` Growing box under "Agents": the store page's plain GridBag scroll
+  content does not track the viewport (wrapping text areas' self-referential
+  pref widths), so the page grew with the pane and never shrank back.
+  `JIPipeDesktopViewportTrackingPanel` (FormPanel machinery extracted) + headless
+  regression test.
+- `87ce551ae9` Version renders inline next to the agent name (card
+  `setHeaderInlineMeta` + picker list item), and installed agents offer Chat
+  next to Uninstall.
+- `2a7aadb167` No icons: the registry serves icons only as SVG and the cache
+  decoded via ImageIO alone (null → silent fallback for EVERY agent). New
+  dependency `com.github.weisj:jsvg:2.2.0` (MIT; poms + dist-info.json +
+  regenerated build scripts; jar + license also in jipipe-distribution-files
+  62a4326a). SVGs rasterize onto a 128 px oversampling canvas; `currentColor`
+  resolves to the theme's label foreground via the loader's pre-processor
+  (jsvg's own default renders such glyphs WHITE, invisible on light cards).
+  Suites: core 1985/0/0/2, launcher 173/0/0/2.
+
+Additional deferred minors from this wave (all CAN RIDE):
+
+- A theme switch mid-session does not re-tint already-cached `currentColor`
+  icons: the tint resolves at fetch time and the PNGs live on disk until the
+  icon URL changes (a re-fetch or cache clear re-tints).
+- Other plain-panel scroll hosts may carry the same width ratchet (the project
+  overview's center panel was not audited); a sweep could migrate them to
+  `JIPipeDesktopViewportTrackingPanel`.
