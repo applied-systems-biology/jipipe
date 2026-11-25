@@ -152,6 +152,19 @@ public class AcpSessionManager {
     }
 
     /**
+     * Unregisters a metadata consumer previously added with
+     * {@link #onMetadataChange}. Panels call this when they are disposed, so
+     * a closed panel neither leaks its component tree through the consumer
+     * list nor repaints as a ghost on later metadata events.
+     *
+     * @param consumer the record-id consumer
+     * @return true when the consumer was registered and is now removed
+     */
+    public boolean removeMetadataChange(Consumer<String> consumer) {
+        return consumer != null && metadataConsumers.remove(consumer);
+    }
+
+    /**
      * Returns the first config option whose category is
      * {@link AcpSchema.SessionConfigOptionCategory#MODEL} (the agent's model
      * picker), or null. Public: the chat UI's model selector uses it.

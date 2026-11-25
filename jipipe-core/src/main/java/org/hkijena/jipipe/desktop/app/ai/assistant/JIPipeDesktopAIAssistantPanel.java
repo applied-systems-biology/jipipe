@@ -803,6 +803,11 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
 
     public void dispose() {
         workbench.removeAcpSessionListener(transcriptSink);
+        // The session list card holds its own metadata sink on the shared
+        // session manager: dispose it with this panel, so a disposed editor
+        // UI leaves no ghost repaint sink behind (the panels are created and
+        // disposed repeatedly within one project window).
+        sessionListPanel.dispose();
         JIPipeDesktopAcpPermissionPresenter presenter = workbench.getAcpPermissionPresenter();
         if (presenter != null) {
             presenter.setAskSink(null);

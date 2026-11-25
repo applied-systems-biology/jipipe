@@ -61,11 +61,11 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
     private final java.util.Map<AcpSessionRecord, String> agentNames = new java.util.IdentityHashMap<>();
     /**
      * The session manager's metadata sink, held as a stable object so the
-     * subscription (constructor) and a possible later removal use the SAME
-     * reference (a fresh method reference would not match and would leak).
-     * The panel has no dispose pattern of its own (the owning assistant panel
-     * removes its own sinks when it is disposed), so the subscription lives
-     * as long as the panel, matching the panel's existing behavior.
+     * subscription (constructor) and the removal ({@link #dispose()}) use the
+     * SAME reference (a fresh method reference would not match and would
+     * leak). Removal chain: the owning assistant panel's {@code dispose()}
+     * calls this panel's {@link #dispose()}, which unregisters the sink from
+     * the shared session manager.
      */
     private final Consumer<String> metadataSink = this::onSessionMetadata;
 
@@ -103,6 +103,22 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
                 }
             }
         });
+    }
+
+    /**
+     * Disposes the panel: removes its metadata sink from the shared session
+     * manager, so a disposed panel neither leaks its component tree through
+     * the consumer list nor repaints as a ghost on later metadata events.
+     * Null-safe: when the workbench has no ACP runtime (never created, or
+     * already torn down by the workbench's close path), there is no manager
+     * to unregister from; peeking (instead of getting) guarantees dispose
+     * never builds a runtime as a side effect.
+     */
+    public void dispose() {
+        AcpAgentRuntime runtime = getDesktopProjectWorkbench().peekAcpAgentRuntime();
+        if (runtime != null) {
+            runtime.getSessions().removeMetadataChange(metadataSink);
+        }
     }
 
     /**
