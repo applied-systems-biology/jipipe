@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 
 import reactor.core.Disposable;
 
@@ -40,11 +41,13 @@ import java.util.function.Predicate;
  * or logged, so a broken agent cannot crash the caller.
  * <p>
  * Capability negotiation: the client advertises exactly the v1 set, {@code fs.readTextFile}
- * and {@code fs.writeTextFile} plus form-mode elicitation, and nothing else (no terminal,
- * no url elicitation). The agent's answer is read back as plain boolean getters,
- * {@link #supportsLoadSession()}, {@link #supportsResume()}, {@link #supportsMcpHttp()}
- * and {@link #supportsEmbeddedContext()}, which are {@code false} until initialize
- * succeeded.
+ * and {@code fs.writeTextFile}, form-mode elicitation, and {@code auth.terminal} (the
+ * visible login flow runs an agent's terminal-type auth methods itself); no
+ * {@code terminal/*} methods and no url elicitation. The agent's answer is read back as
+ * plain boolean getters, {@link #supportsLoadSession()}, {@link #supportsResume()},
+ * {@link #supportsMcpHttp()} and {@link #supportsEmbeddedContext()}, which are {@code false}
+ * until initialize succeeded, and as the advertised login methods,
+ * {@link #getAuthMethods()}.
  * <p>
  * Fail-closed file access: the file system handlers only serve paths that a registered
  * per-session sandbox allows ({@link #registerSessionSandbox(String, AcpFileSystemSandbox)});
@@ -68,6 +71,13 @@ public class AcpConnection {
 
     /** The agent capabilities from the initialize answer, null until READY. */
     private volatile NegotiatedCapabilities agentCapabilities;
+
+    /**
+     * The auth methods the agent advertised in its initialize answer (the
+     * ways a client can log in), empty until READY or when the agent
+     * advertised none.
+     */
+    private volatile List<AcpSchema.AuthMethod> authMethods = List.of();
 
     /** The SDK client, null until start() built it, then set for the connection's lifetime. */
     private volatile AcpSyncClient client;
@@ -127,8 +137,10 @@ public class AcpConnection {
         try {
             builtClient = buildClient();
             this.client = builtClient;
-            builtClient.initialize();
+            AcpSchema.InitializeResponse initializeResponse = builtClient.initialize();
             this.agentCapabilities = builtClient.getAgentCapabilities();
+            List<AcpSchema.AuthMethod> advertised = initializeResponse.authMethods();
+            this.authMethods = advertised == null ? List.of() : List.copyOf(advertised);
             state.set(State.READY);
         } catch (Throwable e) {
             lastError.set(e);
@@ -145,6 +157,11 @@ public class AcpConnection {
         AcpSchema.ClientCapabilities capabilities = AcpSchema.ClientCapabilities.builder()
                 .fs(new AcpSchema.FileSystemCapability(Boolean.TRUE, Boolean.TRUE))
                 .elicitation(AcpSchema.ElicitationCapabilities.formOnly())
+                // auth.terminal: the client runs an agent's terminal-type auth
+                // methods itself (the visible login flow re-runs the agent
+                // binary interactively). Without this flag an agent offers
+                // those methods to nobody.
+                .auth(new AcpSchema.AuthCapabilities(Boolean.TRUE))
                 .build();
         return AcpClient.sync(transport)
                 .clientCapabilities(capabilities)
@@ -493,6 +510,18 @@ public class AcpConnection {
     public boolean supportsEmbeddedContext() {
         NegotiatedCapabilities caps = agentCapabilities;
         return caps != null && caps.supportsEmbeddedContext();
+    }
+
+    /**
+     * The auth methods the agent advertised in its initialize answer (the
+     * ways a client can log in): {@link AcpSchema.AuthMethodAgent} methods
+     * run through {@code session/authenticate}, {@link
+     * AcpSchema.AuthMethodTerminal} methods by re-running the agent binary
+     * interactively. Never null; empty until the connection is READY or when
+     * the agent advertised none.
+     */
+    public List<AcpSchema.AuthMethod> getAuthMethods() {
+        return authMethods;
     }
 
     /**

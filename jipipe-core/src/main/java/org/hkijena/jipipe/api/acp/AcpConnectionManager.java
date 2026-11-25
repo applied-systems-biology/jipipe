@@ -32,6 +32,10 @@ import java.util.function.Consumer;
  * a missing config or config id is a programmer error
  * ({@link IllegalArgumentException}), and an environment failure such as a
  * missing SDK JSON mapper module may still throw from transport creation.</li>
+ * <li>{@link #restart(String)} deliberately replaces one connection (the
+ * reconnect leg of a terminal-type agent login): the old connection is closed
+ * and announced through the died listeners, a fresh one is started from the
+ * remembered launch config.</li>
  * </ul>
  * <p>
  * Note: a caller that finds another thread still creating the connection
@@ -50,6 +54,15 @@ public class AcpConnectionManager {
 
     /** launchConfigId -> the shared connection. */
     private final ConcurrentHashMap<String, AcpConnection> connections = new ConcurrentHashMap<>();
+
+    /**
+     * launchConfigId -> the launch config the connection was created from.
+     * Remembers every config once a connection was created (or registered)
+     * for it, so {@link #restart(String)} can rebuild the connection without
+     * the caller handing the config back. The configs are resolved and
+     * immutable once built, so a memoized entry stays valid.
+     */
+    private final ConcurrentHashMap<String, AcpLaunchConfig> launchConfigs = new ConcurrentHashMap<>();
 
     /**
      * launchConfigId -> a creation lock. A caller that wins the
@@ -108,6 +121,7 @@ public class AcpConnectionManager {
                         return existing;
                     }
                     AcpConnection created = new AcpConnection(id, AcpTransportFactory.create(config));
+                    launchConfigs.put(id, config);
                     subscribeToTermination(created);
                     installPermissionHandler(created);
                     // Publish before starting: concurrent callers must observe
@@ -188,6 +202,7 @@ public class AcpConnectionManager {
             throw new IllegalStateException(
                     "A connection for " + id + " is already registered; remove it first");
         }
+        launchConfigs.put(id, config);
         subscribeToTermination(connection);
         installPermissionHandler(connection);
     }
@@ -263,6 +278,50 @@ public class AcpConnectionManager {
         if (removed != null) {
             logger.debug("ACP connection '{}' removed from the manager", launchConfigId);
         }
+    }
+
+    /**
+     * Reconnects one agent: closes and evicts the cached connection and
+     * creates and starts a fresh one through the remembered launch config.
+     * The reconnect leg of a terminal-type login (the agent binary was run
+     * interactively outside the connection, and the protocol requires the
+     * client to connect and initialize again afterwards).
+     * <p>
+     * Other live sessions on the same agent receive the standard
+     * connection-death handling: the closed connection is announced through
+     * the died listeners, so the session manager closes every handle bound to
+     * it and appends the usual "Agent connection ended" notice to its
+     * records. Those sessions must be re-opened (or re-authenticated) after
+     * the login; the fresh connection serves the next open.
+     * <p>
+     * Blocking (it runs the full connection start, bounded by the agent's
+     * startup plus the SDK's request timeout): call it from a background
+     * thread, never the event dispatch thread.
+     *
+     * @param launchConfigId the config id whose connection is replaced
+     * @return the fresh, started connection
+     * @throws IllegalArgumentException when no launch config is known for the
+     *                                  id (no connection was ever created for
+     *                                  it on this manager)
+     */
+    public AcpConnection restart(String launchConfigId) {
+        AcpLaunchConfig config = launchConfigs.get(launchConfigId);
+        if (config == null) {
+            throw new IllegalArgumentException("No launch config is known for id " + launchConfigId);
+        }
+        AcpConnection previous = connections.remove(launchConfigId);
+        if (previous != null) {
+            AcpConnection.State before = previous.getState();
+            boolean wasAlive = before == AcpConnection.State.STARTING || before == AcpConnection.State.READY;
+            previous.close();
+            if (wasAlive) {
+                // The same fan-out a self-terminated connection gets: the
+                // session manager tears down the handles bound to the old
+                // connection and tells their records.
+                fireConnectionDied(previous);
+            }
+        }
+        return connectionFor(config);
     }
 
     /**
@@ -350,14 +409,24 @@ public class AcpConnectionManager {
             // leaks them. Safe: stop() on an already-exited process returns
             // at once, and close() is once-only.
             connection.close();
-            for (Consumer<AcpConnection> listener : diedListeners) {
-                try {
-                    listener.accept(connection);
-                } catch (Throwable e) {
-                    logger.warn("Connection died listener for '{}' failed: {}",
-                            connection.getLaunchConfigId(), e.toString(), e);
-                }
-            }
+            fireConnectionDied(connection);
         });
+    }
+
+    /**
+     * Runs the died listeners for one connection. Shared by the transport
+     * termination path and {@link #restart(String)} (a deliberate reconnect
+     * announces the old connection the same way). A listener that throws is
+     * logged and kept.
+     */
+    private void fireConnectionDied(AcpConnection connection) {
+        for (Consumer<AcpConnection> listener : diedListeners) {
+            try {
+                listener.accept(connection);
+            } catch (Throwable e) {
+                logger.warn("Connection died listener for '{}' failed: {}",
+                        connection.getLaunchConfigId(), e.toString(), e);
+            }
+        }
     }
 }

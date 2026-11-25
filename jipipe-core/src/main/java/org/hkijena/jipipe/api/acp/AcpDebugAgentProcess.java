@@ -41,10 +41,23 @@ import java.util.concurrent.atomic.AtomicInteger;
  * {@code /multi}, {@code /slow}, {@code /long}, {@code /usage}, and
  * {@code /mcp} (a real call against the JIPipe MCP broker discovered under
  * {@code JIPIPE_USER_DIR}). Plain text gets the mode/model-prefixed greeting.
+ * <p>
+ * <b>Auth modes</b> (environment driven, off by default so the existing tests
+ * keep the no-login behavior): with {@code JIPIPE_DEBUG_AGENT_AUTH_METHOD=<id>}
+ * the {@code initialize} answer advertises one agent-type auth method with
+ * that id, and {@code session/new} and {@code session/load} answer the
+ * JSON-RPC error {@code -32000} with {@code data.authRequired = true} until an
+ * {@code authenticate} request with that id arrived. With
+ * {@code JIPIPE_DEBUG_AGENT_LOGIN=1} the process prints its program arguments
+ * (plus the value of {@code JIPIPE_DEBUG_AGENT_LOGIN_MARK}, when set) and
+ * exits 0 immediately: the terminal-login leg a client runs interactively.
  */
 public class AcpDebugAgentProcess {
 
     private static final long PERMISSION_TIMEOUT_SECONDS = 280;
+
+    /** The JSON-RPC error code for "authentication required" (ACP). */
+    private static final int AUTH_REQUIRED_CODE = -32000;
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final Object writeLock = new Object();
@@ -61,6 +74,13 @@ public class AcpDebugAgentProcess {
      */
     private volatile long usedTokens = 12_345;
     private volatile boolean cancelled = false;
+    /**
+     * The auth method id this agent simulates ({@code JIPIPE_DEBUG_AGENT_AUTH_METHOD}),
+     * or null when no login is required (the default).
+     */
+    private final String authMethodId = System.getenv("JIPIPE_DEBUG_AGENT_AUTH_METHOD");
+    /** Whether an {@code authenticate} request with the configured method id arrived. */
+    private volatile boolean authenticated = false;
     /** The id of the outstanding {@code session/request_permission} request, or 0. */
     private volatile int outstandingPermissionRequestId = 0;
     /** Completes when the outstanding permission ask is answered or cancelled. */
@@ -69,14 +89,29 @@ public class AcpDebugAgentProcess {
     /**
      * Runs the agent loop on the process's stdio.
      *
-     * @param args ignored (the agent needs no arguments)
+     * @param args the program arguments (printed by the terminal-login leg)
      * @throws IOException on a stdio failure
      */
     public static void main(String[] args) throws IOException {
-        new AcpDebugAgentProcess().run();
+        new AcpDebugAgentProcess().run(args);
     }
 
-    private void run() throws IOException {
+    private void run(String[] args) throws IOException {
+        // The terminal-login leg: the client re-runs the agent binary
+        // interactively for the login. The simulation prints what reached the
+        // process and exits 0 (the success the protocol expects).
+        if ("1".equals(System.getenv("JIPIPE_DEBUG_AGENT_LOGIN"))) {
+            for (String arg : args) {
+                System.out.println("login-arg: " + arg);
+            }
+            String mark = System.getenv("JIPIPE_DEBUG_AGENT_LOGIN_MARK");
+            if (mark != null) {
+                System.out.println("login-env: " + mark);
+            }
+            System.out.println("login-ok");
+            System.out.flush();
+            return;
+        }
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         String line;
         while ((line = in.readLine()) != null) {
@@ -140,11 +175,20 @@ public class AcpDebugAgentProcess {
     private void handleRequest(String method, JsonNode id, JsonNode params) {
         switch (method) {
             case "initialize" -> sendResult(id, initializeResult(params));
+            case "authenticate" -> handleAuthenticate(id, params);
             case "session/new" -> {
+                if (requiresAuthentication()) {
+                    sendAuthRequiredError(id);
+                    return;
+                }
                 sendResult(id, newSessionResult());
                 sendCommandsUpdate();
             }
             case "session/load" -> {
+                if (requiresAuthentication()) {
+                    sendAuthRequiredError(id);
+                    return;
+                }
                 sessionId = params.path("sessionId").asText(sessionId);
                 // Same body shape as session/new: the client rebuilds its
                 // mode and model controls from the load response, so an
@@ -186,12 +230,55 @@ public class AcpDebugAgentProcess {
         }
     }
 
+    /**
+     * Whether the auth mode is active and the client has not logged in yet:
+     * {@code session/new} and {@code session/load} answer the auth-required
+     * error until an {@code authenticate} request with the configured id
+     * arrived.
+     */
+    private boolean requiresAuthentication() {
+        return authMethodId != null && !authenticated;
+    }
+
+    /**
+     * Answers {@code authenticate}: the configured method id marks the client
+     * as logged in (an empty result); anything else is refused with the
+     * auth-required error, the way the protocol refuses a failed login.
+     */
+    private void handleAuthenticate(JsonNode id, JsonNode params) {
+        String methodId = params.path("methodId").asText("");
+        if (authMethodId != null && authMethodId.equals(methodId)) {
+            authenticated = true;
+            sendResult(id, mapper.createObjectNode());
+            return;
+        }
+        sendError(id, AUTH_REQUIRED_CODE, "Authentication failed: the method id is not the advertised one",
+                authRequiredData());
+    }
+
+    private JsonNode authRequiredData() {
+        ObjectNode data = mapper.createObjectNode();
+        data.put("authRequired", true);
+        return data;
+    }
+
+    private void sendAuthRequiredError(JsonNode id) {
+        sendError(id, AUTH_REQUIRED_CODE,
+                "Authentication required: authenticate with method " + authMethodId, authRequiredData());
+    }
+
     private JsonNode initializeResult(JsonNode params) {
         ObjectNode result = mapper.createObjectNode();
         result.put("protocolVersion", params.path("protocolVersion").asInt(1));
         ObjectNode capabilities = result.putObject("agentCapabilities");
         capabilities.put("loadSession", true);
-        result.putArray("authMethods");
+        ArrayNode authMethods = result.putArray("authMethods");
+        if (authMethodId != null) {
+            ObjectNode method = authMethods.addObject();
+            method.put("id", authMethodId);
+            method.put("name", "Debug login");
+            method.put("description", "The simulated login of the debug agent");
+        }
         return result;
     }
 
@@ -810,12 +897,19 @@ public class AcpDebugAgentProcess {
     }
 
     private void sendError(JsonNode id, int code, String message) {
+        sendError(id, code, message, null);
+    }
+
+    private void sendError(JsonNode id, int code, String message, JsonNode data) {
         ObjectNode response = mapper.createObjectNode();
         response.put("jsonrpc", "2.0");
         response.set("id", id);
         ObjectNode error = response.putObject("error");
         error.put("code", code);
         error.put("message", message);
+        if (data != null) {
+            error.set("data", data);
+        }
         send(response);
     }
 

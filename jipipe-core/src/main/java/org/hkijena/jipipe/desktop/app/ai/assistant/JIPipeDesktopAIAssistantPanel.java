@@ -16,6 +16,8 @@ package org.hkijena.jipipe.desktop.app.ai.assistant;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
+import org.hkijena.jipipe.api.acp.AcpAuthenticationRequiredException;
+import org.hkijena.jipipe.api.acp.AcpConnection;
 import org.hkijena.jipipe.api.acp.AcpDebugAgent;
 import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
 import org.hkijena.jipipe.api.acp.AcpRestoreResult;
@@ -169,6 +171,17 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     private final AtomicInteger openCount = new AtomicInteger(0);
     /** The active handle's session id, for the busy supplier and the title. */
     private final AtomicReference<AcpSessionManager.AcpSession> activeHandle = new AtomicReference<>();
+
+    /**
+     * Whether the one automatic retry after a login was already spent for the
+     * open sequence currently running. EDT only: a first
+     * {@code AcpAuthenticationRequiredException} shows the login dialog and
+     * enqueues one fresh open job; a SECOND one (the login did not fix the
+     * agent's demand) appends the error notice instead of looping the dialog.
+     * Reset when the user starts or switches a session, and when an open
+     * succeeds.
+     */
+    private boolean authRetryUsed;
     /**
      * This panel's transcript sink, registered on the workbench's shared
      * session manager. Held as a stable object so the add (constructor) and
@@ -421,6 +434,8 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         chatUI.setUsage(lastUsageText(record),
                 storedUsage != null ? usageFraction(usedOf(storedUsage), sizeOf(storedUsage)) : -1.0);
         updateActiveTitle(record, null);
+        // A user-initiated open gets its own one automatic login retry.
+        authRetryUsed = false;
         int generation = openGeneration.incrementAndGet();
         startOpenJob(record, generation);
     }
@@ -1178,11 +1193,21 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                     }
                     activeHandle.set(handle);
                     SwingUtilities.invokeLater(() -> {
+                        // The open succeeded: its login retry budget is spent
+                        // cleanly (EDT-only field).
+                        authRetryUsed = false;
                         updateActiveTitle(record, handle.getRestoreResult());
                         chatUI.setSessionControls(handle);
                     });
                 } catch (RuntimeException e) {
                     if (openGeneration.get() != generation) {
+                        return;
+                    }
+                    if (e instanceof AcpAuthenticationRequiredException authException) {
+                        // The agent demands a login. The dialog (and the one
+                        // automatic retry) is EDT work; the config and the
+                        // live connection are resolved here, off the EDT.
+                        handleAuthenticationRequired(record, generation, authException);
                         return;
                     }
                     progressInfo.log("Opening the AI session failed: " + e.getMessage());
@@ -1200,6 +1225,73 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
             }
         };
         rt.getExecutor().enqueue(runnable);
+    }
+
+    /**
+     * The agent answered the open with authentication required. Resolves the
+     * launch config and the live connection off the EDT (this runs on the
+     * open job's worker thread), then shows the modal login dialog on the EDT.
+     * On success exactly one fresh open job is enqueued (the automatic
+     * retry); a SECOND auth failure (the flag spent) and a cancelled dialog
+     * append the error notice instead of looping the dialog.
+     * <p>
+     * Threading ruling: no worker thread ever blocks on the dialog - the open
+     * job ends with the typed exception, and everything from the dialog on
+     * runs on the EDT or in fresh jobs.
+     *
+     * @param record     the record whose open demanded the login
+     * @param generation the open's generation (the retry must not fight a
+     *                   session switch that happened meanwhile)
+     * @param e          the typed exception (carries the advertised methods)
+     */
+    private void handleAuthenticationRequired(AcpSessionRecord record, int generation,
+                                              AcpAuthenticationRequiredException e) {
+        AcpAgentRuntime rt = ensureRuntime();
+        AcpLaunchConfig config = rt.resolveConfig(record.getLaunchConfigId());
+        AcpConnection connection = config == null ? null : rt.getConnections().connectionFor(config);
+        SwingUtilities.invokeLater(() -> {
+            if (openGeneration.get() != generation) {
+                // The user switched away while the hop was queued: the dialog
+                // would ask for a session that is no longer shown.
+                return;
+            }
+            if (authRetryUsed || connection == null || config == null) {
+                chatUI.appendUiEntry(JIPipeDesktopAcpEntryType.ERROR,
+                        "Could not open the AI session: " + e.getMessage()
+                                + " Log in to the agent (for example with its own login command) "
+                                + "and open the session again.");
+                return;
+            }
+            authRetryUsed = true;
+            boolean loginOk = JIPipeDesktopAcpAuthDialog.showLogin(
+                    getDesktopProjectWorkbench().getWindow(),
+                    connection,
+                    rt.getConnections(),
+                    config,
+                    e.getMethods());
+            if (!loginOk) {
+                chatUI.appendUiEntry(JIPipeDesktopAcpEntryType.NOTICE,
+                        "Could not open the AI session: " + e.getMessage()
+                                + " Open the session again to log in.");
+                return;
+            }
+            retryOpenAfterLogin(record);
+        });
+    }
+
+    /**
+     * Enqueues the one automatic open retry after a successful login. Must be
+     * called on the EDT; the retry runs on the runtime executor like every
+     * open (the fresh open creates a fresh connection where the terminal
+     * login evicted the old one, and re-initializes it).
+     *
+     * @param record the record to open again
+     */
+    private void retryOpenAfterLogin(AcpSessionRecord record) {
+        openCount.incrementAndGet();
+        chatUI.setBusySupplier(this::isBusy);
+        int generation = openGeneration.incrementAndGet();
+        startOpenJob(record, generation);
     }
 
     private void updateActiveTitle(AcpSessionRecord record, AcpRestoreResult restore) {

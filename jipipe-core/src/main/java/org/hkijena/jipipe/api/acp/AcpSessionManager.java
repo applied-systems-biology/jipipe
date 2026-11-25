@@ -226,6 +226,12 @@ public class AcpSessionManager {
      *
      * @param record the session to open
      * @return the live session handle
+     * @throws AcpAuthenticationRequiredException when the agent answers the
+     *                               session exchange with the authentication
+     *                               required error; the exception carries the
+     *                               agent's advertised auth methods. Auth is
+     *                               not fallbackable: the load rung raises it
+     *                               BEFORE the re-injection fallback runs.
      * @throws IllegalStateException if the shared connection for the record's
      *                               launch config is not READY (e.g. the agent
      *                               failed to start)
@@ -259,22 +265,35 @@ public class AcpSessionManager {
         }
 
         Outcome outcome;
-        if (record.getTranscript() == null || record.getTranscript().isEmpty()) {
-            outcome = fresh(client, record, cwd);
-        } else if (canAttemptNative(record, connection, cwd)) {
-            try {
-                String agentId = record.getAgentSideSessionId();
-                AcpSchema.LoadSessionResponse loadResponse =
-                        client.loadSession(new AcpSchema.LoadSessionRequest(agentId, cwd.toString(), List.of()));
-                outcome = new Outcome(agentId, null, AcpRestoreResult.nativeResult(),
-                        loadResponse.modes(), loadResponse.configOptions());
-            } catch (RuntimeException e) {
-                logger.warn("Native restore of session {} failed; falling back to reinject: {}",
-                        record.getId(), e.toString(), e);
+        try {
+            if (record.getTranscript() == null || record.getTranscript().isEmpty()) {
+                outcome = fresh(client, record, cwd);
+            } else if (canAttemptNative(record, connection, cwd)) {
+                try {
+                    String agentId = record.getAgentSideSessionId();
+                    AcpSchema.LoadSessionResponse loadResponse =
+                            client.loadSession(new AcpSchema.LoadSessionRequest(agentId, cwd.toString(), List.of()));
+                    outcome = new Outcome(agentId, null, AcpRestoreResult.nativeResult(),
+                            loadResponse.modes(), loadResponse.configOptions());
+                } catch (RuntimeException e) {
+                    // Auth is not fallbackable: a login the agent demands must
+                    // reach the user, not vanish into a reinjected fresh
+                    // session that would fail the same way.
+                    if (isAuthenticationRequired(e)) {
+                        throw e;
+                    }
+                    logger.warn("Native restore of session {} failed; falling back to reinject: {}",
+                            record.getId(), e.toString(), e);
+                    outcome = reinject(client, connection, record, cwd);
+                }
+            } else {
                 outcome = reinject(client, connection, record, cwd);
             }
-        } else {
-            outcome = reinject(client, connection, record, cwd);
+        } catch (RuntimeException e) {
+            if (isAuthenticationRequired(e)) {
+                throw new AcpAuthenticationRequiredException(connection.getAuthMethods(), e);
+            }
+            throw e;
         }
 
         String sessionId = outcome.sessionId();
@@ -381,6 +400,49 @@ public class AcpSessionManager {
                 handle.closeByDeath();
             }
         }
+    }
+
+    /**
+     * Whether a failure of the open ladder reports a missing login. The SDK
+     * hands the caller of a failed request an {@link AcpError} carrying the
+     * peer's error (a handler's {@link AcpProtocolException} never reaches the
+     * caller), so both are checked: the ACP {@code authentication required}
+     * code {@code -32000}, or the {@code data.authRequired = true} flag some
+     * agents set alongside it.
+     */
+    private static boolean isAuthenticationRequired(Throwable e) {
+        Throwable current = e;
+        for (int depth = 0; current != null && depth < 10; depth++) {
+            if (current instanceof com.agentclientprotocol.sdk.spec.AcpError acpError) {
+                if (acpError.getCode() == com.agentclientprotocol.sdk.error.AcpErrorCodes.AUTHENTICATION_REQUIRED
+                        || hasAuthRequiredData(acpError.getData())) {
+                    return true;
+                }
+            } else if (current instanceof com.agentclientprotocol.sdk.error.AcpProtocolException protocolError) {
+                if (protocolError.getCode() == com.agentclientprotocol.sdk.error.AcpErrorCodes.AUTHENTICATION_REQUIRED
+                        || hasAuthRequiredData(protocolError.getData())) {
+                    return true;
+                }
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    /**
+     * Whether error data carries the {@code authRequired = true} flag. The
+     * flag arrives as a deserialized map (the transport's JSON binding); a
+     * JSON node is accepted too, in case a path hands the raw tree through.
+     */
+    private static boolean hasAuthRequiredData(Object data) {
+        if (data instanceof java.util.Map<?, ?> map) {
+            Object flag = map.get("authRequired");
+            return Boolean.TRUE.equals(flag) || "true".equalsIgnoreCase(String.valueOf(flag));
+        }
+        if (data instanceof com.fasterxml.jackson.databind.JsonNode node) {
+            return node.path("authRequired").asBoolean(false);
+        }
+        return false;
     }
 
     private static boolean canAttemptNative(AcpSessionRecord record, AcpConnection connection, Path cwd) {
