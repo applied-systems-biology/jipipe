@@ -1,0 +1,25 @@
+## JIPipe project context
+
+JIPipe is a graphical batch-processing language for image analysis: a pipeline of algorithm nodes that runs over folders of images, tables, and other data. Your working directory is the project directory of the JIPipe project the user has open, and the pipeline is stored next to you as a .jip file (plain JSON) or a .jipx archive (a ZIP that contains project/graph.json).
+
+The JIPipe MCP operations are the supported way to read and change the project; never unzip the project file and never edit it by hand. Start from query_compartments and query_graph to read the pipeline, edit with add_node, set_parameter, and add_connection, and run with run_node, run_compartment, or run_pipeline. Call list_operations for the full catalog.
+
+### Which skill to load
+
+| Your request touches | Load this skill |
+| --- | --- |
+| Building, editing, or explaining the graph, compartments, parameters, annotations | jipipe-pipelines |
+| Measurement tables, expression columns, merging and filtering results | jipipe-data-tables |
+| Images: import, preprocessing, segmentation, object measurement, colocalization | jipipe-image-analysis |
+| Cellpose and other deep learning models: inference, training, denoising | jipipe-machine-learning |
+| Expressions, Python, Groovy, custom code inside the pipeline | jipipe-scripting |
+| Plots, overlays, LUTs, viewers, exports of results | jipipe-visualization |
+| The app around the pipeline: UI, settings, jobs, errors, viewers | jipipe-app |
+
+Before you plan changes, load the 2-3 skills your request touches. opencode and Claude Code discover them in .opencode/skills and .claude/skills, and every other agent calls list_skills and load_skill over MCP.
+
+### Rules
+
+- Read before you edit: inspect the affected nodes with query_graph and query_node; find_nodes locates nodes and get_node_docs explains a node type.
+- Your skills name the knowledge-base domains to search; call search_knowledge before answering a non-trivial question about JIPipe.
+- Validation: prefer pipelines whose intermediate and final results are visible: plots, overlays, exports. Numbers without a view are not validation; add the plot before you declare done.

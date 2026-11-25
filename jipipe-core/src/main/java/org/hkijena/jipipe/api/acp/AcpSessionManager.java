@@ -248,6 +248,16 @@ public class AcpSessionManager {
         // path fails here, before any server-side session is created.
         Path cwd = cwdPath(record);
 
+        // Provision the agent context (AGENTS.md, CLAUDE.md, the seven
+        // JIPipe skills) into the session cwd so the agent starts with
+        // project knowledge. The provisioner never throws, but a session
+        // must open even if provisioning fails, so this stays guarded.
+        try {
+            AcpAgentContextProvisioner.provision(cwd);
+        } catch (Exception e) {
+            logger.warn("Provisioning the agent context in {} failed: {}", cwd, e.toString(), e);
+        }
+
         Outcome outcome;
         if (record.getTranscript() == null || record.getTranscript().isEmpty()) {
             outcome = fresh(client, record, cwd);
