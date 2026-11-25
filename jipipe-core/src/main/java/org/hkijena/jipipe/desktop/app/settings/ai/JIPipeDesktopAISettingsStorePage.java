@@ -28,13 +28,12 @@ import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopSettingsTab;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCard;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCardGrid;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopViewportTrackingPanel;
+import org.hkijena.jipipe.desktop.commons.components.search.JIPipeDesktopSearchTextField;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -211,12 +210,12 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
      * "Unavailable" button (never a dead action).</li>
      * </ul>
      * <p>
-     * Above the rows sits a search field (the AI panel picker's pattern):
-     * every keystroke rebuilds the grid from the rows' build data, keeping
-     * only the rows that match - the debug agent by its name, the catalog
-     * agents through {@link AcpAgentCatalogEntry#matchesSearchQuery(String)}.
-     * A non-blank query that matches nothing shows a "no match" note in the
-     * grid's place.
+     * Above the rows sits the dedicated styled search control (the same one
+     * the pickers use): every change (debounced) rebuilds the grid from the
+     * rows' build data, keeping only the rows that match - the debug agent by
+     * its name, the catalog agents through {@link
+     * AcpAgentCatalogEntry#matchesSearchQuery(String)}. A non-blank query
+     * that matches nothing shows a "no match" note in the grid's place.
      * <p>
      * The section is rebuilt on demand by the settings tab; after an install
      * or uninstall completes the runner's callback re-queries the cached
@@ -323,11 +322,12 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
             specs.add(new AgentRowSpec(entry, name, entry.version(), null, "Unavailable", null, null));
         }
 
-        // The search field (the picker's construction pattern): every
-        // keystroke rebuilds the rows from the specs.
-        JTextField searchField = new JTextField();
+        // The search field: the dedicated styled search control (the same one
+        // the pickers use) - it carries its own icon, clear button and
+        // placeholder. Its debounced action listener re-filters the rows.
+        JIPipeDesktopSearchTextField searchField = new JIPipeDesktopSearchTextField();
         searchField.setToolTipText("Search agents by name or id");
-        searchField.putClientProperty("JTextField.placeholderText", "Search agents");
+        searchField.getTextField().putClientProperty("JTextField.placeholderText", "Search agents");
         JToolBar toolBar = new JToolBar();
         toolBar.setFloatable(false);
         toolBar.add(searchField);
@@ -339,31 +339,15 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
         listArea.setOpaque(false);
         listArea.add(rows, BorderLayout.CENTER);
 
-        Runnable refilter = () -> rebuildAgentRows(rows, listArea, iconCache, specs,
-                searchField.getText());
-        searchField.getDocument().addDocumentListener(new DocumentListener() {
-            @Override
-            public void insertUpdate(DocumentEvent e) {
-                refilter.run();
-            }
-
-            @Override
-            public void removeUpdate(DocumentEvent e) {
-                refilter.run();
-            }
-
-            @Override
-            public void changedUpdate(DocumentEvent e) {
-                refilter.run();
-            }
-        });
+        searchField.addActionListener(e -> rebuildAgentRows(rows, listArea, iconCache, specs,
+                searchField.getText()));
 
         JPanel body = new JPanel(new BorderLayout(8, 8));
         body.setOpaque(false);
         body.add(toolBar, BorderLayout.NORTH);
         body.add(listArea, BorderLayout.CENTER);
         section.add(body, BorderLayout.CENTER);
-        refilter.run();
+        rebuildAgentRows(rows, listArea, iconCache, specs, searchField.getText());
         return section;
     }
 
