@@ -67,6 +67,13 @@ fix wave get picked up where they are still real (see "Inventory quickies").
 - The provisioning and exporters are engine-level (`api/acp`, no Swing).
 - Secrets discipline: no tokens in written files (the AGENTS.md block names the
   AI settings page, never a token or endpoint).
+- **Agent capability parity (user principle, 2026-11-25): the agent can only do
+  things the user can do.** Every automation operation must have a UI
+  counterpart, mutations must pass the same guards the UI applies
+  (extraction rules, validation gates, permission asks), and - the part the
+  audit found missing - an agent mutation must land in the same undo history a
+  user action lands in. An action the user cannot see in the history journal
+  and cannot undo is not a user action.
 
 ## Approaches
 
@@ -445,6 +452,23 @@ found while tracing the compartment path and rides with this item.
 - Spinner, dialog, export buttons: user verifies by eye (no Swing tests).
 
 ## Deferred (with reasons)
+
+- **Agent capability parity (user principle, 2026-11-25):** the agent can only
+  do things the user can do. The capability surface audit passed: every
+  registered operation maps to a UI action (node/graph/parameter/compartment
+  edits, runs, cache, viewer, screenshots, knowledge, capabilities, projects),
+  destructive operations default to Ask, and the compartment gates are
+  dedicated operations with pinned defaults. ONE violation found: automation
+  mutations write NO entries into the project history journal (the UI's
+  connect/disconnect/node edits snapshot before mutating; the automation layer
+  has zero history calls), so agent changes are invisible to the history panel
+  and not undoable. Fix: every mutating operation snapshots through
+  `ctx.getProject().getHistoryJournal().snapshot("Agent: <operation>",
+  description, compartment, null)` before it mutates, so agent actions are
+  restorable exactly like user actions. Becomes Task 2c (pending user
+  approval).
+
+Deferred (with reasons):
 
 - Client-side `terminal/*`: feature-sized subsystem, no current consumer.
 - Attachment gating on `promptCapabilities`: nothing to gate; attachments are
