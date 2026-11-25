@@ -128,11 +128,24 @@ class AcpAgentContextProvisionerTest {
     }
 
     @Test
-    void neverThrowsOnUnwritableDirectory(@TempDir Path dir) {
-        // A regular file where a directory is needed: every create below it fails
-        Path blocked = dir.resolve("file").resolve("sub");
+    void neverThrowsOnUnwritableDirectory(@TempDir Path dir) throws IOException {
+        // A regular file blocks the directory below it: createDirectories for
+        // the blocked path fails, the provisioner catches, warns, and returns.
+        Path blocker = dir.resolve("file");
+        Files.writeString(blocker, "x");
+        Path blocked = blocker.resolve("sub");
         assertDoesNotThrow(() -> AcpAgentContextProvisioner.provision(blocked));
         assertDoesNotThrow(() -> AcpAgentContextProvisioner.provision(null));
+    }
+
+    @Test
+    void normalizesLineEndingsButKeepsUserText(@TempDir Path dir) throws IOException {
+        Files.writeString(dir.resolve("AGENTS.md"), "# My rules\r\nUse tabs.\r\n");
+        AcpAgentContextProvisioner.provision(dir);
+        String content = Files.readString(dir.resolve("AGENTS.md"));
+        assertFalse(content.contains("\r"), "the file must use LF line endings after provisioning");
+        assertTrue(content.startsWith("# My rules\nUse tabs.\n"), "the user text must be intact");
+        assertTrue(content.contains(BEGIN) && content.contains(END), "the markers must be present");
     }
 
     private static int count(String content, String needle) {

@@ -13,12 +13,18 @@
 
 package org.hkijena.jipipe.api.acp;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -59,6 +65,94 @@ class AcpAgentContextShipSetTest {
             "jipipe-data-tables",
             "jipipe-machine-learning");
 
+    /**
+     * The node ids cited in the skill bodies, asserted against the generated
+     * full-registry dump {@code utils/taxonomy-research/registry.json}
+     * (a wrong node id in a skill is worse than no hint). When a skill gains
+     * a new node id, add it here; the appearance check in
+     * {@link #citedNodeIdsExistInTheNodeRegistry()} fails when a listed id is
+     * no longer cited anywhere, so the list cannot rot in that direction.
+     */
+    private static final List<String> CITED_NODE_IDS = List.of(
+            // jipipe-pipelines
+            "jipipe:compartment-output",
+            "path-to-annotation-simple",
+            "image-properties-to-annotation",
+            "annotate-split-by-annotation",
+            "annotation-merge",
+            "annotate-data-with-table-values",
+            // jipipe-data-tables
+            "ij1-roi-statistics",
+            "ij3d-measure-roi3d",
+            "trackmate-measure-spots",
+            "table-remove-columns",
+            "table-add-annotation-columns",
+            "table-apply-expression-per-row-v2",
+            "table-filter-2",
+            "table-sort",
+            "table-integrate-columns",
+            "table-merge-tables",
+            "data-to-annotation-table",
+            "iji-export-table-v2",
+            "iji-export-table-as-xlsx-v2",
+            // jipipe-image-analysis
+            "import-imagej-bioformats",
+            "import-folder-list",
+            "folder-list-files",
+            "ij1-blur-gaussian2d",
+            "ij1-blur-median2d",
+            "ij1-contrast-histogram-enhancer",
+            "ij1-background-rollingball2d",
+            "ij1-contrast-illumination-correction2d",
+            "ij1-dimensions-extended-depth-of-focus",
+            "ij1-threshold-auto2d",
+            "ij1-morph-binary-fillholes2d",
+            "ij1-morph-operation2d",
+            "ij1-analyze-find-particles2d",
+            "ij1-binary-connected-component-labeling-3d",
+            "ij1-morph-operation3d",
+            "ij3d-labels-to-roi",
+            "ij1-labels-to-mask",
+            "ij1-colocalization-coloc2",
+            "ij1-roi-set-properties",
+            "ij1-roi-to-rgb",
+            "ij1-color-blend-images",
+            "ij1-calibration-copy-physical-dimensions",
+            "iji-export-image-v2",
+            "ij3d-roi-convert-to-rgb",
+            // jipipe-machine-learning
+            "import-cellpose-4.x-pretrained-segmentation-model",
+            "import-cellpose-3.x-pretrained-segmentation-model",
+            "import-cellpose-2.x-pretrained-model",
+            "import-cellpose-3.x-pretrained-denoise-model",
+            "cellpose-segmentation-inference-4.x",
+            "cellpose-segmentation-inference-3.x",
+            "cellpose-inference-2.x",
+            "cellpose-denoise-inference-3.x",
+            "ij1-roi-filter-statistics",
+            "ij1-roi-to-mask",
+            "ij1-roi-from-mask",
+            "import-imagej-imgplus-from-file",
+            "import-imagej-roi-from-file",
+            "distribute-data",
+            "annotate-with-data",
+            "cellpose-segmentation-training-4.x",
+            "cellpose-segmentation-training-3.x",
+            // jipipe-scripting
+            "cpython-script-iterating",
+            // jipipe-visualization
+            "ij3d-roi-change-properties",
+            "ij1-set-lut-from-color-map",
+            "export-data-by-parameter-v2");
+
+    /**
+     * The enumeration below is the whole check: this test walks the pinned ids
+     * and loads each resource, so it cannot see an orphan skill directory
+     * under {@code context/skills/} that is not in the provisioner's
+     * SKILL_IDS. An orphan cannot ship silently unless someone extends
+     * SKILL_IDS without adding the resource - both pins share one owner (the
+     * constant), so keep them in sync when adding a skill.
+     */
     @Test
     void shipsExactlyTheSevenSkills() throws IOException {
         Set<String> seen = new TreeSet<>();
@@ -108,6 +202,41 @@ class AcpAgentContextShipSetTest {
         for (String id : VISUAL_VALIDATION_IDS) {
             String body = bodyAfterFrontmatter(resource(SKILL_RESOURCE_PREFIX + id + "/SKILL.md"));
             assertTrue(body.contains("Validate visually"), id + ": the body must contain a Validate visually section");
+        }
+    }
+
+    /**
+     * Pin of the content facts: every node id the skills cite must exist in
+     * the generated full-registry dump. The dump lives at
+     * {@code utils/taxonomy-research/registry.json} in the repository root;
+     * tests run with the module directory as the working directory, so the
+     * repository-root location is reached via the parent path (with a fallback
+     * to the repository-root working directory). Node ids are maintained as
+     * the curated {@link #CITED_NODE_IDS} list instead of being extracted:
+     * the skill prose also contains operation ids, KDB domain ids, and plain
+     * dashed words, and an over-broad extraction would be flaky.
+     */
+    @Test
+    void citedNodeIdsExistInTheNodeRegistry() throws IOException {
+        Path registry = Paths.get("..", "utils", "taxonomy-research", "registry.json");
+        if (!Files.isRegularFile(registry)) {
+            registry = Paths.get("utils", "taxonomy-research", "registry.json");
+        }
+        assertTrue(Files.isRegularFile(registry),
+                "the node registry dump must exist at utils/taxonomy-research/registry.json");
+        Set<String> registered = new HashSet<>();
+        JsonNode nodes = new ObjectMapper().readTree(Files.readAllBytes(registry)).get("nodes");
+        for (JsonNode node : nodes) {
+            registered.add(node.get("id").asText());
+        }
+        StringBuilder allSkillBodies = new StringBuilder();
+        for (String id : EXPECTED_IDS) {
+            allSkillBodies.append(bodyAfterFrontmatter(resource(SKILL_RESOURCE_PREFIX + id + "/SKILL.md")));
+        }
+        String cited = allSkillBodies.toString();
+        for (String id : CITED_NODE_IDS) {
+            assertTrue(registered.contains(id), "node id cited in a skill is not in the registry: " + id);
+            assertTrue(cited.contains(id), "pinned node id is no longer cited in any skill: " + id);
         }
     }
 

@@ -129,6 +129,15 @@ public final class AcpAgentContextProvisioner {
      * is absent, appended below the user content when the markers are missing,
      * spliced in place (replacing the old block content) when both markers are
      * present. The output always ends with a newline.
+     * <p>
+     * The file is rewritten with LF line endings: user content is kept as
+     * text, but CRLF line endings of a pre-existing file become LF.
+     * <p>
+     * A stray begin marker without its end marker counts as unmarked: the
+     * block is appended on that run, and on the following run the splice
+     * treats everything from the stray marker to the current end marker as
+     * managed, which deletes the lines that sat between them - keep marker
+     * pairs balanced when editing these files by hand.
      */
     private static void upsertBlock(Path file, String block) throws IOException {
         List<String> lines = Files.exists(file)
