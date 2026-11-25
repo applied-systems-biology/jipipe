@@ -27,6 +27,7 @@ import org.hkijena.jipipe.api.settings.SettingsScope;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
 import org.hkijena.jipipe.desktop.app.settings.ai.JIPipeDesktopAgentListItem;
+import org.hkijena.jipipe.desktop.commons.components.search.JIPipeDesktopSearchTextField;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
@@ -88,7 +89,7 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
     private final JPanel rows = new JPanel();
     private final JToolBar toolBar = new JToolBar();
     private final JLabel statusLabel = new JLabel();
-    private final JTextField searchField = new JTextField();
+    private final JIPipeDesktopSearchTextField searchField = new JIPipeDesktopSearchTextField();
     private final JScrollPane listScroll = new JScrollPane(rows);
     /**
      * The "only the built-in debug agent" hint: a label + a deep link into the
@@ -311,7 +312,7 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
                 pickerRows.add(row);
             }
         }
-        String query = searchField.getText();
+        String query = searchField.getTextField().getText();
         List<PickerRow> visible = sortedRows(pickerRows).stream()
                 .filter(row -> row.debugAgent()
                         ? debugAgentMatches(query)
@@ -443,8 +444,8 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
         toolBar.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0,
                 ThemeUtils.getCurrentStyle().getBorderColor()));
         searchField.setToolTipText("Search agents by name or id");
-        searchField.putClientProperty("JTextField.placeholderText", "Search agents");
-        searchField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+        searchField.getTextField().putClientProperty("JTextField.placeholderText", "Search agents");
+        searchField.getTextField().getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
             @Override
             public void insertUpdate(javax.swing.event.DocumentEvent e) {
                 renderRows();

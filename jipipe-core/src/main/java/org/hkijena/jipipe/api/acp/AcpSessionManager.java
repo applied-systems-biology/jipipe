@@ -8,6 +8,8 @@ import org.slf4j.LoggerFactory;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -91,6 +93,13 @@ public class AcpSessionManager {
     private final CopyOnWriteArrayList<Consumer<AcpTranscriptEntry>> updateConsumers = new CopyOnWriteArrayList<>();
 
     /**
+     * Panel-level consumers of session metadata changes: they receive the id
+     * of every record whose agent-side, user-visible state changed (the
+     * agent-set title, its activity time, modes, config options, commands).
+     */
+    private final CopyOnWriteArrayList<Consumer<String>> metadataConsumers = new CopyOnWriteArrayList<>();
+
+    /**
      * @param connections         the connection owner (one shared connection per launch config)
      * @param configResolver      maps a launch config id to its {@link AcpLaunchConfig}
      * @param sessionRootProvider maps a launch config id to the transcript root directory
@@ -121,6 +130,24 @@ public class AcpSessionManager {
     public void onUpdate(Consumer<AcpTranscriptEntry> consumer) {
         if (consumer != null) {
             updateConsumers.addIfAbsent(consumer);
+        }
+    }
+
+    /**
+     * Registers a panel-level consumer that receives the id of every session
+     * record whose agent-side metadata changed outside the transcript: the
+     * agent-set title and activity time ({@code session_info_update}) and the
+     * other control-plane updates the handle captures. Fired after the state
+     * changed, so a consumer reading the record sees the new values. The
+     * consumer runs on the SDK's update-delivery thread (the same thread the
+     * {@link #onUpdate} consumers run on): it must not block and must hop to
+     * the event dispatch thread before touching Swing.
+     *
+     * @param consumer the record-id consumer
+     */
+    public void onMetadataChange(Consumer<String> consumer) {
+        if (consumer != null) {
+            metadataConsumers.addIfAbsent(consumer);
         }
     }
 
@@ -429,6 +456,22 @@ public class AcpSessionManager {
     }
 
     /**
+     * Fans one session record's id out to the metadata consumers (see
+     * {@link #onMetadataChange}). Runs after the state change and never under
+     * a lock; a consumer that throws is logged and kept, the same way the
+     * update fan-out keeps its consumers.
+     */
+    private void fanOutMetadata(String recordId) {
+        for (Consumer<String> consumer : metadataConsumers) {
+            try {
+                consumer.accept(recordId);
+            } catch (Throwable e) {
+                logger.warn("Session metadata consumer failed: {}", e.toString(), e);
+            }
+        }
+    }
+
+    /**
      * Converts the record's additional-directory strings to paths, skipping
      * null and blank entries (a malformed entry is not fatal: the sandbox
      * simply does not allow that extra root).
@@ -569,14 +612,30 @@ public class AcpSessionManager {
          * Captures the protocol's control-plane updates the transcript model
          * does not render: the agent's slash commands (full replace), an
          * agent-initiated mode switch, changed config options, and the
-         * session title. Package private: the update wiring in {@code open}
-         * drives it before the transcript path.
+         * session info (title, update time). Package private: the update
+         * wiring in {@code open} drives it before the transcript path. After
+         * a state-changing capture, the record's id fans out to the
+         * metadata consumers (see {@link AcpSessionManager#onMetadataChange}):
+         * the UI re-renders the record live.
          *
          * @param update the session update
          * @return true when the update was a control update (the transcript
          *         translator drops these; the caller can skip it)
          */
         boolean captureProtocolState(AcpSchema.SessionUpdate update) {
+            boolean captured = applyProtocolState(update);
+            if (captured) {
+                fanOutMetadata(record.getId());
+            }
+            return captured;
+        }
+
+        /**
+         * Applies one control-plane update to the handle's or the record's
+         * state: the capture of {@link #captureProtocolState} without the
+         * metadata fan-out.
+         */
+        private boolean applyProtocolState(AcpSchema.SessionUpdate update) {
             if (update instanceof AcpSchema.AvailableCommandsUpdate commandsUpdate) {
                 List<AcpSchema.AvailableCommand> received = commandsUpdate.availableCommands();
                 commands = received == null ? List.of() : List.copyOf(received);
@@ -593,6 +652,16 @@ public class AcpSessionManager {
             if (update instanceof AcpSchema.SessionInfoUpdate infoUpdate) {
                 if (infoUpdate.title() != null) {
                     record.setTitle(infoUpdate.title());
+                }
+                String updatedAt = infoUpdate.updatedAt();
+                if (updatedAt != null) {
+                    try {
+                        record.setUpdatedAtEpochMs(
+                                OffsetDateTime.parse(updatedAt).toInstant().toEpochMilli());
+                    } catch (DateTimeParseException ignored) {
+                        // A malformed timestamp is not fatal: the record keeps
+                        // its previous update time.
+                    }
                 }
                 return true;
             }

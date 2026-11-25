@@ -1,6 +1,8 @@
 package org.hkijena.jipipe.api.acp;
 
 import com.agentclientprotocol.sdk.spec.AcpSchema;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.Locale;
@@ -37,6 +39,8 @@ import java.util.UUID;
  * transcript may hold them once a newer agent or SDK reports them).
  */
 public class AcpSessionUpdateTranslator {
+
+    private static final Logger logger = LoggerFactory.getLogger(AcpSessionUpdateTranslator.class);
 
     /**
      * Translates one session update notification into a transcript entry, or
@@ -85,7 +89,12 @@ public class AcpSessionUpdateTranslator {
         // control-plane updates: the session handle captures them
         // (AcpSession.captureProtocolState) before the transcript path, so
         // they are state, not transcript text. Any variant this SDK does not
-        // model (UnknownSessionUpdate) stays ignored, per the protocol.
+        // model (UnknownSessionUpdate) stays ignored, per the protocol; the
+        // debug log keeps the agent's newer variants visible to the
+        // developer without touching the transcript.
+        if (update instanceof AcpSchema.UnknownSessionUpdate) {
+            logger.debug("Ignoring unknown session update: {}", update.getClass().getSimpleName());
+        }
         return Optional.empty();
     }
 

@@ -59,6 +59,15 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
     private Consumer<AcpSessionRecord> sessionSelectedCallback;
     /** The agent display names of the last refresh, by record identity. */
     private final java.util.Map<AcpSessionRecord, String> agentNames = new java.util.IdentityHashMap<>();
+    /**
+     * The session manager's metadata sink, held as a stable object so the
+     * subscription (constructor) and a possible later removal use the SAME
+     * reference (a fresh method reference would not match and would leak).
+     * The panel has no dispose pattern of its own (the owning assistant panel
+     * removes its own sinks when it is disposed), so the subscription lives
+     * as long as the panel, matching the panel's existing behavior.
+     */
+    private final Consumer<String> metadataSink = this::onSessionMetadata;
 
     /**
      * @param workbench the hosting workbench
@@ -67,6 +76,33 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
         super(workbench);
         initialize();
         refresh();
+        // Live agent-set session metadata: the workbench's shared session
+        // manager fans the changed record's id out on the SDK's
+        // update-delivery thread, and this panel re-renders the row. The
+        // runtime already exists here (refresh reads the catalog through it),
+        // so the subscription creates no new side effect.
+        getDesktopProjectWorkbench().getAcpAgentRuntime().getSessions()
+                .onMetadataChange(metadataSink);
+    }
+
+    /**
+     * One session record's agent-side metadata changed (the agent set the
+     * title or the activity time): when the record is rendered here, repaint
+     * the list - the cell renderer reads the record live, so the row
+     * re-renders with the new values. Runs on the SDK's update-delivery
+     * thread: the model check hops to the event dispatch thread.
+     *
+     * @param recordId the changed session record's id
+     */
+    private void onSessionMetadata(String recordId) {
+        SwingUtilities.invokeLater(() -> {
+            for (int i = 0; i < listModel.size(); i++) {
+                if (recordId.equals(listModel.getElementAt(i).getId())) {
+                    sessionList.repaint();
+                    return;
+                }
+            }
+        });
     }
 
     /**

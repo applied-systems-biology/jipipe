@@ -13,6 +13,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
@@ -190,6 +191,44 @@ class AcpSessionManagerInMemoryTest {
                 .filter(e -> e.type() == AcpTranscriptEntryType.USER_MESSAGE).count();
         assertEquals(2, userMessages);
         second.close();
+    }
+
+    /**
+     * A {@code session_info_update} from the agent is session metadata, not
+     * transcript text: the manager captures the title and the ISO-8601
+     * activity time on the record and fans the record's id out to the
+     * metadata consumers exactly once.
+     */
+    @Test
+    void sessionInfoUpdateFansOutMetadataAndUpdatesTheRecord(@TempDir Path cwd) throws Exception {
+        InMemoryTransportPair pair = InMemoryTransportPair.create();
+        MockAcpAgent agent = mockAgent(pair, "meta");
+        AcpConnection connection = buildConnection(pair);
+        AcpSessionManager mgr = manager(connection, cwd);
+        List<String> metadataEvents = new CopyOnWriteArrayList<>();
+        mgr.onMetadataChange(metadataEvents::add);
+
+        AcpSessionRecord r = record(cwd, false);
+        long updatedAtBefore = r.getUpdatedAtEpochMs();
+        AcpSessionManager.AcpSession handle = mgr.open(r);
+
+        // The agent renames the session and reports an activity time one hour
+        // ahead (between prompts: sendSessionUpdate is not bound to a turn).
+        String updatedAt = Instant.now().plusSeconds(3600).toString();
+        agent.sendSessionUpdate(r.getAgentSideSessionId(),
+                new AcpSchema.SessionInfoUpdate("Renamed by agent", updatedAt));
+        waitUntil(() -> !metadataEvents.isEmpty());
+
+        // Exactly one metadata event, carrying the record's id.
+        assertEquals(1, metadataEvents.size());
+        assertEquals(r.getId(), metadataEvents.get(0));
+        // The record shows the agent's title and the moved-forward time.
+        assertEquals("Renamed by agent", r.getTitle());
+        assertTrue(r.getUpdatedAtEpochMs() > updatedAtBefore,
+                "the ISO-8601 updatedAt must move the record's update time forward");
+        // Metadata is not transcript text: nothing was appended.
+        assertTrue(r.getTranscript().isEmpty());
+        handle.close();
     }
 
     @Test
