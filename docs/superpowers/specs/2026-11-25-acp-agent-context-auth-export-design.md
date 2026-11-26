@@ -26,9 +26,10 @@ fix wave get picked up where they are still real (see "Inventory quickies").
 
 ## Goals
 
-- A new (or existing) agent working directory contains a JIPipe-managed context:
-  `AGENTS.md`, `CLAUDE.md`, and a provisioned set of segment skills served to
-  the agent through the MCP `list_skills` / `load_skill` operations.
+- A new (or existing) agent working directory contains a JIPipe-managed context
+  written for THAT agent's conventions (instruction file, skill directory), plus
+  a provisioned set of segment skills always reachable through the MCP
+  `list_skills` / `load_skill` operations as the fallback.
 - The agent loads only the skill that matches the task (progressive
   disclosure), never the whole set.
 - The user can export the active session's transcript as JSON or Markdown.
@@ -85,13 +86,70 @@ Considered: (a) prompt-injection, (b) writing files only when absent,
 - (a) rejected: the context must also serve agents the user drives outside the
   first prompt, and prompt text costs context on every turn.
 - (b) rejected: JIPipe updates would leave stale instructions forever.
-- (c) picked: files in `<agent cwd>`; `AGENTS.md` and `CLAUDE.md` carry a
-  marker-delimited managed block (`<!-- JIPipe:begin ... -->` /
-  `<!-- JIPipe:end -->`). Missing file: created. File without markers: block
-  appended, user content untouched. File with markers: block replaced in place.
-  `CLAUDE.md` gets the same block content (byte-identical, no import tricks, so
-  Claude Code works even if it ignores imports). The skill files are fully
+- (c) picked: files in `<agent cwd>`. **Which instruction files, which skill
+  directories, and which skill-discovery mechanism are per-agent** (see
+  "Per-agent injection" below); each written file carries a marker-delimited
+  managed block (`<!-- JIPipe:begin ... -->` / `<!-- JIPipe:end -->`). Missing
+  file: created. File without markers: block appended, user content untouched.
+  File with markers: block replaced in place. The skill files are fully
   managed and always overwritten.
+
+#### Per-agent injection (user requirement, 2026-11-26)
+
+The earlier design wrote the union of conventions for every agent (both
+`AGENTS.md` and `CLAUDE.md`, both `.opencode/skills/` and `.claude/skills/`),
+which is "always opencode plus company": an opencode session gets a
+`CLAUDE.md` it never reads, a Claude session gets `.opencode/skills/`. ACP knows
+which agent is being launched, so provisioning must target that agent.
+
+Facts the design rests on (verified 2026-11-26):
+
+- The ACP registry document carries no skill-convention field (id, name,
+  version, description, authors, license, distribution, icon only), so the
+  mapping is JIPipe's.
+- MCP-provided skills (MCP extension `io.modelcontextprotocol/skills`) are not
+  usable as the primary path: the official client matrix lists only ChatGPT,
+  fast-agent and MCP Inspector, all partial, and no registry agent. It stays
+  the documented fallback.
+- Agent Skills (agentskills.io) is the open format JIPipe ship-set already
+  follows (`SKILL.md` + frontmatter). Interop directory: `.agents/skills/`
+  (Gemini discovers it as a first-class alias; other clients vary).
+- Claude Code reads project skills from `.claude/skills/` and instructions from
+  `CLAUDE.md`; Gemini CLI from `.agents/skills/` (or `.gemini/skills/`) and
+  `GEMINI.md` (it also reads agent context files); opencode from
+  `.opencode/skills` (+ `.claude/skills`, `.agents/skills`) and `AGENTS.md`.
+- The agent is known at provisioning time: `AcpSessionManager.open()` resolves
+  `cwdPath(record)` and has the launch config (registry agent id when the
+  session was started from the picker; command basename otherwise).
+
+Mapping (a JIPipe-side table, not derived from code names):
+
+| Agent (registry id, command basename) | Instructions | Skills | Discovery |
+|---|---|---|---|
+| `opencode`, `opencode` | `AGENTS.md` | `.opencode/skills/<id>/SKILL.md` | native `skill` tool |
+| `claude-acp`, `claude-agent-acp` | `CLAUDE.md` | `.claude/skills/<id>/SKILL.md` | native skills |
+| `gemini`, `gemini` | `AGENTS.md` | `.agents/skills/<id>/SKILL.md` | native `activate_skill` |
+| any other agent | `AGENTS.md` (generic fallback) | `.agents/skills/` (interop path) | whatever the agent supports, else MCP |
+| the debug agent | `AGENTS.md` | `.agents/skills/` | MCP (`list_skills`) |
+
+Rules:
+
+- One table entry per agent: instruction file name(s), skill root, and a short
+  discovery description used in the skill bodies ("your client lists skills
+  from `.claude/skills`; if it does not, use the MCP `list_skills` tool").
+- Unknown agents get the generic fallback (AGENTS.md + interop path) and the
+  MCP route; no CLAUDE.md, no `.opencode/` unless the agent is opencode.
+- The mapping is data (a small constants class), so adding an agent is one row
+  and a test, never a code path. Stable string literals for the ids.
+- The routing index in `AGENTS.md`/`CLAUDE.md` and the seven skill bodies stay
+  shared; only the file names and directories differ per agent.
+- Rewards are reaped, not left behind: when a session's agent convention
+  changes (e.g. the user switches from opencode to Claude in the same project),
+  the previous agent's managed files stay (they are the user's to delete) but
+  are never re-written by the new agent's provisioning.
+- The ship-set tests gain a per-agent matrix test: for each row, provisioning
+  writes exactly that row's files and no others (this is what would have
+  caught the "always opencode" shape).
 
 #### Skills segmentation (taxonomy-anchored, progressive disclosure)
 
@@ -196,8 +254,8 @@ analysis skills.
 
 The skill bodies are separate classpath resources under
 `org/hkijena/jipipe/api/acp/context/skills/<skill-id>/SKILL.md` (frontmatter:
-name, description); the provisioner writes each into
-`.opencode/skills/<skill-id>/SKILL.md` and `.claude/skills/<skill-id>/SKILL.md`.
+name, description); the provisioner writes each into the skill root of the
+launched agent's convention (see "Per-agent injection").
 Tests pin the ship set: every skill has non-empty frontmatter name/description,
 name matches its directory, and the set is the seven above (a generated ship
 set with one owner, so an exact-count pin is correct here).
@@ -458,7 +516,7 @@ found while tracing the compartment path and rides with this item.
 - Attachment gating on `promptCapabilities`: nothing to gate; attachments are path references.
 - Auth-state display in picker/settings.
 
-## Wave record (2026-11-25)
+## Wave record (2026-11-25; amended 2026-11-26)
 
 All nine tasks shipped; final whole-wave review returned "with fixes", and the fix wave (63baee1dd0) closed every finding (re-review: all addressed, no new Critical/Important). Suites at close: core 2047 run / 0 failures (2 known env-conditional skips), launcher 173 / 0 failures. Commits: d046db225a..63baee1dd0 (20 + the fix wave).
 
@@ -469,3 +527,13 @@ Accepted deviations from "user files are untouched" (documented, pinned by tests
 Eye-test list for the project owner (the standing no-Swing-tests ruling): live opencode session (seven skills listed by the agent, `AGENTS.md`/`CLAUDE.md`/`.opencode/skills/` appear in the project directory, the blob-images prompt uses `query_graph` instead of unzipping); the working spinner under `/slow`; the export dialog with its suggested file name; the auth dialog walkthrough with opencode logged out (agent-type and, if available, terminal-type login; the interactive input row); session titles updating live in the session list.
 
 Deferred at wave close (the ledger in .superpowers/sdd holds the full per-task list; highlights): the UI's own async undo race (pre-existing, needs the owner's decision on the Feb 2025 perf tradeoff); interactive TUI logins via the dialog (token/URL/device-code flows work; full TUI needs the agent's own terminal); the auth timeout diagnostic wording and the EDT pipe-write nit; catalog symlink containment is lexical; the arrange/metadata/rot-check precision nits.
+
+Sub-wave 2026-11-26 (per-agent injection, user requirement): the shipped
+provisioning wrote the union of conventions for every agent. Replaced by a
+per-agent table (see "Per-agent injection"): opencode gets `AGENTS.md` +
+`.opencode/skills/`, Claude gets `CLAUDE.md` + `.claude/skills/`, Gemini gets
+`AGENTS.md` + `.agents/skills/`, unknown agents get the generic fallback
+(`AGENTS.md` + `.agents/skills/`), and the MCP `list_skills`/`load_skill` route
+stays the always-available fallback (the MCP skills extension has no registry
+agent support today). The ship-set test gains a per-agent matrix pin: each row
+writes exactly its own files and no others.
