@@ -20,25 +20,34 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
 
 /**
  * Reads back the agent skills provisioned into a context directory (the ACP
- * context directory, see {@link AcpAgentContextDirectories}):
- * {@code <contextDir>/.opencode/skills/<id>/SKILL.md} as the provisioner
- * writes it. Plain Java (no Swing), path-based, so tests can point it at a
- * temporary directory.
+ * context directory, see {@link AcpAgentContextDirectories}) across every
+ * convention root of {@link AcpAgentConventions#ALL_SKILL_ROOTS}:
+ * {@code <contextDir>/<root>/<id>/SKILL.md} for each root, in the order the
+ * roots are declared. Plain Java (no Swing), path-based, so tests can point
+ * it at a temporary directory.
+ * <p>
+ * The same skill id may exist in several roots (the provisioner writes the
+ * same skill to more than one root). Duplicates resolve to the FIRST root in
+ * {@link AcpAgentConventions#ALL_SKILL_ROOTS} order (deterministic
+ * first-root-wins): that root's skill entry and body are what {@link #list}
+ * and {@link #body} report; the id never appears more than once.
  * <p>
  * Every failure fails closed: a null context directory, a missing skills
  * directory, an unreadable file, an unknown id, an id that is not a plain
- * directory name or resolves outside the skills root, and a malformed
+ * directory name or resolves outside a skills root, and a malformed
  * frontmatter yield an empty list or an empty Optional, never a throw.
+ * A failure reading one root (a missing directory, an unreadable entry, an
+ * invalid path) only skips that root; the other roots are still read.
  */
 public final class AcpAgentSkillCatalog {
-
-    private static final String SKILLS_ROOT = ".opencode/skills";
 
     private AcpAgentSkillCatalog() {
     }
@@ -46,7 +55,7 @@ public final class AcpAgentSkillCatalog {
     /**
      * One provisioned agent skill.
      *
-     * @param id          the skill id (the directory name under the skills root)
+     * @param id          the skill id (the directory name under a skills root)
      * @param name        the display name (frontmatter {@code name:})
      * @param description the description (frontmatter {@code description:})
      */
@@ -60,17 +69,76 @@ public final class AcpAgentSkillCatalog {
     }
 
     /**
-     * Lists the provisioned skills, sorted by id. A skill is a directory under
-     * {@code <contextDir>/.opencode/skills} whose {@code SKILL.md} carries a
-     * well-formed frontmatter with non-blank {@code name:} and
-     * {@code description:} values; malformed skills are skipped.
+     * Lists the provisioned skills of every convention root, sorted by id. A
+     * skill is a directory under one of the roots of
+     * {@link AcpAgentConventions#ALL_SKILL_ROOTS} whose {@code SKILL.md}
+     * carries a well-formed frontmatter with non-blank {@code name:} and
+     * {@code description:} values; malformed skills are skipped. Duplicates
+     * by id resolve to the first root in
+     * {@link AcpAgentConventions#ALL_SKILL_ROOTS} order (first-root-wins).
      *
      * @param contextDir the context directory (may be null or without a skills directory)
      * @return the skills sorted by id; empty when nothing is provisioned
      */
     public static List<AcpAgentSkill> list(Path contextDir) {
-        Path skillsRoot = skillsRoot(contextDir);
-        if (skillsRoot == null) {
+        if (contextDir == null) {
+            return List.of();
+        }
+        Map<String, AcpAgentSkill> byId = new LinkedHashMap<>();
+        for (String root : AcpAgentConventions.ALL_SKILL_ROOTS) {
+            for (AcpAgentSkill skill : readRoot(contextDir.resolve(root))) {
+                byId.putIfAbsent(skill.id(), skill);
+            }
+        }
+        List<AcpAgentSkill> skills = new ArrayList<>(byId.values());
+        skills.sort(Comparator.comparing(AcpAgentSkill::id));
+        return List.copyOf(skills);
+    }
+
+    /**
+     * Returns the body of one skill: everything after the closing {@code ---}
+     * line of its SKILL.md, trimmed. The id resolves through the same
+     * first-root-wins rule as {@link #list(Path)}: the first root in
+     * {@link AcpAgentConventions#ALL_SKILL_ROOTS} order that contains the
+     * skill wins.
+     *
+     * @param contextDir the context directory (may be null or without a skills directory)
+     * @param id         the skill id (the directory name, as {@link #list(Path)} reports it)
+     * @return the body, or empty when the id is unknown, refused (not a plain
+     *         directory name inside a skills root), or the skill file is malformed
+     */
+    public static Optional<String> body(Path contextDir, String id) {
+        if (contextDir == null) {
+            return Optional.empty();
+        }
+        for (String root : AcpAgentConventions.ALL_SKILL_ROOTS) {
+            Path skillsRoot = contextDir.resolve(root);
+            if (!Files.isDirectory(skillsRoot)) {
+                continue;
+            }
+            Path skillDirectory = containedChild(skillsRoot, id);
+            if (skillDirectory == null) {
+                continue;
+            }
+            Optional<String> body = parse(skillDirectory.resolve("SKILL.md")).map(ParsedSkill::body);
+            if (body.isPresent()) {
+                return body;
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Reads the well-formed skills of one skills root. The root may be
+     * missing or unreadable: that is a closed empty result for this root
+     * only, so the other roots are still read.
+     *
+     * @param skillsRoot a skills root under the context directory
+     * @return the well-formed skills of that root; empty when the root is
+     *         missing or unreadable
+     */
+    private static List<AcpAgentSkill> readRoot(Path skillsRoot) {
+        if (!Files.isDirectory(skillsRoot)) {
             return List.of();
         }
         List<AcpAgentSkill> skills = new ArrayList<>();
@@ -82,37 +150,7 @@ public final class AcpAgentSkillCatalog {
         } catch (IOException e) {
             return List.of();
         }
-        skills.sort(Comparator.comparing(AcpAgentSkill::id));
-        return List.copyOf(skills);
-    }
-
-    /**
-     * Returns the body of one skill: everything after the closing {@code ---}
-     * line of its SKILL.md, trimmed.
-     *
-     * @param contextDir the context directory (may be null or without a skills directory)
-     * @param id         the skill id (the directory name, as {@link #list(Path)} reports it)
-     * @return the body, or empty when the id is unknown, refused (not a plain
-     *         directory name inside the skills root), or the skill file is malformed
-     */
-    public static Optional<String> body(Path contextDir, String id) {
-        Path skillsRoot = skillsRoot(contextDir);
-        if (skillsRoot == null) {
-            return Optional.empty();
-        }
-        Path skillDirectory = containedChild(skillsRoot, id);
-        if (skillDirectory == null) {
-            return Optional.empty();
-        }
-        return parse(skillDirectory.resolve("SKILL.md")).map(ParsedSkill::body);
-    }
-
-    private static Path skillsRoot(Path contextDir) {
-        if (contextDir == null) {
-            return null;
-        }
-        Path skillsRoot = contextDir.resolve(SKILLS_ROOT);
-        return Files.isDirectory(skillsRoot) ? skillsRoot : null;
+        return skills;
     }
 
     /**
