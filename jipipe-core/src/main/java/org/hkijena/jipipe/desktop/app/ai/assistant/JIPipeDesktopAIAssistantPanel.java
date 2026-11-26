@@ -134,8 +134,8 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     private final JLabel headerTitle = new JLabel("", SwingConstants.LEFT);
     /** The header's meta line (the session count on the list card, agent + badge in chat). */
     private final JLabel headerMeta = new JLabel("", SwingConstants.LEFT);
-    /** The header's "New" action (session list only). */
-    private JButton newSessionButton;
+    /** The header's "More actions" menu (shared by the session list and chat cards). */
+    private JButton headerMenuButton;
     private final JButton backToSessionListButton;
 
     /**
@@ -245,8 +245,9 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
      * agent cannot be resolved does a guidance dialog point to the AI
      * settings.
      * <p>
-     * This is the main action of the session list's split button and the entry
-     * point of the {@code ai.new-session} shortcut action.
+     * This is the main action of the header menu's "New session" submenu
+     * (when a last-used agent resolves) and the entry point of the
+     * {@code ai.new-session} shortcut action.
      * <p>
      * Must be called on the EDT.
      */
@@ -277,14 +278,24 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     }
 
     /**
-     * Rebuilds the New button's popup: the first item starts a session with
-     * the last-used agent (the same default {@link #startNewSessionDefault()}
-     * resolves); "Choose agent..." opens the agent picker. When no last
-     * agent resolves, only the picker item remains.
+     * Rebuilds the header menu's "New session" submenu.
      *
-     * @param menu the popup to rebuild
+     * @param menu the submenu's popup to rebuild
      */
     private void reloadNewSessionMenu(JPopupMenu menu) {
+        populateNewSessionMenu(menu);
+    }
+
+    /**
+     * Fills the "New session" menu: the first item starts a session with the
+     * last-used agent (the same default {@link #startNewSessionDefault()}
+     * resolves); "Choose agent..." opens the agent picker. When no last
+     * agent resolves, only the picker item remains. One builder serves both
+     * call sites (the header submenu and the plain popup delegate).
+     *
+     * @param menu the container to fill
+     */
+    private void populateNewSessionMenu(Container menu) {
         menu.removeAll();
         String lastAgent = AIApplicationSettings.getInstance().getLastAcpAgent();
         AcpLaunchConfig config = lastAgent != null && !lastAgent.isBlank()
@@ -300,6 +311,103 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                 JIPipe.RESOURCES.getIcon16("actions/comments.png"));
         choose.addActionListener(e -> startNewSessionWithPicker());
         menu.add(choose);
+    }
+
+    /**
+     * Rebuilds the header's "More actions" menu, run before every show:
+     * the "New session" submenu (filled by
+     * {@link #populateNewSessionMenu(java.awt.Container)}), "Open AI
+     * settings" (the deep link the header's former settings gear ran), a
+     * separator, and the four session actions. The session actions are
+     * enabled only while a session is open (they operate on the active
+     * record); "Open session folder" additionally needs the record's cwd.
+     *
+     * @param menu the popup to rebuild
+     */
+    private void reloadHeaderMenu(JPopupMenu menu) {
+        menu.removeAll();
+        JMenu newSession = new JMenu("New session");
+        newSession.setIcon(JIPipe.RESOURCES.getIcon16("actions/document-new.png"));
+        populateNewSessionMenu(newSession.getPopupMenu());
+        menu.add(newSession);
+        JMenuItem openSettings = new JMenuItem("Open AI settings",
+                JIPipe.RESOURCES.getIcon16("actions/configure.png"));
+        openSettings.addActionListener(e -> getDesktopProjectWorkbench().openSettingsSection(
+                SettingsScope.APPLICATION, "org.hkijena.jipipe:ai-store"));
+        menu.add(openSettings);
+        menu.addSeparator();
+        boolean hasSession = activeRecord != null;
+        JMenuItem transfer = new JMenuItem("Transfer to another agent");
+        transfer.addActionListener(e -> openHandOverPicker());
+        transfer.setEnabled(hasSession);
+        menu.add(transfer);
+        JMenu export = new JMenu("Export session transcript");
+        JMenuItem exportJson = new JMenuItem("Export as JSON");
+        exportJson.addActionListener(e -> exportTranscript(AcpTranscriptExportFormat.JSON));
+        JMenuItem exportMarkdown = new JMenuItem("Export as Markdown");
+        exportMarkdown.addActionListener(e -> exportTranscript(AcpTranscriptExportFormat.MARKDOWN));
+        exportJson.setEnabled(hasSession);
+        exportMarkdown.setEnabled(hasSession);
+        export.getPopupMenu().add(exportJson);
+        export.getPopupMenu().add(exportMarkdown);
+        export.setEnabled(hasSession);
+        menu.add(export);
+        String cwd = hasSession ? activeRecord.getCwd() : null;
+        JMenuItem openFolder = new JMenuItem("Open session folder");
+        openFolder.addActionListener(e -> openSessionFolder());
+        openFolder.setEnabled(hasSession && cwd != null && !cwd.isBlank());
+        menu.add(openFolder);
+        JMenuItem rename = new JMenuItem("Rename session");
+        rename.addActionListener(e -> renameActiveSession());
+        rename.setEnabled(hasSession);
+        menu.add(rename);
+    }
+
+    /**
+     * Opens the active session's working directory in the file manager.
+     * A blank cwd makes this a no-op (the menu item is disabled in that
+     * case anyway).
+     * <p>
+     * Must be called on the EDT.
+     */
+    private void openSessionFolder() {
+        AcpSessionRecord record = activeRecord;
+        if (record == null || record.getCwd() == null || record.getCwd().isBlank()) {
+            return;
+        }
+        UIUtils.desktopOpenFile(Path.of(record.getCwd()));
+    }
+
+    /**
+     * Renames the active session: asks for a new title seeded with the
+     * current one, and on a non-blank CHANGED value applies it to the
+     * record, marks the project modified, refreshes the session list, and
+     * refreshes the header title through the chat card's title path.
+     * A blank (counted as dismiss by the dialog), unchanged, or cancelled
+     * input changes nothing and never marks the project modified.
+     * <p>
+     * Must be called on the EDT.
+     */
+    private void renameActiveSession() {
+        AcpSessionRecord record = activeRecord;
+        if (record == null) {
+            return;
+        }
+        java.util.Optional<String> input = JIPipeDesktopDialogs.inputText(
+                this, "Rename session",
+                "Enter the new title of the session",
+                record.getTitle());
+        String title = input.orElse(null);
+        if (title == null || title.equals(record.getTitle())) {
+            return;
+        }
+        record.setTitle(title);
+        getDesktopProjectWorkbench().setProjectModified(true);
+        sessionListPanel.refresh();
+        // The restore badge, if shown, is carried over from the open handle
+        // (the rename does not re-open the session).
+        AcpSessionManager.AcpSession handle = activeHandle.get();
+        updateActiveTitle(record, handle == null ? null : handle.getRestoreResult());
     }
 
     /**
@@ -991,7 +1099,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         setLayout(new BorderLayout());
 
         // The single header row of both cards: back button, title block, and
-        // the "Open AI settings" gear. No capability chip: the ACP state lives
+        // the "More actions" menu. No capability chip: the ACP state lives
         // in the AI settings, not as a permanently visible label.
         JPanel header = new JPanel(new BorderLayout(8, 0));
         header.setOpaque(false);
@@ -1009,24 +1117,20 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         header.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, ThemeUtils.getCurrentStyle().getBorderColor()),
                 UIUtils.createEmptyBorder(6)));
-        JButton openSettingsButton = UIUtils.createIconOnlyButton("Open AI settings",
-                JIPipe.RESOURCES.getIcon16("actions/configure.png"), () ->
-                        getDesktopProjectWorkbench().openSettingsSection(
-                                SettingsScope.APPLICATION, "org.hkijena.jipipe:ai-store"));
-        // The new-session action lives here, to the RIGHT of the settings
-        // gear, and is always available (from the list it starts a session;
-        // in an open chat it starts the next one). The button opens a
-        // reloadable popup: the first item starts a session with the
-        // last-used agent, "Choose agent..." opens the picker.
-        this.newSessionButton = UIUtils.createButton("New",
-                JIPipe.RESOURCES.getIcon16("actions/document-new.png"), null);
-        this.newSessionButton.setToolTipText("Start a new AI session");
-        UIUtils.addReloadablePopupMenuToButton(this.newSessionButton, new JPopupMenu(),
-                this::reloadNewSessionMenu);
+        // The header's single "More actions" menu (replaces the former
+        // settings gear and "New" button): "New session" (submenu with the
+        // last-used agent and the agent picker), "Open AI settings" (the
+        // gear's deep link), then the session actions (transfer, export
+        // transcript, open session folder, rename), grayed while no session
+        // is open. The popup is rebuilt before every show (reloadable), so
+        // the session-action enabled state tracks the active record.
+        this.headerMenuButton = UIUtils.createIconOnlyButton("More actions",
+                JIPipe.RESOURCES.getIcon16("actions/hamburger-menu.png"), null);
+        UIUtils.addReloadablePopupMenuToButton(headerMenuButton, new JPopupMenu(),
+                this::reloadHeaderMenu);
         JPanel headerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
         headerActions.setOpaque(false);
-        headerActions.add(openSettingsButton);
-        headerActions.add(newSessionButton);
+        headerActions.add(headerMenuButton);
         header.add(headerActions, BorderLayout.EAST);
         add(header, BorderLayout.NORTH);
 
