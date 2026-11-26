@@ -86,8 +86,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * The AI assistant dock panel: a card layout with the session list card (the
  * starting view, including the agent picker for a new session) and the chat
  * card (the active conversation, backed by the
- * {@link JIPipeDesktopAcpChatUI}). The header's "More actions" menu offers
- * the "Open AI settings" deep link.
+ * {@link JIPipeDesktopAcpChatUI}). The header carries the settings gear and
+ * "New" button on the session list card and a single "More actions" menu on
+ * the chat card.
  * <p>
  * <b>Session lifecycle.</b> Starting a session creates an
  * {@link AcpSessionRecord} (cwd = the project's workspace directory), adds it
@@ -129,6 +130,14 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
      * CardLayout".
      */
     private void showCard(String name) {
+        // The header's action buttons are card-specific: the session list
+        // keeps the former settings gear and "New" button, the chat card uses
+        // the single "More actions" menu. Toggle before the card shows so the
+        // correct set is visible the moment the card appears.
+        boolean chat = CARD_CHAT.equals(name);
+        headerSettingsButton.setVisible(!chat);
+        headerNewButton.setVisible(!chat);
+        headerMenuButton.setVisible(chat);
         ((CardLayout) cardPanel.getLayout()).show(cardPanel, name);
     }
 
@@ -140,8 +149,12 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     private final JLabel headerTitle = new JLabel("", SwingConstants.LEFT);
     /** The header's meta line (the session count on the list card, agent + badge in chat). */
     private final JLabel headerMeta = new JLabel("", SwingConstants.LEFT);
-    /** The header's "More actions" menu (shared by the session list and chat cards). */
+    /** The header's "More actions" menu (chat card only). */
     private JButton headerMenuButton;
+    /** The header's settings gear (session list card only). */
+    private JButton headerSettingsButton;
+    /** The header's "New" button (session list card only). */
+    private JButton headerNewButton;
     private final JButton backToSessionListButton;
 
     /**
@@ -284,13 +297,14 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     }
 
     /**
-     * Fills the header menu's "New session" submenu: the first item starts a
-     * session with the last-used agent (the same default
+     * Fills the per-agent new-session items: the first item starts a session
+     * with the last-used agent (the same default
      * {@link #startNewSessionDefault()} resolves); "Choose agent..." opens
      * the agent picker. When no last agent resolves, only the picker item
-     * remains.
+     * remains. Serves the session list card's "New" button popup and the
+     * chat card's "New session" submenu.
      *
-     * @param menu the submenu's container to fill
+     * @param menu the container to fill
      */
     private void populateNewSessionMenu(Container menu) {
         menu.removeAll();
@@ -1117,19 +1131,26 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         header.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, ThemeUtils.getCurrentStyle().getBorderColor()),
                 UIUtils.createEmptyBorder(6)));
-        // The header's single "More actions" menu (replaces the former
-        // settings gear and "New" button): "New session" (submenu with the
-        // last-used agent and the agent picker), "Open AI settings" (the
-        // gear's deep link), then the session actions (transfer, export
-        // transcript, open session folder, rename), grayed while no session
-        // is open. The popup is rebuilt before every show (reloadable), so
-        // the session-action enabled state tracks the active record.
+        // The header's action buttons: the session list card keeps the former
+        // settings gear and "New" button; the chat card uses a single "More
+        // actions" menu instead. showCard toggles which set is visible.
+        this.headerSettingsButton = UIUtils.createIconOnlyButton("Open AI settings",
+                JIPipe.RESOURCES.getIcon16("actions/configure.png"), () ->
+                        getDesktopProjectWorkbench().openSettingsSection(
+                                SettingsScope.APPLICATION, "org.hkijena.jipipe:ai-store"));
+        this.headerNewButton = UIUtils.createButton("New",
+                JIPipe.RESOURCES.getIcon16("actions/document-new.png"), null);
+        this.headerNewButton.setToolTipText("Start a new AI session");
+        UIUtils.addReloadablePopupMenuToButton(this.headerNewButton, new JPopupMenu(),
+                this::populateNewSessionMenu);
         this.headerMenuButton = UIUtils.createIconOnlyButton("More actions",
                 JIPipe.RESOURCES.getIcon16("actions/hamburger-menu.png"), null);
         UIUtils.addReloadablePopupMenuToButton(headerMenuButton, new JPopupMenu(),
                 this::reloadHeaderMenu);
         JPanel headerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
         headerActions.setOpaque(false);
+        headerActions.add(headerSettingsButton);
+        headerActions.add(headerNewButton);
         headerActions.add(headerMenuButton);
         header.add(headerActions, BorderLayout.EAST);
         add(header, BorderLayout.NORTH);

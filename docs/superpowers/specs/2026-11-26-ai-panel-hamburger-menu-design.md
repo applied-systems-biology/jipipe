@@ -19,9 +19,11 @@ after a session is surprised by them.
 
 ## Goals
 
-- Header: back arrow, title + meta, and a single hamburger button
-  (`actions/hamburger-menu.png`, already shipped in dark and light resources).
-  The gear and the "New" button disappear from the header.
+- Header, per card: back arrow, title + meta, and the action buttons.
+  The session list card keeps its former buttons (the "Open AI settings" gear
+  and the "New" agent picker); the chat card replaces them with a single
+  hamburger button (`actions/hamburger-menu.png`, already shipped in dark and
+  light resources). `showCard` toggles which set is visible.
 - Prompt row: the export-transcript button and the transfer (hand-over) button
   disappear. Attach, commands, model picker, agent label, usage, send stay.
 - The hamburger menu carries the moved and new actions, grayed when no session
@@ -47,26 +49,29 @@ after a session is surprised by them.
 - No shortcut-registry entries for the menu items.
 - No changes to the session list card's own affordances (its "Open AI
   settings" chip stays).
-- The session list card keeps working as today; with the header's "New" gone,
-  the menu's "New session" submenu is the way to start a session from there.
+- The session list card keeps its header buttons (gear and "New") exactly as
+  before this wave; the hamburger only exists on the chat card.
 
 ## Approaches considered
 
-- **Hamburger menu in the header (picked).** The user specified it; it matches
-  the "less common and advanced options" framing and clears both surfaces.
+- **Hamburger menu in the chat card header (picked).** The user specified it;
+  it matches the "less common and advanced options" framing and clears both
+  surfaces.
 - Menu anchored in the chat toolbar instead. Rejected: the toolbar is the
-  prompt area; the user asked for the header, and the header is shared by the
-  list card where toolbar items make no sense.
-- Keep the gear next to a new menu. Rejected: the user asked for the gear to
-  go; the menu carries the same action.
+  prompt area of the chat card only; the header is the shared, always-visible
+  place for card-level actions.
+- Keep the gear next to a new menu on the chat card. Rejected: the user asked
+  for the gear to go; the chat card's menu carries the same action. The
+  session list card keeps its gear and New button.
 
 ## Design decisions
 
 - **Menu construction.** Built in `JIPipeDesktopAIAssistantPanel`'s header
-  (which serves both the list and chat cards). Items that need an active
-  session (transfer, export, open folder, rename) are disabled on the list
-  card. "New session" reuses the existing per-agent items; "Open AI settings"
-  performs the exact action of the removed gear.
+  (which serves both cards). The menu exists on the CHAT card only: the
+  session list card keeps its former gear and "New" button, and `showCard`
+  toggles which set is visible. "New session" reuses the existing per-agent
+  items; "Open AI settings" performs the exact action of the list card's
+  gear.
 - **Rename session** is new: a title prompt dialog seeded with the record's
   title, persisted on the session record (existing `title` field), and the
   header title and session list refresh. Empty input keeps the old title.
@@ -135,6 +140,13 @@ same false premise, fixes a stale toolbar comment, and adds a debug log for
 the swallowed config-resolution failure. Scoped re-review: all findings
 addressed, no new breakage. Verification: core suite 2072 run, 0 failures,
 2 known env-conditional skips; launcher suite 173 run, 0 failures.
+
+Card-scope correction (user feedback 2026-11-26): the header is shared by
+both cards, so the single hamburger replaced the gear and "New" button on
+the session list card as well, where they were the primary way to start a
+session. Reverted there: the session list card keeps its former gear and
+"New" button; only the chat card shows the hamburger. `showCard` toggles
+which set is visible.
 
 Deferred minors riding after this wave (cosmetic; fold into the next change
 touching the same file):
