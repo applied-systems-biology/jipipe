@@ -53,6 +53,8 @@ import org.hkijena.jipipe.plugins.settings.application.JIPipeFileChooserApplicat
 import org.hkijena.jipipe.utils.PathUtils;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.swing.*;
 import java.awt.*;
@@ -108,6 +110,8 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbenchPanel
         implements JIPipeDesktopAcpPermissionPresenter.AskSink {
+
+    private static final Logger log = LoggerFactory.getLogger(JIPipeDesktopAIAssistantPanel.class);
 
     private static final String CARD_LIST = "list";
     private static final String CARD_CHAT = "chat";
@@ -566,22 +570,14 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         // An empty transcript (a fresh session) renders one guidance entry:
         // without it the chat is a blank wall and the prompt window is not
         // discoverable. UI-only: it never enters the record's transcript, so
-        // a restored session does not repeat it.
+        // a restored session does not repeat it. The companion context-files
+        // notice renders only AFTER a successful open (the open job's success
+        // callback): claiming the provisioner wrote files before the open
+        // finished would be a false claim for a failed open.
         if (record.getTranscript() == null || record.getTranscript().isEmpty()) {
             chatUI.appendUiEntry(JIPipeDesktopAcpEntryType.NOTICE,
                     "You can now type into the prompt window below to talk to "
                             + agentNameOf(record) + ".");
-            // A second UI-only notice explains the context files the
-            // provisioner just wrote for THIS agent (its own instruction
-            // file and skill root; forLaunchConfig(null) is the GENERIC
-            // convention). It never repeats on restored sessions, because
-            // UI-only entries do not enter the record's transcript.
-            if (AcpContextFilesNotice.shouldShow(record)) {
-                chatUI.appendUiEntry(JIPipeDesktopAcpEntryType.NOTICE,
-                        AcpContextFilesNotice.text(
-                                AcpAgentConventions.forLaunchConfig(resolveConfigFor(record)),
-                                AcpAgentContextProvisioner.SKILL_IDS.size()));
-            }
         }
         // The context indicator reflects the last usage the record saw
         // (usage updates are not transcript rows; see update()).
@@ -1276,6 +1272,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         try {
             return ensureRuntime().resolveConfig(id);
         } catch (RuntimeException e) {
+            log.debug("Resolving the launch config for the context-files notice failed: {}", e.toString(), e);
             return null;
         }
     }
@@ -1373,6 +1370,20 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                         authRetryUsed = false;
                         updateActiveTitle(record, handle.getRestoreResult());
                         chatUI.setSessionControls(handle);
+                        // The context-files notice renders only now, after a
+                        // successful open: the claim that the provisioner
+                        // wrote the agent's instruction file and skills is
+                        // true only here (a failed open throws before
+                        // provisioning or without a server-side session).
+                        // The transcript is still empty for a fresh session;
+                        // a restored session carries content, so shouldShow
+                        // is false there and the notice never repeats.
+                        if (AcpContextFilesNotice.shouldShow(record)) {
+                            chatUI.appendUiEntry(JIPipeDesktopAcpEntryType.NOTICE,
+                                    AcpContextFilesNotice.text(
+                                            AcpAgentConventions.forLaunchConfig(resolveConfigFor(record)),
+                                            AcpAgentContextProvisioner.SKILL_IDS.size()));
+                        }
                     });
                 } catch (RuntimeException e) {
                     if (openGeneration.get() != generation) {

@@ -41,8 +41,10 @@ class AcpContextFilesNoticeTest {
 
     @Test
     void recordWithAnErrorNoticeSkipsTheNotice() {
-        // A failed open leaves the session manager's error NOTICE in the
-        // transcript: the session never started, so no "files were created".
+        // The transcript NOTICE in this test represents content that only
+        // exists after a successful open (a connection-death notice or a
+        // failed prompt): such a record must not show the "files were
+        // created" notice.
         AcpSessionRecord r = AcpSessionRecord.create("s", "New session", "acp:agent:opencode", "/tmp/x");
         r.getTranscript().add(new AcpTranscriptEntry("id", "mid", AcpTranscriptEntryType.NOTICE,
                 "Opening the AI session failed: boom", null, null, null, null, null, null, null, null));

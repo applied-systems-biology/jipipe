@@ -80,7 +80,7 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     private final JButton stopButton;
     private final JToolBar chatToolBar;
     private final JPanel permissionCardSlot = new JPanel(new BorderLayout());
-    /** The input row: attach and commands on the left, mode/model/agent and send on the right. */
+    /** The input row: attach and commands on the left, mode/model and send on the right. */
     private final JPanel sessionControlsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
     /** The attach (+) action: picks files whose paths become inline entities. */
     private final JButton attachButton;
