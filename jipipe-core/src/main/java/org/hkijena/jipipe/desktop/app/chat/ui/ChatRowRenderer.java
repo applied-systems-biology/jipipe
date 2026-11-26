@@ -77,6 +77,6 @@ public interface ChatRowRenderer {
      *              (false); see the class Javadoc
      */
     default void update(JComponent row, JIPipeDesktopAcpChatLogEntry entry, boolean live) {
-        // Stateless by default: the row already shows the latest content.
+        // No-op by default: renderers whose entries never update in place rely on this.
     }
 }

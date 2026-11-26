@@ -15,9 +15,11 @@ package org.hkijena.jipipe.desktop.app.chat.ui;
 
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLogEntry;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpEntryType;
+import org.hkijena.jipipe.utils.ThemeUtils;
 
-import javax.swing.JComponent;
-import javax.swing.JPanel;
+import javax.swing.*;
+import java.awt.*;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -26,8 +28,13 @@ import java.util.Map;
  * {@link #forType(JIPipeDesktopAcpEntryType)}.
  * <p>
  * The registry is total: every entry type resolves to a renderer, and a
- * null type resolves to the fallback text renderer, so the chat log UI
- * never faces an unrenderable entry.
+ * null type resolves to the fallback renderer, so the chat log UI never
+ * faces an unrenderable entry. Each type is given its OWN renderer
+ * instance (no two types share one), so a type's rendering path can never
+ * be clobbered by a neighbour's. The instances are still stateless
+ * services: each {@code render} call returns a fresh row, and per-row state
+ * (expand flags, start-time stamps) lives in the returned row, so one
+ * instance serving one type is safe for many concurrent rows.
  * <p>
  * The registry also hosts the pure, headless formatting helpers that the
  * concrete rows share ({@link #truncateMiddle(String, int)},
@@ -42,33 +49,34 @@ import java.util.Map;
 public final class ChatRowRenderers {
 
     /**
-     * The fallback renderer for unknown or null entry types.
+     * The fallback renderer for unknown or null entry types. It is a
+     * VISIBLE one-line plain-text row (the entry's title or content), so a
+     * slipped integration (a type the concrete rows do not cover) degrades
+     * to plain text instead of an invisible row.
      */
-    private static final ChatRowRenderer FALLBACK = new TextRenderer();
+    private static final ChatRowRenderer FALLBACK = new PlaceholderRenderer();
 
     /**
-     * The one renderer instance per entry type.
-     * <p>
-     * The concrete row renderers of the types below are placeholders
-     * reusing the fallback renderer: the real rows (markdown messages,
-     * tool one-liners, thinking rows, turn lines, notice blocks) are
-     * delivered in a follow-up change and replace these entries in this
-     * map. The contract they must satisfy is pinned by
-     * {@code ChatRowRenderersTest}: every entry type resolves, null
-     * resolves to the fallback, and the formatting helpers keep their
-     * output shapes.
+     * The one renderer instance per entry type. Every type has its own
+     * instance (no shared-instance shortcut): the message types share the
+     * {@link MessageRow} class but not an instance, the thought and plan
+     types share {@link ThinkingRow}, the notice/error/compaction types
+     share {@link NoticeRow}, and the status/complete types share
+     * {@link TurnLineRow}. The contract is pinned by {@code
+     * ChatRowRenderersTest}: every entry type resolves, null resolves to
+     * the fallback, and the formatting helpers keep their output shapes.
      */
     private static final Map<JIPipeDesktopAcpEntryType, ChatRowRenderer> RENDERERS = Map.ofEntries(
-            Map.entry(JIPipeDesktopAcpEntryType.USER, FALLBACK),
-            Map.entry(JIPipeDesktopAcpEntryType.AGENT, FALLBACK),
-            Map.entry(JIPipeDesktopAcpEntryType.AGENT_THOUGHT, FALLBACK),
-            Map.entry(JIPipeDesktopAcpEntryType.TOOL_CALL, FALLBACK),
-            Map.entry(JIPipeDesktopAcpEntryType.PLAN, FALLBACK),
-            Map.entry(JIPipeDesktopAcpEntryType.NOTICE, FALLBACK),
-            Map.entry(JIPipeDesktopAcpEntryType.COMPACTION, FALLBACK),
-            Map.entry(JIPipeDesktopAcpEntryType.STATUS, FALLBACK),
-            Map.entry(JIPipeDesktopAcpEntryType.ERROR, FALLBACK),
-            Map.entry(JIPipeDesktopAcpEntryType.COMPLETE, FALLBACK));
+            Map.entry(JIPipeDesktopAcpEntryType.USER, new MessageRow()),
+            Map.entry(JIPipeDesktopAcpEntryType.AGENT, new MessageRow()),
+            Map.entry(JIPipeDesktopAcpEntryType.AGENT_THOUGHT, new ThinkingRow()),
+            Map.entry(JIPipeDesktopAcpEntryType.TOOL_CALL, new ToolCallRow()),
+            Map.entry(JIPipeDesktopAcpEntryType.PLAN, new ThinkingRow()),
+            Map.entry(JIPipeDesktopAcpEntryType.NOTICE, new NoticeRow()),
+            Map.entry(JIPipeDesktopAcpEntryType.COMPACTION, new NoticeRow()),
+            Map.entry(JIPipeDesktopAcpEntryType.STATUS, new TurnLineRow()),
+            Map.entry(JIPipeDesktopAcpEntryType.ERROR, new NoticeRow()),
+            Map.entry(JIPipeDesktopAcpEntryType.COMPLETE, new TurnLineRow()));
 
     private ChatRowRenderers() {
     }
@@ -90,7 +98,7 @@ public final class ChatRowRenderers {
     }
 
     /**
-     * @return the fallback text renderer for unknown or null entry types
+     * @return the fallback renderer for unknown or null entry types
      */
     public static ChatRowRenderer fallback() {
         return FALLBACK;
@@ -163,7 +171,7 @@ public final class ChatRowRenderers {
      *         suffix for live-observed finished calls
      */
     public static String formatToolStatus(String rawStatus, Long durationMillis, boolean sawPendingLive) {
-        String normalized = rawStatus == null ? "" : rawStatus.toLowerCase();
+        String normalized = rawStatus == null ? "" : rawStatus.toLowerCase(Locale.ROOT);
         String label;
         switch (normalized) {
             case "completed" -> label = "Completed";
@@ -180,33 +188,51 @@ public final class ChatRowRenderers {
     /**
      * The fallback renderer for unknown or null entry types.
      * <p>
-     * It also serves as the placeholder for the entry types whose concrete
-     * rows are not delivered yet: the placeholder renders an empty,
-     * borderless row and tags the entry's content as the row's component
-     * name (a debug aid, never displayed). The concrete rows replace this
-     * renderer in the registry and supply real content.
+     * It renders a VISIBLE one-line plain-text row: the entry's title (or
+     * its content, or the type's title) as a single muted label. This is
+     * deliberately not a rich row: it exists so that a slipped integration
+     * (a type the concrete rows do not cover, or a null type) degrades to
+     * readable plain text rather than an invisible row. The instance is a
+     * stateless service; each {@code render} returns a fresh row.
      */
-    private static final class TextRenderer implements ChatRowRenderer {
+    private static final class PlaceholderRenderer implements ChatRowRenderer {
 
         @Override
         public JComponent render(JIPipeDesktopAcpChatLogEntry entry, boolean live) {
-            JPanel row = new JPanel();
+            JLabel label = new JLabel(textOf(entry));
+            label.setForeground(ThemeUtils.getCurrentStyle().getTextMuted());
+            label.setOpaque(false);
+            JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
             row.setOpaque(false);
-            setRowText(row, entry);
+            row.add(label);
             return row;
         }
 
         @Override
         public void update(JComponent row, JIPipeDesktopAcpChatLogEntry entry, boolean live) {
-            setRowText(row, entry);
+            // The one-line row's only child is the label; re-derive its text
+            // from the entry's current state.
+            if (row != null && row.getComponent(0) instanceof JLabel label) {
+                label.setText(textOf(entry));
+            }
         }
 
-        private void setRowText(JComponent row, JIPipeDesktopAcpChatLogEntry entry) {
-            String content = entry == null ? null : entry.getContent();
-            // The placeholder tags the entry's content as the component
-            // name (getName) as a debug aid; the concrete rows replace
-            // this renderer entirely.
-            row.setName(content == null ? "" : content);
+        /**
+         * @return the entry's title, else its content, else the type's
+         *         title, else an empty string (a visible row always shows
+         *         the title or content when either is present)
+         */
+        private static String textOf(JIPipeDesktopAcpChatLogEntry entry) {
+            if (entry == null) {
+                return "";
+            }
+            if (entry.getTitle() != null && !entry.getTitle().isBlank()) {
+                return entry.getTitle();
+            }
+            if (entry.getContent() != null && !entry.getContent().isBlank()) {
+                return entry.getContent();
+            }
+            return entry.getType() != null ? entry.getType().getTitle() : "";
         }
     }
 }
