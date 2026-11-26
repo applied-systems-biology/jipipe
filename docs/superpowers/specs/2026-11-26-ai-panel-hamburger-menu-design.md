@@ -124,3 +124,27 @@ provisioned skills (`AcpAgentContextProvisioner.SKILL_IDS.size()`), e.g.
 this session. The agent needs these files to work with your project."
 UI-only entries never enter the record's transcript, so restored sessions
 show neither notice.
+
+Final review and fix wave: the whole-wave review returned "with fixes" with
+one Important finding: the fresh-session notice rendered synchronously at
+open time, before provisioning had run, so a failed open showed a false
+"files were created" claim. Fix commit 87a9a15163 moves the notice into the
+open job's success callback (a failed open can no longer reach it; the
+guidance entry stays at open time), rewords the test comment that carried the
+same false premise, fixes a stale toolbar comment, and adds a debug log for
+the swallowed config-resolution failure. Scoped re-review: all findings
+addressed, no new breakage. Verification: core suite 2072 run, 0 failures,
+2 known env-conditional skips; launcher suite 173 run, 0 failures.
+
+Deferred minors riding after this wave (cosmetic; fold into the next change
+touching the same file):
+
+- AcpContextFilesNotice Javadoc and the test class Javadoc still say "the
+  session manager's error from a failed open" persists into the transcript;
+  it does not (the manager throws without appending). Comment sweep only.
+- JIPipeDesktopAIAssistantPanel ~604: an orphaned duplicate Javadoc block for
+  ensureProjectDirectoryForAgent (pre-existing). Cosmetic.
+- The working-row spinner label is generic ("The agent is working..."); the
+  header meta above it still names the agent. Revisit only if missed.
+- The export submenu items dropped the icons the old prompt-row menu had
+  (builder latitude).
