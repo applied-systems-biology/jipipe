@@ -100,6 +100,26 @@ rendering) is the shape to build on; per-entry-type CONTENT RENDERERS
   unchanged in behavior** (windowed rendering with the same caps), on top of
   the renderer lookup.
 
+## Prototype-validated row grammar (2026-11-26, approved)
+
+The user approved an HTML prototype of this grammar rendered with the real
+"MCP lookup" session transcript (kept under `.superpowers/brainstorm/` for
+the builder). The validated specifics:
+
+- **Tool one-liner**: icon, tool name (semibold), argument (monospace,
+  truncated at the start so the tail stays visible, full text in the
+  tooltip), status at the right: green check + duration for finished calls
+  ("✓ 0.3 s"), amber dot + "running · 3.1 s" while in flight, red cross +
+  exit status on failure.
+- **Thought rows**: collapsed by default ("Thought (2 s)", italic, violet
+  caret); clicking expands in place to an italic muted block with a left
+  accent border. A dim turn-start line ("Thought | turn started · agent
+  name | 2 s") opens the turn.
+- **Turn end**: a dim "Complete | turn finished | 14.6 s" line.
+- **Agent messages**: markdown (lists, inline code chips), one "Agent"
+  header per message; tool lines never carry a header.
+- **Notices**: bordered info blocks at the top of the transcript.
+
 ## Constraints
 
 - No Swing interaction tests; headless tests only for the pure pieces
