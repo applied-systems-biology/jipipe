@@ -28,7 +28,7 @@ class AcpDebugAgentSdkChainTest {
         assertEquals(AcpConnection.State.READY, connection.getState(), "connection must reach READY");
 
         AcpSessionManager manager = new AcpSessionManager(new AcpConnectionManager(),
-                id -> config, id -> tempUserDir);
+                id -> config, id -> tempUserDir, List::of);
         // Open through the manager (the app's path)
         AcpSessionRecord record = AcpSessionRecord.create("probe-1", "New session", config.getId(),
                 tempUserDir.toString());
@@ -140,7 +140,7 @@ class AcpDebugAgentSdkChainTest {
     void permissionAnswerReachesAgentAsSelection(@TempDir Path tempUserDir) throws Exception {
         AcpLaunchConfig config = possiblyWrappedLaunchConfig(tempUserDir);
         AcpConnectionManager connectionManager = new AcpConnectionManager();
-        AcpSessionManager manager = new AcpSessionManager(connectionManager, id -> config, id -> tempUserDir);
+        AcpSessionManager manager = new AcpSessionManager(connectionManager, id -> config, id -> tempUserDir, List::of);
         // The headless presenter: select the second option of every ask (the
         // bridge wraps this into the SDK's synchronous handler).
         connectionManager.setPermissionPresenter(new AcpPermissionPresenter() {
