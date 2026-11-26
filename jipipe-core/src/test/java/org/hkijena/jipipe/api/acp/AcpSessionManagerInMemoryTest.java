@@ -88,6 +88,13 @@ class AcpSessionManagerInMemoryTest {
         return cfg;
     }
 
+    private static AcpLaunchConfig config(String id, String command) {
+        AcpLaunchConfig cfg = new AcpLaunchConfig();
+        cfg.setId(id);
+        cfg.setCommand(command);
+        return cfg;
+    }
+
     /**
      * Builds and starts a mock agent that streams one agent-message update
      * (the given text) for every prompt, like a real agent that replies to the
@@ -339,6 +346,65 @@ class AcpSessionManagerInMemoryTest {
         assertInstanceOf(AcpSchema.TextContent.class, firstPrompt.prompt().get(0));
         assertTrue(((AcpSchema.TextContent) firstPrompt.prompt().get(0)).text().contains(".md"));
         handle.close();
+    }
+
+    /**
+     * The session open provisions the launched agent's OWN conventions into
+     * the session cwd, resolved from the record's launch config: an opencode
+     * session receives AGENTS.md plus the skills under .opencode/skills and
+     * never CLAUDE.md (the old union is gone).
+     */
+    @Test
+    void opencodeSessionProvisionsItsOwnConventions(@TempDir Path cwd) {
+        InMemoryTransportPair pair = InMemoryTransportPair.create();
+        mockAgent(pair, "x");
+        AcpConnection connection = buildConnection(pair);
+        AcpConnectionManager connections = new AcpConnectionManager();
+        connections.registerExisting(config("opencode", "mock-agent"), connection);
+        AcpSessionManager mgr = new AcpSessionManager(connections,
+                AcpSessionManagerInMemoryTest::config, id -> cwd);
+
+        AcpSessionRecord r = AcpSessionRecord.create("s1", "Mock", "opencode", cwd.toString());
+        mgr.open(r).close();
+
+        assertTrue(Files.exists(cwd.resolve(AcpAgentConventions.AGENTS_MD)),
+                "the opencode session must receive AGENTS.md");
+        assertTrue(Files.exists(cwd.resolve(AcpAgentConventions.OPENCODE_SKILLS)
+                        .resolve("jipipe-pipelines").resolve("SKILL.md")),
+                "the opencode session must receive its skills in .opencode/skills");
+        assertFalse(Files.exists(cwd.resolve(AcpAgentConventions.CLAUDE_MD)),
+                "the opencode session must not receive CLAUDE.md");
+        assertFalse(Files.exists(cwd.resolve(AcpAgentConventions.AGENTS_SKILLS)),
+                "the opencode session must not receive the generic interop skill root");
+    }
+
+    /**
+     * A launch config with an id the conventions table does not know (and an
+     * unrecognized command) resolves to the generic fallback: the session
+     * open provisions AGENTS.md plus the skills under .agents/skills.
+     */
+    @Test
+    void unknownAgentSessionProvisionsTheGenericConventions(@TempDir Path cwd) {
+        InMemoryTransportPair pair = InMemoryTransportPair.create();
+        mockAgent(pair, "x");
+        AcpConnection connection = buildConnection(pair);
+        AcpConnectionManager connections = new AcpConnectionManager();
+        connections.registerExisting(config("some-agent", "mock-agent"), connection);
+        AcpSessionManager mgr = new AcpSessionManager(connections,
+                AcpSessionManagerInMemoryTest::config, id -> cwd);
+
+        AcpSessionRecord r = AcpSessionRecord.create("s1", "Mock", "some-agent", cwd.toString());
+        mgr.open(r).close();
+
+        assertTrue(Files.exists(cwd.resolve(AcpAgentConventions.AGENTS_MD)),
+                "the unknown-agent session must receive AGENTS.md");
+        assertTrue(Files.exists(cwd.resolve(AcpAgentConventions.AGENTS_SKILLS)
+                        .resolve("jipipe-pipelines").resolve("SKILL.md")),
+                "the unknown-agent session must receive its skills in .agents/skills");
+        assertFalse(Files.exists(cwd.resolve(AcpAgentConventions.CLAUDE_MD)),
+                "the unknown-agent session must not receive CLAUDE.md");
+        assertFalse(Files.exists(cwd.resolve(AcpAgentConventions.OPENCODE_SKILLS)),
+                "the unknown-agent session must not receive the opencode skill root");
     }
 
     /**

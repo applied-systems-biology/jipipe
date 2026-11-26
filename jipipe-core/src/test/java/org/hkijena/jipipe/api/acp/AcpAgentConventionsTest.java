@@ -65,6 +65,15 @@ class AcpAgentConventionsTest {
     }
 
     @Test
+    void debugAgentResolvesToGeneric() {
+        // the JIPipe-internal debug agent id: not a registry id, and its launch
+        // command is the java executable, so it must land on the generic
+        // fallback (durable pin of the static reasoning behind that ruling)
+        assertEquals(AcpAgentConventions.GENERIC,
+                AcpAgentConventions.forLaunchConfig(config("acp:debug-agent", "/usr/bin/java")));
+    }
+
+    @Test
     void commandBasenameResolvesWhenTheIdIsCustom() {
         // an agent the user installed by hand: no registry id, but a recognisable command
         assertEquals(".claude/skills", AcpAgentConventions.forLaunchConfig(config("my-claude", "/opt/claude-agent-acp")).skillRoot());

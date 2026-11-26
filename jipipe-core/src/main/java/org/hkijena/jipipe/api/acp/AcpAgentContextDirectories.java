@@ -32,8 +32,9 @@ public final class AcpAgentContextDirectories {
     /**
      * Returns the context directory of a project: the workspace base directory
      * when available, else the project's temporary base directory. This is the
-     * cwd new ACP sessions get, and the directory the agent skill provisioner
-     * writes to ({@code .opencode/skills/<id>/SKILL.md}).
+     * cwd new ACP sessions get, and the directory the agent context provisioner
+     * writes the launched agent's conventions into (its instruction file plus
+     * the seven skills under its own skill root).
      *
      * @param project the project, never null
      * @return the context directory
