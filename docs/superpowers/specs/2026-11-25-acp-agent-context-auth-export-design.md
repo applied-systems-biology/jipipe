@@ -547,3 +547,34 @@ convention's discovery note to every written skill body as a final
 pins the per-agent matrix: for each of the four conventions, a fresh
 provisioning writes exactly its instruction file plus the seven skill
 directories, nothing else.
+
+Final review and fix wave: the whole-wave review (boulder) returned "with
+fixes", zero Critical/Important; fix commit b0fc1ef485 pinned the three
+contracts the sub-wave created (the catalog's first-well-formed-root rule in
+Javadoc plus a malformed-earlier-root fall-through test, and a
+cross-convention never-re-written/never-deleted test) and reworded the stale
+union prose (conventions class Javadoc, agents-block routing sentence, now
+convention-neutral). Scoped re-review: all findings addressed, no new
+breakage. Verification: core suite 2067 run, 0 failures, 2 known
+env-conditional skips; launcher suite 173 run, 0 failures.
+
+Deferred minors riding after this sub-wave (cosmetic; fold into the next
+change touching the same file):
+
+- AcpAgentContextProvisionerTest: the new cross-convention test's comment
+  "so no test covered this today" is stale the moment the test exists.
+- AcpAgentSkillCatalogTest class Javadoc: "resolved to the first root" is one
+  word behind the documented "first root whose SKILL.md parses well-formed"
+  rule.
+- AcpSessionManagerInMemoryTest: the two-arg config helper's command parameter
+  never reaches the code under test (id decides resolution); delete the
+  overload or point the resolver at it on the next touch.
+- AcpAgentContextShipSetTest: the matrix test's deleteOnExit cannot clean
+  non-empty temp dirs (four /tmp leaks per run); a @ParameterizedTest with
+  @TempDir is the clean shape on the next touch.
+- ProvisionedSkillsServedOverMcpTest: provisionedBody Javadoc could name "the
+  generic convention's discovery line" for precision.
+- AcpAgentConventions.commandBasename: a hand-installed Windows agent whose
+  command carries .exe/.cmd/.bat resolves to GENERIC (graceful degradation,
+  registry agents unaffected because id resolution wins first); strip the
+  extension only if hand-installed Windows agents prove a real audience.
