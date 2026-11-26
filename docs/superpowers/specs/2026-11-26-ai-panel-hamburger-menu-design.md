@@ -103,3 +103,24 @@ after a session is surprised by them.
   directory, count, and the "needed so the agent works as expected" sentence).
 - Whether the rename dialog lives in the panel or reuses a generic title
   prompt helper, following existing panel patterns.
+
+## Implementation record
+
+Implemented on `1376-acp-client-and-ai-panel` in three commits: `3369c0f01c`
+moved the export and transfer actions out of the prompt row into the panel,
+`0e15676777` replaced the header's gear and "New" button with the single
+"More actions" hamburger menu (new session submenu, the "Open AI settings"
+deep link, transfer, JSON/Markdown export, open session folder, rename), and
+`d0c07f55e7` (task 3) added the fresh-session context-files notice. The
+notice runs under the same condition as the existing "You can now type..."
+guidance entry (the record's transcript is null or empty) and appends a
+second UI-only NOTICE entry, composed by the headless helper
+`AcpContextFilesNotice.text` from the record's own launch config resolved
+through `AcpAgentConventions.forLaunchConfig` (null config or unresolvable
+id yields the GENERIC convention, so the panel needs no own null branch):
+it names the convention's instruction file and skill root and the number of
+provisioned skills (`AcpAgentContextProvisioner.SKILL_IDS.size()`), e.g.
+"JIPipe created AGENTS.md and seven JIPipe skills in .opencode/skills/ for
+this session. The agent needs these files to work with your project."
+UI-only entries never enter the record's transcript, so restored sessions
+show neither notice.
