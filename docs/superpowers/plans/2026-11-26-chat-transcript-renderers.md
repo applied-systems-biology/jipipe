@@ -111,8 +111,12 @@ void unknownTypeResolvesToTheFallback() {
 
 @Test
 void truncateMiddleKeepsHeadAndTail() {
-    assertEquals("abc...xyz", ChatRowRenderers.truncateMiddle("abcdefghijk", 10).replace("…", "..."));
+    // The original brief example ("abcdefghijk", 10 -> "abc...xyz") was
+    // internally inconsistent (the tail was not in the input); the
+    // implemented contract was pinned on a consistent input in
+    // ChatRowRenderersTest (head + ellipsis + tail, exactly maxChars).
     assertEquals("short", ChatRowRenderers.truncateMiddle("short", 10));
+    assertTrue(ChatRowRenderers.truncateMiddle("abcdefghijk", 10).contains("…"));
 }
 
 @Test
