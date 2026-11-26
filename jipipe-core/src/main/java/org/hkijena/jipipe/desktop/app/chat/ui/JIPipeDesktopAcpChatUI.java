@@ -15,9 +15,7 @@ package org.hkijena.jipipe.desktop.app.chat.ui;
 
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.acp.AcpSessionManager;
-import org.hkijena.jipipe.api.acp.AcpSessionRecord;
 import org.hkijena.jipipe.api.acp.AcpTranscriptEntry;
-import org.hkijena.jipipe.api.acp.AcpTranscriptExport;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchPanel;
@@ -31,7 +29,6 @@ import org.hkijena.jipipe.desktop.app.shortcuts.ShortcutScope;
 import org.hkijena.jipipe.api.shortcuts.JIPipeShortcutActions;
 import org.hkijena.jipipe.api.shortcuts.JIPipeShortcutRegistry;
 import org.hkijena.jipipe.api.shortcuts.JIPipeShortcutSettings;
-import org.hkijena.jipipe.utils.PathUtils;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
@@ -52,7 +49,6 @@ import java.awt.dnd.DropTargetAdapter;
 import java.awt.dnd.DropTargetDropEvent;
 import java.io.File;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -90,36 +86,17 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     private final JButton attachButton;
     /** The commands action: a popup with the agent's slash commands. */
     private final JButton commandsButton;
-    /**
-     * The export action: a popup offering the transcript as JSON or
-     * Markdown. Hidden while no session record is shown (the export always
-     * needs the record).
-     */
-    private final JButton exportButton;
     /** The mode control (OpenChamber-style flat button with a popup menu). */
     private final JButton modeButton = new JButton();
     /** The model control (the agent's model picker). */
     private final JButton modelButton = new JButton();
-    /** The agent hand-over control (shows the current agent, opens the picker). */
-    private final JButton agentButton = new JButton();
     private final JLabel usageLabel = new JLabel("");
     /** The context-usage ring (the fill is the used fraction). */
     private final CircularProgressIcon usageIcon = new CircularProgressIcon(16);
     /** The session the controls currently drive, or null. */
     private AcpSessionManager.AcpSession sessionControlsHandle;
-    /**
-     * The display name of the agent the displayed session runs on (pushed
-     * by the owning panel, which resolves it from the agent catalog - the
-     * session handle only carries a launch config id, not a name), or null
-     * when unknown. Feeds the working row's label; the busy state also
-     * covers session OPENING, where the name arrives after the supplier
-     * was set, so a name change re-pushes the working label.
-     */
-    private String agentName;
     /** Runs a blocking session call off the EDT (set by the owning panel). */
     private Consumer<Runnable> offEDTRunner;
-    /** The agent hand-over action (set by the owning panel; opens the picker). */
-    private Runnable handOverCallback;
     /** Builds the "chat sees what user sees" context (set by the owning panel). */
     private Supplier<AcpChatContext> contextProvider;
 
@@ -142,12 +119,6 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     private Consumer<AcpPromptSubmission> sendCallback;
     private Consumer<Void> cancelCallback;
     private Supplier<Boolean> busySupplier = () -> false;
-    /**
-     * The active session record's supplier (set by the owning panel, which
-     * owns the record): the export action reads the record through it. Null
-     * or a null record hides the export button.
-     */
-    private Supplier<AcpSessionRecord> activeRecordSupplier;
 
     /**
      * Creates the chat UI.
@@ -168,10 +139,6 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         this.commandsButton = UIUtils.createIconOnlyButton("Commands",
                 JIPipe.RESOURCES.getIcon16("actions/terminal.png"), this::showCommandsMenu);
         UIUtils.makeButtonBorderlessWithoutMargin(commandsButton);
-        this.exportButton = UIUtils.createIconOnlyButton("Export transcript",
-                JIPipe.RESOURCES.getIcon16("actions/document-save.png"), this::showExportMenu);
-        UIUtils.makeButtonBorderlessWithoutMargin(exportButton);
-        this.exportButton.setVisible(false);
         this.chatToolBar = new JToolBar();
         initialize();
     }
@@ -260,24 +227,14 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         modelButton.setIcon(JIPipe.RESOURCES.getIcon16("actions/ai.png"));
         modelButton.setVisible(false);
         modelButton.addActionListener(e -> showModelMenu());
-        UIUtils.makeButtonFlat(agentButton);
-        agentButton.setIcon(JIPipe.RESOURCES.getIcon16("actions/comments.png"));
-        agentButton.setVisible(false);
-        agentButton.addActionListener(e -> {
-            if (handOverCallback != null) {
-                handOverCallback.run();
-            }
-        });
         usageLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
         usageLabel.setIcon(usageIcon);
         usageLabel.setVisible(false);
         sessionControlsPanel.add(attachButton);
         sessionControlsPanel.add(commandsButton);
-        sessionControlsPanel.add(exportButton);
         sessionControlsPanel.add(Box.createHorizontalStrut(4));
         sessionControlsPanel.add(modeButton);
         sessionControlsPanel.add(modelButton);
-        sessionControlsPanel.add(agentButton);
         sessionControlsPanel.add(usageLabel);
         sessionControlsPanel.setVisible(true);
         chatToolBar.add(sessionControlsPanel);
@@ -401,63 +358,6 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         AcpChatContext context = contextProvider.get();
         if (context != null && context.selectionAttachment() != null) {
             composer.insertAttachment(context.selectionAttachment());
-        }
-    }
-
-    /**
-     * The export dropdown: the shown session's transcript as JSON or as
-     * Markdown. Each entry opens a save dialog (JIPipeDesktop's save
-     * wrapper: chooser settings, fallback, last-directory memory) and
-     * writes the rendered document as UTF-8.
-     */
-    private void showExportMenu() {
-        AcpSessionRecord record = activeRecordSupplier == null ? null : activeRecordSupplier.get();
-        if (record == null) {
-            return;
-        }
-        JPopupMenu menu = new JPopupMenu();
-        javax.swing.JMenuItem json = new javax.swing.JMenuItem("Export as JSON",
-                JIPipe.RESOURCES.getIcon16("actions/code.png"));
-        json.addActionListener(e -> exportTranscript(record, true));
-        menu.add(json);
-        javax.swing.JMenuItem markdown = new javax.swing.JMenuItem("Export as Markdown",
-                JIPipe.RESOURCES.getIcon16("actions/document-save-as.png"));
-        markdown.addActionListener(e -> exportTranscript(record, false));
-        menu.add(markdown);
-        menu.show(exportButton, 0, exportButton.getHeight());
-    }
-
-    /**
-     * Renders and saves the transcript of the given record: the content is
-     * rendered first (a render failure shows the error without opening a
-     * dialog), then the save dialog asks for the target, then the file is
-     * written as UTF-8. A write failure shows an error dialog.
-     *
-     * @param record the session record to export
-     * @param asJson true for the JSON document, false for Markdown
-     */
-    private void exportTranscript(AcpSessionRecord record, boolean asJson) {
-        String content;
-        try {
-            content = asJson ? AcpTranscriptExport.toJson(record) : AcpTranscriptExport.toUserMarkdown(record);
-        } catch (Exception e) {
-            UIUtils.showErrorDialog(getDesktopWorkbench(), this, e);
-            return;
-        }
-        String extension = asJson ? "json" : "md";
-        Path target = JIPipeDesktop.saveFile(this, getWorkbench(),
-                JIPipeFileChooserApplicationSettings.LastDirectoryKey.Data,
-                "Export transcript",
-                new HTMLText("Exports the transcript of the session shown in the chat."),
-                AcpTranscriptExport.suggestFileName(record, extension),
-                asJson ? PathUtils.EXTENSION_FILTER_JSON : PathUtils.EXTENSION_FILTER_MD);
-        if (target == null) {
-            return;
-        }
-        try {
-            Files.writeString(target, content, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            UIUtils.showErrorDialog(getDesktopWorkbench(), this, e);
         }
     }
 
@@ -669,36 +569,6 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         } else {
             new Thread(guarded, "chat-session-control").start();
         }
-    }
-
-    /**
-     * Sets the agent hand-over action: invoked when the agent control is
-     * clicked (the owning panel opens the picker and hands the conversation
-     * over to the chosen agent).
-     *
-     * @param callback the action, may be null (the control then does nothing)
-     */
-    public void setHandOverCallback(Runnable callback) {
-        this.handOverCallback = callback;
-    }
-
-    /**
-     * Shows the current session's agent name on the hand-over control; a
-     * null or empty name hides the control (no session open).
-     *
-     * @param name the agent's display name, or null/empty to hide
-     */
-    public void setAgentName(String name) {
-        this.agentName = name;
-        agentButton.setText(name != null && !name.isEmpty() ? name : "");
-        agentButton.setVisible(name != null && !name.isEmpty());
-        sessionControlsPanel.revalidate();
-        sessionControlsPanel.repaint();
-        // The working row's label names the agent: re-push the working
-        // supplier so a row that is already shown while busy picks the new
-        // name up (the busy state covers session OPENING, where the name
-        // arrives after the supplier was first set).
-        chatLogUI.setWorkingSupplier(busySupplier.get() ? () -> workingLabel() : null);
     }
 
     /**
@@ -939,19 +809,6 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         refreshBusyState();
     }
 
-    /**
-     * Sets the active session record's supplier: the export action renders
-     * the record it returns. The owning panel feeds the record currently
-     * shown in the chat card (null on the session list card).
-     *
-     * @param activeRecordSupplier the supplier, or null (the export button
-     *                             stays hidden)
-     */
-    public void setActiveRecordSupplier(Supplier<AcpSessionRecord> activeRecordSupplier) {
-        this.activeRecordSupplier = activeRecordSupplier;
-        refreshBusyState();
-    }
-
     private void refreshBusyState() {
         boolean busy = busySupplier.get();
         setInputEnabled(!busy);
@@ -961,30 +818,17 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         // mid-turn is not meaningful.
         modeButton.setEnabled(!busy);
         modelButton.setEnabled(!busy);
-        agentButton.setEnabled(!busy);
         attachButton.setEnabled(!busy);
         commandsButton.setEnabled(!busy);
-        exportButton.setEnabled(!busy);
-        // The export needs a record: visible only while one is shown (the
-        // panel pushes this via setSessionControls/setBusySupplier on every
-        // session switch).
-        exportButton.setVisible(activeRecordSupplier != null && activeRecordSupplier.get() != null);
         // The visible working feedback: a render-only spinner row at the
         // end of the transcript while the agent works (or the session is
         // still opening); a null supplier removes it.
         chatLogUI.setWorkingSupplier(busy ? () -> workingLabel() : null);
     }
 
-    /**
-     * @return the working row's label: the agent's display name when known
-     * (pushed by the owning panel via {@link #setAgentName(String)}; the
-     * session handle itself only carries a launch config id, not a display
-     * name), the generic form otherwise
-     */
+    /** @return the working row's label. */
     private String workingLabel() {
-        return agentName != null && !agentName.isEmpty()
-                ? agentName + " is working..."
-                : "The agent is working...";
+        return "The agent is working...";
     }
 
     /**

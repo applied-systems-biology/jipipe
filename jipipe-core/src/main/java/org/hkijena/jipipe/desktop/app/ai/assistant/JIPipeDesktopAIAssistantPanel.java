@@ -25,12 +25,14 @@ import org.hkijena.jipipe.api.acp.AcpSessionManager;
 import org.hkijena.jipipe.api.acp.AcpSessionRecord;
 import org.hkijena.jipipe.api.acp.AcpTranscriptEntry;
 import org.hkijena.jipipe.api.acp.AcpTranscriptEntryType;
+import org.hkijena.jipipe.api.acp.AcpTranscriptExport;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapability;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityQuery;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityStatus;
 import org.hkijena.jipipe.api.run.JIPipeRunnable;
 import org.hkijena.jipipe.api.run.JIPipeRunnableExecutor;
 import org.hkijena.jipipe.api.settings.SettingsScope;
+import org.hkijena.jipipe.desktop.JIPipeDesktop;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLogEntry;
@@ -44,6 +46,9 @@ import org.hkijena.jipipe.desktop.app.chat.ui.JIPipeDesktopChatUsage;
 import org.hkijena.jipipe.desktop.commons.dialogs.Button;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
+import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeFileChooserApplicationSettings;
+import org.hkijena.jipipe.utils.PathUtils;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
@@ -53,6 +58,9 @@ import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -208,13 +216,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         this.sessionListPanel = new JIPipeDesktopAcpSessionListPanel(workbench);
         this.chatUI = new JIPipeDesktopAcpChatUI(workbench);
         this.chatUI.setOffEDTRunner(this::runOffEDT);
-        this.chatUI.setHandOverCallback(this::openHandOverPicker);
         this.chatUI.setContextProvider(this::buildChatContext);
-        // The export action reads the record shown in the chat card through
-        // this supplier (the volatile activeRecord, set by openSession and
-        // cleared by showSessionList), so the toolbar's export button can
-        // hide itself on the list card and offer exactly the shown session.
-        this.chatUI.setActiveRecordSupplier(() -> activeRecord);
         this.backToSessionListButton = UIUtils.createIconOnlyButton("Back to session list",
                 JIPipe.RESOURCES.getIcon16("actions/arrow-left.png"), this::showSessionList);
         this.backToSessionListButton.setVisible(false);
@@ -324,7 +326,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
      * <p>
      * Must be called on the EDT.
      */
-    private void openHandOverPicker() {
+    public void openHandOverPicker() {
         if (activeRecord == null) {
             return;
         }
@@ -333,6 +335,47 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         picker.setActionLabel("Switch");
         picker.setConfigSelectedCallback(this::handOverTo);
         showComponentInDialog(picker);
+    }
+
+    /**
+     * Renders and saves the active session's transcript in the given format:
+     * the content is rendered first (a render failure shows the error without
+     * opening a dialog), then the save dialog asks for the target
+     * (JIPipeDesktop's save wrapper: chooser settings, fallback,
+     * last-directory memory), then the file is written as UTF-8. A write
+     * failure shows an error dialog. No active record returns silently (the
+     * menu item that triggers this is disabled on the session list card).
+     * <p>
+     * Must be called on the EDT.
+     *
+     * @param format the document type to export (JSON or Markdown)
+     */
+    public void exportTranscript(AcpTranscriptExportFormat format) {
+        AcpSessionRecord record = activeRecord;
+        if (record == null) {
+            return;
+        }
+        String content;
+        try {
+            content = format.asJson() ? AcpTranscriptExport.toJson(record) : AcpTranscriptExport.toUserMarkdown(record);
+        } catch (Exception e) {
+            UIUtils.showErrorDialog(getDesktopWorkbench(), this, e);
+            return;
+        }
+        Path target = JIPipeDesktop.saveFile(this, getWorkbench(),
+                JIPipeFileChooserApplicationSettings.LastDirectoryKey.Data,
+                "Export transcript",
+                new HTMLText("Exports the transcript of the session shown in the chat."),
+                AcpTranscriptExport.suggestFileName(record, format.extension().substring(1)),
+                format.asJson() ? PathUtils.EXTENSION_FILTER_JSON : PathUtils.EXTENSION_FILTER_MD);
+        if (target == null) {
+            return;
+        }
+        try {
+            Files.writeString(target, content, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            UIUtils.showErrorDialog(getDesktopWorkbench(), this, e);
+        }
     }
 
     /**
@@ -1086,7 +1129,6 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         int count = getProject().getAiSessions() != null ? getProject().getAiSessions().size() : 0;
         headerMeta.setText(count + (count == 1 ? " session" : " sessions"));
         chatUI.setSessionControls(null);
-        chatUI.setAgentName(null);
         sessionListPanel.refresh();
         showCard(CARD_LIST);
     }
@@ -1301,7 +1343,6 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         String badge = restore == null ? "" : "  [" + badgeLabel(restore) + "]";
         headerTitle.setText(base);
         headerMeta.setText(agentNameOf(record) + badge);
-        chatUI.setAgentName(agentNameOf(record));
         // The chat card has no header row of its own; the fields stay for the
         // future in-chat title editing.
         activeSessionTitle.setText(base);
