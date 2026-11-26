@@ -17,8 +17,10 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLogEntry;
 import org.hkijena.jipipe.desktop.commons.components.markup.JIPipeDesktopMarkdownHtml;
 import org.hkijena.jipipe.utils.ThemeUtils;
+import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
+import javax.swing.event.HyperlinkEvent;
 import java.awt.*;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
@@ -102,6 +104,19 @@ public class MessageRow extends JPanel implements ChatRowRenderer {
                 }
             }
         });
+        // Autolinked URLs render as <a> but do nothing on click unless an
+        // ACTIVATED hyperlink listener opens them (the deleted
+        // JIPipeDesktopAcpMarkdownContentUI owned this). It is installed here
+        // on the message pane, NOT in createThemedPane: the markdown reader
+        // builds its own pane and installs its own listener (with #-reference
+        // handling), and a shared one would fire twice.
+        body.addHyperlinkListener(e -> {
+            if (e.getEventType() == HyperlinkEvent.EventType.ACTIVATED) {
+                if (e.getURL() != null) {
+                    UIUtils.desktopOpenURL(e.getURL().toString(), true);
+                }
+            }
+        });
     }
 
     /**
@@ -153,11 +168,12 @@ public class MessageRow extends JPanel implements ChatRowRenderer {
      */
     private void setBody(JIPipeDesktopAcpChatLogEntry entry) {
         String content = entry.getContent();
-        // The inline <style> block is LOAD-BEARING, not redundant with the
-        // pane's stylesheet: createThemedPane() calls setContentType after
-        // setEditorKit, and setContentType can swap in a fresh kit without
-        // the theme rules. Carrying the CSS in the document itself means
-        // the pane is styled no matter which kit ends up serving it.
+        // The inline <style> block is DEFENSIVE redundancy, not load-bearing
+        // on current JDKs: on JDK 21 and 25, setContentType("text/html") after
+        // setEditorKit keeps the SAME kit instance (the themed rules survive),
+        // so the pane is styled by createThemedPane's kit alone. Carrying the
+        // CSS in the document too keeps the theme rules with the content even
+        // if a future content-type reset ever swapped in a fresh kit.
         body.setText("<html><head><style>" + JIPipeDesktopMarkdownHtml.themeCss() + "</style></head><body>"
                 + (content == null ? "" : JIPipeDesktopMarkdownHtml.toHtml(content)) + "</body></html>");
         remeasureAtWidth(body.getWidth());

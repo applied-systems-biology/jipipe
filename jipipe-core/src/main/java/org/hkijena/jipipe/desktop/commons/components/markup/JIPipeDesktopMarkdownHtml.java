@@ -101,7 +101,10 @@ public class JIPipeDesktopMarkdownHtml {
 
     /**
      * Creates a non-editable text pane for rendering HTML with the themed
-     * stylesheet of {@link #themeCss()}.
+     * stylesheet: the rules of {@link #cssRules()} are added to the pane's
+     * {@code HTMLEditorKit} stylesheet one by one (the same rules
+     * {@link #themeCss()} concatenates into one string, for callers that set
+     * the CSS in the document itself).
      * <p>
      * The pane is meant to be embedded in a parent that owns its sizing (it
      * has no toolbar and no scroll pane) and its background is transparent,

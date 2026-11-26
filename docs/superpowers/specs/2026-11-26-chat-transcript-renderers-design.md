@@ -183,10 +183,14 @@ inner `ThinkingRow`, and the plain-row branch are gone.
   update appends the duration only when the row's start is a live
   observation. A transcript restored from history replays calls and
   updates, but the rows render non-live and carry no duration.
-- **Expanded thinking resets on window rebuilds.** The expand state is
-  per-row; windowed rendering re-creates the rows of the rendered window,
-  so a row the user expanded is re-rendered collapsed when its window
-  rebuilds (reload, front trim, session boundary).
+- **Expanded thinking survives window rebuilds.** The expand state is
+  per-row, but the host keeps a UI-only, identity-keyed set of the entries
+  whose thought/plan rows the user expanded. Windowed rendering re-creates
+  the rows of the rendered window (collapsed by default) and the host
+  re-expands a row whose entry is in the set, so a row the user expanded
+  stays expanded across a rebuild (show-earlier, front trim). A session
+  reload creates fresh entry objects and the set is cleared there, so a
+  restored session starts collapsed.
 - **Turn-line emission is deferred.** The turn-start and turn-complete
   lines of the approved grammar are not emitted yet: the host does not
   produce STATUS or COMPLETE entries, so `TurnLineRow` is registered for

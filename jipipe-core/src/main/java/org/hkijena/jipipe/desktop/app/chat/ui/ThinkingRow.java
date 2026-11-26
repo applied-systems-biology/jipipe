@@ -23,6 +23,7 @@ import javax.swing.*;
 import java.awt.*;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.util.function.Consumer;
 
 /**
  * One {@code AGENT_THOUGHT} (or {@code PLAN}, the same grammar) entry: a
@@ -56,8 +57,9 @@ import java.awt.event.ComponentEvent;
  * The class is both the stateless renderer the registry holds (its no-arg
  * instance) and the row it produces: {@link #render} returns a fresh row
  * per entry, and {@link #update} converges an existing row's body. The
- * expanded state is per-row; a window rebuild renders a fresh row,
- * collapsed.
+ * expanded state is per-row; a window rebuild renders a fresh row collapsed,
+ * and the host re-expands it when the entry's expansion survives the rebuild
+ * (see {@link #setExpansionListener} and {@link #setExpanded}).
  */
 public class ThinkingRow extends JPanel implements ChatRowRenderer {
 
@@ -94,6 +96,13 @@ public class ThinkingRow extends JPanel implements ChatRowRenderer {
     private boolean expanded;
     /** The width the body's preferred size was last measured at (0 until the first measure). */
     private int measuredWidth;
+    /**
+     * The host's expansion-change callback (null unless the host set one).
+     * Invoked ONLY when the user toggles the row (from the toggle's action
+     * listener), NOT when {@link #setExpanded} is called programmatically,
+     * so the host's restore path does not echo back a redundant change.
+     */
+    private Consumer<Boolean> expansionListener;
 
     public ThinkingRow() {
         super(new BorderLayout());
@@ -130,8 +139,15 @@ public class ThinkingRow extends JPanel implements ChatRowRenderer {
         toggle.setToolTipText("Expand");
         // The button owns its state (its own listener flips it and renders
         // the icon): consume the toggled event instead of adding an action
-        // listener that would fight the flip.
-        toggle.getToggledEventEmitter().subscribe(e -> setExpanded(toggle.getState()));
+        // listener that would fight the flip. This is a USER toggle, so it
+        // is the only place the host's expansion-change callback fires (a
+        // programmatic setExpanded does not echo back).
+        toggle.getToggledEventEmitter().subscribe(e -> {
+            setExpanded(toggle.getState());
+            if (expansionListener != null) {
+                expansionListener.accept(toggle.getState());
+            }
+        });
 
         headerLabel.setForeground(accent);
         headerLabel.setFont(headerLabel.getFont().deriveFont(Font.ITALIC));
@@ -185,13 +201,23 @@ public class ThinkingRow extends JPanel implements ChatRowRenderer {
 
     /**
      * Sets the expanded state: the body shows (or hides) the accumulated
-     * thought text. The toggle's icon follows through its own state.
+     * thought text, and the toggle icon is synced to the same state, so this
+     * is the SINGLE source of expand state. Both the user's toggle
+     * (the toggle listener calls this) and the host's window-rebuild
+     * restore call it; a programmatic call does NOT fire
+     * {@link #setExpansionListener} (only a user toggle does), so the host's
+     * restore path does not echo back a redundant change.
      *
      * @param value true to expand, false to collapse
      */
     public void setExpanded(boolean value) {
         this.expanded = value;
         body.setVisible(value);
+        // Keep the toggle's icon in lockstep with the expanded state (the
+        // button's own listener normally does this on a user click; a
+        // programmatic call must not leave the icon desynced). setState does
+        // not emit the toggled event, so this does not re-enter.
+        toggle.setState(value);
         toggle.setToolTipText(value ? "Collapse" : "Expand");
         if (value) {
             updateBodyPreferredSize();
@@ -206,6 +232,18 @@ public class ThinkingRow extends JPanel implements ChatRowRenderer {
         if (parent != null) {
             parent.repaint();
         }
+    }
+
+    /**
+     * Sets the host's expansion-change callback (or null). It is invoked only
+     * when the USER toggles the row (not by a programmatic
+     * {@link #setExpanded}), so the host can add or remove the entry from its
+     * expansion set without being told about its own restore call.
+     *
+     * @param listener the callback (the new expanded state), or null
+     */
+    public void setExpansionListener(Consumer<Boolean> listener) {
+        this.expansionListener = listener;
     }
 
     /**

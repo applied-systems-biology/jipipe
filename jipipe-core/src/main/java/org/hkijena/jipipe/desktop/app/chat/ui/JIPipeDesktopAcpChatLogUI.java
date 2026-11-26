@@ -29,9 +29,12 @@ import javax.swing.*;
 import java.awt.*;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -192,6 +195,19 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
      * the session.
      */
     private final Map<String, ToolCallRow> liveRows = new HashMap<>();
+
+    /**
+     * The entries whose thought/plan rows the user has EXPANDED, identity-
+     * keyed (UI-only: it is never persisted). Windowed rendering re-creates
+     * the rows of the rendered window, and a row is rebuilt collapsed by
+     * default, so this set is what makes the user's expansion survive a
+     * rebuild: on render, a row whose entry is in the set is re-expanded
+     * (in {@link #renderRow}). A session reload (a cleared log)
+     * creates fresh entry objects, so the set is cleared there and a
+     * restored session legitimately starts collapsed.
+     */
+    private final Set<JIPipeDesktopAcpChatLogEntry> expandedEntries =
+            Collections.newSetFromMap(new IdentityHashMap<>());
 
     /**
      * The working-label supplier (driven by the chat UI's busy state), or
@@ -538,8 +554,11 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
             lastRenderedLive = false;
             // A session boundary: the window's tool-call routing starts
             // fresh (a call from the previous session must not catch an
-            // update from this one).
+            // update from this one), and the restored session's entries are
+            // fresh objects, so the expansion state (identity-keyed) resets
+            // too (a restored session starts collapsed).
             liveRows.clear();
+            expandedEntries.clear();
             renderedRowComponents.clear();
             showEarlierRendered = false;
             // A history load is a session boundary: the render cap returns
@@ -629,6 +648,23 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
         lastRenderedRow = row;
         lastRenderedRenderer = renderer;
         lastRenderedLive = live;
+
+        if (row instanceof ThinkingRow thinkingRow) {
+            // Let the host learn about the user's toggles (to add or remove
+            // the entry from the expansion set), and restore the expansion if
+            // it survived this rebuild (the row was just created collapsed).
+            // Only restored rows call setExpanded; nothing else does.
+            thinkingRow.setExpansionListener(value -> {
+                if (value) {
+                    expandedEntries.add(entry);
+                } else {
+                    expandedEntries.remove(entry);
+                }
+            });
+            if (expandedEntries.contains(entry)) {
+                thinkingRow.setExpanded(true);
+            }
+        }
 
         if (type == JIPipeDesktopAcpEntryType.TOOL_CALL) {
             // Register the rendered call for its TOOL_CALL_UPDATEs, on both

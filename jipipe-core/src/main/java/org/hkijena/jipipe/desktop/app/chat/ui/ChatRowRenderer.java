@@ -37,10 +37,13 @@ import javax.swing.JComponent;
  * clock, a measured duration between a tool call and its terminal update);
  * restored rows render the same content without such measured state.
  * The flag is forwarded to {@link #update(JComponent, JIPipeDesktopAcpChatLogEntry, boolean)}
- * so a row restored into a live session (or vice versa) is re-rendered
- * against the right state, but it is a property of the entry's origin, not
- * of the update itself: updates always carry the flag the row was
- * rendered with.
+ * so a row is re-rendered against the right state. WHICH flag an update
+ * carries depends on the path: a streaming MERGE update carries the flag the
+ * ROW was rendered with (the row's origin, not the update's, so a history
+ * row merged into later stays a history row), while a routed tool-call
+ * update carries the flag the UPDATE was delivered with. Either way, a
+ * duration is gated by the row's OWN live-start stamp, so a row that never
+ * saw the pending state live shows no duration regardless of the flag.
  */
 public interface ChatRowRenderer {
 

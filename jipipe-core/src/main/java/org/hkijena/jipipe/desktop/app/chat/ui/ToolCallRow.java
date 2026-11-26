@@ -303,15 +303,16 @@ public class ToolCallRow extends JPanel implements ChatRowRenderer {
     }
 
     /**
-     * @return the raw ACP status behind a pre-capitalized secondary title
-     *         (the entry model capitalizes the raw value), or null when the
-     *         title is missing
+     * @return the raw ACP status behind a pre-capitalized tool status
+     *         (the entry model capitalizes the raw value in its
+     *         {@code toolStatus} carrier), or null when the status is
+     *         missing
      */
-    private static String rawStatusOf(String secondaryTitle) {
-        if (secondaryTitle == null || secondaryTitle.isBlank()) {
+    private static String rawStatusOf(String toolStatus) {
+        if (toolStatus == null || toolStatus.isBlank()) {
             return null;
         }
-        return Character.toLowerCase(secondaryTitle.charAt(0)) + secondaryTitle.substring(1);
+        return Character.toLowerCase(toolStatus.charAt(0)) + toolStatus.substring(1);
     }
 
     private static String firstNonBlank(String... values) {
