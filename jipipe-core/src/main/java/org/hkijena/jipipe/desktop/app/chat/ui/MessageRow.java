@@ -53,7 +53,11 @@ import java.awt.event.ComponentEvent;
  * set and on every pane resize whose width changed (a
  * {@link ComponentAdapter}); the re-measure converges, because a height-only
  * change does not re-wrap the text (the width is unchanged) and fires no
- * further resize.
+ * further resize. The re-measure ends with a {@code revalidate()} of the
+ * row: the resize event lands after the layout pass that changed the width,
+ * so the row's stale preferred-size cache must be invalidated for the new
+ * height to reach the layout (a narrowed row would otherwise clip its last
+ * lines, a widened row would keep a blank band).
  */
 public class MessageRow extends JPanel implements ChatRowRenderer {
 
@@ -149,6 +153,11 @@ public class MessageRow extends JPanel implements ChatRowRenderer {
      */
     private void setBody(JIPipeDesktopAcpChatLogEntry entry) {
         String content = entry.getContent();
+        // The inline <style> block is LOAD-BEARING, not redundant with the
+        // pane's stylesheet: createThemedPane() calls setContentType after
+        // setEditorKit, and setContentType can swap in a fresh kit without
+        // the theme rules. Carrying the CSS in the document itself means
+        // the pane is styled no matter which kit ends up serving it.
         body.setText("<html><head><style>" + JIPipeDesktopMarkdownHtml.themeCss() + "</style></head><body>"
                 + (content == null ? "" : JIPipeDesktopMarkdownHtml.toHtml(content)) + "</body></html>");
         remeasureAtWidth(body.getWidth());
@@ -162,16 +171,23 @@ public class MessageRow extends JPanel implements ChatRowRenderer {
      * Javadoc). A width below 2 means "not laid out yet": the stub stays and
      * the first layout (which fires the pane's resize listener) re-measures
      * at the real width.
+     * <p>
+     * The method ends with a {@code revalidate()} of the row: the resize
+     * event that triggered this re-measure lands AFTER the layout pass that
+     * changed the width, so the row's own preferred-size cache is stale
+     * until invalidated (without the revalidate, a narrowed row clips its
+     * last lines and a widened row keeps a blank band).
      */
     private void remeasureAtWidth(int width) {
         if (width < 2) {
             measuredWidth = 0;
             body.setPreferredSize(new Dimension(PANE_INITIAL_PREF_WIDTH, 0));
-            return;
+        } else {
+            int height = measureHeightInProbe(width);
+            body.setPreferredSize(new Dimension(width, height));
+            measuredWidth = width;
         }
-        int height = measureHeightInProbe(width);
-        body.setPreferredSize(new Dimension(width, height));
-        measuredWidth = width;
+        revalidate();
     }
 
     /**

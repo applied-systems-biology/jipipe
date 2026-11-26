@@ -146,24 +146,31 @@ public class NoticeRow extends JPanel implements ChatRowRenderer {
      * (same text, wrap settings, font, and border) so the live area is never
      * sized for measurement. A width below 2 means "not laid out yet": the
      * area's own preferred size stands until the first layout re-measures it.
+     * <p>
+     * The method ends with a {@code revalidate()} of the row: the resize
+     * event that triggered this re-measure lands AFTER the layout pass that
+     * changed the width, so the row's own preferred-size cache is stale
+     * until invalidated (without the revalidate, a narrowed row clips its
+     * last lines and a widened row keeps a blank band).
      *
      * @param area the pinned area
      */
-    private static void pinArea(PinnedArea area) {
+    private void pinArea(PinnedArea area) {
         int width = area.getWidth();
         if (width < 2) {
             area.measuredWidth = 0;
-            return;
+        } else {
+            JTextArea probe = new JTextArea(area.getText());
+            probe.setLineWrap(true);
+            probe.setWrapStyleWord(true);
+            probe.setFont(area.getFont());
+            probe.setBorder(area.getBorder());
+            probe.setSize(width, SEED_HEIGHT);
+            int height = probe.getPreferredSize().height;
+            area.setPreferredSize(new Dimension(width, height));
+            area.measuredWidth = width;
         }
-        JTextArea probe = new JTextArea(area.getText());
-        probe.setLineWrap(true);
-        probe.setWrapStyleWord(true);
-        probe.setFont(area.getFont());
-        probe.setBorder(area.getBorder());
-        probe.setSize(width, SEED_HEIGHT);
-        int height = probe.getPreferredSize().height;
-        area.setPreferredSize(new Dimension(width, height));
-        area.measuredWidth = width;
+        revalidate();
     }
 
     /**

@@ -47,9 +47,12 @@ import java.util.Locale;
  * <p>
  * <b>Status colors.</b> The status label takes the theme's semantic color:
  * green for completed, red for failed and cancelled, amber for the in-
- * flight "Running" state, muted for a missing status. The leading icon is
- * the entry model's status icon for a terminal call (a check for completed,
- * a cross for failed/cancelled) and the call's own icon while running.
+ * flight "Running" state, muted for a missing status. The status icon (the
+ * entry model's status glyph: a check for completed, a cross for
+ * failed/cancelled, a clock while running) sits in the right-aligned group
+ * beside the status label, the way the prototype renders "check + duration"
+ * at the right end of the line; the LEADING icon is always the call's own
+ * icon (it is never replaced by the status glyph).
  * <p>
  * The class is both the stateless renderer the registry holds (its no-arg
  * instance) and the row it produces: {@link #render} returns a fresh row
@@ -67,6 +70,7 @@ public class ToolCallRow extends JPanel implements ChatRowRenderer {
     private final JLabel iconLabel = new JLabel();
     private final JLabel nameLabel = new JLabel();
     private final JLabel argumentLabel = new JLabel();
+    private final JLabel statusIconLabel = new JLabel();
     private final JLabel statusLabel = new JLabel();
 
     /**
@@ -119,7 +123,15 @@ public class ToolCallRow extends JPanel implements ChatRowRenderer {
         left.add(nameLabel);
         left.add(argumentLabel);
         add(left, BorderLayout.CENTER);
-        add(statusLabel, BorderLayout.EAST);
+        // The status group (icon + label) is right-aligned: the prototype
+        // renders the status glyph beside the duration at the right end of
+        // the line, while the call's own icon stays leading.
+        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
+        right.setOpaque(false);
+        statusIconLabel.setForeground(ThemeUtils.getCurrentStyle().getTextMuted());
+        right.add(statusIconLabel);
+        right.add(statusLabel);
+        add(right, BorderLayout.EAST);
         if (entry != null) {
             renderFrom(entry);
         }
@@ -150,11 +162,12 @@ public class ToolCallRow extends JPanel implements ChatRowRenderer {
     }
 
     /**
-     * Applies a TOOL_CALL_UPDATE to this row in place: the status (label,
-     * color, icon) flips to the update's, and for a terminal status the
-     * duration is measured from this row's live start when it saw the
-     * pending state live (never for a row rendered from history or created
-     * already terminal).
+     * Applies a TOOL_CALL_UPDATE to this row in place: the status (label
+     * text and color, and the right-aligned status glyph) flips to the
+     * update's, and for a terminal status the duration is measured from
+     * this row's live start when it saw the pending state live (never for a
+     * row rendered from history or created already terminal). The leading
+     * icon is never touched (it stays the call's own).
      *
      * @param update the TOOL_CALL_UPDATE entry (type TOOL_CALL,
      *               {@code isToolCallUpdate()} true)
@@ -165,9 +178,9 @@ public class ToolCallRow extends JPanel implements ChatRowRenderer {
         String secondary = update.getSecondaryTitle();
         if (secondary != null && !secondary.isBlank()) {
             this.rawStatus = rawStatusOf(secondary);
-            if (update.getSecondaryIcon() != null && !update.getSecondaryIcon().isEmpty()) {
-                iconLabel.setIcon(JIPipe.RESOURCES.getIcon16(update.getSecondaryIcon()));
-            }
+            // The status glyph goes in the right-aligned group (beside the
+            // label), never the leading icon (which stays the call's own).
+            setStatusIcon(update.getSecondaryIcon());
         }
         // An update may name the step (the call's own title is blank when
         // the agent did not set one); keep the first non-blank name.
@@ -220,8 +233,11 @@ public class ToolCallRow extends JPanel implements ChatRowRenderer {
         iconLabel.setIcon(JIPipe.RESOURCES.getIcon16(iconName));
         // A status the call already carried at render time (a history entry
         // that is already finished) renders directly as that status; it
-        // shows no duration (no live observation backs it up).
+        // shows no duration (no live observation backs it up). The status
+        // glyph goes in the right group, the leading icon stays the
+        // call's own.
         this.rawStatus = rawStatusOf(entry.getSecondaryTitle());
+        setStatusIcon(entry.getSecondaryIcon());
         setStatusLabel(null, false);
     }
 
@@ -246,6 +262,23 @@ public class ToolCallRow extends JPanel implements ChatRowRenderer {
     private void setStatusLabel(Long durationMillis, boolean sawPendingLive) {
         statusLabel.setText(ChatRowRenderers.formatToolStatus(rawStatus, durationMillis, sawPendingLive));
         statusLabel.setForeground(statusColor(rawStatus));
+    }
+
+    /**
+     * Sets the status glyph in the right-aligned group (a check for
+     * completed, a cross for failed/cancelled, a clock while running, per
+     * the entry model's secondary icon), or hides it when the entry carries
+     * none. The leading icon is never touched.
+     *
+     * @param secondaryIcon the entry's secondary icon name, may be null or
+     *                      empty
+     */
+    private void setStatusIcon(String secondaryIcon) {
+        if (secondaryIcon != null && !secondaryIcon.isEmpty()) {
+            statusIconLabel.setIcon(JIPipe.RESOURCES.getIcon16(secondaryIcon));
+        } else {
+            statusIconLabel.setIcon(null);
+        }
     }
 
     /**

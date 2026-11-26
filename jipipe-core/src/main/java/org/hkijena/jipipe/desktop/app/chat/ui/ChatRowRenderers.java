@@ -60,8 +60,8 @@ public final class ChatRowRenderers {
      * The one renderer instance per entry type. Every type has its own
      * instance (no shared-instance shortcut): the message types share the
      * {@link MessageRow} class but not an instance, the thought and plan
-     types share {@link ThinkingRow}, the notice/error/compaction types
-     share {@link NoticeRow}, and the status/complete types share
+     * types share {@link ThinkingRow}, the notice/error/compaction types
+     * share {@link NoticeRow}, and the status/complete types share
      * {@link TurnLineRow}. The contract is pinned by {@code
      * ChatRowRenderersTest}: every entry type resolves, null resolves to
      * the fallback, and the formatting helpers keep their output shapes.
