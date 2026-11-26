@@ -50,7 +50,7 @@ class JIPipeDesktopAgentPickerRowTest {
     }
 
     @Test
-    void sortPutsDebugAgentFirstThenReadyThenInstallableThenUnavailable() {
+    void sortPutsReadyFirstThenInstallableThenUnavailableThenDebugAgentLast() {
         // Catalog order: gemini (ready binary), pkg (unavailable: no node on the
         // test path is irrelevant here because the tier is derived from the
         // distribution shape; see the installable/unavailable rows below).
@@ -65,11 +65,11 @@ class JIPipeDesktopAgentPickerRowTest {
                 JIPipeDesktopAgentListItem.State.NOT_INSTALLED);
 
         List<JIPipeDesktopAgentPickerPanel.PickerRow> sorted = JIPipeDesktopAgentPickerPanel.sortedRows(
-                List.of(unavailable, installable, ready, debug));
+                List.of(debug, unavailable, installable, ready));
 
-        assertSame(debug, sorted.get(0), "the debug agent pseudo-row is pinned first");
-        assertSame(ready, sorted.get(1), "ready rows follow");
-        assertSame(installable, sorted.get(2), "installable rows follow ready ones");
-        assertSame(unavailable, sorted.get(3), "unavailable rows come last");
+        assertSame(ready, sorted.get(0), "ready rows come first");
+        assertSame(installable, sorted.get(1), "installable rows follow ready ones");
+        assertSame(unavailable, sorted.get(2), "unavailable rows follow");
+        assertSame(debug, sorted.get(3), "the debug agent mock is pinned last");
     }
 }

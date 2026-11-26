@@ -50,8 +50,8 @@ import java.util.function.Consumer;
  * ready agents, one row per agent (reusing the AI store's
  * {@link JIPipeDesktopAgentListItem} states), delivered to the
  * {@link #setConfigSelectedCallback} consumer as its {@link AcpLaunchConfig}.
- * The debug agent is always listed first (it is built-in: no external
- * tooling, always resolvable).
+ * The debug agent is listed last (it is a built-in mock: no external
+ * tooling, always resolvable, but it should never outrank a real agent).
  * <p>
  * <b>Only installed agents:</b> the picker lists the built-in debug agent and
  * the catalog agents the user INSTALLED through the settings screen (files
@@ -259,9 +259,10 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
     }
 
     /**
-     * Sorts the rows into picker order: the debug agent pseudo-row first, then
-     * ready rows (catalog order), then installable ones, then the rest.
-     * Stable: rows of the same tier keep their input order.
+     * Sorts the rows into picker order: ready rows (catalog order), then
+     * installable ones, then the rest, then the debug agent pseudo-row
+     * (a mock: last so it never outranks a real agent). Stable: rows of the
+     * same tier keep their input order.
      *
      * @param rows the rows in build order
      * @return the sorted rows
@@ -273,23 +274,24 @@ public class JIPipeDesktopAgentPickerPanel extends JIPipeDesktopProjectWorkbench
     }
 
     /**
-     * The sort tier of one row: 0 debug agent, 1 ready, 2 installable
-     * (a binary distribution exists for this platform), 3 everything else.
+     * The sort tier of one row: 0 ready, 1 installable (a binary
+     * distribution exists for this platform), 2 everything else, 3 the debug
+     * agent (a mock: sorted last so it never outranks a real agent).
      */
     private static int tierOf(PickerRow row) {
         if (row.debugAgent()) {
-            return 0;
+            return 3;
         }
         if (row.state() == JIPipeDesktopAgentListItem.State.READY) {
-            return 1;
+            return 0;
         }
         AcpAgentCatalogEntry entry = row.entry();
         if (entry != null && entry.distribution("binary") != null
                 && entry.distribution("binary").platforms()
                 .get(AcpAgentInstaller.currentPlatformKey()) != null) {
-            return 2;
+            return 1;
         }
-        return 3;
+        return 2;
     }
 
     /**
