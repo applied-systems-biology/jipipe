@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -33,7 +34,7 @@ class AcpDebugAgentAuthChainTest {
     void authRequiredRaisesTheTypedException(@TempDir Path tempUserDir) throws Exception {
         AcpLaunchConfig config = authLaunchConfig(tempUserDir);
         AcpConnectionManager connectionManager = new AcpConnectionManager();
-        AcpSessionManager manager = new AcpSessionManager(connectionManager, id -> config, id -> tempUserDir);
+        AcpSessionManager manager = new AcpSessionManager(connectionManager, id -> config, id -> tempUserDir, List::of);
         AcpSessionRecord record = AcpSessionRecord.create("probe-auth-1", "New session", config.getId(),
                 tempUserDir.toString());
 
@@ -53,7 +54,7 @@ class AcpDebugAgentAuthChainTest {
     void authenticateThenOpenSucceeds(@TempDir Path tempUserDir) throws Exception {
         AcpLaunchConfig config = authLaunchConfig(tempUserDir);
         AcpConnectionManager connectionManager = new AcpConnectionManager();
-        AcpSessionManager manager = new AcpSessionManager(connectionManager, id -> config, id -> tempUserDir);
+        AcpSessionManager manager = new AcpSessionManager(connectionManager, id -> config, id -> tempUserDir, List::of);
         AcpSessionRecord record = AcpSessionRecord.create("probe-auth-2", "New session", config.getId(),
                 tempUserDir.toString());
         assertThrows(AcpAuthenticationRequiredException.class, () -> manager.open(record));
@@ -84,7 +85,7 @@ class AcpDebugAgentAuthChainTest {
     void otherOpenFailuresKeepTheirOwnPath(@TempDir Path tempUserDir) throws Exception {
         AcpLaunchConfig config = AcpDebugAgent.launchConfig(tempUserDir);
         config.setCommand("/nonexistent/jipipe-acp-missing-agent");
-        AcpSessionManager manager = new AcpSessionManager(new AcpConnectionManager(), id -> config, id -> tempUserDir);
+        AcpSessionManager manager = new AcpSessionManager(new AcpConnectionManager(), id -> config, id -> tempUserDir, List::of);
         AcpSessionRecord record = AcpSessionRecord.create("probe-auth-3", "New session", config.getId(),
                 tempUserDir.toString());
 
@@ -107,7 +108,7 @@ class AcpDebugAgentAuthChainTest {
     void restartReconnectsAndOpensAFreshSession(@TempDir Path tempUserDir) throws Exception {
         AcpLaunchConfig config = AcpDebugAgent.launchConfig(tempUserDir);
         AcpConnectionManager connectionManager = new AcpConnectionManager();
-        AcpSessionManager manager = new AcpSessionManager(connectionManager, id -> config, id -> tempUserDir);
+        AcpSessionManager manager = new AcpSessionManager(connectionManager, id -> config, id -> tempUserDir, List::of);
         AcpSessionRecord record = AcpSessionRecord.create("probe-auth-4", "New session", config.getId(),
                 tempUserDir.toString());
         AcpSessionManager.AcpSession first = manager.open(record);

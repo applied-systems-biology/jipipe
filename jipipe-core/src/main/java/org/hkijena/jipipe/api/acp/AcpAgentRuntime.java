@@ -1,14 +1,17 @@
 package org.hkijena.jipipe.api.acp;
 
+import com.agentclientprotocol.sdk.spec.AcpSchema;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.slf4j.Logger;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
 import org.hkijena.jipipe.api.run.JIPipeRunnable;
+import org.hkijena.jipipe.plugins.automation.settings.MCPApplicationSettings;
 import org.slf4j.LoggerFactory;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -95,7 +98,8 @@ public final class AcpAgentRuntime {
         this.sessions = new AcpSessionManager(
                 connections,
                 this::resolveConfig,
-                configId -> cwdSupplier.get());
+                configId -> cwdSupplier.get(),
+                this::discoverMcpServers);
         // Backstop for orderly JVM exit: if the workbench that owns this
         // runtime is not disposed first (an exit path that bypasses window
         // teardown), the shutdown hook still shuts the agent connections down.
@@ -405,6 +409,24 @@ public final class AcpAgentRuntime {
         } catch (Throwable e) {
             logger.warn("Shutting down ACP connections failed: {}", e.toString(), e);
         }
+    }
+
+    /**
+     * Resolves the MCP server descriptors offered to agents on session open:
+     * the JIPipe MCP broker (HTTP) when the MCP layer is enabled and the
+     * broker is discoverable, otherwise nothing (fail-soft; see
+     * {@link AcpMcpServerConfig#discoverSessionServers(Path)}).
+     */
+    private List<AcpSchema.McpServer> discoverMcpServers() {
+        try {
+            if (!MCPApplicationSettings.getInstance().isEnable()) {
+                return List.of();
+            }
+        } catch (Throwable e) {
+            // Headless or uninitialized settings: the discovery check below
+            // still decides (no broker file, no tools offered).
+        }
+        return AcpMcpServerConfig.discoverSessionServers(userDir);
     }
 
     private AcpLaunchConfig resolveConfigFresh(String launchConfigId) {

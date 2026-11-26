@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * The session manager of the ACP client: it opens {@link AcpSession sessions}
@@ -99,17 +100,29 @@ public class AcpSessionManager {
      */
     private final CopyOnWriteArrayList<Consumer<String>> metadataConsumers = new CopyOnWriteArrayList<>();
 
+    /** The MCP server descriptors offered to the agent on every open (never null). */
+    private final Supplier<List<AcpSchema.McpServer>> mcpServersSupplier;
+
     /**
      * @param connections         the connection owner (one shared connection per launch config)
      * @param configResolver      maps a launch config id to its {@link AcpLaunchConfig}
      * @param sessionRootProvider maps a launch config id to the transcript root directory
+     * @param mcpServersSupplier  resolves the MCP server descriptors offered to
+     *                            the agent in {@code session/new} and
+     *                            {@code session/load} (the JIPipe MCP broker
+     *                            when it is discoverable), or null for none.
+     *                            Called once per open; must be cheap and
+     *                            fail-soft (an empty list opens the session
+     *                            without MCP tools).
      */
     public AcpSessionManager(AcpConnectionManager connections,
                              Function<String, AcpLaunchConfig> configResolver,
-                             Function<String, Path> sessionRootProvider) {
+                             Function<String, Path> sessionRootProvider,
+                             Supplier<List<AcpSchema.McpServer>> mcpServersSupplier) {
         this.connections = connections;
         this.configResolver = configResolver;
         this.sessionRootProvider = sessionRootProvider;
+        this.mcpServersSupplier = mcpServersSupplier != null ? mcpServersSupplier : List::of;
         // When a shared connection dies on its own, every open session bound to
         // it is closed and told, so a dropped agent cannot leave stale handles.
         connections.onConnectionDied(this::connectionDied);
@@ -266,15 +279,16 @@ public class AcpSessionManager {
             logger.warn("Provisioning the agent context in {} failed: {}", cwd, e.toString(), e);
         }
 
+        List<AcpSchema.McpServer> mcpServers = mcpServersSupplier.get();
         Outcome outcome;
         try {
             if (record.getTranscript() == null || record.getTranscript().isEmpty()) {
-                outcome = fresh(client, record, cwd);
+                outcome = fresh(client, record, cwd, mcpServers);
             } else if (canAttemptNative(record, connection, cwd)) {
                 try {
                     String agentId = record.getAgentSideSessionId();
                     AcpSchema.LoadSessionResponse loadResponse =
-                            client.loadSession(new AcpSchema.LoadSessionRequest(agentId, cwd.toString(), List.of()));
+                            client.loadSession(new AcpSchema.LoadSessionRequest(agentId, cwd.toString(), mcpServers));
                     outcome = new Outcome(agentId, null, AcpRestoreResult.nativeResult(),
                             loadResponse.modes(), loadResponse.configOptions());
                 } catch (RuntimeException e) {
@@ -286,10 +300,10 @@ public class AcpSessionManager {
                     }
                     logger.warn("Native restore of session {} failed; falling back to reinject: {}",
                             record.getId(), e.toString(), e);
-                    outcome = reinject(client, connection, record, cwd);
+                    outcome = reinject(client, connection, record, cwd, mcpServers);
                 }
             } else {
-                outcome = reinject(client, connection, record, cwd);
+                outcome = reinject(client, connection, record, cwd, mcpServers);
             }
         } catch (RuntimeException e) {
             if (isAuthenticationRequired(e)) {
@@ -453,9 +467,10 @@ public class AcpSessionManager {
                 && connection.supportsLoadSession();
     }
 
-    private static Outcome fresh(AcpSyncClient client, AcpSessionRecord record, Path cwd) {
+    private static Outcome fresh(AcpSyncClient client, AcpSessionRecord record, Path cwd,
+                                 List<AcpSchema.McpServer> mcpServers) {
         AcpSchema.NewSessionResponse response =
-                client.newSession(new AcpSchema.NewSessionRequest(cwd.toString(), List.of()));
+                client.newSession(new AcpSchema.NewSessionRequest(cwd.toString(), mcpServers));
         if (record.getModeId() != null && response.modes() != null) {
             // A persisted mode is re-applied to a fresh session when the agent
             // offers it (the restore ladder's fresh rung keeps the user's
@@ -475,7 +490,8 @@ public class AcpSessionManager {
                 response.modes(), response.configOptions());
     }
 
-    private Outcome reinject(AcpSyncClient client, AcpConnection connection, AcpSessionRecord record, Path cwd) {
+    private Outcome reinject(AcpSyncClient client, AcpConnection connection, AcpSessionRecord record, Path cwd,
+                             List<AcpSchema.McpServer> mcpServers) {
         Path root = sessionRootProvider.apply(record.getLaunchConfigId());
         Path transcriptFile;
         try {
@@ -492,7 +508,7 @@ public class AcpSessionManager {
         boolean embedded = connection.supportsEmbeddedContext() || transcriptFile == null;
         AcpPromptPrimer primer = AcpTranscriptRestore.primer(record, embedded, transcriptFile);
         AcpSchema.NewSessionResponse response =
-                client.newSession(new AcpSchema.NewSessionRequest(cwd.toString(), List.of()));
+                client.newSession(new AcpSchema.NewSessionRequest(cwd.toString(), mcpServers));
         return new Outcome(response.sessionId(), primer, AcpRestoreResult.reinjectResult(),
                 response.modes(), response.configOptions());
     }

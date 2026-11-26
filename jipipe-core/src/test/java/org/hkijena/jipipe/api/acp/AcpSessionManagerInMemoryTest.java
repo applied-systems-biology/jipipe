@@ -126,7 +126,7 @@ class AcpSessionManagerInMemoryTest {
         connections.registerExisting(config(AGENT_ID), connection);
         return new AcpSessionManager(connections,
                 AcpSessionManagerInMemoryTest::config,
-                id -> root);
+                id -> root, List::of);
     }
 
     private static AcpSessionRecord record(Path cwd, boolean withTranscript) {
@@ -362,7 +362,7 @@ class AcpSessionManagerInMemoryTest {
         AcpConnectionManager connections = new AcpConnectionManager();
         connections.registerExisting(config("opencode", "mock-agent"), connection);
         AcpSessionManager mgr = new AcpSessionManager(connections,
-                AcpSessionManagerInMemoryTest::config, id -> cwd);
+                AcpSessionManagerInMemoryTest::config, id -> cwd, List::of);
 
         AcpSessionRecord r = AcpSessionRecord.create("s1", "Mock", "opencode", cwd.toString());
         mgr.open(r).close();
@@ -391,7 +391,7 @@ class AcpSessionManagerInMemoryTest {
         AcpConnectionManager connections = new AcpConnectionManager();
         connections.registerExisting(config("some-agent", "mock-agent"), connection);
         AcpSessionManager mgr = new AcpSessionManager(connections,
-                AcpSessionManagerInMemoryTest::config, id -> cwd);
+                AcpSessionManagerInMemoryTest::config, id -> cwd, List::of);
 
         AcpSessionRecord r = AcpSessionRecord.create("s1", "Mock", "some-agent", cwd.toString());
         mgr.open(r).close();
