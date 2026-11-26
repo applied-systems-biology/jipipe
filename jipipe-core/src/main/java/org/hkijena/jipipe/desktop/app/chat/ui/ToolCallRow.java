@@ -24,9 +24,8 @@ import java.util.Locale;
 /**
  * One {@code TOOL_CALL} entry as a strict one-liner (the row grammar the
  * chat prototype validated): the call's icon, the tool name in semibold,
- * the call's title (what the agent names the step) in monospace truncated
- * by the middle with the full title in the tooltip, and the status right-
- * aligned.
+ * the call's argument (the entry's content) in monospace truncated by the
+ * middle with the full text in the tooltip, and the status right-aligned.
  * <p>
  * <b>Update routing.</b> A {@code TOOL_CALL_UPDATE} entry (the engine's
  * status change of an already-shown call) is not rendered as its own row:
@@ -62,8 +61,9 @@ import java.util.Locale;
 public class ToolCallRow extends JPanel implements ChatRowRenderer {
 
     /**
-     * The maximum length of the visible argument (the title); longer titles
-     * are middle-truncated, the full title stays in the tooltip.
+     * The maximum length of the visible argument (the entry's content); a
+     * longer argument is middle-truncated, the full text stays in the
+     * tooltip.
      */
     private static final int MAX_ARGUMENT_CHARS = 120;
 
@@ -92,8 +92,9 @@ public class ToolCallRow extends JPanel implements ChatRowRenderer {
     private Long liveStartNanos = null;
 
     /**
-     * The tool name (semibold): the entry's title, which for a TOOL_CALL is
-     * the agent's step name, with the type's title as fallback.
+     * The tool name (semibold): the entry's secondary title (the tool NAME
+     * the log model projects there for a call), falling back to the entry's
+     * title (the agent's step label) and then "Tool call".
      */
     private String toolName;
 
@@ -175,19 +176,16 @@ public class ToolCallRow extends JPanel implements ChatRowRenderer {
      *               forwarded to the duration rule
      */
     public void applyUpdate(JIPipeDesktopAcpChatLogEntry update, boolean live) {
-        String secondary = update.getSecondaryTitle();
-        if (secondary != null && !secondary.isBlank()) {
-            this.rawStatus = rawStatusOf(secondary);
+        // The status is the update's dedicated carrier (not the secondary
+        // title, which for a call holds the tool NAME). A row always has a
+        // name by the time an update arrives (renderFrom fills at least the
+        // "Tool call" fallback), so the name is not re-derived here.
+        String status = update.getToolStatus();
+        if (status != null && !status.isBlank()) {
+            this.rawStatus = rawStatusOf(status);
             // The status glyph goes in the right-aligned group (beside the
             // label), never the leading icon (which stays the call's own).
             setStatusIcon(update.getSecondaryIcon());
-        }
-        // An update may name the step (the call's own title is blank when
-        // the agent did not set one); keep the first non-blank name.
-        if (update.getTitle() != null && !update.getTitle().isBlank()
-                && (toolName == null || toolName.isBlank())) {
-            toolName = update.getTitle();
-            nameLabel.setText(toolName);
         }
         Long durationMillis = null;
         boolean sawPendingLive = live && liveStartNanos != null;
@@ -224,12 +222,14 @@ public class ToolCallRow extends JPanel implements ChatRowRenderer {
                 ? entry.getIcon()
                 : entry.getType().getIconName();
         iconLabel.setIcon(JIPipe.RESOURCES.getIcon16(iconName));
-        // A status the call already carried at render time (a history entry
-        // that is already finished) renders directly as that status; it
-        // shows no duration (no live observation backs it up). The status
-        // glyph goes in the right group, the leading icon stays the
-        // call's own.
-        this.rawStatus = rawStatusOf(entry.getSecondaryTitle());
+        // A status the call already carried at render time (the protocol's
+        // "pending" initial state, or a history entry that is already
+        // finished) renders directly as that status; it shows no duration
+        // (no live observation backs it up). The status comes from the
+        // entry's dedicated carrier, NOT the secondary title (which holds
+        // the tool name). The status glyph goes in the right group, the
+        // leading icon stays the call's own.
+        this.rawStatus = rawStatusOf(entry.getToolStatus());
         setStatusIcon(entry.getSecondaryIcon());
         setStatusLabel(null, false);
     }

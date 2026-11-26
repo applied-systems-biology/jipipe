@@ -187,10 +187,9 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
      * adding a row. Cleared on every window rebuild ({@link #renderWindow})
      * and session boundary (the cleared event), so a rebuilt window routes
      * fresh against its own rows and a new session cannot catch a previous
-     * session's update. Rows trimmed off the front stay in the map until the
-     * next clear: a stray update routed to such a detached row is a harmless
-     * no-op (no parent to lay out), so this is a slow, bounded-by-session
-     * growth rather than a correctness issue.
+     * session's update; pruned on the front trim ({@link #trimRenderedRows})
+     * so it tracks exactly the rendered window's rows and does not grow with
+     * the session.
      */
     private final Map<String, ToolCallRow> liveRows = new HashMap<>();
 
@@ -450,6 +449,11 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
             contentPanel.add(showEarlierButton, constraints, 0);
             showEarlierRendered = true;
         }
+        // The trimmed rows are detached now: drop their tool-call rows from
+        // the routing map so it stays the rendered window's rows (a stray
+        // update routed to a detached row is only a harmless no-op, but the
+        // map should not keep growing with the session).
+        liveRows.values().removeIf(row -> row.getParent() == null);
         contentPanel.revalidate();
         contentPanel.repaint();
     }
@@ -637,6 +641,15 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
             liveRows.put(id != null ? id : "", (ToolCallRow) row);
         }
 
+        // The return has a SECOND meaning besides "a row was rendered": it
+        // is the row's scroll-anchor eligibility (see the method Javadoc).
+        // It is derived from the type's collapsible strategy, so a
+        // Default-strategy row (PLAN, STATUS, TOOL_CALL, AGENT_THOUGHT) is
+        // NOT an anchor. This deliberately diverges from the old plain-row
+        // path, which anchored every new row (including PLAN rows): an
+        // inline-activity row arriving while the user is scrolled up should
+        // not yank them back to the bottom; only a fresh standalone message
+        // or notice is a hard anchor.
         return type != null
                 && type.getCollapsibleStrategy() == JIPipeDesktopAcpChatLogEntryCollapsibleStrategy.AlwaysShown;
     }

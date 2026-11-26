@@ -2,6 +2,7 @@ package org.hkijena.jipipe.desktop.app.chat;
 
 import org.hkijena.jipipe.api.acp.*;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLog;
+import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLogEntry;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpEntryType;
 import org.junit.jupiter.api.Test;
 import java.util.List;
@@ -14,6 +15,31 @@ class JIPipeDesktopAcpEntryMappingTest {
                 new AcpTranscriptEntry("e", "m", AcpTranscriptEntryType.USER_MESSAGE, "x", null, null, null, List.of(), null, null, null, null)));
         assertEquals(JIPipeDesktopAcpEntryType.TOOL_CALL, JIPipeDesktopAcpEntryType.from(
                 new AcpTranscriptEntry("e", "m", AcpTranscriptEntryType.TOOL_CALL, "x", "tc1", "pending", "read_file", List.of(), null, null, null, null)));
+    }
+
+    @Test
+    void toolCallProjectsNameAndStatusSeparately() {
+        // The protocol's typical initial state: a TOOL_CALL that carries a
+        // status ("pending") AND a tool name. The name and the status must
+        // project into SEPARATE fields, so the status does not clobber the
+        // tool-name projection the one-liner reads as its semibold name.
+        AcpTranscriptEntry pending = new AcpTranscriptEntry("e", "m",
+                AcpTranscriptEntryType.TOOL_CALL, "read file.txt", "tc1", "pending",
+                "read_file", List.of(), null, null, null, null);
+        JIPipeDesktopAcpChatLogEntry call = JIPipeDesktopAcpChatLogEntry.from(pending);
+        assertEquals("read_file", call.getSecondaryTitle(),
+                "the tool name must survive in the secondary title, not the status");
+        assertEquals("Pending", call.getToolStatus(),
+                "the status must project to its own carrier");
+        // A TOOL_CALL_UPDATE carries a status but no name: it must not touch
+        // the name projection either.
+        AcpTranscriptEntry update = new AcpTranscriptEntry("e", "m",
+                AcpTranscriptEntryType.TOOL_CALL_UPDATE, null, "tc1", "completed",
+                "read_file", List.of(), null, null, null, null);
+        JIPipeDesktopAcpChatLogEntry updateEntry = JIPipeDesktopAcpChatLogEntry.from(update);
+        assertEquals("Completed", updateEntry.getToolStatus());
+        assertEquals(null, updateEntry.getSecondaryTitle(),
+                "an update has no tool name to project into the secondary title");
     }
 
     @Test

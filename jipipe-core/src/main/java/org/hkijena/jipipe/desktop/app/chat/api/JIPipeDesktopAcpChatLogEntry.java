@@ -41,11 +41,21 @@ public class JIPipeDesktopAcpChatLogEntry {
     private String messageId;
     private String toolCallId;
     /**
+     * The tool call's ACP status for both TOOL_CALL and TOOL_CALL_UPDATE
+     * entries (capitalized, matching the status text's old shape), or null
+     * while the call has no status. It is a dedicated carrier so the status
+     * never shares a field with the tool name ({@link #secondaryTitle}),
+     * which for a call holds the name the one-liner shows; the status glyph
+     * rides in {@link #secondaryIcon}. Rebuilt from the engine transcript on
+     * every load, so it is not persisted state.
+     */
+    private String toolStatus;
+    /**
      * True when this display entry came from an engine TOOL_CALL_UPDATE (a
      * status update for an already-shown tool call). The display type is
      * {@link JIPipeDesktopAcpEntryType#TOOL_CALL} for both calls and updates;
-     * the chat log UI uses this flag to route an update into the collapsed
-     * tool-call group instead of adding a row.
+     * the chat log UI uses this flag to route an update into the rendered
+     * call's row (by tool call id) instead of adding a row.
      */
     private boolean toolCallUpdate;
 
@@ -167,6 +177,14 @@ public class JIPipeDesktopAcpChatLogEntry {
     }
 
     /**
+     * The tool call's ACP status (TOOL_CALL and TOOL_CALL_UPDATE entries),
+     * capitalized, or null while the call has no status.
+     */
+    public String getToolStatus() {
+        return toolStatus;
+    }
+
+    /**
      * True when this entry is an engine TOOL_CALL_UPDATE (a status change of
      * an already-shown tool call), not the call itself.
      */
@@ -201,26 +219,25 @@ public class JIPipeDesktopAcpChatLogEntry {
         switch (type) {
             case TOOL_CALL -> {
                 result.toolCallUpdate = entry.type() == AcpTranscriptEntryType.TOOL_CALL_UPDATE;
-                // The call's title is the ACP title (what the agent names the
-                // step), the tool name as fallback; the secondary title
+                // The call's title is the ACP title (what the agent names
+                // the step), the tool name as fallback; the secondary title
                 // carries the tool NAME so the one-liner shows name +
-                // argument (the argument is the entry's content). The old
-                // consumer of the secondary title (the collapsed group's
-                // status chip) no longer renders.
+                // argument (the argument is the entry's content).
                 result.title = firstNonBlank(entry.text(), entry.toolName(), "Tool call");
                 result.content = text;
                 result.toolCallId = entry.toolCallId();
                 if (!result.toolCallUpdate && entry.toolName() != null && !entry.toolName().isBlank()) {
                     result.secondaryTitle = entry.toolName();
                 }
-                // An update keeps the STATUS in the secondary title (the
-                // row's status text and glyph read it); only the call
-                // projects the tool name there. An update has no name or
-                // argument of its own, so it never touches the row's
-                // name/argument.
+                // The status has its OWN carrier (toolStatus + the glyph in
+                // secondaryIcon), so a call that carries a status (the
+                // protocol's typical "pending" initial state) does NOT
+                // clobber the tool-name projection in secondaryTitle. An
+                // update has no name or argument of its own, so it never
+                // touches the row's name/argument.
                 String status = entry.toolCallStatus();
                 if (status != null && !status.isBlank()) {
-                    result.secondaryTitle = Character.toUpperCase(status.charAt(0)) + status.substring(1);
+                    result.toolStatus = Character.toUpperCase(status.charAt(0)) + status.substring(1);
                     result.secondaryIcon = statusIcon(status);
                 }
             }
