@@ -157,6 +157,12 @@ design commit; record written at `2d441d0f8c`):
 - `383856bff9` feat(#1376): the chat log renders through the row registry
 - `2d441d0f8c` fix(#1376): separate tool-call status from the tool-name
   projection
+- `057173c94a` docs(#1376): record the chat transcript renderer
+  implementation
+- `0c1d4c35be` fix(#1376): restore message links and expanded-thought
+  persistence (the final-review fix wave: the ACTIVATED hyperlink listener
+  back on the message pane, expanded-thought persistence per the Goal, and
+  four doc/comment corrections)
 
 The host keeps only the log mechanics (coalesced batch queue, windowed
 rendering, scroll management, the working row) and delegates every entry to
@@ -195,3 +201,42 @@ inner `ThinkingRow`, and the plain-row branch are gone.
   lines of the approved grammar are not emitted yet: the host does not
   produce STATUS or COMPLETE entries, so `TurnLineRow` is registered for
   both types and stays inert until emission lands.
+
+## Deferred minors
+
+Riding items from the task and final reviews, deliberately postponed
+(triage at the final review: the two doc fixes and the link/expansion
+fixes were taken in `0c1d4c35be`; the rest ride):
+
+- Reader HTML export is now live-themed (reads the current style at export
+  time) instead of constructor-time; observable only if the theme changes
+  while a reader dialog is open.
+- `MarkdownText` (`plugins/parameters/library/markup`) keeps its own
+  pre-existing flexmark OPTIONS copy, identical to
+  `JIPipeDesktopMarkdownHtml.OPTIONS`; a future unification candidate.
+- MessageRow re-parses the full HTML per row per width step while
+  drag-resizing long transcripts; revisit if resize jank is reported.
+- `ChatToolCallRoutingTest`'s update helper injects the status through the
+  old carrier (`setSecondaryTitle`) instead of building the entry via
+  `JIPipeDesktopAcpChatLogEntry.from`; routing does not read the status,
+  so the tests stay valid; switch the helper when next touched.
+- `TurnLineRow`'s class doc still carries the aspirational "live turn
+  end's measured time" example; trim it when turn-line emission lands.
+- Wildcard imports in the new chat UI files versus explicit imports in the
+  package's older files; a project-wide import-style sweep is a separate
+  decision.
+- Turn-start and turn-complete emission (approved grammar): implement both
+  through one busy-to-idle hook in the chat panel; `TurnLineRow` is ready
+  and inert meanwhile.
+- Prototype-grammar deltas to keep in view at eye-check: middle
+  truncation of tool arguments (head+tail) versus the prototype's start
+  truncation; the duration appears only on the terminal update (the
+  prototype shows a live running duration); `m:ss` formatting versus the
+  prototype's "0.3 s" style; no left accent border on the expanded thought
+  body; no error text on failed calls (the status label alone).
+- A tool argument longer than the 120-character cap can still widen the
+  one-liner; eye-check a long call and lower the cap if it overflows.
+- An empty `TextContent` block still produces an empty agent message row
+  (pre-existing translator behavior, not a regression); a blank-content
+  skip in the row or projection would close the "empty Agent header"
+  artifact fully, but touches the streaming path, so it rides.
