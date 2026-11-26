@@ -15,6 +15,8 @@ package org.hkijena.jipipe.desktop.app.ai.assistant;
 
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
+import org.hkijena.jipipe.api.acp.AcpAgentConventions;
+import org.hkijena.jipipe.api.acp.AcpAgentContextProvisioner;
 import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
 import org.hkijena.jipipe.api.acp.AcpAuthenticationRequiredException;
 import org.hkijena.jipipe.api.acp.AcpConnection;
@@ -82,8 +84,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * The AI assistant dock panel: a card layout with the session list card (the
  * starting view, including the agent picker for a new session) and the chat
  * card (the active conversation, backed by the
- * {@link JIPipeDesktopAcpChatUI}). The ACP capability's state is shown as a
- * compact chip in the header with an "Open AI settings" deep link.
+ * {@link JIPipeDesktopAcpChatUI}). The header's "More actions" menu offers
+ * the "Open AI settings" deep link.
  * <p>
  * <b>Session lifecycle.</b> Starting a session creates an
  * {@link AcpSessionRecord} (cwd = the project's workspace directory), adds it
@@ -278,22 +280,13 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     }
 
     /**
-     * Rebuilds the header menu's "New session" submenu.
+     * Fills the header menu's "New session" submenu: the first item starts a
+     * session with the last-used agent (the same default
+     * {@link #startNewSessionDefault()} resolves); "Choose agent..." opens
+     * the agent picker. When no last agent resolves, only the picker item
+     * remains.
      *
-     * @param menu the submenu's popup to rebuild
-     */
-    private void reloadNewSessionMenu(JPopupMenu menu) {
-        populateNewSessionMenu(menu);
-    }
-
-    /**
-     * Fills the "New session" menu: the first item starts a session with the
-     * last-used agent (the same default {@link #startNewSessionDefault()}
-     * resolves); "Choose agent..." opens the agent picker. When no last
-     * agent resolves, only the picker item remains. One builder serves both
-     * call sites (the header submenu and the plain popup delegate).
-     *
-     * @param menu the container to fill
+     * @param menu the submenu's container to fill
      */
     private void populateNewSessionMenu(Container menu) {
         menu.removeAll();
@@ -578,6 +571,17 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
             chatUI.appendUiEntry(JIPipeDesktopAcpEntryType.NOTICE,
                     "You can now type into the prompt window below to talk to "
                             + agentNameOf(record) + ".");
+            // A second UI-only notice explains the context files the
+            // provisioner just wrote for THIS agent (its own instruction
+            // file and skill root; forLaunchConfig(null) is the GENERIC
+            // convention). It never repeats on restored sessions, because
+            // UI-only entries do not enter the record's transcript.
+            if (AcpContextFilesNotice.shouldShow(record)) {
+                chatUI.appendUiEntry(JIPipeDesktopAcpEntryType.NOTICE,
+                        AcpContextFilesNotice.text(
+                                AcpAgentConventions.forLaunchConfig(resolveConfigFor(record)),
+                                AcpAgentContextProvisioner.SKILL_IDS.size()));
+            }
         }
         // The context indicator reflects the last usage the record saw
         // (usage updates are not transcript rows; see update()).
@@ -1249,6 +1253,31 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
 
     private AcpAgentRuntime ensureRuntime() {
         return workbench.getAcpAgentRuntime();
+    }
+
+    /**
+     * Resolves the launch config of a session record's agent: the record's
+     * launch config id through the runtime's cache. A blank id or a
+     * resolution failure yields null, and the caller maps that to the GENERIC
+     * conventions ({@link AcpAgentConventions#forLaunchConfig} accepts a
+     * null config). The record's own id is used here, not
+     * {@link #agentNameOf(AcpSessionRecord)} (which reads the cached catalog
+     * only for display names), so the notice names the files of the agent
+     * the record actually launched.
+     *
+     * @param record the record to resolve
+     * @return the launch config, or null when the id is blank or unresolvable
+     */
+    private AcpLaunchConfig resolveConfigFor(AcpSessionRecord record) {
+        String id = record.getLaunchConfigId();
+        if (id == null || id.isBlank()) {
+            return null;
+        }
+        try {
+            return ensureRuntime().resolveConfig(id);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /**
