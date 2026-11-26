@@ -137,3 +137,57 @@ the builder). The validated specifics:
 - How much of `JIPipeDesktopAcpChatLogUI` survives as the host versus being
   rewritten (the batch queue and scroll logic are worth keeping; the row
   classes move out).
+
+## Implementation record
+
+Implemented on `1376-acp-client-and-ai-panel` (branch base `173539410f`, the
+design commit; record written at `2d441d0f8c`):
+
+- `81a85e0984` docs(#1376): record the approved chat row grammar from the
+  prototype
+- `edccc7ed72` docs(#1376): plan the chat transcript renderer redesign
+- `3ff581d6f4` refactor(#1376): shared markdown-to-HTML pipeline
+- `8e4f2a8349` fix(#1376): update the sdk chain test to the session
+  manager's mcp supplier
+- `e181c2c5ba` feat(#1376): chat row renderer contract and registry
+- `cf34b1714a` docs(#1376): fix the inconsistent truncateMiddle example in
+  the plan
+- `a8932d37a1` feat(#1376): the chat row renderers
+- `28a6098a23` fix(#1376): propagate re-measured row heights on resize
+- `383856bff9` feat(#1376): the chat log renders through the row registry
+- `2d441d0f8c` fix(#1376): separate tool-call status from the tool-name
+  projection
+
+The host keeps only the log mechanics (coalesced batch queue, windowed
+rendering, scroll management, the working row) and delegates every entry to
+the registry (`ChatRowRenderers`, one instance per entry type, a visible
+plain-text fallback for unknown or null types). The old `ToolGroupRow`, the
+inner `ThinkingRow`, and the plain-row branch are gone.
+
+- **The routing-helper seam.** Live tool-call routing reduces to the
+  package-private static `JIPipeDesktopAcpChatLogUI.routeToolCallUpdate`:
+  given the window's rendered tool-call rows (keyed by tool call id), the
+  TOOL_CALL_UPDATE entry, and the live flag, it finds the matching row
+  (null-safe id match, so a null-id update finds the null-id row), applies
+  the update in place, and returns the row; a non-matching update is
+  dropped silently (no orphan row). It is headless-tested by
+  `ChatToolCallRoutingTest`. The TOOL_CALL projection sets
+  `secondaryTitle` to the tool name (the row's title is the ACP title) and
+  keeps the status on its own carrier (`toolStatus` plus the glyph in
+  `secondaryIcon`), so a call that opens with a status no longer clobbers
+  the tool-name projection.
+- **Restored sessions show no duration.** Measured durations (the `m:ss`
+  suffix of a finished tool call, the "Thought (x s)" label) appear only
+  for rows that saw the pending state through the live path: the live flag
+  is forwarded to the row, which stamps its own start, and a terminal
+  update appends the duration only when the row's start is a live
+  observation. A transcript restored from history replays calls and
+  updates, but the rows render non-live and carry no duration.
+- **Expanded thinking resets on window rebuilds.** The expand state is
+  per-row; windowed rendering re-creates the rows of the rendered window,
+  so a row the user expanded is re-rendered collapsed when its window
+  rebuilds (reload, front trim, session boundary).
+- **Turn-line emission is deferred.** The turn-start and turn-complete
+  lines of the approved grammar are not emitted yet: the host does not
+  produce STATUS or COMPLETE entries, so `TurnLineRow` is registered for
+  both types and stays inert until emission lands.
