@@ -106,6 +106,35 @@ class AcpAgentSkillCatalogTest {
     }
 
     @Test
+    void malformedEarlierRootFallsThroughToTheWellFormedLaterRoot(@TempDir Path dir) throws IOException {
+        // The opencode root (first in ALL_SKILL_ROOTS order) holds a MALFORMED
+        // shadowed skill: a multi-line name: value the single-line parser must
+        // reject (the value's first line is blank, the rest is a continuation
+        // line the parser never reads).
+        writeRaw(dir, AcpAgentConventions.OPENCODE_SKILLS, "shadowed",
+                "---\nname:\nShadowed\ndescription: Malformed in the opencode root\n---\n\n"
+                        + "Body from the malformed opencode root.\n");
+        // The claude root (second) holds a well-formed shadowed skill.
+        writeSkill(dir, AcpAgentConventions.CLAUDE_SKILLS, "shadowed", "shadowed",
+                "Well-formed in the claude root");
+
+        // list() advertises exactly one shadowed entry, from the well-formed
+        // claude root: its name and description, not the malformed opencode one.
+        List<AcpAgentSkill> skills = AcpAgentSkillCatalog.list(dir);
+        assertEquals(List.of("shadowed"), skills.stream().map(AcpAgentSkill::id).toList());
+        assertEquals("shadowed", skills.get(0).name());
+        assertEquals("Well-formed in the claude root", skills.get(0).description());
+        // body() resolves through the SAME first-well-formed-root rule: the
+        // claude root's body is served, never the malformed opencode one.
+        // This is the list/body agreement the load_skill route serves.
+        String body = AcpAgentSkillCatalog.body(dir, "shadowed").orElseThrow();
+        assertTrue(body.contains("Well-formed in the claude root"),
+                "the body must come from the well-formed claude root");
+        assertTrue(!body.contains("Body from the malformed opencode root"),
+                "the body must not come from the malformed opencode root");
+    }
+
+    @Test
     void pathTraversalIsRefusedInEveryRoot(@TempDir Path dir) throws IOException {
         writeSkill(dir, AcpAgentConventions.OPENCODE_SKILLS, "safe", "safe", "Safe");
         // Directories where "../escape" would land from each skills root,

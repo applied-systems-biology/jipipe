@@ -20,11 +20,12 @@ import java.util.List;
  * which skill root it discovers skills in, and the discovery route named in
  * the skill bodies.
  * <p>
- * Today the provisioner writes the UNION of every agent's conventions to every
- * agent (an opencode session receives a CLAUDE.md it never reads, a Claude
- * session receives .opencode/skills). This table is the JIPipe-side mapping
- * from a launched agent to exactly its own conventions, so a session only
- * receives the files its agent actually picks up.
+ * Before per-agent injection, the provisioner wrote the UNION of every
+ * agent's conventions to every agent (an opencode session received a CLAUDE.md
+ * it never read, a Claude session received .opencode/skills). This table is
+ * the JIPipe-side mapping from a launched agent to exactly its own
+ * conventions, so a session only receives the files its agent actually picks
+ * up.
  * <p>
  * The registry document carries no convention field (id, name, version,
  * description, distribution, icon only), so this mapping is JIPipe's own data:
@@ -68,6 +69,8 @@ public record AcpAgentConventions(String instructionFile, String skillRoot, Stri
     public static final String CLAUDE_ID = "claude-acp";
     /** The Gemini registry id. */
     public static final String GEMINI_ID = "gemini";
+    /** The Claude Code (ACP) id the launch registry uses for the bundled distribution. */
+    public static final String CLAUDE_REPO_ID = "claude-agent-acp";
 
     /** opencode: reads AGENTS.md, discovers skills in .opencode/skills. */
     public static final AcpAgentConventions OPENCODE = new AcpAgentConventions(AGENTS_MD, OPENCODE_SKILLS,
@@ -116,7 +119,7 @@ public record AcpAgentConventions(String instructionFile, String skillRoot, Stri
                 case OPENCODE_ID:
                     return OPENCODE;
                 case CLAUDE_ID:
-                case "claude-agent-acp":
+                case CLAUDE_REPO_ID:
                     return CLAUDE;
                 case GEMINI_ID:
                     return GEMINI;
@@ -133,7 +136,7 @@ public record AcpAgentConventions(String instructionFile, String skillRoot, Stri
                     return OPENCODE;
                 case "claude":
                 case "claude-acp":
-                case "claude-agent-acp":
+                case CLAUDE_REPO_ID:
                     return CLAUDE;
                 case GEMINI_ID:
                     return GEMINI;
@@ -145,6 +148,8 @@ public record AcpAgentConventions(String instructionFile, String skillRoot, Stri
     }
 
     /**
+     * Returns the last path component of a launch command.
+     *
      * @param command the launch command (may be a path), null or blank
      * @return the last path component of the command (Windows-aware), or null
      *         when the command is null or blank

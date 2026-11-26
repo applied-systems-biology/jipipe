@@ -16,7 +16,7 @@ The JIPipe MCP operations are the supported way to read and change the project; 
 | Plots, overlays, LUTs, viewers, exports of results | jipipe-visualization |
 | The app around the pipeline: UI, settings, jobs, errors, viewers | jipipe-app |
 
-Before you plan changes, load the 2-3 skills your request touches. opencode and Claude Code discover them in .opencode/skills and .claude/skills, and every other agent calls list_skills and load_skill over MCP.
+Before you plan changes, load the 2-3 skills your request touches. opencode discovers them in .opencode/skills, Claude Code in .claude/skills, and Gemini and agents without a native skills directory in .agents/skills; any client that reads none of these calls list_skills and load_skill over MCP.
 
 ### Rules
 

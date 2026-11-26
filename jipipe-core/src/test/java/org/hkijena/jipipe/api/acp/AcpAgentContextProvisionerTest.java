@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -98,6 +99,43 @@ class AcpAgentContextProvisionerTest {
                 "the generic fallback must not write .opencode/skills");
         assertFalse(Files.exists(dir.resolve(AcpAgentConventions.CLAUDE_SKILLS)),
                 "the generic fallback must not write .claude/skills");
+    }
+
+    @Test
+    void switchingConventionsLeavesThePreviousAgentsFilesUntouched(@TempDir Path dir) throws IOException {
+        // The spec pins a cross-convention rule: when a session's agent
+        // convention changes (the user switches from opencode to Claude in the
+        // same project), the previous agent's managed files STAY (the user's to
+        // delete) but are NEVER re-written by the new agent's provisioning.
+        // Every per-agent test above provisions into a fresh directory, so no
+        // test covered this today.
+        AcpAgentContextProvisioner.provision(dir, AcpAgentConventions.GENERIC);
+        // Record the bytes of every file under the generic skill root (as a
+        // content hash, so a re-write, delete, or add all show up as a
+        // difference), plus the generic instruction file and its AGENTS.md
+        // block content.
+        Map<Path, String> genericFiles = snapshotBytes(dir.resolve(AcpAgentConventions.AGENTS_SKILLS));
+        assertFalse(genericFiles.isEmpty(), "the generic provisioning must have written skill files");
+        Path genericInstruction = dir.resolve(AcpAgentConventions.GENERIC.instructionFile());
+        assertTrue(Files.isRegularFile(genericInstruction), "the generic instruction file must exist");
+        String genericBlock = blockContent(Files.readString(genericInstruction));
+
+        // Switch conventions: provision the CLAUDE agent into the SAME directory.
+        AcpAgentContextProvisioner.provision(dir, AcpAgentConventions.CLAUDE);
+
+        // (a) Every previously recorded byte-stream is unchanged: the generic
+        // skill files are never re-written or deleted, and the AGENTS.md block
+        // (and its user content) is untouched by the claude run.
+        assertEquals(genericFiles, snapshotBytes(dir.resolve(AcpAgentConventions.AGENTS_SKILLS)),
+                "the previous agent's skill files must be byte-identical after switching conventions");
+        String genericAfter = Files.readString(genericInstruction);
+        assertEquals(genericBlock, blockContent(genericAfter),
+                "the previous agent's instruction block must be untouched after switching conventions");
+
+        // (b) The CLAUDE convention's own files now exist.
+        assertSkillsProvisioned(dir, AcpAgentConventions.CLAUDE);
+        assertTrue(Files.isRegularFile(dir.resolve(AcpAgentConventions.CLAUDE.instructionFile())),
+                "the claude instruction file must exist after switching conventions");
     }
 
     @Test
@@ -275,6 +313,37 @@ class AcpAgentContextProvisionerTest {
         }
     }
 
+    /**
+     * Records the full byte-stream of every regular file under a directory
+     * (relative path to the content, hex-encoded so the value is comparable).
+     * A re-write, delete, or add of a previous agent's file all show up as a
+     * difference against a later snapshot of the same directory.
+     */
+    private static Map<Path, String> snapshotBytes(Path root) throws IOException {
+        Map<Path, String> snapshot = new java.util.HashMap<>();
+        if (Files.isDirectory(root)) {
+            try (Stream<Path> stream = Files.walk(root)) {
+                for (Path file : stream.filter(Files::isRegularFile).toList()) {
+                    snapshot.put(root.relativize(file),
+                            MessageDigests.sha256Hex(Files.readAllBytes(file)));
+                }
+            }
+        }
+        return snapshot;
+    }
+
+    /**
+     * The content between the managed markers (the upserted agents block).
+     */
+    private static String blockContent(String content) {
+        int begin = content.indexOf(BEGIN);
+        int end = content.indexOf(END);
+        if (begin < 0 || end < 0 || end < begin) {
+            return "";
+        }
+        return content.substring(begin, end + END.length());
+    }
+
     private static int count(String content, String needle) {
         int count = 0;
         int index = 0;
@@ -304,6 +373,23 @@ class AcpAgentContextProvisionerTest {
      */
     private static final class MessageDigests {
         private static byte[] sha256(byte[] input) {
+            return MessageDigests.digest(input);
+        }
+
+        /**
+         * The hex form of the full byte-stream's SHA-256, a value-comparable
+         * encoding of the bytes for snapshot equality.
+         */
+        private static String sha256Hex(byte[] input) {
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest(input)) {
+                hex.append(Character.forDigit((b >> 4) & 0xF, 16));
+                hex.append(Character.forDigit(b & 0xF, 16));
+            }
+            return hex.toString();
+        }
+
+        private static byte[] digest(byte[] input) {
             try {
                 return java.security.MessageDigest.getInstance("SHA-256").digest(input);
             } catch (java.security.NoSuchAlgorithmException e) {

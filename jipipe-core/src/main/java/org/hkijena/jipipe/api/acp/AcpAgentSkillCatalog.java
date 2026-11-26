@@ -34,11 +34,22 @@ import java.util.stream.Stream;
  * roots are declared. Plain Java (no Swing), path-based, so tests can point
  * it at a temporary directory.
  * <p>
- * The same skill id may exist in several roots (the provisioner writes the
- * same skill to more than one root). Duplicates resolve to the FIRST root in
- * {@link AcpAgentConventions#ALL_SKILL_ROOTS} order (deterministic
- * first-root-wins): that root's skill entry and body are what {@link #list}
- * and {@link #body} report; the id never appears more than once.
+ * The same skill id may exist in several roots. The provisioner writes each
+ * skill to exactly one root (the launched agent's own), so a multi-root id
+ * only occurs in a project provisioned by the previous release (the legacy
+ * union files), which is what the rule below still serves. Duplicates
+ * resolve to the FIRST root in {@link AcpAgentConventions#ALL_SKILL_ROOTS}
+ * order whose {@code SKILL.md} parses well-formed (deterministic
+ * first-well-formed-root-wins): that root's name and description are what
+ * {@link #list} advertises, and that root's body is what {@link #body}
+ * returns; the id never appears more than once. An id that is malformed in
+ * every root is omitted from {@link #list}, and {@link #body} returns empty
+ * for it (the {@code load_skill} route fails closed).
+ * <p>
+ * In a project provisioned by more than one agent convention, the MCP
+ * read-back serves the first root's body, whose {@code Discovery:} line names
+ * that root, not the asking agent's own (cosmetic; each agent's own root and
+ * instruction file carry the correct notes).
  * <p>
  * Every failure fails closed: a null context directory, a missing skills
  * directory, an unreadable file, an unknown id, an id that is not a plain
@@ -74,8 +85,11 @@ public final class AcpAgentSkillCatalog {
      * {@link AcpAgentConventions#ALL_SKILL_ROOTS} whose {@code SKILL.md}
      * carries a well-formed frontmatter with non-blank {@code name:} and
      * {@code description:} values; malformed skills are skipped. Duplicates
-     * by id resolve to the first root in
-     * {@link AcpAgentConventions#ALL_SKILL_ROOTS} order (first-root-wins).
+     * by id resolve to the FIRST root in
+     * {@link AcpAgentConventions#ALL_SKILL_ROOTS} order whose {@code SKILL.md}
+     * parses well-formed (first-well-formed-root-wins): that root's name and
+     * description are advertised, and an id malformed in every root is
+     * omitted.
      *
      * @param contextDir the context directory (may be null or without a skills directory)
      * @return the skills sorted by id; empty when nothing is provisioned
@@ -97,10 +111,11 @@ public final class AcpAgentSkillCatalog {
 
     /**
      * Returns the body of one skill: everything after the closing {@code ---}
-     * line of its SKILL.md, trimmed. The id resolves through the same
-     * first-root-wins rule as {@link #list(Path)}: the first root in
-     * {@link AcpAgentConventions#ALL_SKILL_ROOTS} order that contains the
-     * skill wins.
+     * line of its SKILL.md, trimmed. The id resolves through the same rule as
+     * {@link #list(Path)}: the FIRST root in
+     * {@link AcpAgentConventions#ALL_SKILL_ROOTS} order whose {@code SKILL.md}
+     * parses well-formed wins; a skill that is malformed in every root yields
+     * an empty Optional (the {@code load_skill} route fails closed).
      *
      * @param contextDir the context directory (may be null or without a skills directory)
      * @param id         the skill id (the directory name, as {@link #list(Path)} reports it)
