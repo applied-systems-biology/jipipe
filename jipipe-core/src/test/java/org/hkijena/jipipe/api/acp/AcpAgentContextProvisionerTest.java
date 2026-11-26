@@ -30,11 +30,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Pins the {@link AcpAgentContextProvisioner} contracts: the agents block is
- * upserted into AGENTS.md and CLAUDE.md between the managed markers (created
- * when absent, appended when the markers are missing, spliced in place when
- * present), the seven skills are written to both skill roots, provisioning is
- * byte-stable, readable back by the {@link AcpAgentSkillCatalog}, and never
- * throws (failures are logged, the session open must not be blocked).
+ * upserted into the launched agent's instruction file between the managed
+ * markers (created when absent, appended when the markers are missing, spliced
+ * in place when present), the seven skills are written to the agent's own skill
+ * root (and to none of the others), provisioning is byte-stable, readable back
+ * by the {@link AcpAgentSkillCatalog}, and never throws (failures are logged,
+ * the session open must not be blocked).
  */
 class AcpAgentContextProvisionerTest {
 
@@ -49,18 +50,18 @@ class AcpAgentContextProvisionerTest {
     }
 
     @Test
-    void createsAgentsAndClaudeMdWhenAbsent(@TempDir Path dir) throws IOException {
+    void provisionsOnlyTheLaunchedAgentsInstructionFile(@TempDir Path dir) throws IOException {
         AcpAgentContextProvisioner.provision(dir);
-        for (String fileName : List.of("AGENTS.md", "CLAUDE.md")) {
-            String content = Files.readString(dir.resolve(fileName));
-            assertEquals(1, count(content, BEGIN), fileName + ": exactly one begin marker");
-            assertEquals(1, count(content, END), fileName + ": exactly one end marker");
-            int begin = content.indexOf(BEGIN);
-            int end = content.indexOf(END);
-            assertTrue(begin >= 0 && begin < end, fileName + ": the markers must order begin before end");
-            assertTrue(content.substring(begin, end).strip().length() > BEGIN.length(),
-                    fileName + ": the block between the markers must be non-empty");
-        }
+        String content = Files.readString(dir.resolve(AcpAgentConventions.AGENTS_MD));
+        assertEquals(1, count(content, BEGIN), "exactly one begin marker");
+        assertEquals(1, count(content, END), "exactly one end marker");
+        int begin = content.indexOf(BEGIN);
+        int end = content.indexOf(END);
+        assertTrue(begin >= 0 && begin < end, "the markers must order begin before end");
+        assertTrue(content.substring(begin, end).strip().length() > BEGIN.length(),
+                "the block between the markers must be non-empty");
+        assertFalse(Files.exists(dir.resolve(AcpAgentConventions.CLAUDE_MD)),
+                "the generic fallback must not write CLAUDE.md");
     }
 
     @Test
@@ -76,10 +77,12 @@ class AcpAgentContextProvisionerTest {
 
     @Test
     void replacesTheBlockInPlace(@TempDir Path dir) throws IOException {
-        Files.writeString(dir.resolve("AGENTS.md"), "# My rules\nUse tabs.\n");
-        AcpAgentContextProvisioner.provision(dir, "agents block one\n");
-        AcpAgentContextProvisioner.provision(dir, "agents block two\n");
-        String content = Files.readString(dir.resolve("AGENTS.md"));
+        AcpAgentConventions conventions = AcpAgentConventions.OPENCODE;
+        Path instruction = dir.resolve(conventions.instructionFile());
+        Files.writeString(instruction, "# My rules\nUse tabs.\n");
+        AcpAgentContextProvisioner.provision(dir, conventions, "agents block one\n");
+        AcpAgentContextProvisioner.provision(dir, conventions, "agents block two\n");
+        String content = Files.readString(instruction);
         assertEquals(1, count(content, BEGIN), "exactly one block after re-provisioning");
         assertEquals(1, count(content, END), "exactly one block after re-provisioning");
         assertTrue(content.contains("agents block two"), "the newest block content must win");
@@ -88,14 +91,13 @@ class AcpAgentContextProvisionerTest {
     }
 
     @Test
-    void writesSevenSkillsToBothLocations(@TempDir Path dir) {
+    void writesSevenSkillsToTheGenericRoot(@TempDir Path dir) {
         AcpAgentContextProvisioner.provision(dir);
-        for (String id : AcpAgentContextProvisioner.SKILL_IDS) {
-            assertTrue(Files.isRegularFile(dir.resolve(".opencode").resolve("skills").resolve(id).resolve("SKILL.md")),
-                    ".opencode/skills/" + id + "/SKILL.md must exist");
-            assertTrue(Files.isRegularFile(dir.resolve(".claude").resolve("skills").resolve(id).resolve("SKILL.md")),
-                    ".claude/skills/" + id + "/SKILL.md must exist");
-        }
+        assertSkillsProvisioned(dir, AcpAgentConventions.GENERIC);
+        assertFalse(Files.exists(dir.resolve(AcpAgentConventions.OPENCODE_SKILLS)),
+                "the generic fallback must not write .opencode/skills");
+        assertFalse(Files.exists(dir.resolve(AcpAgentConventions.CLAUDE_SKILLS)),
+                "the generic fallback must not write .claude/skills");
     }
 
     @Test
@@ -146,6 +148,131 @@ class AcpAgentContextProvisionerTest {
         assertFalse(content.contains("\r"), "the file must use LF line endings after provisioning");
         assertTrue(content.startsWith("# My rules\nUse tabs.\n"), "the user text must be intact");
         assertTrue(content.contains(BEGIN) && content.contains(END), "the markers must be present");
+    }
+
+    @Test
+    void opencodeWritesOnlyItsOwnFiles(@TempDir Path dir) {
+        AcpAgentContextProvisioner.provision(dir, AcpAgentConventions.OPENCODE);
+        assertTrue(Files.isRegularFile(dir.resolve(AcpAgentConventions.OPENCODE.instructionFile())),
+                "the opencode instruction file must exist");
+        assertSkillsProvisioned(dir, AcpAgentConventions.OPENCODE);
+        assertFalse(Files.exists(dir.resolve(AcpAgentConventions.CLAUDE_MD)),
+                "opencode must not receive CLAUDE.md");
+        assertFalse(Files.exists(dir.resolve(AcpAgentConventions.CLAUDE_SKILLS)),
+                "opencode must not receive .claude/skills");
+        assertFalse(Files.exists(dir.resolve(AcpAgentConventions.AGENTS_SKILLS)),
+                "opencode must not receive .agents/skills");
+    }
+
+    @Test
+    void claudeWritesOnlyItsOwnFiles(@TempDir Path dir) {
+        AcpAgentContextProvisioner.provision(dir, AcpAgentConventions.CLAUDE);
+        assertTrue(Files.isRegularFile(dir.resolve(AcpAgentConventions.CLAUDE.instructionFile())),
+                "the claude instruction file must exist");
+        assertSkillsProvisioned(dir, AcpAgentConventions.CLAUDE);
+        assertFalse(Files.exists(dir.resolve(AcpAgentConventions.AGENTS_MD)),
+                "claude must not receive AGENTS.md");
+        assertFalse(Files.exists(dir.resolve(AcpAgentConventions.OPENCODE_SKILLS)),
+                "claude must not receive .opencode/skills");
+        assertFalse(Files.exists(dir.resolve(AcpAgentConventions.AGENTS_SKILLS)),
+                "claude must not receive .agents/skills");
+    }
+
+    @Test
+    void geminiWritesInteropSkills(@TempDir Path dir) {
+        AcpAgentContextProvisioner.provision(dir, AcpAgentConventions.GEMINI);
+        assertTrue(Files.isRegularFile(dir.resolve(AcpAgentConventions.GEMINI.instructionFile())),
+                "the gemini instruction file must exist");
+        assertSkillsProvisioned(dir, AcpAgentConventions.GEMINI);
+        assertFalse(Files.exists(dir.resolve(AcpAgentConventions.CLAUDE_MD)),
+                "gemini must not receive CLAUDE.md");
+        assertFalse(Files.exists(dir.resolve(AcpAgentConventions.OPENCODE_SKILLS)),
+                "gemini must not receive .opencode/skills");
+        assertFalse(Files.exists(dir.resolve(AcpAgentConventions.CLAUDE_SKILLS)),
+                "gemini must not receive .claude/skills");
+    }
+
+    @Test
+    void genericFallbackWritesInteropSkills(@TempDir Path dir) {
+        AcpAgentContextProvisioner.provision(dir, AcpAgentConventions.GENERIC);
+        assertTrue(Files.isRegularFile(dir.resolve(AcpAgentConventions.GENERIC.instructionFile())),
+                "the generic instruction file must exist");
+        assertSkillsProvisioned(dir, AcpAgentConventions.GENERIC);
+        assertFalse(Files.exists(dir.resolve(AcpAgentConventions.CLAUDE_MD)),
+                "the generic fallback must not receive CLAUDE.md");
+        assertFalse(Files.exists(dir.resolve(AcpAgentConventions.OPENCODE_SKILLS)),
+                "the generic fallback must not receive .opencode/skills");
+        assertFalse(Files.exists(dir.resolve(AcpAgentConventions.CLAUDE_SKILLS)),
+                "the generic fallback must not receive .claude/skills");
+    }
+
+    @Test
+    void existingUpsertContractsStillHold(@TempDir Path dir) throws IOException {
+        AcpAgentConventions conventions = AcpAgentConventions.OPENCODE;
+        Path instruction = dir.resolve(conventions.instructionFile());
+
+        // File absent: the instruction file is created with exactly one managed block
+        AcpAgentContextProvisioner.provision(dir, conventions);
+        String content = Files.readString(instruction);
+        assertEquals(1, count(content, BEGIN), "exactly one begin marker");
+        assertEquals(1, count(content, END), "exactly one end marker");
+        int begin = content.indexOf(BEGIN);
+        int end = content.indexOf(END);
+        assertTrue(begin >= 0 && begin < end, "the markers must order begin before end");
+
+        // Unmarked: the user content is kept and the block is appended below
+        Files.writeString(instruction, "# My rules\nUse tabs.\n");
+        AcpAgentContextProvisioner.provision(dir, conventions);
+        content = Files.readString(instruction);
+        assertTrue(content.startsWith("# My rules\nUse tabs.\n"), "the user text must be unchanged at the top");
+        assertTrue(content.indexOf("# My rules") < content.indexOf(BEGIN),
+                "the user text must appear before the managed block");
+
+        // Marked: the tampered block is replaced in place, the user text survives
+        String tampered = content.substring(0, content.indexOf(BEGIN) + BEGIN.length())
+                + "\nTAMPERED BLOCK\n" + END + "\n";
+        Files.writeString(instruction, tampered);
+        AcpAgentContextProvisioner.provision(dir, conventions);
+        content = Files.readString(instruction);
+        assertEquals(1, count(content, BEGIN), "exactly one block after re-provisioning");
+        assertEquals(1, count(content, END), "exactly one block after re-provisioning");
+        assertFalse(content.contains("TAMPERED BLOCK"), "the tampered block content must be gone");
+        assertTrue(content.startsWith("# My rules\nUse tabs.\n"), "the user text must survive the splice");
+
+        // CRLF: the line endings are normalized to LF, the user text is intact
+        Files.writeString(instruction, "# CRLF rules\r\nSecond line\r\n");
+        AcpAgentContextProvisioner.provision(dir, conventions);
+        content = Files.readString(instruction);
+        assertFalse(content.contains("\r"), "the file must use LF line endings after provisioning");
+        assertTrue(content.startsWith("# CRLF rules\nSecond line\n"), "the user text must be intact");
+        assertTrue(content.contains(BEGIN) && content.contains(END), "the markers must be present");
+
+        // Byte-stable: a second provisioning neither adds nor changes a file
+        AcpAgentContextProvisioner.provision(dir, conventions);
+        List<Path> files = sortedFiles(dir);
+        assertFalse(files.isEmpty());
+        List<byte[]> first = hashes(files);
+        AcpAgentContextProvisioner.provision(dir, conventions);
+        assertEquals(files, sortedFiles(dir), "the second run must not add or remove files");
+        List<byte[]> second = hashes(sortedFiles(dir));
+        for (int i = 0; i < files.size(); i++) {
+            assertTrue(java.util.Arrays.equals(first.get(i), second.get(i)),
+                    files.get(i) + " must be byte-identical after re-provisioning");
+        }
+
+        // No-throw: a null or an unwritable directory is logged and skipped
+        Path blocker = dir.resolve("file");
+        Files.writeString(blocker, "x");
+        Path blocked = blocker.resolve("sub");
+        assertDoesNotThrow(() -> AcpAgentContextProvisioner.provision(blocked, conventions));
+        assertDoesNotThrow(() -> AcpAgentContextProvisioner.provision(null, conventions));
+    }
+
+    private static void assertSkillsProvisioned(Path dir, AcpAgentConventions conventions) {
+        for (String id : AcpAgentContextProvisioner.SKILL_IDS) {
+            assertTrue(Files.isRegularFile(dir.resolve(conventions.skillRoot()).resolve(id).resolve("SKILL.md")),
+                    conventions.skillRoot() + "/" + id + "/SKILL.md must exist");
+        }
     }
 
     private static int count(String content, String needle) {

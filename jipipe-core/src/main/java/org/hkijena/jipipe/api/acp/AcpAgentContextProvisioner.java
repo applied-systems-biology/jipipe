@@ -26,12 +26,15 @@ import java.util.List;
 
 /**
  * Provisions the agent context of an ACP session into a project directory:
- * the managed JIPipe block (upserted between markers) in AGENTS.md and
- * CLAUDE.md, plus the seven agent skills into {@code .opencode/skills/<id>/
- * SKILL.md} and {@code .claude/skills/<id>/SKILL.md}. The block and the skills
- * are classpath resources under {@code org/hkijena/jipipe/api/acp/context/};
- * the skill layout is what {@link AcpAgentSkillCatalog} reads back and what
- * the {@code list_skills} and {@code load_skill} operations serve.
+ * the managed JIPipe block (upserted between markers) in the launched agent's
+ * instruction file, plus the seven agent skills into that agent's own skill
+ * root. Which files are written comes from the
+ * {@link AcpAgentConventions} of the launched agent; the single-arg overload
+ * provisions the {@link AcpAgentConventions#GENERIC generic fallback}. The
+ * block and the skills are classpath resources under
+ * {@code org/hkijena/jipipe/api/acp/context/}; the skill layout is what
+ * {@link AcpAgentSkillCatalog} reads back and what the {@code list_skills}
+ * and {@code load_skill} operations serve.
  * <p>
  * Plain I/O on the directory it is given (the session cwd, see
  * {@link AcpAgentContextDirectories}): no Swing, no project object, nothing
@@ -55,13 +58,10 @@ public final class AcpAgentContextProvisioner {
 
     private static final String AGENTS_BLOCK_RESOURCE = "/org/hkijena/jipipe/api/acp/context/agents-block.md";
     private static final String SKILL_RESOURCE_PREFIX = "/org/hkijena/jipipe/api/acp/context/skills/";
-    private static final String AGENTS_FILE_NAME = "AGENTS.md";
-    private static final String CLAUDE_FILE_NAME = "CLAUDE.md";
     private static final String SKILL_FILE_NAME = "SKILL.md";
-    private static final List<String> SKILL_ROOTS = List.of(".opencode/skills", ".claude/skills");
 
     /**
-     * The provisioned skill ids (the directory names under the skill roots).
+     * The provisioned skill ids (the directory names under the skill root).
      * The ship set is pinned by the agent context tests.
      */
     public static final List<String> SKILL_IDS = List.of(
@@ -77,10 +77,11 @@ public final class AcpAgentContextProvisioner {
     }
 
     /**
-     * Provisions the agent context into a context directory: the agents block
-     * into AGENTS.md and CLAUDE.md, the seven skills into both skill roots.
-     * Existing user content is kept; only the content between the managed
-     * markers is replaced. Files are written as UTF-8.
+     * Provisions the agent context of the generic fallback into a context
+     * directory: the agents block into AGENTS.md, the seven skills into
+     * {@code .agents/skills/<id>/SKILL.md}. Existing user content is kept;
+     * only the content between the managed markers is replaced. Files are
+     * written as UTF-8.
      *
      * @param contextDir the directory to provision (may be null, which is logged and skipped)
      */
@@ -90,34 +91,56 @@ public final class AcpAgentContextProvisioner {
             return;
         }
         try {
-            provision(contextDir, readResource(AGENTS_BLOCK_RESOURCE));
+            provision(contextDir, AcpAgentConventions.GENERIC, readResource(AGENTS_BLOCK_RESOURCE));
         } catch (Exception e) {
             logger.warn("Provisioning the agent context in {} failed: {}", contextDir, e.toString(), e);
         }
     }
 
     /**
-     * Same as {@link #provision(Path)} with the agents block content given
-     * instead of read from the classpath (the seam the upsert tests use).
+     * Provisions the agent context of the launched agent into a context
+     * directory: the agents block into the convention's instruction file,
+     * the seven skills into the convention's skill root. Exactly the
+     * convention's files are written, none of the other agents' files.
+     *
+     * @param contextDir   the directory to provision (may be null, which is logged and skipped)
+     * @param conventions  the conventions of the launched agent, from
+     *                     {@link AcpAgentConventions#forLaunchConfig(AcpLaunchConfig)}
+     */
+    public static void provision(Path contextDir, AcpAgentConventions conventions) {
+        if (contextDir == null) {
+            logger.warn("Cannot provision the agent context: no context directory");
+            return;
+        }
+        try {
+            provision(contextDir, conventions, readResource(AGENTS_BLOCK_RESOURCE));
+        } catch (Exception e) {
+            logger.warn("Provisioning the agent context in {} failed: {}", contextDir, e.toString(), e);
+        }
+    }
+
+    /**
+     * Same as {@link #provision(Path, AcpAgentConventions)} with the agents
+     * block content given instead of read from the classpath (the seam the
+     * upsert tests use).
      *
      * @param contextDir  the directory to provision (may be null, which is skipped)
-     * @param agentsBlock the managed block content for AGENTS.md and CLAUDE.md
+     * @param conventions the conventions of the launched agent
+     * @param agentsBlock the managed block content for the convention's instruction file
      */
-    static void provision(Path contextDir, String agentsBlock) {
-        if (contextDir == null) {
+    static void provision(Path contextDir, AcpAgentConventions conventions, String agentsBlock) {
+        if (contextDir == null || conventions == null) {
             return;
         }
         try {
             Files.createDirectories(contextDir);
-            upsertBlock(contextDir.resolve(AGENTS_FILE_NAME), agentsBlock);
-            upsertBlock(contextDir.resolve(CLAUDE_FILE_NAME), agentsBlock);
+            upsertBlock(contextDir.resolve(conventions.instructionFile()), agentsBlock);
+            Path skillRoot = contextDir.resolve(conventions.skillRoot());
             for (String id : SKILL_IDS) {
                 String skill = readResource(SKILL_RESOURCE_PREFIX + id + "/" + SKILL_FILE_NAME);
-                for (String skillRoot : SKILL_ROOTS) {
-                    Path directory = contextDir.resolve(skillRoot).resolve(id);
-                    Files.createDirectories(directory);
-                    Files.writeString(directory.resolve(SKILL_FILE_NAME), skill, StandardCharsets.UTF_8);
-                }
+                Path directory = skillRoot.resolve(id);
+                Files.createDirectories(directory);
+                Files.writeString(directory.resolve(SKILL_FILE_NAME), skill, StandardCharsets.UTF_8);
             }
         } catch (Exception e) {
             logger.warn("Provisioning the agent context in {} failed: {}", contextDir, e.toString(), e);
