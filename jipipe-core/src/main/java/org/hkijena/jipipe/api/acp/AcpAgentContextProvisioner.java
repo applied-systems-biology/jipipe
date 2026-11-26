@@ -28,7 +28,9 @@ import java.util.List;
  * Provisions the agent context of an ACP session into a project directory:
  * the managed JIPipe block (upserted between markers) in the launched agent's
  * instruction file, plus the seven agent skills into that agent's own skill
- * root. Which files are written comes from the
+ * root, each written skill body ending with a {@code Discovery: } line that
+ * names the convention's discovery route (and the MCP {@code list_skills}
+ * fallback). Which files are written comes from the
  * {@link AcpAgentConventions} of the launched agent; the single-arg overload
  * provisions the {@link AcpAgentConventions#GENERIC generic fallback}. The
  * block and the skills are classpath resources under
@@ -140,7 +142,8 @@ public final class AcpAgentContextProvisioner {
                 String skill = readResource(SKILL_RESOURCE_PREFIX + id + "/" + SKILL_FILE_NAME);
                 Path directory = skillRoot.resolve(id);
                 Files.createDirectories(directory);
-                Files.writeString(directory.resolve(SKILL_FILE_NAME), skill, StandardCharsets.UTF_8);
+                Files.writeString(directory.resolve(SKILL_FILE_NAME),
+                        withDiscoveryNote(skill, conventions), StandardCharsets.UTF_8);
             }
         } catch (Exception e) {
             logger.warn("Provisioning the agent context in {} failed: {}", contextDir, e.toString(), e);
@@ -211,5 +214,21 @@ public final class AcpAgentContextProvisioner {
             }
             return new String(is.readAllBytes(), StandardCharsets.UTF_8);
         }
+    }
+
+    /**
+     * Appends the convention's discovery note to a skill body, as the final
+     * line below the frontmatter: {@code Discovery: <discoveryNote>}. The
+     * classpath resource stays convention-neutral; the note is composed here,
+     * at write time, from the convention's
+     * {@link AcpAgentConventions#discoveryNote()}. Deterministic for a given
+     * convention, so re-provisioning stays byte-stable.
+     */
+    private static String withDiscoveryNote(String skill, AcpAgentConventions conventions) {
+        String body = skill.stripTrailing();
+        if (!body.endsWith("\n")) {
+            body = body + "\n";
+        }
+        return body + "Discovery: " + conventions.discoveryNote() + "\n";
     }
 }

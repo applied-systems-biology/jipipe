@@ -16,6 +16,7 @@ package org.hkijena.jipipe.api.acp;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -28,6 +29,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -262,6 +264,83 @@ class AcpAgentContextShipSetTest {
             assertFalse(content.contains("\u2013") || content.contains("\u2014"),
                     "agent context resources must not contain em or en dashes");
         }
+    }
+
+    /**
+     * The discovery-route pin: every provisioned skill states where its agent
+     * finds skills (the convention's own skill root) and the MCP
+     * {@code list_skills} fallback, as a final {@code Discovery: } line of the
+     * body. The note comes from the convention, so each agent's skills name
+     * that agent's own root (claude's skills name .claude/skills, opencode's
+     * name .opencode/skills, never the other way around).
+     */
+    @Test
+    void provisionedSkillNamesItsDiscoveryRoute(@TempDir Path dir) throws IOException {
+        AcpAgentContextProvisioner.provision(dir, AcpAgentConventions.CLAUDE);
+        for (String id : EXPECTED_IDS) {
+            List<String> lines = discoveryLines(dir, AcpAgentConventions.CLAUDE, id);
+            assertEquals(1, lines.size(), id + ": exactly one Discovery line in the claude skill");
+            assertTrue(lines.get(0).startsWith("Discovery: "),
+                    id + ": the discovery line must carry the 'Discovery: ' prefix");
+            assertTrue(lines.get(0).contains(AcpAgentConventions.CLAUDE_SKILLS),
+                    id + ": the claude skill must name " + AcpAgentConventions.CLAUDE_SKILLS);
+            assertTrue(lines.get(0).contains("list_skills"),
+                    id + ": the claude skill must name the MCP list_skills fallback");
+        }
+        AcpAgentContextProvisioner.provision(dir, AcpAgentConventions.OPENCODE);
+        for (String id : EXPECTED_IDS) {
+            List<String> lines = discoveryLines(dir, AcpAgentConventions.OPENCODE, id);
+            assertEquals(1, lines.size(), id + ": exactly one Discovery line in the opencode skill");
+            assertTrue(lines.get(0).contains(AcpAgentConventions.OPENCODE_SKILLS),
+                    id + ": the opencode skill must name " + AcpAgentConventions.OPENCODE_SKILLS);
+            assertTrue(lines.get(0).contains("list_skills"),
+                    id + ": the opencode skill must name the MCP list_skills fallback");
+        }
+    }
+
+    /**
+     * The Review Focus 1 pin: for each convention, the set of files
+     * provisioned into a fresh directory equals exactly the convention's
+     * instruction file plus {@code <skillRoot>/<id>/SKILL.md} for all seven
+     * skill ids - presence and absence, so a convention never leaks another
+     * agent's instruction file or skill root (no CLAUDE.md for opencode, no
+     * .opencode for claude, gemini, or generic).
+     */
+    @Test
+    void perAgentMatrixWritesExactlyItsOwnFiles() throws IOException {
+        for (AcpAgentConventions conventions : List.of(AcpAgentConventions.OPENCODE,
+                AcpAgentConventions.CLAUDE, AcpAgentConventions.GEMINI, AcpAgentConventions.GENERIC)) {
+            Path dir = Files.createTempDirectory("jipipe-acp-matrix");
+            dir.toFile().deleteOnExit();
+            AcpAgentContextProvisioner.provision(dir, conventions);
+            Set<String> expected = new HashSet<>();
+            expected.add(conventions.instructionFile());
+            for (String id : EXPECTED_IDS) {
+                expected.add(conventions.skillRoot() + "/" + id + "/" + "SKILL.md");
+            }
+            Set<String> actual = new HashSet<>();
+            try (Stream<Path> stream = Files.walk(dir)) {
+                for (Path file : stream.filter(Files::isRegularFile).toList()) {
+                    actual.add(dir.relativize(file).toString().replace('\\', '/'));
+                }
+            }
+            assertEquals(expected, actual,
+                    conventions.instructionFile() + " / " + conventions.skillRoot()
+                            + ": the provisioned files must be exactly the convention's own");
+        }
+    }
+
+    private static List<String> discoveryLines(Path dir, AcpAgentConventions conventions, String id)
+            throws IOException {
+        String content = Files.readString(
+                dir.resolve(conventions.skillRoot()).resolve(id).resolve("SKILL.md"), StandardCharsets.UTF_8);
+        List<String> lines = new ArrayList<>();
+        for (String line : content.lines().toList()) {
+            if (line.strip().startsWith("Discovery: ")) {
+                lines.add(line);
+            }
+        }
+        return lines;
     }
 
     /**

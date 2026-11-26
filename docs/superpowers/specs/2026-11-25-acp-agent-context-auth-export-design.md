@@ -537,3 +537,13 @@ per-agent table (see "Per-agent injection"): opencode gets `AGENTS.md` +
 stays the always-available fallback (the MCP skills extension has no registry
 agent support today). The ship-set test gains a per-agent matrix pin: each row
 writes exactly its own files and no others.
+
+Sub-wave implemented: commits a18c3cefbc (the conventions table), b30368d4e2
+(every-convention-root skill read-back), 77da530952 (provisioning only the
+launched agent's files), d0215eb6ce (sessions passing their launch config's
+conventions), plus the final commit of the wave, which appends each
+convention's discovery note to every written skill body as a final
+`Discovery: ` line (the classpath resources stay convention-neutral) and
+pins the per-agent matrix: for each of the four conventions, a fresh
+provisioning writes exactly its instruction file plus the seven skill
+directories, nothing else.

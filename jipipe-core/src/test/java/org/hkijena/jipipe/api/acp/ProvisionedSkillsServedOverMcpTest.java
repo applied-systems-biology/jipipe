@@ -79,14 +79,26 @@ public class ProvisionedSkillsServedOverMcpTest {
                 "list_skills must serve exactly the provisioned skills");
 
         // One body round-trips exactly: the provisioner wrote the classpath
-        // SKILL.md, the catalog parses it back, the operation serves that
-        // body (frontmatter stripped, the same parse the catalog applies).
+        // SKILL.md plus the generic convention's discovery line, the catalog
+        // parses it back, the operation serves that body (frontmatter
+        // stripped, the same parse the catalog applies).
         String roundTripId = "jipipe-scripting";
         JsonNode loaded = new SkillOperations.LoadSkill().execute(createContext(project),
                 mapper.createObjectNode().put("id", roundTripId));
         assertEquals(roundTripId, loaded.get("id").asText());
-        assertEquals(resourceBody(roundTripId), loaded.get("body").asText(),
+        assertEquals(provisionedBody(roundTripId), loaded.get("body").asText(),
                 "the served body must be the provisioned skill body");
+    }
+
+    /**
+     * The body the single-arg provisioning seam writes: the classpath SKILL.md
+     * body (the provisioner appends the convention's discovery line below it)
+     * plus the {@code Discovery: } line of the generic convention, trimmed (the
+     * same shape the catalog serves).
+     */
+    private static String provisionedBody(String id) throws IOException {
+        return (resourceBody(id)
+                + "\nDiscovery: " + AcpAgentConventions.GENERIC.discoveryNote()).strip();
     }
 
     /**
