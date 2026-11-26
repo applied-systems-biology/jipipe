@@ -1,0 +1,164 @@
+/*
+ * Copyright by Zoltán Cseresnyés, Ruman Gerst
+ *
+ * Research Group Applied Systems Biology - Head: Prof. Dr. Marc Thilo Figge
+ * https://www.leibniz-hki.de/en/applied-systems-biology.html
+ * HKI-Center for Systems Biology of Infection
+ * Leibniz Institute for Natural Product Research and Infection Biology - Hans Knöll Institute (HKI)
+ * Adolf-Reichwein-Straße 23, 07745 Jena, Germany
+ *
+ * The project code is licensed under MIT.
+ * See the LICENSE file provided with the code for the full license.
+ */
+
+package org.hkijena.jipipe.api.acp;
+
+import java.util.List;
+
+/**
+ * The per-agent context conventions: which instruction file an agent reads,
+ * which skill root it discovers skills in, and the discovery route named in
+ * the skill bodies.
+ * <p>
+ * Today the provisioner writes the UNION of every agent's conventions to every
+ * agent (an opencode session receives a CLAUDE.md it never reads, a Claude
+ * session receives .opencode/skills). This table is the JIPipe-side mapping
+ * from a launched agent to exactly its own conventions, so a session only
+ * receives the files its agent actually picks up.
+ * <p>
+ * The registry document carries no convention field (id, name, version,
+ * description, distribution, icon only), so this mapping is JIPipe's own data:
+ * every id and directory here is a stable string literal, never derived from
+ * code names. {@link #forLaunchConfig(AcpLaunchConfig)} resolves by registry
+ * id first (bare, or with the {@link AcpAgentInstaller#LAUNCH_CONFIG_ID_PREFIX
+ * acp:agent:} prefix that installed agents get), then by the launch command's
+ * basename, else {@link #GENERIC} (the open interop format, plus the MCP
+ * {@code list_skills} route every agent has).
+ *
+ * @param instructionFile the instruction file name the agent reads in the
+ *                        context directory ({@code AGENTS.md}, {@code CLAUDE.md})
+ * @param skillRoot       the skill root relative to the context directory the
+ *                        agent discovers skills in ({@code .opencode/skills},
+ *                        {@code .claude/skills}, {@code .agents/skills})
+ * @param discoveryNote   the discovery route for the skill bodies: where this
+ *                        agent finds skills, and the MCP {@code list_skills}
+ *                        fallback when it does not
+ */
+public record AcpAgentConventions(String instructionFile, String skillRoot, String discoveryNote) {
+
+    /** The instruction file that follows the open agents.md convention. */
+    public static final String AGENTS_MD = "AGENTS.md";
+    /** The instruction file Claude Code reads. */
+    public static final String CLAUDE_MD = "CLAUDE.md";
+
+    /** The skill root opencode discovers natively. */
+    public static final String OPENCODE_SKILLS = ".opencode/skills";
+    /** The skill root Claude Code discovers natively. */
+    public static final String CLAUDE_SKILLS = ".claude/skills";
+    /** The interop skill root (agentskills.io; Gemini discovers it natively). */
+    public static final String AGENTS_SKILLS = ".agents/skills";
+
+    /** Every convention root in provisioning order. */
+    public static final List<String> ALL_SKILL_ROOTS =
+            List.of(OPENCODE_SKILLS, CLAUDE_SKILLS, AGENTS_SKILLS);
+
+    /** The opencode registry id. */
+    public static final String OPENCODE_ID = "opencode";
+    /** The Claude Code (ACP) registry id. */
+    public static final String CLAUDE_ID = "claude-acp";
+    /** The Gemini registry id. */
+    public static final String GEMINI_ID = "gemini";
+
+    /** opencode: reads AGENTS.md, discovers skills in .opencode/skills. */
+    public static final AcpAgentConventions OPENCODE = new AcpAgentConventions(AGENTS_MD, OPENCODE_SKILLS,
+            "Your client discovers skills in " + OPENCODE_SKILLS + "/; if it does not, use the MCP list_skills tool.");
+    /** Claude Code: reads CLAUDE.md, discovers skills in .claude/skills. */
+    public static final AcpAgentConventions CLAUDE = new AcpAgentConventions(CLAUDE_MD, CLAUDE_SKILLS,
+            "Your client discovers skills in " + CLAUDE_SKILLS + "/; if it does not, use the MCP list_skills tool.");
+    /** Gemini: reads AGENTS.md, discovers skills in .agents/skills. */
+    public static final AcpAgentConventions GEMINI = new AcpAgentConventions(AGENTS_MD, AGENTS_SKILLS,
+            "Your client discovers skills in " + AGENTS_SKILLS + "/; if it does not, use the MCP list_skills tool.");
+    /**
+     * The generic fallback for every other agent (including the debug agent
+     * and unknown ids): AGENTS.md plus the interop root, with the MCP route as
+     * the guaranteed discovery path.
+     */
+    public static final AcpAgentConventions GENERIC = new AcpAgentConventions(AGENTS_MD, AGENTS_SKILLS,
+            "Skills are provisioned in " + AGENTS_SKILLS + "/; use the MCP list_skills tool to discover them.");
+
+    /**
+     * Resolves the conventions of a launch config.
+     * <p>
+     * Resolution order: the registry id (bare or with the
+     * {@link AcpAgentInstaller#LAUNCH_CONFIG_ID_PREFIX} prefix that
+     * {@link AcpAgentInstaller#launchConfigFor} gives installed agents, so
+     * {@code acp:agent:opencode} and {@code opencode} resolve the same), then
+     * the launch command's basename (for agents installed by hand, whose id
+     * carries no registry information), else {@link #GENERIC}.
+     * <p>
+     * Never throws: a null config, a null or blank command, or an unrecognized
+     * id and basename all resolve to {@link #GENERIC} - a session open must
+     * never fail on convention resolution.
+     *
+     * @param config the launch config, may be null
+     * @return the conventions of that agent, never null
+     */
+    public static AcpAgentConventions forLaunchConfig(AcpLaunchConfig config) {
+        if (config == null) {
+            return GENERIC;
+        }
+        String id = config.getId();
+        if (id != null) {
+            String registryId = id.startsWith(AcpAgentInstaller.LAUNCH_CONFIG_ID_PREFIX)
+                    ? id.substring(AcpAgentInstaller.LAUNCH_CONFIG_ID_PREFIX.length())
+                    : id;
+            switch (registryId) {
+                case OPENCODE_ID:
+                    return OPENCODE;
+                case CLAUDE_ID:
+                case "claude-agent-acp":
+                    return CLAUDE;
+                case GEMINI_ID:
+                    return GEMINI;
+                default:
+                    // No registry match (custom or JIPipe-internal id like the
+                    // debug agent): fall back to the command basename below.
+                    break;
+            }
+        }
+        String basename = commandBasename(config.getCommand());
+        if (basename != null) {
+            switch (basename) {
+                case OPENCODE_ID:
+                    return OPENCODE;
+                case "claude":
+                case "claude-acp":
+                case "claude-agent-acp":
+                    return CLAUDE;
+                case GEMINI_ID:
+                    return GEMINI;
+                default:
+                    break;
+            }
+        }
+        return GENERIC;
+    }
+
+    /**
+     * @param command the launch command (may be a path), null or blank
+     * @return the last path component of the command (Windows-aware), or null
+     *         when the command is null or blank
+     */
+    private static String commandBasename(String command) {
+        if (command == null) {
+            return null;
+        }
+        String trimmed = command.strip();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        int lastSlash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+        String base = lastSlash >= 0 ? trimmed.substring(lastSlash + 1) : trimmed;
+        return base.isEmpty() ? null : base;
+    }
+}
