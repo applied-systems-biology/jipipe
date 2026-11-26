@@ -202,25 +202,18 @@ public class ToolCallRow extends JPanel implements ChatRowRenderer {
     /**
      * Renders the call's own state (name, argument, status) from the entry.
      * <p>
-     * The name is the entry's title (the agent's step label, which the log
-     * model fills with the ACP tool call title, falling back to the tool
-     * name and then "Tool call"). The argument is the entry's content when
-     * it is a DISTINCT string from the name: the log model sets
-     * {@code content = text} and {@code title = firstNonBlank(text,
-     * toolName, "Tool call")}, so whenever the content is non-blank it
-     * equals the title, and rendering it again as a separate argument would
-     * duplicate the same text. A distinct content (a future model that
-     * separates the tool name from its argument) renders as the monospace
-     * argument; until then the name alone carries the step text, matching
-     * the old call line (title + status).
+     * The name is the entry's secondary title (the tool NAME, which the log
+     * model projects there for a call), falling back to the entry's title
+     * (the agent's step label) and then "Tool call". The argument is the
+     * entry's content (the ACP title text): middle-truncated in monospace
+     * with the full text in the tooltip. An update never carries a name or
+     * argument, so it is not re-derived here.
      */
     private void renderFrom(JIPipeDesktopAcpChatLogEntry entry) {
-        this.toolName = firstNonBlank(entry.getTitle(), "Tool call");
+        this.toolName = firstNonBlank(entry.getSecondaryTitle(), entry.getTitle(), "Tool call");
         nameLabel.setText(toolName);
         String content = entry.getContent();
-        boolean distinct = content != null && !content.isBlank()
-                && !content.equals(toolName);
-        if (distinct) {
+        if (content != null && !content.isBlank()) {
             argumentLabel.setText(ChatRowRenderers.truncateMiddle(content, MAX_ARGUMENT_CHARS));
             argumentLabel.setToolTipText(content);
         } else {

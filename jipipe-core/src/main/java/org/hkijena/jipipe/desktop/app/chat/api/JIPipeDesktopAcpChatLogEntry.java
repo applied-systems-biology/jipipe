@@ -200,21 +200,24 @@ public class JIPipeDesktopAcpChatLogEntry {
         String text = entry.text();
         switch (type) {
             case TOOL_CALL -> {
-                // The ACP title (what the agent calls this step) rides in the
-                // entry's text; the tool name is the fallback. The status is
-                // a separate muted line (the collapsed group shows it as a
-                // chip), not baked into the title. An engine TOOL_CALL_UPDATE
-                // (a status change of an already-shown call) keeps the same
-                // display type; the flag routes it into the collapsed
-                // tool-call group. An update carries no title of its own:
-                // leaving it null lets the group's line keep the call's
-                // title instead of clobbering it with a generic fallback.
                 result.toolCallUpdate = entry.type() == AcpTranscriptEntryType.TOOL_CALL_UPDATE;
-                result.title = result.toolCallUpdate
-                        ? firstNonBlank(entry.text(), entry.toolName())
-                        : firstNonBlank(entry.text(), entry.toolName(), "Tool call");
+                // The call's title is the ACP title (what the agent names the
+                // step), the tool name as fallback; the secondary title
+                // carries the tool NAME so the one-liner shows name +
+                // argument (the argument is the entry's content). The old
+                // consumer of the secondary title (the collapsed group's
+                // status chip) no longer renders.
+                result.title = firstNonBlank(entry.text(), entry.toolName(), "Tool call");
                 result.content = text;
                 result.toolCallId = entry.toolCallId();
+                if (!result.toolCallUpdate && entry.toolName() != null && !entry.toolName().isBlank()) {
+                    result.secondaryTitle = entry.toolName();
+                }
+                // An update keeps the STATUS in the secondary title (the
+                // row's status text and glyph read it); only the call
+                // projects the tool name there. An update has no name or
+                // argument of its own, so it never touches the row's
+                // name/argument.
                 String status = entry.toolCallStatus();
                 if (status != null && !status.isBlank()) {
                     result.secondaryTitle = Character.toUpperCase(status.charAt(0)) + status.substring(1);
