@@ -363,7 +363,8 @@ run delivered: every submitted artifact must resolve local afterwards.
 
 ## Deferred minors
 
-Ledgered here so they are not forgotten; none block the design:
+Ledgered here so they are not forgotten; none block the design. Final-review
+additions (2026-11-27 fix wave) are marked:
 
 - The settings sheet's raw parameters (`port`, `auto-start`, `require-token`) render in
   the advanced sheet without the terms context; only the enable toggle is gated.
@@ -377,6 +378,18 @@ Ledgered here so they are not forgotten; none block the design:
 - The artifact cache refresh on dialog open (D3) could be skipped when the cache is
   already fresh (the update run is cheap but hits the network); decide during
   implementation with the artifacts service's existing freshness handling.
+- (final review, rides) `ensureAccepted` javadoc lacks an EDT-precondition one-liner; the
+  trailing 4px strut after the last tip; `startAIChatSession`'s javadoc lacks a
+  gate/decline sentence; the launcher decline-revert leaves the settings checkbox
+  visually stale until the sheet re-renders (contract holds: nothing starts).
+- (final review, rides) `onStartModel` silently no-ops for a non-project workbench
+  (unreachable with current usage).
+- (final review, rides) `summaryText` derives from the plan's full candidate set while
+  `installRemaining` installs the selected candidate - a user switching a multi-option
+  row's selection after open could see a footer claiming a download the install skips
+  (single-option rows in practice).
+- (final review, rides) the `ai:acp-client` card's own SERVICE row gets the
+  "enabled by the re-enable step" tooltip, overstating the mechanism for that row.
 
 ## Files touched (projection)
 
