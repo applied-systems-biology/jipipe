@@ -112,6 +112,7 @@ import org.hkijena.jipipe.plugins.statistics.settings.JIPipeStatisticsApplicatio
 import org.hkijena.jipipe.plugins.statistics.ui.JIPipeDesktopStatisticsButton;
 import org.hkijena.jipipe.plugins.statistics.ui.JIPipeDesktopStatisticsUI;
 import org.hkijena.jipipe.utils.*;
+import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.scijava.Disposable;
@@ -514,6 +515,7 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
         JIPipeDesktopRunnableLogsCollection.getInstance();
 
         documentTabPane = new JIPipeDesktopTabPane(true, JIPipeDesktopTabPane.Style.TopPill);
+        documentTabPane.getTabbedPane().addChangeListener(e -> onDocumentTabSelectionChanged());
         documentTabPane.setTabPanelBorder(BorderFactory.createEmptyBorder(12, 4, 12, 4));
         documentTabPane.registerSingletonTab(TAB_INTRODUCTION,
                 "Getting started",
@@ -849,6 +851,43 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
      */
     public AcpAgentRuntime peekAcpAgentRuntime() {
         return acpAgentRuntime;
+    }
+
+    /**
+     * Handles a document tab selection change (EDT). The front tab's AI
+     * panel adopts the project's current agent session and becomes the
+     * permission ask sink; a front tab without an AI panel detaches the
+     * sink so asks fall back to the floating dialog. The AI dock reveals
+     * when the show-dock-for-active-sessions setting is on and a session is
+     * current.
+     */
+    private void onDocumentTabSelectionChanged() {
+        Component content = documentTabPane.getCurrentContent();
+        JIPipeDesktopAIAssistantPanel panel = null;
+        JIPipeDesktopDockPanel dock = null;
+        if (content instanceof JIPipeDesktopPipelineGraphEditorUI ui) {
+            panel = ui.getAiAssistantPanel();
+            dock = ui.getDockPanel();
+        } else if (content instanceof JIPipeDesktopCompartmentsGraphEditorUI ui) {
+            panel = ui.getAiAssistantPanel();
+            dock = ui.getDockPanel();
+        } else if (content instanceof JIPipeDesktopProjectOverviewUI ui) {
+            panel = ui.getAiAssistantPanel();
+            dock = ui.getDockPanel();
+        }
+        JIPipeDesktopAcpPermissionPresenter presenter = getAcpPermissionPresenter();
+        if (panel == null) {
+            if (presenter != null) {
+                presenter.setAskSink(null);
+            }
+            return;
+        }
+        panel.onFrontTabActivated();
+        if (dock != null
+                && AIApplicationSettings.getInstance().isShowAiDockForActiveSession()
+                && panel.hasCurrentSession()) {
+            dock.activatePanel(JIPipeDesktopGraphEditorUI.DOCK_AI_ASSISTANT, true);
+        }
     }
 
     /**

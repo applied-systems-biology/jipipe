@@ -171,6 +171,14 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
         return dockPanel;
     }
 
+    /**
+     * @return the AI assistant panel, or null when AI was disabled at build
+     * time
+     */
+    public JIPipeDesktopAIAssistantPanel getAiAssistantPanel() {
+        return aiAssistantPanel;
+    }
+
     private void refreshAll() {
         refreshCenterPanel();
         refreshHeaderText();

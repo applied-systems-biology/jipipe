@@ -137,6 +137,14 @@ public class JIPipeDesktopPipelineGraphEditorUI extends JIPipeDesktopGraphEditor
      */
     private JIPipeDesktopNodeBrowser nodeBrowser;
 
+    /**
+     * @return the AI assistant panel, or null when AI was disabled at build
+     * time (the panel is only created when AI is enabled and the workbench
+     * is a project workbench)
+     */
+    public JIPipeDesktopAIAssistantPanel getAiAssistantPanel() {
+        return aiAssistantPanel;
+    }
 
     /**
      * Creates a project graph compartment editor

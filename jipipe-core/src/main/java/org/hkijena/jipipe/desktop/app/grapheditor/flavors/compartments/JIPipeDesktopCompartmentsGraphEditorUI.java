@@ -166,6 +166,14 @@ public class JIPipeDesktopCompartmentsGraphEditorUI extends JIPipeDesktopGraphEd
         getCanvasUI().setContextActions(actions);
     }
 
+    /**
+     * @return the AI assistant panel, or null when AI was disabled at build
+     * time
+     */
+    public JIPipeDesktopAIAssistantPanel getAiAssistantPanel() {
+        return aiAssistantPanel;
+    }
+
     private void initializeDefaultPanels() {
         nodeBrowser = new JIPipeDesktopNodeBrowser(getDesktopWorkbench(), this);
 
