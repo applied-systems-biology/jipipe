@@ -42,6 +42,13 @@ public class AIPlugin extends JIPipePrepackagedDefaultJavaPlugin {
      */
     public static final String DEFAULT_EMBEDDING_ARTIFACT = DEFAULT_EMBEDDING_ARTIFACT_PREFIX + ":*";
 
+    /**
+     * The capability id of the default embedding model (registered by
+     * StandardSettingsPlugin). Stable string literal: persisted in the
+     * capability registry and referenced by the service gate.
+     */
+    public static final String EMBEDDING_CAPABILITY_ID = "ai:embedding";
+
     @Override
     public StringList getDependencyCitations() {
         return new StringList();
