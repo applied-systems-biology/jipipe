@@ -1305,20 +1305,32 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                     chatUI.clearElicitationCard();
                     shownElicitationSessionId = null;
                     ask.choose(content);
+                    appendElicitationNotice("Question answered");
                 },
                 () -> {
                     // Declined: an explicit no, distinct from a dismissal.
                     chatUI.clearElicitationCard();
                     shownElicitationSessionId = null;
                     ask.decline();
+                    appendElicitationNotice("Question declined (no answer sent)");
                 },
                 () -> {
                     // Discarded: the ask ends cancelled (no answer sent).
                     chatUI.clearElicitationCard();
                     shownElicitationSessionId = null;
                     ask.cancel();
+                    appendElicitationNotice("Question cancelled (no answer sent)");
                 }));
         return true;
+    }
+
+    /**
+     * Appends the transcript notice for an elicitation the user answered:
+     * the outcome (answered / declined / cancelled) stays visible in the
+     * exported transcript even though the card itself is transient.
+     */
+    private void appendElicitationNotice(String text) {
+        chatUI.appendUiEntry(JIPipeDesktopAcpEntryType.NOTICE, text);
     }
 
     @Override
