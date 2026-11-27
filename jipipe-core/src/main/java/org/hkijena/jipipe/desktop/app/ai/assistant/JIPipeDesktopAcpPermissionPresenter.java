@@ -206,6 +206,11 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
         this.askSink = sink;
     }
 
+    /** @return the current inline ask sink, or null when asks fall back to the dialog. */
+    public AskSink getAskSink() {
+        return askSink;
+    }
+
     @Override
     public void cancelAll(String sessionId) {
         if (sessionId == null) {

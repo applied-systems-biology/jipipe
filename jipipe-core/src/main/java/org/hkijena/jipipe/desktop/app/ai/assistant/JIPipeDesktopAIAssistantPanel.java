@@ -561,6 +561,10 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
             return;
         }
         activeRecord = record;
+        // This open makes the session the project's current one (every
+        // session-opening path funnels through here; idempotent when this
+        // panel adopted it from another panel's open).
+        workbench.setCurrentAcpSession(record);
         // Opening a session needs the runtime (and the runtime creates the
         // permission presenter): ensure both exist, then register this panel
         // as the presenter's inline ask sink.
@@ -583,8 +587,12 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         // record); only the panel's prompt target and busy state move.
         activeHandle.set(null);
         promptInFlight.set(false);
-        // The input stays disabled while the (blocking) restore ladder runs.
-        openCount.incrementAndGet();
+        AcpSessionManager.AcpSession existing = ensureRuntime().getSessions().peekSession(record.getId());
+        boolean adopt = existing != null;
+        if (!adopt) {
+            // The input stays disabled while the (blocking) restore ladder runs.
+            openCount.incrementAndGet();
+        }
         chatUI.setBusySupplier(this::isBusy);
         showCard(CARD_CHAT);
         backToSessionListButton.setVisible(true);
@@ -606,11 +614,63 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         AcpTranscriptEntry storedUsage = lastUsageEntry(record);
         chatUI.setUsage(lastUsageText(record),
                 storedUsage != null ? usageFraction(usedOf(storedUsage), sizeOf(storedUsage)) : -1.0);
-        updateActiveTitle(record, null);
-        // A user-initiated open gets its own one automatic login retry.
-        authRetryUsed = false;
-        int generation = openGeneration.incrementAndGet();
-        startOpenJob(record, generation);
+        if (adopt) {
+            // Another AI panel (another document tab) already has this session open
+            // on the shared runtime: adopt the live handle instead of re-opening
+            // (re-opening would close the other panel's handle and restart the
+            // restore ladder). No open job runs, so the busy state is untouched.
+            openGeneration.incrementAndGet();
+            authRetryUsed = false;
+            activeHandle.set(existing);
+            chatUI.setSessionControls(existing);
+            updateActiveTitle(record, existing.getRestoreResult());
+        } else {
+            updateActiveTitle(record, null);
+            authRetryUsed = false;
+            int generation = openGeneration.incrementAndGet();
+            startOpenJob(record, generation);
+        }
+    }
+
+    /**
+     * Adopts the project's current agent session into this panel's chat card:
+     * the workbench's pointer ({@link JIPipeDesktopProjectWorkbench#getCurrentAcpSessionRecord()})
+     * resolves to a record this panel does not yet show, so
+     * {@link #openSession} opens it (the peek/adopt branch attaches to the
+     * live handle when another panel already has the session open). A null
+     * pointer or the already-shown record is a no-op. Called on creation
+     * (so a panel created after a session exists shows the conversation, not
+     * the list) and on front-tab activation.
+     * <p>
+     * Must be called on the EDT.
+     */
+    public void adoptCurrentSession() {
+        AcpSessionRecord current = workbench.getCurrentAcpSessionRecord();
+        if (current == null || current == activeRecord) {
+            return;
+        }
+        openSession(current);
+    }
+
+    /**
+     * Runs when this panel's document tab becomes the front tab: adopts the
+     * project's current session (a session opened in another tab's panel) and
+     * re-registers this panel as the presenter's inline ask sink, so the front
+     * tab's panel is the one that renders asks in-chat.
+     * <p>
+     * Must be called on the EDT.
+     */
+    public void onFrontTabActivated() {
+        adoptCurrentSession();
+        registerPermissionSink();
+    }
+
+    /**
+     * @return whether the project currently has an agent session (the
+     * workbench's pointer resolves to a live record)
+     */
+    public boolean hasCurrentSession() {
+        return workbench.getCurrentAcpSessionRecord() != null;
     }
 
     /**
@@ -1010,8 +1070,11 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         // UI leaves no ghost repaint sink behind (the panels are created and
         // disposed repeatedly within one project window).
         sessionListPanel.dispose();
+        // Detach the inline ask sink only when this panel is still the current
+        // sink: a newer panel (another tab) may have re-registered itself, and
+        // a disposed tab must not tear down that newer registration.
         JIPipeDesktopAcpPermissionPresenter presenter = workbench.getAcpPermissionPresenter();
-        if (presenter != null) {
+        if (presenter != null && presenter.getAskSink() == this) {
             presenter.setAskSink(null);
         }
         activeHandle.set(null);
@@ -1189,6 +1252,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         // Start on the session list, with the project's sessions loaded.
         sessionListPanel.refresh();
         showCard(CARD_LIST);
+        adoptCurrentSession(); // a panel created after a session exists shows the conversation, not the list
     }
 
     /**

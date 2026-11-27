@@ -37,6 +37,7 @@ import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
 import org.hkijena.jipipe.api.acp.AcpAgentContextDirectories;
 import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
+import org.hkijena.jipipe.api.acp.AcpSessionRecord;
 import org.hkijena.jipipe.api.acp.AcpTranscriptEntry;
 import org.hkijena.jipipe.api.project.jipx.JIPipeProjectFairCheck;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
@@ -216,6 +217,14 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
      * shut down in {@link #dispose()}.
      */
     private AcpAgentRuntime acpAgentRuntime;
+    /**
+     * The id of the project's current agent session record, or null. Published
+     * by any AI panel's open (a session opening in one tab makes it current for
+     * the whole project) and adopted by panels on creation and front-tab
+     * activation. "Back to session list" is a view action and does not clear
+     * it. Cleared in {@link #dispose()} with the ACP runtime.
+     */
+    private volatile String currentAcpSessionId;
     /**
      * The desktop permission presenter of this workbench (task 13): the UI that
      * shows the agent's permission requests. Created together with the ACP
@@ -840,6 +849,37 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
      */
     public AcpAgentRuntime peekAcpAgentRuntime() {
         return acpAgentRuntime;
+    }
+
+    /**
+     * The project's current agent session: the id stored by
+     * {@link #setCurrentAcpSession} resolved against the project's session
+     * records.
+     *
+     * @return the current session record, or null when none is set or the
+     * record no longer exists (a deleted record clears the stored id lazily)
+     */
+    public AcpSessionRecord getCurrentAcpSessionRecord() {
+        String id = currentAcpSessionId;
+        if (id == null || getProject() == null || getProject().getAiSessions() == null) {
+            return null;
+        }
+        AcpSessionRecord record = getProject().getAiSessions().stream()
+                .filter(r -> id.equals(r.getId()))
+                .findFirst().orElse(null);
+        if (record == null) {
+            currentAcpSessionId = null; // the record was deleted
+        }
+        return record;
+    }
+
+    /**
+     * Makes the given session the project's current agent session.
+     *
+     * @param record the session record, or null to clear the pointer
+     */
+    public void setCurrentAcpSession(AcpSessionRecord record) {
+        currentAcpSessionId = record != null ? record.getId() : null;
     }
 
     /**
@@ -1976,6 +2016,7 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
             // a daemon cannot hold the JVM open during app exit.
             AcpAgentRuntime runtime = acpAgentRuntime;
             acpAgentRuntime = null;
+            currentAcpSessionId = null;
             acpSessionListeners.clear();
             // Answer the presenter's still-pending asks cancelled and dispose
             // its dialogs first (on the EDT, where this runs), so a closing
