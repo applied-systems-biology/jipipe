@@ -18,7 +18,6 @@ import org.hkijena.jipipe.api.microservice.MicroserviceState;
 import org.hkijena.jipipe.api.service.components.JIPipeAIServiceComponent;
 import org.hkijena.jipipe.api.settings.SettingsScope;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
-import org.hkijena.jipipe.desktop.commons.components.ai.JIPipeDesktopAISetupDialog;
 import org.hkijena.jipipe.desktop.commons.components.ai.statusbar.JIPipeDesktopAIStatusGraph;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
@@ -223,7 +222,12 @@ public class JIPipeDesktopAIMonitorOverviewPage extends JIPipeDesktopAIMonitorPa
         }
 
         private void onStartModel() {
-            if (!JIPipeDesktopAISetupDialog.checkFirstTimeSetup(getDesktopWorkbench())) {
+            JIPipeAIServiceComponent aiService = JIPipe.getInstance().getAiService();
+            if (!aiService.hasConfiguredAndReadyEmbeddingModel()) {
+                if (getDesktopWorkbench() instanceof JIPipeDesktopProjectWorkbench projectWorkbench) {
+                    projectWorkbench.openSettingsSection(SettingsScope.APPLICATION,
+                            JIPipeDesktopAIStoreApplicationSettings.ID);
+                }
                 return;
             }
             JIPipe.getInstance().getAiService().tryStartEmbeddingModel();

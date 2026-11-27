@@ -27,10 +27,9 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
 import org.hkijena.jipipe.desktop.app.automation.JIPipeDesktopMCPIntegration;
 import org.hkijena.jipipe.desktop.app.automation.MCPStatusEvent;
 import org.hkijena.jipipe.desktop.app.automation.MCPStatusEventListener;
-import org.hkijena.jipipe.desktop.commons.components.ai.JIPipeDesktopAISetupDialog;
 import org.hkijena.jipipe.desktop.commons.components.ai.monitor.JIPipeDesktopAIMonitorWindow;
 import org.hkijena.jipipe.plugins.automation.settings.MCPApplicationSettings;
-import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopAIStoreApplicationSettings;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
@@ -180,7 +179,12 @@ public class JIPipeDesktopAIManager extends JIPipeDesktopProjectWorkbenchPanel
     }
 
     private void openAISettingsSection() {
-        getDesktopProjectWorkbench().openSettingsSection(SettingsScope.APPLICATION, AIApplicationSettings.ID);
+        openAIStoreSettingsSection();
+    }
+
+    private void openAIStoreSettingsSection() {
+        getDesktopProjectWorkbench().openSettingsSection(SettingsScope.APPLICATION,
+                JIPipeDesktopAIStoreApplicationSettings.ID);
     }
 
     private void openMCPSettingsSection() {
@@ -188,10 +192,11 @@ public class JIPipeDesktopAIManager extends JIPipeDesktopProjectWorkbenchPanel
     }
 
     private void startEmbeddingModel() {
-        if (!JIPipeDesktopAISetupDialog.checkFirstTimeSetup(getDesktopProjectWorkbench())) {
+        JIPipeAIServiceComponent aiService = JIPipe.getInstance().getAiService();
+        if (!aiService.hasConfiguredAndReadyEmbeddingModel()) {
+            openAIStoreSettingsSection();
             return;
         }
-        JIPipeAIServiceComponent aiService = JIPipe.getInstance().getAiService();
         aiService.tryStartEmbeddingModel();
     }
 
