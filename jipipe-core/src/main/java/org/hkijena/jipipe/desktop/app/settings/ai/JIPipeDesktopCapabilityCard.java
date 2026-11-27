@@ -23,6 +23,7 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.api.settings.SettingsScope;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCard;
+import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.plugins.automation.settings.MCPApplicationSettings;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopAIStoreApplicationSettings;
@@ -104,14 +105,22 @@ public class JIPipeDesktopCapabilityCard extends JIPipeDesktopCard {
     private void copyAgentInstructions() {
         try {
             String url = mcpEndpointUrl();
-            UIUtils.copyToClipboard(AcpMcpPromptGenerator.combined(url,
+            String prompt = AcpMcpPromptGenerator.combined(url,
                     MCPStdioProxyMain.buildLaunchCommand(url),
-                    mcpTokenOrNull(), mcpTokenFilePathOrNull()));
+                    mcpTokenOrNull(), mcpTokenFilePathOrNull());
+            UIUtils.copyToClipboard(prompt);
+            JIPipeDesktopDialogs.builder(SwingUtilities.getWindowAncestor(this), "Copy instructions for agent")
+                    .content(UIUtils.boxVertical(new JLabel("The following instructions have been copied:"),
+                            UIUtils.setMinSize(new JScrollPane(UIUtils.createReadonlyTextArea(prompt)), 128, 256),
+                            new JLabel("Paste them into your agent. It will take care of binding against JIPipe.")))
+                    .size(640,480)
+                    .show();
         } catch (RuntimeException e) {
             // A copy failure (settings or file read) must not crash the card:
             // log it and leave the clipboard untouched.
             org.slf4j.LoggerFactory.getLogger(JIPipeDesktopCapabilityCard.class)
                     .warn("Copying the MCP instructions failed: {}", e.toString(), e);
+            JIPipeDesktopDialogs.error(SwingUtilities.getWindowAncestor(this), "Copy instructions for agent", "Unable to copy the instructions!", e);
         }
     }
 

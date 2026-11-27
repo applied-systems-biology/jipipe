@@ -2538,6 +2538,21 @@ public class UIUtils {
         return JIPipeDesktopDialogs.chooseColor(parent, title, defaultValue, withTransparency).orElse(null);
     }
 
+    public static Component setMinSize(Component component, int width, int height) {
+        component.setMinimumSize(new Dimension(width, height));
+        return component;
+    }
+
+    public static Component setMaxSize(Component component, int width, int height) {
+        component.setMaximumSize(new Dimension(width, height));
+        return component;
+    }
+
+    public static Component setPreferredSize(Component component, int width, int height) {
+        component.setPreferredSize(new Dimension(width, height));
+        return component;
+    }
+
     public static class DragThroughMouseListener implements MouseListener, MouseMotionListener {
         private final Component component;
         private final Component target;

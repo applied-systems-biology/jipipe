@@ -204,9 +204,10 @@ class JIPipeDesktopDialog extends JDialog {
      */
     private void addBodyToContentPane() {
         JPanel contentPane = (JPanel) getContentPane();
-        JComponent body = content != null
-                ? UIUtils.wrapInBackgroundIslandPanelIfNeeded(bodyPanel)
-                : bodyPanel;
+//        JComponent body = content != null
+//                ? UIUtils.wrapInBackgroundIslandPanelIfNeeded(bodyPanel)
+//                : bodyPanel;
+        JComponent body = bodyPanel;
         contentPane.remove(bodyPanel);
         contentPane.add(body, BorderLayout.CENTER);
     }
