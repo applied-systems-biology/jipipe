@@ -35,6 +35,7 @@ import java.awt.*;
 import java.awt.event.ActionEvent;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
@@ -106,6 +107,24 @@ public class JIPipeDesktopCapabilityInstallDialog extends JDialog {
         dialog.setLocationRelativeTo(workbench.getWindow());
         dialog.setModal(true);
         dialog.setVisible(true);
+    }
+
+    /**
+     * The ordered capability ids an install covers: the plan's install order
+     * (the missing requirements, requirements first) followed by every
+     * remaining row, which is the requested capability itself (excluded from
+     * the install order by the registry's contract, but still installed by
+     * this dialog). Deduplicated, insertion order kept.
+     *
+     * @param plan the requirement plan of the requested capability
+     * @return the ordered capability ids to install
+     */
+    static List<String> installTargetIds(JIPipeCapabilityRequirementPlan plan) {
+        LinkedHashSet<String> ids = new LinkedHashSet<>(plan.installOrder());
+        for (JIPipeCapabilityRequirementPlan.JIPipeRequirementRow row : plan.rows()) {
+            ids.add(row.capabilityId());
+        }
+        return new ArrayList<>(ids);
     }
 
     private void initialize(JIPipeCapabilityRequirementPlan plan) {
