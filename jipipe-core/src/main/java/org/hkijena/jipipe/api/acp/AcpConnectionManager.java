@@ -86,8 +86,14 @@ public class AcpConnectionManager {
      */
     private volatile AcpPermissionPresenter permissionPresenter;
 
+    /** The elicitation presenter of this manager, or null (fail-closed cancel). */
+    private volatile AcpElicitationPresenter elicitationPresenter;
+
     /** The current bridge, derived from {@link #permissionPresenter}. */
     private final AtomicReference<AcpPermissionBridge> permissionBridge = new AtomicReference<>();
+
+    /** The elicitation bridge derived from the presenter, or null. */
+    private final AtomicReference<AcpElicitationBridge> elicitationBridge = new AtomicReference<>();
 
     /**
      * Returns the shared connection for the launch config, starting it if needed.
@@ -124,6 +130,7 @@ public class AcpConnectionManager {
                     launchConfigs.put(id, config);
                     subscribeToTermination(created);
                     installPermissionHandler(created);
+                    installElicitationHandler(created);
                     // Publish before starting: concurrent callers must observe
                     // this same instance, not create a second one.
                     connections.put(id, created);
@@ -205,6 +212,7 @@ public class AcpConnectionManager {
         launchConfigs.put(id, config);
         subscribeToTermination(connection);
         installPermissionHandler(connection);
+        installElicitationHandler(connection);
     }
 
     /**
@@ -232,6 +240,29 @@ public class AcpConnectionManager {
     }
 
     /**
+     * Installs the presenter that answers {@code elicitation/create} requests
+     * on the user's behalf: the bridged handler is wired into every connection
+     * created from then on AND into every already-live connection at set time
+     * (iterated and {@link AcpConnection#setElicitationHandler} called on
+     * each). Pass {@code null} to revert to the fail-closed default
+     * ({@code cancel} for every request), as when no presenter is installed.
+     * <p>
+     * The presenter is async (it presents on the event dispatch thread and
+     * reports the user's answer later); the {@link AcpElicitationBridge} turns
+     * that into the SDK's synchronous handler, bounded at 300 s.
+     *
+     * @param presenter the presenter, or null for the fail-closed default
+     */
+    public void setElicitationPresenter(AcpElicitationPresenter presenter) {
+        this.elicitationPresenter = presenter;
+        AcpElicitationBridge bridge = presenter == null ? null : new AcpElicitationBridge(presenter);
+        this.elicitationBridge.set(bridge);
+        for (AcpConnection connection : List.copyOf(connections.values())) {
+            installElicitationHandler(connection);
+        }
+    }
+
+    /**
      * Answers every pending permission ask of one session with
      * {@code PermissionCancelled}. Forwards to the installed presenter's
      * {@link AcpPermissionPresenter#cancelAll}; a no-op when no presenter is
@@ -248,6 +279,11 @@ public class AcpConnectionManager {
         if (presenter != null && sessionId != null) {
             presenter.cancelAll(sessionId);
         }
+        // The same protocol rule covers pending elicitations: a session whose
+        // turn is gone cannot answer them either, so they are released here
+        // too (the session manager calls this on every close/cancel/death
+        // path).
+        cancelElicitations(sessionId);
     }
 
     /**
@@ -261,6 +297,37 @@ public class AcpConnectionManager {
             connection.setPermissionHandler(null);
         } else {
             connection.setPermissionHandler(bridge::handle);
+        }
+    }
+
+    /**
+     * Wires the current elicitation bridge into one connection, or reverts it
+     * to the SDK's default safe cancel when no presenter is installed. Called
+     * at connection creation and whenever the presenter is set.
+     */
+    private void installElicitationHandler(AcpConnection connection) {
+        AcpElicitationBridge bridge = elicitationBridge.get();
+        if (bridge == null) {
+            connection.setElicitationHandler(null);
+        } else {
+            connection.setElicitationHandler(bridge::handle);
+        }
+    }
+
+    /**
+     * Answers every pending elicitation of one session with {@code cancel}.
+     * Forwards to the installed presenter's
+     * {@link AcpElicitationPresenter#cancelAll}; a no-op when no presenter is
+     * installed. Called from {@link #cancelAsks} (the session manager's
+     * close/cancel/death path), because a session whose turn is gone cannot
+     * answer its pending questions either.
+     *
+     * @param sessionId the ACP session whose pending elicitations are cancelled
+     */
+    public void cancelElicitations(String sessionId) {
+        AcpElicitationPresenter presenter = this.elicitationPresenter;
+        if (presenter != null && sessionId != null) {
+            presenter.cancelAll(sessionId);
         }
     }
 

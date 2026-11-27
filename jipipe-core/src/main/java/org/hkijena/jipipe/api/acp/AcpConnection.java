@@ -343,12 +343,54 @@ public class AcpConnection {
     }
 
     /**
-     * Answers an elicitation request by declining: v1 advertises form mode, but the
-     * form UI is not wired in yet (task 13). Declining is the safe answer, and ACP
-     * requires the agent to handle it.
+     * The elicitation handler installed by the connection manager (the
+     * bridge's {@code handle} method), or null (then every request is
+     * answered cancelled, fail-closed).
+     */
+    private volatile Function<AcpSchema.CreateElicitationRequest, AcpSchema.CreateElicitationResponse> elicitationHandler;
+
+    /**
+     * Installs the handler that answers {@code elicitation/create}. Pass null
+     * to go back to the default safe cancel.
+     *
+     * @param handler the elicitation handler, or null
+     */
+    public void setElicitationHandler(
+            Function<AcpSchema.CreateElicitationRequest, AcpSchema.CreateElicitationResponse> handler) {
+        this.elicitationHandler = handler;
+    }
+
+    /**
+     * Answers an elicitation request through the installed bridge. Fail-closed
+     * everywhere: no bridge, a null bridge answer, or a bridge failure is
+     * answered {@code cancel} - never {@code decline}, which on the wire means
+     * the user explicitly said no, and never an exception, which the SDK would
+     * turn into a protocol error instead of the fail-closed answer.
      */
     private AcpSchema.CreateElicitationResponse handleCreateElicitation(AcpSchema.CreateElicitationRequest request) {
-        return AcpSchema.CreateElicitationResponse.decline();
+        Function<AcpSchema.CreateElicitationRequest, AcpSchema.CreateElicitationResponse> handler = elicitationHandler;
+        if (handler == null) {
+            return AcpElicitationBridge.cancelled();
+        }
+        try {
+            AcpSchema.CreateElicitationResponse response = handler.apply(request);
+            return response != null ? response : AcpElicitationBridge.cancelled();
+        } catch (Throwable e) {
+            logger.warn("Elicitation handler for connection '{}' failed, cancelling: {}",
+                    launchConfigId, e.toString(), e);
+            return AcpElicitationBridge.cancelled();
+        }
+    }
+
+    /**
+     * Test seam: runs the elicitation handler directly, without a started
+     * connection, so the wiring is verifiable without a live agent process.
+     *
+     * @param request the request to route
+     * @return the response the installed bridge produced
+     */
+    AcpSchema.CreateElicitationResponse handleElicitationForTest(AcpSchema.CreateElicitationRequest request) {
+        return handleCreateElicitation(request);
     }
 
     private void multicastSessionUpdate(AcpSchema.SessionNotification notification) {
