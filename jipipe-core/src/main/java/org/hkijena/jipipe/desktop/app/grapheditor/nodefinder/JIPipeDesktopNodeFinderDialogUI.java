@@ -22,6 +22,7 @@ import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.nodes.database.JIPipeNodeDatabase;
 import org.hkijena.jipipe.api.nodes.database.JIPipeNodeDatabaseEntry;
 import org.hkijena.jipipe.api.nodes.database.JIPipeNodeDatabasePipelineVisibility;
+import org.hkijena.jipipe.api.nodes.database.NodeUsage;
 import org.hkijena.jipipe.api.nodes.database.entries.ExistingCompartmentDatabaseEntry;
 import org.hkijena.jipipe.api.nodes.database.entries.ExistingPipelineNodeDatabaseEntry;
 import org.hkijena.jipipe.api.nodes.database.entries.NodeEntryKind;
@@ -35,12 +36,10 @@ import org.hkijena.jipipe.desktop.app.grapheditor.addnodepanel.NodeBrowserModel;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphCanvasUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.nodeui.JIPipeDesktopGraphNodeUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.nodebrowser.NodeBrowserTreeController;
-import org.hkijena.jipipe.desktop.commons.components.ai.JIPipeDesktopAISetupDialog;
 import org.hkijena.jipipe.desktop.commons.components.renderers.JIPipeNodeStateChips;
 import org.hkijena.jipipe.desktop.commons.components.search.JIPipeDesktopSearchTextField;
 import org.hkijena.jipipe.desktop.commons.components.selection.JIPipeDesktopRichSelectionBox;
 import org.hkijena.jipipe.desktop.commons.components.slots.JIPipeDesktopAddAlgorithmSlotPanel;
-import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.plugins.settings.SettingsKeys;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeGraphEditorUIApplicationSettings;
 import org.hkijena.jipipe.utils.TooltipUtils;
@@ -91,7 +90,6 @@ import java.util.List;
  * while the list and rail keep working.
  */
 public class JIPipeDesktopNodeFinderDialogUI extends JDialog {
-    private static boolean AI_SEARCH = false;
     private static String LAST_SEARCH = "";
     private final JIPipeDesktopGraphCanvasUI canvasUI;
     private final JIPipeDataSlot querySlot;
@@ -113,11 +111,6 @@ public class JIPipeDesktopNodeFinderDialogUI extends JDialog {
      * instead of re-creating the binding.
      */
     private boolean disposed;
-    /**
-     * Function-leaf tree rows to highlight because a search matched a node
-     * under them (bold in the tree renderer); empty when no search is active.
-     */
-    private final JToggleButton aiSearchButton = new JToggleButton(JIPipe.RESOURCES.getIcon16("actions/ai.png"));
     /**
      * The shared function tree (tree + slim control bar under it).
      */
@@ -414,7 +407,12 @@ public class JIPipeDesktopNodeFinderDialogUI extends JDialog {
     }
 
     private void addAndConnectEntry(JIPipeNodeDatabaseEntry entry, JIPipeDataSlotInfo slotInfo) {
-        JIPipeDesktopGraphNodeUI nodeUI = entry.addToGraph(canvasUI).iterator().next();
+        Set<JIPipeDesktopGraphNodeUI> nodeUIs = entry.addToGraph(canvasUI);
+        JIPipeDesktopGraphNodeUI nodeUI = nodeUIs.iterator().next();
+        // Record the usage (#1404): one increment per inserted node type
+        for (JIPipeDesktopGraphNodeUI ui : nodeUIs) {
+            NodeUsage.record(ui.getNode().getInfo().getId());
+        }
         JIPipeGraphNode node = nodeUI.getNode();
         if (querySlot != null) {
             if (querySlot.isInput()) {
@@ -454,7 +452,11 @@ public class JIPipeDesktopNodeFinderDialogUI extends JDialog {
     }
 
     private void addEntryToGraph(JIPipeNodeDatabaseEntry entry) {
-        entry.addToGraph(canvasUI);
+        Set<JIPipeDesktopGraphNodeUI> nodeUIs = entry.addToGraph(canvasUI);
+        // Record the usage (#1404): one increment per inserted node type
+        for (JIPipeDesktopGraphNodeUI ui : nodeUIs) {
+            NodeUsage.record(ui.getNode().getInfo().getId());
+        }
         LAST_SEARCH = searchField.getText();
         setVisible(false);
     }
@@ -514,7 +516,8 @@ public class JIPipeDesktopNodeFinderDialogUI extends JDialog {
         // Result-kind filter (1340): the shared, persisted setting of the
         // node browser's "Kinds" box. Restored into the model BEFORE the
         // constructor's initial reloadList() so the first query already
-        // applies it (an empty selection shows all kinds).
+        // applies it (an empty stored selection falls back to the default
+        // kinds, which hide the multi-node system patterns - #1404).
         kindsBox = new JIPipeDesktopRichSelectionBox("All kinds", "Kinds", true, NodeEntryKind::options, selection -> {
             Set<NodeEntryKind> kinds = new HashSet<>();
             for (JIPipeDesktopRichSelectionBox.Option<?> option : selection) {
@@ -526,38 +529,11 @@ public class JIPipeDesktopNodeFinderDialogUI extends JDialog {
             NodeEntryKind.saveKinds(kinds);
             reloadList();
         });
-        kindsBox.setToolTipText("Filter the results by entry kind (select one or more; empty shows all)");
+        kindsBox.setToolTipText("Filter the results by entry kind (select one or more). Multi-node system patterns are hidden by default");
         Set<NodeEntryKind> persistedKinds = NodeEntryKind.loadKinds();
         model.setKindFilter(persistedKinds);
         kindsBox.setSelectedValues(persistedKinds);
         mainToolBar.add(kindsBox);
-
-        // AI-based search
-        UIUtils.makeButtonFlatWithSize(aiSearchButton, 36);
-        aiSearchButton.setSelected(AI_SEARCH);
-        aiSearchButton.setToolTipText("Use AI-based node search using an embedding model");
-        aiSearchButton.addActionListener(e -> {
-            AI_SEARCH = aiSearchButton.isSelected();
-            if (aiSearchButton.isSelected()) {
-                // Ensure that AI is set up
-                if (JIPipeDesktopAISetupDialog.checkFirstTimeSetup(canvasUI.getDesktopWorkbench())) {
-                    // Spin up the embedding model already
-                    JIPipe.getInstance().getAiService().tryStartEmbeddingModel();
-
-                    // Clear list to indicate AI switch
-                    nodeList.setModel(new DefaultListModel<>());
-
-                    // Trigger refresh
-                    reloadList();
-                }
-            } else {
-                // Switched AI off - reload with standard search
-                reloadList();
-            }
-        });
-        if (AIApplicationSettings.getInstance().isEnableAI()) {
-            mainToolBar.add(aiSearchButton);
-        }
 
         if (querySlot != null) {
             findExistingNodesToggle.setText("Find existing");
@@ -886,8 +862,7 @@ public class JIPipeDesktopNodeFinderDialogUI extends JDialog {
                         allowExisting,
                         allowNew,
                         querySlot.getSlotType(),
-                        querySlot.getInfo().getDataClass(),
-                        AI_SEARCH ? JIPipeNodeDatabase.FLAG_USE_AI_SEARCH : null)) {
+                        querySlot.getInfo().getDataClass())) {
                     JIPipeGraphNode existingNode = null;
                     if (entry instanceof ExistingPipelineNodeDatabaseEntry) {
                         existingNode = ((ExistingPipelineNodeDatabaseEntry) entry).getGraphNode();
@@ -901,7 +876,7 @@ public class JIPipeDesktopNodeFinderDialogUI extends JDialog {
                     queryResult.add(entry);
                 }
             } else {
-                for (JIPipeNodeDatabaseEntry entry : nodeDatabase.query(dialogUI.searchField.getText(), role, allowExisting, allowNew, pinnedNodeDatabaseEntries, AI_SEARCH ? JIPipeNodeDatabase.FLAG_USE_AI_SEARCH : null)) {
+                for (JIPipeNodeDatabaseEntry entry : nodeDatabase.query(dialogUI.searchField.getText(), role, allowExisting, allowNew, pinnedNodeDatabaseEntries)) {
                     queryResult.add(entry);
                 }
             }
