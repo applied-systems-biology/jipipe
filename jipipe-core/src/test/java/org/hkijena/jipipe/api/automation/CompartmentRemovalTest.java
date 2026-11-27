@@ -6,6 +6,7 @@ import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.automation.events.CompartmentChangedEvent;
 import org.hkijena.jipipe.api.automation.events.NodeRemovedEvent;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
+import org.hkijena.jipipe.api.looping.LoopStartNode;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
 import org.hkijena.jipipe.api.nodes.infos.JIPipeJavaNodeInfo;
@@ -38,10 +39,13 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 public class CompartmentRemovalTest {
 
     private static final String COMMENT_NODE_ID = "jipipe:comment";
+    /** A GraphStructuralFunction member: its canExtract() is false, so graph.removeNode(node, true) refuses it. */
+    private static final String LOOP_START_NODE_ID = "loop:start";
     private static final JIPipeMutableDependency TEST_DEPENDENCY =
             new JIPipeMutableDependency("compartment-removal-test", "1.0.0", "compartment-removal-test");
 
     private static boolean registeredCommentNodeHere;
+    private static boolean registeredLoopStartNodeHere;
 
     @BeforeAll
     static void ensureJIPipe() {
@@ -49,13 +53,18 @@ public class CompartmentRemovalTest {
         // The jipipe-core test JVM loads only the core plugins: the id jipipe:comment
         // is registered by the UtilitiesPlugin of the jipipe-plugin-utils module, which
         // is not on this module's test classpath. Register the node (the class itself
-        // lives in jipipe-core) when absent so the contract test below runs; where the
-        // UtilitiesPlugin is loaded, its registration is kept. The comment node's
-        // primary function (GraphDebugFunction) refuses extraction, so
-        // graph.removeNode(node, true) bails out for it.
+        // lives in jipipe-core) when absent so the compartment test below runs; where
+        // the UtilitiesPlugin is loaded, its registration is kept. Since #1403 the
+        // comment node is user-extractable (canExtract() == true), so it no longer
+        // exercises the removal refusal - the refusal test uses loop:start, whose
+        // GraphStructuralFunction keeps canExtract() == false.
         if (!JIPipe.getNodes().hasNodeInfoWithId(COMMENT_NODE_ID)) {
             JIPipe.getNodes().register(new JIPipeJavaNodeInfo(COMMENT_NODE_ID, JIPipeCommentNode.class), TEST_DEPENDENCY);
             registeredCommentNodeHere = true;
+        }
+        if (!JIPipe.getNodes().hasNodeInfoWithId(LOOP_START_NODE_ID)) {
+            JIPipe.getNodes().register(new JIPipeJavaNodeInfo(LOOP_START_NODE_ID, LoopStartNode.class), TEST_DEPENDENCY);
+            registeredLoopStartNodeHere = true;
         }
     }
 
@@ -64,6 +73,10 @@ public class CompartmentRemovalTest {
         if (registeredCommentNodeHere) {
             JIPipe.getNodes().unregister(COMMENT_NODE_ID);
             registeredCommentNodeHere = false;
+        }
+        if (registeredLoopStartNodeHere) {
+            JIPipe.getNodes().unregister(LOOP_START_NODE_ID);
+            registeredLoopStartNodeHere = false;
         }
     }
 
@@ -123,14 +136,16 @@ public class CompartmentRemovalTest {
     /**
      * Pins the removeNode contract: a removal the graph refuses
      * (graph.removeNode(node, true) bails out silently when the node's behavior
-     * flags forbid extraction, here the comment node's GraphDebugFunction) must surface
-     * as IllegalStateException and must never publish NodeRemovedEvent.
+     * flags forbid extraction, here the loop-start node's GraphStructuralFunction)
+     * must surface as IllegalStateException and must never publish NodeRemovedEvent.
+     * (The comment node was the original fixture until #1403 made comment nodes
+     * user-extractable.)
      */
     @Test
     void removingANonRemovableNodeReportsAnError() {
         JIPipeProject project = new JIPipeProject();
         JIPipeProjectCompartment compartment = project.addCompartment("Non Removable");
-        JIPipeGraphNode node = JIPipe.createNode(COMMENT_NODE_ID);
+        JIPipeGraphNode node = JIPipe.createNode(LOOP_START_NODE_ID);
         project.getGraph().insertNode(node, compartment.getProjectCompartmentUUID());
         AutomationContext ctx = createContext(project);
         String nodeId = project.getGraph().getAliasIdOf(node);
