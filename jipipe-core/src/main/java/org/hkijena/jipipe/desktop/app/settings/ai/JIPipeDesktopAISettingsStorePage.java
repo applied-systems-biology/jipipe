@@ -143,8 +143,9 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
 
     /**
      * The page header: the section title and subtitle, plus the always-present
-     * "Enable AI functionality" toggle (the former AI feature sheet's knob;
-     * written directly to the settings like every page-level control).
+     * "Enable AI functionality" and "Show AI dock when a session is active"
+     * toggles (the former AI feature sheet's knobs; written directly to the
+     * settings like every page-level control).
      */
     private JComponent pageHeader() {
         JLabel title = new JLabel("AI");
@@ -161,7 +162,15 @@ public class JIPipeDesktopAISettingsStorePage extends JPanel {
         enableAi.setSelected(AIApplicationSettings.getInstance().isEnableAI());
         enableAi.addActionListener(e -> AIApplicationSettings.getInstance()
                 .setEnableAI(enableAi.isSelected()));
-        header.add(enableAi, BorderLayout.EAST);
+        JCheckBox showDock = new JCheckBox("Show AI dock when a session is active");
+        showDock.setSelected(AIApplicationSettings.getInstance().isShowAiDockForActiveSession());
+        showDock.addActionListener(e -> AIApplicationSettings.getInstance()
+                .setShowAiDockForActiveSession(showDock.isSelected()));
+        JPanel toggles = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        toggles.setOpaque(false);
+        toggles.add(enableAi);
+        toggles.add(showDock);
+        header.add(toggles, BorderLayout.EAST);
         return header;
     }
 

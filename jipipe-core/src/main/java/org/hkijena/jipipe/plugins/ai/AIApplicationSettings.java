@@ -21,6 +21,7 @@ public class AIApplicationSettings extends JIPipeDefaultApplicationsSettingsShee
     private boolean enableAI = true;
     private String lastAcpAgent = "";
     private boolean agentTermsAccepted = false;
+    private boolean showAiDockForActiveSession = true;
 
     public AIApplicationSettings() {
     }
@@ -62,6 +63,19 @@ public class AIApplicationSettings extends JIPipeDefaultApplicationsSettingsShee
     @JIPipeParameter("agent-terms-accepted")
     public void setAgentTermsAccepted(boolean agentTermsAccepted) {
         this.agentTermsAccepted = agentTermsAccepted;
+    }
+
+    @SetJIPipeDocumentation(name = "Show AI dock for active session",
+            description = "Whether bringing an editor tab to the front reveals its AI dock when a "
+            + "session is active project-wide")
+    @JIPipeParameter("show-ai-dock-for-active-session")
+    public boolean isShowAiDockForActiveSession() {
+        return showAiDockForActiveSession;
+    }
+
+    @JIPipeParameter("show-ai-dock-for-active-session")
+    public void setShowAiDockForActiveSession(boolean showAiDockForActiveSession) {
+        this.showAiDockForActiveSession = showAiDockForActiveSession;
     }
 
     @Override
