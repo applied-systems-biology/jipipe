@@ -20,6 +20,7 @@ public class AIApplicationSettings extends JIPipeDefaultApplicationsSettingsShee
     public static final String ID = "org.hkijena.jipipe:ai";
     private boolean enableAI = true;
     private String lastAcpAgent = "";
+    private boolean agentTermsAccepted = false;
 
     public AIApplicationSettings() {
     }
@@ -49,6 +50,18 @@ public class AIApplicationSettings extends JIPipeDefaultApplicationsSettingsShee
     @JIPipeParameter("last-acp-agent")
     public void setLastAcpAgent(String lastAcpAgent) {
         this.lastAcpAgent = lastAcpAgent;
+    }
+
+    @SetJIPipeDocumentation(name = "Agent terms accepted",
+            description = "Whether the agent and automation usage terms were accepted (set by the terms dialog)")
+    @JIPipeParameter("agent-terms-accepted")
+    public boolean isAgentTermsAccepted() {
+        return agentTermsAccepted;
+    }
+
+    @JIPipeParameter("agent-terms-accepted")
+    public void setAgentTermsAccepted(boolean agentTermsAccepted) {
+        this.agentTermsAccepted = agentTermsAccepted;
     }
 
     @Override
