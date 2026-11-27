@@ -616,9 +616,10 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     /**
      * Starts a new session with the given agent launch config: creates the
      * record, adds it to the project (persisted with the project), and opens
-     * it (blocking, on a background job). The agent terms gate runs
-     * first; declining it performs no session start at all (the view is left
-     * unchanged, unlike a blank or null config which shows the session list).
+     * it (blocking, on a background job). A blank or null config shows the
+     * session list; only an actual session start asks the agent terms gate
+     * first, and declining it performs no session start at all (the view is
+     * left unchanged).
      * <p>
      * Must be called on the EDT.
      *
@@ -626,14 +627,14 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
      *               null (the session list is shown instead)
      */
     public void startNewSession(AcpLaunchConfig config) {
+        if (config == null || config.getId() == null || config.getId().isBlank()) {
+            showSessionList();
+            return;
+        }
         // The terms are the back-off switch for agent sessions: asked once,
         // persisted; declining aborts the session start before anything
         // happens.
         if (!JIPipeDesktopAgentTermsDialog.ensureAccepted(getDesktopProjectWorkbench().getWindow())) {
-            return;
-        }
-        if (config == null || config.getId() == null || config.getId().isBlank()) {
-            showSessionList();
             return;
         }
         if (!ensureProjectDirectoryForAgent()) {

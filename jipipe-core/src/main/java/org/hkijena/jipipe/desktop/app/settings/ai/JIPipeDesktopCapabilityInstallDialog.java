@@ -23,9 +23,10 @@ import org.hkijena.jipipe.api.capabilities.JIPipeCapability;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityCandidate;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityProvider;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityRequirementPlan;
-import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityStatus;
 import org.hkijena.jipipe.api.capabilities.JIPipeInstallHint;
+import org.hkijena.jipipe.api.capabilities.JIPipeProviderKind;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
+import org.hkijena.jipipe.api.run.JIPipeRunnable;
 import org.hkijena.jipipe.api.service.components.JIPipeArtifactsServiceComponent;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.running.JIPipeDesktopRunExecuteUI;
@@ -37,7 +38,6 @@ import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
 import java.awt.*;
-import java.awt.event.ActionEvent;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -184,7 +184,7 @@ public class JIPipeDesktopCapabilityInstallDialog extends JDialog {
         JLabel summaryLabel = new JLabel(summaryText(plan));
         summaryLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
         JButton cancel = UIUtils.createButton("Cancel", JIPipe.RESOURCES.getIcon16("actions/dialog-cancel.png"),
-                () -> setVisible(false));
+                this::closeDialog);
         JButton install = UIUtils.createButton("Install & Re-enable",
                 JIPipe.RESOURCES.getIcon16("actions/check.png"), () -> installRemaining(plan));
         JPanel footer = new JPanel(new BorderLayout(8, 0));
@@ -207,10 +207,14 @@ public class JIPipeDesktopCapabilityInstallDialog extends JDialog {
     }
 
     private String summaryText(JIPipeCapabilityRequirementPlan plan) {
-        if (plan.installOrder().isEmpty()) {
-            return "Nothing to download: this only re-enables the feature.";
+        if (installTargetIds(plan).size() > 1) {
+            return "Install order: " + String.join(", ", plan.installOrder());
         }
-        return "Install order: " + String.join(", ", plan.installOrder());
+        if (plan.rows().stream().anyMatch(row -> row.options().stream()
+                .anyMatch(option -> option.hint() != null && option.hint().isInstallable()))) {
+            return "Will download the required model files.";
+        }
+        return "Nothing to download: this only re-enables the feature.";
     }
 
     /**
@@ -235,7 +239,7 @@ public class JIPipeDesktopCapabilityInstallDialog extends JDialog {
         if (toInstall.isEmpty()) {
             // Nothing to download (e.g. the MCP service row alone): the
             // re-enable step covers it.
-            afterInstallSteps(plan);
+            afterInstallSteps(plan, Collections.emptyList());
             return;
         }
         JIPipeArtifactRepositoryApplyInstallUninstallRun run =
@@ -244,13 +248,21 @@ public class JIPipeDesktopCapabilityInstallDialog extends JDialog {
         // the after-install steps (re-enable, store refresh) must wait for the same
         // event, otherwise the store refresh would show the artifacts as not yet
         // installed. Subscribe first (the executor starts a queued run
-        // synchronously when the queue is empty). The finished event fires off the
-        // EDT; the steps touch Swing and may show a dialog, so hop to the EDT.
-        JIPipeQueuedRunnableExecutor.getInstance().getFinishedEventEmitter().subscribeLambdaOnce((emitter, event) -> {
-            if (event.getRun() == run) {
-                SwingUtilities.invokeLater(() -> afterInstallSteps(plan));
+        // synchronously when the queue is empty).
+        JIPipeRunnable.FinishedEventListener finishedListener = new JIPipeRunnable.FinishedEventListener() {
+            @Override
+            public void onRunnableFinished(JIPipeRunnable.FinishedEvent event) {
+                if (event.getRun() == run) {
+                    // The listener survives foreign runs' finished events; it
+                    // unsubscribes only on its own run. The hop keeps the steps
+                    // on the EDT regardless of which thread the executor emits
+                    // from.
+                    JIPipeQueuedRunnableExecutor.getInstance().getFinishedEventEmitter().unsubscribe(this);
+                    SwingUtilities.invokeLater(() -> afterInstallSteps(plan, toInstall));
+                }
             }
-        });
+        };
+        JIPipeQueuedRunnableExecutor.getInstance().getFinishedEventEmitter().subscribe(finishedListener);
         JIPipeDesktopRunExecuteUI.runInDialog(workbench, this, run);
     }
 
@@ -258,22 +270,38 @@ public class JIPipeDesktopCapabilityInstallDialog extends JDialog {
      * The after-install steps, run once the install run has finished (or
      * immediately when nothing had to be downloaded): the MCP re-enable when
      * this dialog unlocks it, the dialog close, and the store refresh.
+     *
+     * @param plan      the requirement plan of the requested capability
+     * @param toInstall the artifacts the install run actually submitted (or
+     *                  empty when nothing had to be downloaded)
      */
-    private void afterInstallSteps(JIPipeCapabilityRequirementPlan plan) {
+    private void afterInstallSteps(JIPipeCapabilityRequirementPlan plan, List<JIPipeRemoteArtifact> toInstall) {
         if (needsMcpReenable(plan)) {
-            // A cancelled download must not unlock MCP: the re-enable only when
-            // every capability the plan covered is actually available now.
-            boolean allAvailable = installTargetIds(plan).stream()
-                    .allMatch(id -> JIPipe.getCapabilities().getStatus(id)
-                            .state() == JIPipeCapabilityStatus.State.AVAILABLE);
-            if (allAvailable
+            // A cancelled or failed download must not unlock MCP: the re-enable
+            // only when every artifact the run submitted is local now. Service
+            // rows (MCP itself) carry no artifact, so the gate is on what the
+            // run DELIVERED - not on the capability status, which the re-enable
+            // itself would create.
+            boolean allLocal = toInstall.stream().allMatch(artifact ->
+                    JIPipe.getArtifacts().queryPreferredCachedArtifact(artifact.getFullId()) instanceof JIPipeLocalArtifact);
+            if (allLocal
                     && JIPipeDesktopAgentTermsDialog.ensureAccepted(this)) {
                 MCPApplicationSettings.getInstance().setEnable(true);
                 JIPipe.getSettings().saveLater();
             }
         }
-        setVisible(false);
+        closeDialog();
         refreshAfterInstall();
+    }
+
+    /**
+     * Hides the dialog and disposes it (unsubscribe from the artifact cache
+     * update events). Hiding first keeps any in-flight update callback from
+     * seeing a disposed window.
+     */
+    private void closeDialog() {
+        setVisible(false);
+        dispose();
     }
 
     /**
@@ -377,7 +405,7 @@ public class JIPipeDesktopCapabilityInstallDialog extends JDialog {
             rowsPanel.repaint();
             if (rowsPanel.getComponentCount() == 0) {
                 // Every row cancelled: nothing left to install.
-                setVisible(false);
+                closeDialog();
             }
         }
 
@@ -392,17 +420,26 @@ public class JIPipeDesktopCapabilityInstallDialog extends JDialog {
             }
             JIPipeArtifactRepositoryApplyInstallUninstallRun run =
                     new JIPipeArtifactRepositoryApplyInstallUninstallRun(List.of(artifact), Collections.emptyList());
-            JIPipeQueuedRunnableExecutor.getInstance().getFinishedEventEmitter().subscribeLambdaOnce((emitter, event) -> {
-                if (event.getRun() == run) {
-                    // The artifact may now be local: re-resolve this row's button
-                    // (it flips to "Already installed.") and refresh the store.
-                    // The finished event fires off the EDT; hop before the Swing work.
-                    SwingUtilities.invokeLater(() -> {
-                        updateInstallButtonState();
-                        refreshAfterInstall();
-                    });
+            // Subscribe first (the executor starts a queued run synchronously
+            // when the queue is empty). The listener survives foreign runs'
+            // finished events; it unsubscribes only on its own run.
+            JIPipeRunnable.FinishedEventListener finishedListener = new JIPipeRunnable.FinishedEventListener() {
+                @Override
+                public void onRunnableFinished(JIPipeRunnable.FinishedEvent event) {
+                    if (event.getRun() == run) {
+                        JIPipeQueuedRunnableExecutor.getInstance().getFinishedEventEmitter().unsubscribe(this);
+                        // The artifact may now be local: re-resolve this row's
+                        // button (it flips to "Already installed.") and refresh
+                        // the store. The hop keeps the Swing work on the EDT
+                        // regardless of which thread the executor emits from.
+                        SwingUtilities.invokeLater(() -> {
+                            updateInstallButtonState();
+                            refreshAfterInstall();
+                        });
+                    }
                 }
-            });
+            };
+            JIPipeQueuedRunnableExecutor.getInstance().getFinishedEventEmitter().subscribe(finishedListener);
             JIPipeDesktopRunExecuteUI.runInDialog(workbench, JIPipeDesktopCapabilityInstallDialog.this, run);
         }
 
@@ -428,16 +465,24 @@ public class JIPipeDesktopCapabilityInstallDialog extends JDialog {
          * resolved (disabled, "Already installed."), or nothing in the cache
          * (disabled, reason in the tooltip: the startup repository fetch may
          * have failed; reopening the dialog refreshes). A non-artifact choice
-         * (the MCP service row) is disabled with the reason that the re-enable
-         * step covers it: the button never dies silently.
+         * is disabled with a reason by provider kind: the re-enable step for
+         * a service row (MCP), a plain no-install note otherwise: the button
+         * never dies silently.
          */
         void updateInstallButtonState() {
-            JIPipeArtifactCapabilityProvider artifactProvider = artifactProviderOrNull();
-            if (artifactProvider == null) {
+            JIPipeCapabilityCandidate candidate = (JIPipeCapabilityCandidate) combo.getSelectedItem();
+            JIPipeCapabilityProvider provider = candidate == null
+                    ? null
+                    : JIPipe.getCapabilities().findProvider(candidate.providerId()).orElse(null);
+            if (provider == null || provider.getKind() != JIPipeProviderKind.ARTIFACT) {
                 rowInstall.setEnabled(false);
-                rowInstall.setToolTipText("No download needed: this row is enabled by the re-enable step.");
+                rowInstall.setToolTipText(provider != null && provider.getKind() == JIPipeProviderKind.SERVICE
+                        ? "No download needed: this row is enabled by the re-enable step."
+                        : "No download needed: this provider is satisfied without an artifact install.");
                 return;
             }
+            JIPipeArtifactCapabilityProvider artifactProvider =
+                    (JIPipeArtifactCapabilityProvider) provider;
             JIPipeArtifact artifact = JIPipe.getArtifacts()
                     .queryPreferredCachedArtifact(artifactProvider.getArtifactQueryPrefix() + ":*");
             if (artifact instanceof JIPipeRemoteArtifact) {
