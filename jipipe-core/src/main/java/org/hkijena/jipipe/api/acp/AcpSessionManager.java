@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -89,6 +90,15 @@ public class AcpSessionManager {
 
     /** Open handles, by the record's id. */
     private final ConcurrentHashMap<String, AcpSession> sessions = new ConcurrentHashMap<>();
+
+    /**
+     * Per-record ACP activity, by the record's id: the opening marker and the
+     * latest transcript activity. Volatile holder fields, because the writers
+     * (the ACP executor thread in {@link #open} and {@link #appendAndFanOut})
+     * and the readers ({@link #activitySnapshot}, EDT repaint ticks) never
+     * share a lock; a fresh snapshot per read is enough.
+     */
+    private final ConcurrentHashMap<String, RecordActivity> recordActivity = new ConcurrentHashMap<>();
 
     /** Panel-level consumers of transcript entries from any open session. */
     private final CopyOnWriteArrayList<Consumer<AcpTranscriptEntry>> updateConsumers = new CopyOnWriteArrayList<>();
@@ -251,6 +261,20 @@ public class AcpSessionManager {
      * @throws RuntimeException if the ACP session exchange fails
      */
     public AcpSession open(AcpSessionRecord record) {
+        // The opening marker is up for the whole ladder (connection reuse,
+        // session/new or session/load, reinject priming), so a snapshot taken
+        // while open runs reports OPENING. The finally keeps it down when the
+        // ladder throws; the sessions-map entry is only published on success.
+        RecordActivity openingMarker = recordActivity.computeIfAbsent(record.getId(), k -> new RecordActivity());
+        openingMarker.opening = true;
+        try {
+            return openOn(record);
+        } finally {
+            openingMarker.opening = false;
+        }
+    }
+
+    private AcpSession openOn(AcpSessionRecord record) {
         AcpLaunchConfig config = configResolver.apply(record.getLaunchConfigId());
         if (config == null) {
             throw new IllegalArgumentException("No launch config for id " + record.getLaunchConfigId());
@@ -401,6 +425,80 @@ public class AcpSessionManager {
     }
 
     /**
+     * The live handle of an open session record, or null when the record has
+     * no open handle (never opened, or its handle was closed). {@link #open}
+     * stores the handle in the sessions map and {@link AcpSession#close}
+     * removes it, so a returned handle is always live.
+     * <p>
+     * Read-only: adopt the handle, do not re-open the record (re-opening runs
+     * the restore ladder and would replace the live handle, interrupting an
+     * in-flight turn). Safe to call from the event dispatch thread.
+     *
+     * @param recordId the session record's id
+     * @return the live handle, or null
+     */
+    public AcpSession peekSession(String recordId) {
+        return recordId != null ? sessions.get(recordId) : null;
+    }
+
+    /**
+     * A read-only snapshot of the per-record activity of every OPEN session
+     * record: one {@link AcpSessionActivity} per open handle, in map order.
+     * The states are resolved with the priority
+     * {@link AcpSessionActivityState#AWAITING_PERMISSION} (the record's
+     * agent-side session id is in {@code acpSessionIdsWithPendingAsks}) over
+     * {@link AcpSessionActivityState#WORKING} (a prompt turn is in flight)
+     * over {@link AcpSessionActivityState#OPENING} (the open's restore ladder
+     * is still running) over {@link AcpSessionActivityState#IDLE}.
+     * <p>
+     * A copy, not a live view: a concurrent open or close between the
+     * snapshot and its use is harmless (the consumer re-queries). Thread-safe
+     * for reads from the event dispatch thread: the per-record state is held
+     * in volatile fields written by the ACP delivery and executor threads,
+     * and each snapshot is built fresh from the concurrent map.
+     *
+     * @param acpSessionIdsWithPendingAsks the agent-side session ids that
+     *                                     currently have a permission ask
+     *                                     waiting for the user (may be null
+     *                                     or empty)
+     * @return one activity entry per open record, never null (empty when no
+     * session is open)
+     */
+    public List<AcpSessionActivity> activitySnapshot(Set<String> acpSessionIdsWithPendingAsks) {
+        Set<String> pending = acpSessionIdsWithPendingAsks != null ? acpSessionIdsWithPendingAsks : Set.of();
+        List<AcpSessionActivity> snapshot = new ArrayList<>(sessions.size());
+        for (AcpSession handle : sessions.values()) {
+            AcpSessionRecord record = handle.getRecord();
+            RecordActivity activity = recordActivity.get(record.getId());
+            boolean opening = activity != null && activity.opening;
+            String agentSideSessionId = record.getAgentSideSessionId();
+            AcpSessionActivityState state;
+            String toolName = null;
+            long lastActivityMs = 0;
+            if (pending.contains(agentSideSessionId)) {
+                state = AcpSessionActivityState.AWAITING_PERMISSION;
+            } else if (handle.isTurnInFlight()) {
+                state = AcpSessionActivityState.WORKING;
+                if (activity != null) {
+                    toolName = activity.lastToolName;
+                    lastActivityMs = activity.lastActivityMs;
+                }
+            } else if (opening) {
+                state = AcpSessionActivityState.OPENING;
+            } else {
+                state = AcpSessionActivityState.IDLE;
+                if (activity != null) {
+                    lastActivityMs = activity.lastActivityMs;
+                }
+            }
+            AcpLaunchConfig config = configResolver.apply(record.getLaunchConfigId());
+            String agentName = config != null && config.getName() != null ? config.getName() : "agent";
+            snapshot.add(new AcpSessionActivity(record.getId(), agentName, state, toolName, lastActivityMs));
+        }
+        return snapshot;
+    }
+
+    /**
      * Closes every open session bound to a connection that just died: each
      * handle is self-disarmed without a {@code session/close} (the agent is
      * gone), a {@code NOTICE} entry is appended to its record, and the
@@ -539,12 +637,22 @@ public class AcpSessionManager {
      * is the single sink and each entry is delivered once. The fan-out runs
      * after the lock is released: it must not block, and a consumer that
      * throws is logged and kept.
+     * <p>
+     * Every entry also refreshes the record's per-record activity
+     * ({@link #recordActivity}): the entry's kind, its tool name, and the
+     * activity time, read by {@link #activitySnapshot(Set)}.
      */
     private void appendAndFanOut(AcpSessionRecord record, AcpTranscriptEntry entry) {
         synchronized (record) {
             record.getTranscript().add(entry);
             record.setUpdatedAtEpochMs(System.currentTimeMillis());
         }
+        // The single funnel for per-record activity: every transcript entry,
+        // on every delivery path, refreshes the holder the snapshot reads.
+        RecordActivity activity = recordActivity.computeIfAbsent(record.getId(), k -> new RecordActivity());
+        activity.lastKind = entry.type();
+        activity.lastToolName = entry.toolName();
+        activity.lastActivityMs = System.currentTimeMillis();
         fanOut(entry);
     }
 
@@ -651,6 +759,16 @@ public class AcpSessionManager {
 
         /** Once true, the update handler and all session calls are no-ops. */
         private final AtomicBoolean closed = new AtomicBoolean(false);
+
+        /**
+         * True while this handle's blocking prompt send is in flight. A
+         * per-record refinement of the engine-wide {@link AcpActivityPhase}
+         * (the same call site wraps both, so both stay in lockstep): the
+         * snapshot reports this record as WORKING while a turn of THIS handle
+         * runs, independent of other sessions on the same connection. Volatile:
+         * written on the prompt's background thread, read on the EDT.
+         */
+        private volatile boolean turnInFlight;
 
         AcpSession(AcpSessionRecord record, AcpConnection connection, String sessionId,
                    AcpPromptPrimer primer, AcpRestoreResult restoreResult,
@@ -815,6 +933,19 @@ public class AcpSessionManager {
         }
 
         /**
+         * Whether a prompt turn of this handle is currently in flight: true
+         * between the start of the blocking protocol send and its end (the
+         * finally guarantees the release even when the prompt throws). Read by
+         * the activity snapshot on the event dispatch thread; written on the
+         * prompt's background thread.
+         *
+         * @return true while this handle's prompt turn is running
+         */
+        public boolean isTurnInFlight() {
+            return turnInFlight;
+        }
+
+        /**
          * Sends one prompt turn to the session and blocks until the agent's
          * turn ends. The user's text is appended to the transcript before the
          * call (so a crash still shows what was asked); the agent's streamed
@@ -865,6 +996,11 @@ public class AcpSessionManager {
             // own (it serves the raw SDK client); this call site is the single
             // funnel for every prompt turn of every session.
             AcpActivityPhase.enter();
+            // The per-record turn flag (task 1): the same scope and thread
+            // discipline as the engine-wide phase above, but owned by THIS
+            // handle, so the activity snapshot can report which record is
+            // working even when several sessions share one connection.
+            turnInFlight = true;
             try {
                 connection.getClient().prompt(new AcpSchema.PromptRequest(sessionId, blocks));
             } catch (RuntimeException e) {
@@ -882,6 +1018,7 @@ public class AcpSessionManager {
                 throw e;
             } finally {
                 AcpActivityPhase.exit();
+                turnInFlight = false;
             }
         }
 
@@ -967,5 +1104,27 @@ public class AcpSessionManager {
     private AcpTranscriptEntry entry(String messageId, AcpTranscriptEntryType type, String text) {
         return new AcpTranscriptEntry(UUID.randomUUID().toString(), messageId, type, text,
                 null, null, null, null, null, null, null, null);
+    }
+
+    /**
+     * The per-record activity of one open session record, read by
+     * {@link #activitySnapshot(Set)}: whether the open's ladder is still
+     * running, the kind and tool name of the record's last transcript entry,
+     * and the time of that entry. Every field is volatile: the writes come
+     * from the ACP delivery and executor threads, the reads from the event
+     * dispatch thread, and a stale mix of fields is harmless (the snapshot
+     * is rebuilt fresh on each read). The holders are deliberately not
+     * removed on close: a closed record is simply absent from the snapshot
+     * (it iterates the sessions map, not this one).
+     */
+    private static final class RecordActivity {
+        /** The record's {@code open} restore ladder is still running. */
+        volatile boolean opening;
+        /** The kind of the record's last transcript entry, or null. */
+        volatile AcpTranscriptEntryType lastKind;
+        /** The tool name of the record's last transcript entry, or null. */
+        volatile String lastToolName;
+        /** Epoch milliseconds of the record's last transcript entry, 0 when it has none. */
+        volatile long lastActivityMs;
     }
 }

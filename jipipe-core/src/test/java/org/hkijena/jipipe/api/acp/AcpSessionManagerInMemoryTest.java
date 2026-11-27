@@ -15,7 +15,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -447,5 +450,130 @@ class AcpSessionManagerInMemoryTest {
         assertTrue(r.getTranscript().stream().anyMatch(e ->
                 e.type() == AcpTranscriptEntryType.NOTICE && "Agent connection ended".equals(e.text())));
         assertThrows(IllegalStateException.class, () -> handle.sendPrompt("after death"));
+    }
+
+    /**
+     * Builds and starts a mock agent that holds EVERY prompt's answer on the
+     * given latch: the prompt is recorded (so the manager's blocking send is
+     * observably in flight) but answered only when the test releases the
+     * latch. The released turn streams one agent-message update (the given
+     * text) before it ends.
+     */
+    private static MockAcpAgent gatedMockAgent(InMemoryTransportPair pair, CountDownLatch release, String echo) {
+        AtomicReference<MockAcpAgent> self = new AtomicReference<>();
+        MockAcpAgent agent = MockAcpAgent.builder(pair.agentTransport())
+                .promptResponse(request -> {
+                    // The turn ends only when the test releases it; the latch
+                    // wait runs on the agent's handler thread, so the client
+                    // stays blocked inside prompt() until then.
+                    try {
+                        assertTrue(release.await(5, TimeUnit.SECONDS),
+                                "the test must release the held prompt before its timeout");
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(e);
+                    }
+                    self.get().sendSessionUpdate(request.sessionId(),
+                            new AcpSchema.AgentMessageChunk(new AcpSchema.TextContent("text", echo, null, null), null));
+                    return AcpSchema.PromptResponse.endTurn();
+                })
+                .build();
+        self.set(agent);
+        agent.start();
+        return agent;
+    }
+
+    /**
+     * {@code peekSession} returns the live handle while the record is open and
+     * null once the handle is closed (close removes the handle from the
+     * manager's map, so a returned handle is always live).
+     */
+    @Test
+    void peekSessionReturnsTheLiveHandleAndNullAfterClose(@TempDir Path cwd) {
+        InMemoryTransportPair pair = InMemoryTransportPair.create();
+        mockAgent(pair, "peek");
+        AcpConnection connection = buildConnection(pair);
+        AcpSessionManager mgr = manager(connection, cwd);
+        AcpSessionRecord r = record(cwd, false);
+        AcpSessionManager.AcpSession handle = mgr.open(r);
+
+        assertEquals(handle, mgr.peekSession(r.getId()),
+                "peekSession must return the live handle while the record is open");
+        handle.close();
+        assertNull(mgr.peekSession(r.getId()),
+                "peekSession must return null once the handle is closed");
+    }
+
+    /**
+     * A prompt turn drives the record's snapshot state to WORKING while the
+     * agent's answer is held on a latch, back to IDLE after it is released
+     * (with a last-activity timestamp stamped by the turn's entries). The
+     * snapshot is read off the calling thread, the way the EDT will read it.
+     */
+    @Test
+    void turnInFlightDrivesTheWorkingStateInTheSnapshot(@TempDir Path cwd) throws Exception {
+        InMemoryTransportPair pair = InMemoryTransportPair.create();
+        CountDownLatch release = new CountDownLatch(1);
+        gatedMockAgent(pair, release, "working");
+        AcpConnection connection = buildConnection(pair);
+        AcpSessionManager mgr = manager(connection, cwd);
+        AcpSessionRecord r = record(cwd, false);
+        AcpSessionManager.AcpSession handle = mgr.open(r);
+
+        // The turn blocks until the latch releases: the manager's blocking
+        // protocol send is observably in flight on the background thread.
+        Thread promptThread = new Thread(() -> handle.sendPrompt("hold on"));
+        promptThread.start();
+        try {
+            waitUntil(handle::isTurnInFlight);
+            List<AcpSessionActivity> snapshot = mgr.activitySnapshot(Set.of());
+            AcpSessionActivity activity = snapshot.stream()
+                    .filter(a -> r.getId().equals(a.recordId()))
+                    .findFirst().orElseThrow();
+            assertEquals(AcpSessionActivityState.WORKING, activity.state(),
+                    "a held turn must be reported as WORKING in the snapshot");
+
+            release.countDown();
+        } finally {
+            promptThread.join();
+        }
+        waitUntil(() -> !handle.isTurnInFlight());
+        AcpSessionActivity activity = mgr.activitySnapshot(Set.of()).stream()
+                .filter(a -> r.getId().equals(a.recordId()))
+                .findFirst().orElseThrow();
+        assertEquals(AcpSessionActivityState.IDLE, activity.state(),
+                "a finished turn must be reported as IDLE in the snapshot");
+        assertTrue(activity.lastActivityMs() > 0,
+                "the turn's transcript entries must stamp the record's last activity time");
+        handle.close();
+    }
+
+    /**
+     * A record whose agent-side session id is in the pending-asks set is
+     * reported as AWAITING_PERMISSION by the snapshot; the same record
+     * WITHOUT the pending id is not (its turn-less state stays below the
+     * ask's priority).
+     */
+    @Test
+    void pendingAsksUpgradeTheStateToAwaitingPermission(@TempDir Path cwd) {
+        InMemoryTransportPair pair = InMemoryTransportPair.create();
+        mockAgent(pair, "ask");
+        AcpConnection connection = buildConnection(pair);
+        AcpSessionManager mgr = manager(connection, cwd);
+        AcpSessionRecord r = record(cwd, false);
+        mgr.open(r);
+        String acpId = r.getAgentSideSessionId();
+        assertNotNull(acpId, "opening the session must assign the agent-side id");
+
+        AcpSessionActivity withAsk = mgr.activitySnapshot(Set.of(acpId)).stream()
+                .filter(a -> r.getId().equals(a.recordId()))
+                .findFirst().orElseThrow();
+        assertEquals(AcpSessionActivityState.AWAITING_PERMISSION, withAsk.state(),
+                "a pending permission ask must upgrade the record's state");
+        AcpSessionActivity withoutAsk = mgr.activitySnapshot(Set.of()).stream()
+                .filter(a -> r.getId().equals(a.recordId()))
+                .findFirst().orElseThrow();
+        assertNotEquals(AcpSessionActivityState.AWAITING_PERMISSION, withoutAsk.state(),
+                "without the pending id the record's state must not be AWAITING_PERMISSION");
     }
 }
