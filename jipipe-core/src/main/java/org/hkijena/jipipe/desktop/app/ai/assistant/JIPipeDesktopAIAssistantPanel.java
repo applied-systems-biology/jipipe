@@ -45,6 +45,7 @@ import org.hkijena.jipipe.api.acp.AcpPromptSubmission;
 import org.hkijena.jipipe.desktop.app.chat.api.AcpChatContext;
 import org.hkijena.jipipe.desktop.app.chat.ui.JIPipeDesktopAcpChatUI;
 import org.hkijena.jipipe.desktop.app.chat.ui.JIPipeDesktopChatUsage;
+import org.hkijena.jipipe.desktop.commons.components.ai.JIPipeDesktopAgentTermsDialog;
 import org.hkijena.jipipe.desktop.commons.dialogs.Button;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
@@ -501,11 +502,18 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
      * Hands the current conversation over to the agent of {@code config}: a
      * new session record that carries the current transcript (the new agent
      * is primed with it), opened like any other session. The old session
-     * stays in the list, unchanged and closed.
+     * stays in the list, unchanged and closed. The agent terms gate runs
+     * first; declining it leaves the current session open and performs no
+     * transfer.
      *
      * @param config the chosen agent's launch config (never null)
      */
     private void handOverTo(AcpLaunchConfig config) {
+        // The terms are the back-off switch for agent sessions: asked once,
+        // persisted; declining aborts the transfer before anything happens.
+        if (!JIPipeDesktopAgentTermsDialog.ensureAccepted(getDesktopProjectWorkbench().getWindow())) {
+            return;
+        }
         if (config == null || config.getId() == null || config.getId().isBlank()) {
             return;
         }
@@ -608,13 +616,43 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     /**
      * Starts a new session with the given agent launch config: creates the
      * record, adds it to the project (persisted with the project), and opens
-     * it (blocking, on a background job).
+     * it (blocking, on a background job). The agent terms gate runs
+     * first; declining it performs no session start at all (the view is left
+     * unchanged, unlike a blank or null config which shows the session list).
      * <p>
      * Must be called on the EDT.
      *
      * @param config the agent's launch config (from the agent picker), may be
      *               null (the session list is shown instead)
      */
+    public void startNewSession(AcpLaunchConfig config) {
+        // The terms are the back-off switch for agent sessions: asked once,
+        // persisted; declining aborts the session start before anything
+        // happens.
+        if (!JIPipeDesktopAgentTermsDialog.ensureAccepted(getDesktopProjectWorkbench().getWindow())) {
+            return;
+        }
+        if (config == null || config.getId() == null || config.getId().isBlank()) {
+            showSessionList();
+            return;
+        }
+        if (!ensureProjectDirectoryForAgent()) {
+            showSessionList();
+            return;
+        }
+        // Remember the agent so the next "New session" defaults to it.
+        AIApplicationSettings.getInstance().setLastAcpAgent(config.getId());
+        AcpSessionRecord record = AcpSessionRecord.create(
+                UUID.randomUUID().toString(),
+                "New session",
+                config.getId(),
+                cwd().toString());
+        getProject().getAiSessions().add(record);
+        getDesktopProjectWorkbench().setProjectModified(true);
+        sessionListPanel.refresh();
+        openSession(record);
+    }
+
     /**
      * Ensures the agent will work in a project directory: an UNSAVED project
      * has no work directory, so the session cwd falls back to a GLOBAL
@@ -644,28 +682,6 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
             return getProject() != null && getProject().getWorkDirectory() != null;
         }
         return !choice.isEmpty() && choice.get() == anyway;
-    }
-
-    public void startNewSession(AcpLaunchConfig config) {
-        if (config == null || config.getId() == null || config.getId().isBlank()) {
-            showSessionList();
-            return;
-        }
-        if (!ensureProjectDirectoryForAgent()) {
-            showSessionList();
-            return;
-        }
-        // Remember the agent so the next "New session" defaults to it.
-        AIApplicationSettings.getInstance().setLastAcpAgent(config.getId());
-        AcpSessionRecord record = AcpSessionRecord.create(
-                UUID.randomUUID().toString(),
-                "New session",
-                config.getId(),
-                cwd().toString());
-        getProject().getAiSessions().add(record);
-        getDesktopProjectWorkbench().setProjectModified(true);
-        sessionListPanel.refresh();
-        openSession(record);
     }
 
     /**
