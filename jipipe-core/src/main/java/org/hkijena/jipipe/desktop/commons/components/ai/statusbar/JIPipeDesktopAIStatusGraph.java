@@ -518,24 +518,27 @@ public class JIPipeDesktopAIStatusGraph extends JPanel implements MCPStatusEvent
         return text;
     }
 
-    /** The ACP overlay line for one open session record. */
-    private static String acpText(AcpSessionActivity activity) {
+    /**
+     * The ACP overlay line for one open session record. Package-private: the
+     * state-to-wording contract is pinned by the selector test. An expression
+     * switch (no {@code default}): the enum's four states each name their own
+     * line, so a newly added state is a compile error rather than a silent
+     * "working".
+     */
+    static String acpText(AcpSessionActivity activity) {
         String agent = activity.agentName() != null && !activity.agentName().isBlank()
                 ? activity.agentName() : "agent";
-        switch (activity.state()) {
-            case WORKING:
-                // The tool name (when the record carries one) names what the
-                // agent is currently running.
-                if (activity.toolName() != null && !activity.toolName().isBlank()) {
-                    return "ACP " + agent + ": working: " + activity.toolName();
-                }
-                return "ACP " + agent + ": working";
-            case AWAITING_PERMISSION:
-                return "ACP " + agent + ": awaiting your answer";
-            case OPENING:
-            default:
-                return "ACP " + agent + ": working";
-        }
+        // The tool name (when the record carries one) names what the agent is
+        // currently running.
+        String working = activity.toolName() != null && !activity.toolName().isBlank()
+                ? "ACP " + agent + ": working: " + activity.toolName()
+                : "ACP " + agent + ": working";
+        return switch (activity.state()) {
+            case WORKING -> working;
+            case AWAITING_PERMISSION -> "ACP " + agent + ": awaiting your answer";
+            case OPENING -> "ACP " + agent + ": working";
+            case IDLE -> "ACP " + agent + ": idle";
+        };
     }
 
     /**

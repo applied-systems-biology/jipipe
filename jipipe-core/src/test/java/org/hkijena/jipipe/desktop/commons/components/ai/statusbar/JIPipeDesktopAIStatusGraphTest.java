@@ -1,5 +1,7 @@
 package org.hkijena.jipipe.desktop.commons.components.ai.statusbar;
 
+import org.hkijena.jipipe.api.acp.AcpSessionActivity;
+import org.hkijena.jipipe.api.acp.AcpSessionActivityState;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -49,5 +51,28 @@ class JIPipeDesktopAIStatusGraphTest {
                 new JIPipeDesktopAIStatusGraph.StatusCandidate(false, 5000, "ACP Claude: idle");
         assertEquals("ACP Claude: idle", JIPipeDesktopAIStatusGraph.latestStatusLine(
                 List.of(older, newer)));
+    }
+
+    @Test
+    void idleAcpSessionRendersIdleAndLosesToInProgress() {
+        AcpSessionActivity idleActivity =
+                new AcpSessionActivity("rec-1", "Claude", AcpSessionActivityState.IDLE, null, 1000);
+
+        // An open-but-quiet session says idle, never working.
+        assertEquals("ACP Claude: idle", JIPipeDesktopAIStatusGraph.acpText(idleActivity));
+
+        // A candidate list with only the IDLE entry (a finished candidate)
+        // yields the idle wording as the line.
+        JIPipeDesktopAIStatusGraph.StatusCandidate idleCandidate =
+                new JIPipeDesktopAIStatusGraph.StatusCandidate(false, idleActivity.lastActivityMs(),
+                        JIPipeDesktopAIStatusGraph.acpText(idleActivity));
+        assertEquals("ACP Claude: idle", JIPipeDesktopAIStatusGraph.latestStatusLine(
+                List.of(idleCandidate)));
+
+        // The same IDLE candidate loses to any in-progress candidate.
+        JIPipeDesktopAIStatusGraph.StatusCandidate inProgress =
+                new JIPipeDesktopAIStatusGraph.StatusCandidate(true, 2000, "AI: R");
+        assertEquals("AI: R", JIPipeDesktopAIStatusGraph.latestStatusLine(
+                List.of(idleCandidate, inProgress)));
     }
 }
