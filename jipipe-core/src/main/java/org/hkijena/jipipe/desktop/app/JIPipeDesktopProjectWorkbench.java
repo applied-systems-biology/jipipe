@@ -876,7 +876,8 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
      * permission ask sink; a front tab without an AI panel detaches the
      * sink so asks fall back to the floating dialog. The AI dock reveals
      * when the show-dock-for-active-sessions setting is on and a session is
-     * current.
+     * current. Exactly these three UIs host an AI panel; add a branch here
+     * when a new host appears.
      */
     private void onDocumentTabSelectionChanged() {
         Component content = documentTabPane.getCurrentContent();

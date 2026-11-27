@@ -220,6 +220,17 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     private final Consumer<AcpTranscriptEntry> transcriptSink = this::update;
 
     /**
+     * This panel's metadata sink on the shared session manager, held as a
+     * stable object so the add (constructor) and the remove ({@link #dispose()})
+     * use the SAME reference (the same stable-reference rule as
+     * {@link #transcriptSink}: a fresh method reference each call would not
+     * match and the listener would leak). It re-evaluates the chat's busy
+     * state when the active record's turn ends; see
+     * {@link #onAcpMetadataChange}.
+     */
+    private final Consumer<String> metadataSink = this::onAcpMetadataChange;
+
+    /**
      * The ACP session id of the ask currently rendered as the inline
      * permission card, or null. The card belongs to one session: it is
      * cleared on an answer, on a revoke (cancel/death), and on a session
@@ -246,6 +257,15 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         // filters by its own active record (see update). The same reference is
         // removed in dispose().
         workbench.addAcpSessionListener(transcriptSink);
+        // This panel's metadata sink: the shared session manager fans a
+        // record's id out when its agent-side metadata changes and when one
+        // of its prompt turns ends; this panel filters by its own active
+        // record and re-evaluates the chat's busy state (an adopted panel
+        // learns the shared handle's turn has finished this way). The runtime
+        // already exists here (addAcpSessionListener created it), so this
+        // subscription creates no new side effect. The same reference is
+        // removed in dispose().
+        workbench.getAcpAgentRuntime().getSessions().onMetadataChange(metadataSink);
         // This panel renders permission asks inline in its chat while it shows
         // the asked session (RooCode-style); the presenter falls back to the
         // floating dialog when no panel matches. The presenter is created with
@@ -539,10 +559,41 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     /**
      * The chat's busy state: true while a prompt turn is in flight, or while
      * the active session is still being opened (the handle does not exist
-     * yet, so a prompt cannot be sent).
+     * yet, so a prompt cannot be sent), or while the shared handle's own
+     * turn is in flight (the session was adopted from another panel that is
+     * streaming a turn on the same handle: sending a second concurrent
+     * prompt on it would be a protocol error).
      */
     private boolean isBusy() {
-        return promptInFlight.get() || openCount.get() > 0;
+        AcpSessionManager.AcpSession handle = activeHandle.get();
+        return promptInFlight.get() || openCount.get() > 0
+                || (handle != null && handle.isTurnInFlight());
+    }
+
+    /**
+     * A session record's metadata changed (or one of its prompt turns ended)
+     * on the shared session manager. When the record is this panel's active
+     * one, re-evaluate the chat's busy state: the turn-end event is how an
+     * adopted panel learns that the shared handle's in-flight turn (started
+     * by the other panel) has finished. Runs on the SDK's update-delivery
+     * thread or the prompt-sending thread: the EDT hop mirrors
+     * {@code JIPipeDesktopAcpSessionListPanel.onSessionMetadata}. Re-setting
+     * the SAME handle re-runs the chat UI's busy refresh without resetting
+     * the session controls' state (a null-then-re-set would).
+     *
+     * @param recordId the changed session record's id
+     */
+    private void onAcpMetadataChange(String recordId) {
+        SwingUtilities.invokeLater(() -> {
+            AcpSessionRecord record = activeRecord;
+            if (record == null || !record.getId().equals(recordId)) {
+                return;
+            }
+            AcpSessionManager.AcpSession handle = activeHandle.get();
+            if (handle != null) {
+                chatUI.setSessionControls(handle);
+            }
+        });
     }
 
     /**
@@ -1065,6 +1116,16 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
 
     public void dispose() {
         workbench.removeAcpSessionListener(transcriptSink);
+        // Unregister this panel's metadata sink from the shared session
+        // manager (the same stable reference the constructor added), so a
+        // disposed panel neither leaks its component tree through the
+        // consumer list nor re-evaluates its chat busy state on later
+        // turn-end events. Null-safe: peek (not get) so dispose never builds
+        // a runtime as a side effect.
+        AcpAgentRuntime runtime = workbench.peekAcpAgentRuntime();
+        if (runtime != null) {
+            runtime.getSessions().removeMetadataChange(metadataSink);
+        }
         // The session list card holds its own metadata sink on the shared
         // session manager: dispose it with this panel, so a disposed editor
         // UI leaves no ghost repaint sink behind (the panels are created and

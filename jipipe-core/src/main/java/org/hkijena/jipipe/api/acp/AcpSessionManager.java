@@ -160,10 +160,14 @@ public class AcpSessionManager {
      * Registers a panel-level consumer that receives the id of every session
      * record whose agent-side metadata changed outside the transcript: the
      * agent-set title and activity time ({@code session_info_update}) and the
-     * other control-plane updates the handle captures. Fired after the state
+     * other control-plane updates the handle captures. Also fired when a
+     * prompt turn ends (the handle's in-flight flag cleared), so views that
+     * derive their busy state from a shared handle can re-evaluate it.
+     * Fired after the state
      * changed, so a consumer reading the record sees the new values. The
      * consumer runs on the SDK's update-delivery thread (the same thread the
-     * {@link #onUpdate} consumers run on): it must not block and must hop to
+     * {@link #onUpdate} consumers run on), or on the prompt-sending thread
+     * for the turn-end event: it must not block and must hop to
      * the event dispatch thread before touching Swing.
      *
      * @param consumer the record-id consumer
@@ -1019,6 +1023,13 @@ public class AcpSessionManager {
             } finally {
                 AcpActivityPhase.exit();
                 turnInFlight = false;
+                // The turn just ended: tell the metadata subscribers (the
+                // shared session list re-renders, the AI assistant panels
+                // re-evaluate their busy state, because the shared handle's
+                // in-flight turn may have un-busy-ed them). Reuses the
+                // session_info_update fan-out path; see
+                // AcpSessionManager#onMetadataChange.
+                fanOutMetadata(record.getId());
             }
         }
 

@@ -571,47 +571,27 @@ public class JIPipeDesktopAIStatusGraph extends JPanel implements MCPStatusEvent
         int chipHeight = fontMetrics.getHeight() + 2 * CHIP_V_PADDING;
         int chipY = baseline - fontMetrics.getAscent() - CHIP_V_PADDING;
 
-        List<String> chips = new ArrayList<>(3);
-        boolean llmActive = false;
-        boolean mcpActive = false;
-        boolean acpActive = false;
-
+        MicroserviceState embeddingState = null;
         JIPipeAIServiceComponent aiService = JIPipe.getInstance().getAiService();
         if (aiService != null) {
-            MicroserviceState embeddingState = aiService.getEmbeddingModelStatus();
-            if (embeddingState == MicroserviceState.Ready || embeddingState == MicroserviceState.Starting) {
-                chips.add("LLM");
-                llmActive = currentPhase == LLMActivityPhase.Embedding;
-            }
+            embeddingState = aiService.getEmbeddingModelStatus();
         }
-
-        JIPipeDesktopMCPIntegration.StatusSnapshot snapshot = JIPipeDesktopMCPIntegration.currentSnapshot();
-        if (snapshot.state() != JIPipeDesktopMCPIntegration.LayerState.Off) {
-            chips.add("MCP");
-            mcpActive = currentPhase == LLMActivityPhase.ToolCall;
-        }
-
-        if (acpClientAvailable()) {
-            chips.add("ACP");
-            if (acpActivity != null) {
-                for (AcpSessionActivity activity : acpActivity) {
-                    if (activity != null && activity.state() != null && activity.state() != AcpSessionActivityState.IDLE) {
-                        acpActive = true;
-                        break;
-                    }
-                }
-            }
-        }
+        List<BadgeChip> chips = assembleBadges(
+                embeddingState,
+                JIPipeDesktopMCPIntegration.currentLayerState(),
+                acpClientAvailable(),
+                currentPhase == LLMActivityPhase.Embedding,
+                currentPhase == LLMActivityPhase.ToolCall,
+                acpActivity);
 
         int x = TEXT_X;
-        for (int i = 0; i < chips.size(); i++) {
-            int chipWidth = fontMetrics.stringWidth(chips.get(i)) + 2 * CHIP_H_PADDING;
+        for (BadgeChip chip : chips) {
+            int chipWidth = fontMetrics.stringWidth(chip.label()) + 2 * CHIP_H_PADDING;
             if (x + chipWidth > width - PADDING) {
                 break; // the row ran out of space: omit the remaining chips
             }
-            boolean active = i == 0 ? llmActive : (i == 1 ? mcpActive : acpActive);
             int arc = Math.min(CHIP_ARC, chipHeight);
-            if (active) {
+            if (chip.active()) {
                 g2d.setColor(theme.getPrimaryColor());
                 g2d.fillRoundRect(x, chipY, chipWidth, chipHeight, arc, arc);
                 g2d.setColor(theme.getTextForeground());
@@ -620,9 +600,67 @@ public class JIPipeDesktopAIStatusGraph extends JPanel implements MCPStatusEvent
                 g2d.drawRoundRect(x, chipY, chipWidth, chipHeight, arc, arc);
                 g2d.setColor(theme.getTextMuted());
             }
-            g2d.drawString(chips.get(i), x + CHIP_H_PADDING, baseline);
+            g2d.drawString(chip.label(), x + CHIP_H_PADDING, baseline);
             x += chipWidth + CHIP_H_PADDING;
         }
+    }
+
+    /**
+     * One badge chip: its measured label and its OWN active flag. The flag
+     * travels with the chip (never is derived from the chip's position in
+     * the row): when an earlier chip is omitted, the flags of the later
+     * chips must not shift (that shift was the bug the active highlight
+     * vanished with).
+     */
+    record BadgeChip(String label, boolean active) {
+    }
+
+    /**
+     * Assembles the badge chips in fixed order LLM, MCP, ACP: which chips
+     * exist and whether each is active. The active flag belongs to the
+     * feature the chip represents, independent of which other chips are
+     * shown. Headless and pure (enums, booleans, the activity record list
+     * in), so the shown/active predicates are testable without a component.
+     *
+     * @param embeddingState   the LLM embedding model's state, or null when
+     *                         there is no AI service component (no LLM chip)
+     * @param mcpState         the MCP layer's state (no MCP chip when Off)
+     * @param acpClientAvailable the ACP client capability's AVAILABLE state
+     *                         (no ACP chip when false)
+     * @param llmActive        the LLM chip's active flag (the embedding phase
+     *                         is the current tracker phase)
+     * @param mcpActive        the MCP chip's active flag (the tool-call phase
+     *                         is the current tracker phase)
+     * @param acpActivities    the ACP activity snapshot (any session not idle
+     *                         makes the ACP chip active), or null for none
+     * @return the chips to render, in order (possibly empty)
+     */
+    static List<BadgeChip> assembleBadges(MicroserviceState embeddingState,
+                                          JIPipeDesktopMCPIntegration.LayerState mcpState,
+                                          boolean acpClientAvailable,
+                                          boolean llmActive,
+                                          boolean mcpActive,
+                                          List<AcpSessionActivity> acpActivities) {
+        List<BadgeChip> chips = new ArrayList<>(3);
+        if (embeddingState == MicroserviceState.Ready || embeddingState == MicroserviceState.Starting) {
+            chips.add(new BadgeChip("LLM", llmActive));
+        }
+        if (mcpState != JIPipeDesktopMCPIntegration.LayerState.Off) {
+            chips.add(new BadgeChip("MCP", mcpActive));
+        }
+        if (acpClientAvailable) {
+            boolean acpActive = false;
+            if (acpActivities != null) {
+                for (AcpSessionActivity activity : acpActivities) {
+                    if (activity != null && activity.state() != null && activity.state() != AcpSessionActivityState.IDLE) {
+                        acpActive = true;
+                        break;
+                    }
+                }
+            }
+            chips.add(new BadgeChip("ACP", acpActive));
+        }
+        return chips;
     }
 
     /** Whether the ACP client capability resolves AVAILABLE (the ACP badge's shown state). */
