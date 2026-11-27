@@ -12,7 +12,7 @@ import org.hkijena.jipipe.api.nodes.database.embeddings.JIPipeEmbeddingDatabase;
 import org.hkijena.jipipe.api.service.JIPipeService;
 import org.hkijena.jipipe.api.service.JIPipeServiceInitializationSettings;
 import org.hkijena.jipipe.api.service.JIPipeServiceMode;
-import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
+import org.hkijena.jipipe.plugins.ai.EmbeddingApplicationSettings;
 import org.hkijena.jipipe.plugins.ai.environments.EmbeddingModelEnvironment;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeExtensionApplicationSettings;
 import org.hkijena.jipipe.utils.StringUtils;
@@ -256,7 +256,7 @@ public class BuildEmbeddingDbCommand {
         // the runtime consumes the built database unchanged. Must run after
         // the boot: the derivation needs the artifact registry.
         if (StringUtils.isNullOrEmpty(modelId)) {
-            EmbeddingModelEnvironment environment = AIApplicationSettings.getInstance().getEmbeddingModelEnvironment();
+            EmbeddingModelEnvironment environment = EmbeddingApplicationSettings.getInstance().getEmbeddingModelEnvironment();
             modelId = environment.deriveModelId();
         }
         if (StringUtils.isNullOrEmpty(modelId)) {
