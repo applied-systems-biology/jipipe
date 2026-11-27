@@ -163,10 +163,57 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
      * session was switched). Must be called on the EDT.
      */
     public void clearPermissionCard() {
+        clearCardOfKind("permission");
+    }
+
+    /**
+     * Shows the inline elicitation card (the pending question) in the same
+     * slot the permission card uses: both are the last thing in the
+     * conversation, and an agent asks one thing at a time. Any previously
+     * shown card is replaced. Must be called on the EDT.
+     *
+     * @param card the card component (built by the assistant panel)
+     */
+    public void showElicitationCard(JComponent card) {
+        showCard(card, "elicitation");
+    }
+
+    /**
+     * Removes the inline elicitation card, but only when one is shown: a
+     * permission card must survive a stale elicitation clear. Must be called
+     * on the EDT.
+     */
+    public void clearElicitationCard() {
+        clearCardOfKind("elicitation");
+    }
+
+    /**
+     * Shows one card in the slot, tagged with its kind so the clear methods
+     * only remove their own kind.
+     */
+    private void showCard(JComponent card, String kind) {
+        card.putClientProperty("cardKind", kind);
         permissionCardSlot.removeAll();
-        permissionCardSlot.setVisible(false);
+        permissionCardSlot.add(card, BorderLayout.CENTER);
+        permissionCardSlot.setVisible(true);
         permissionCardSlot.revalidate();
         permissionCardSlot.repaint();
+    }
+
+    /**
+     * Removes the slot's card when it is of the given kind (the client
+     * property set by {@link #showCard}).
+     */
+    private void clearCardOfKind(String kind) {
+        for (Component component : permissionCardSlot.getComponents()) {
+            if (kind.equals(((JComponent) component).getClientProperty("cardKind"))) {
+                permissionCardSlot.removeAll();
+                permissionCardSlot.setVisible(false);
+                permissionCardSlot.revalidate();
+                permissionCardSlot.repaint();
+                return;
+            }
+        }
     }
 
     /**

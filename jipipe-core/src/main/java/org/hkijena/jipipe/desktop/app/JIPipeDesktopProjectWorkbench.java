@@ -64,6 +64,7 @@ import org.hkijena.jipipe.desktop.app.documentation.JIPipeDesktopAlgorithmCompen
 import org.hkijena.jipipe.desktop.app.documentation.JIPipeDesktopWelcomePanel;
 import org.hkijena.jipipe.api.acp.AcpAttachment;
 import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAIAssistantPanel;
+import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAcpElicitationPresenter;
 import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAcpPermissionPresenter;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.flavors.compartments.JIPipeDesktopCompartmentsGraphEditorUI;
@@ -234,6 +235,14 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
      * manager; disposed in {@link #dispose()} with the runtime.
      */
     private JIPipeDesktopAcpPermissionPresenter acpPermissionPresenter;
+
+    /**
+     * The desktop elicitation presenter (the agent's {@code elicitation/create}
+     * questions): created with the permission presenter, wired into the
+     * runtime's connection manager the same way; disposed in
+     * {@link #dispose()} with the runtime.
+     */
+    private JIPipeDesktopAcpElicitationPresenter acpElicitationPresenter;
     /**
      * The short-lived daemon thread running this workbench's ACP runtime
      * shutdown (set by {@link #dispose()}). Exposed so an orderly app-exit
@@ -819,6 +828,8 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
             // any already live - routes its permission prompts through it.
             acpPermissionPresenter = new JIPipeDesktopAcpPermissionPresenter(this);
             acpAgentRuntime.getConnections().setPermissionPresenter(acpPermissionPresenter);
+            acpElicitationPresenter = new JIPipeDesktopAcpElicitationPresenter(this);
+            acpAgentRuntime.getConnections().setElicitationPresenter(acpElicitationPresenter);
             acpAgentRuntime.getSessions().onUpdate(entry -> {
                 for (Consumer<AcpTranscriptEntry> listener : acpSessionListeners) {
                     try {
@@ -842,6 +853,14 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
     }
 
     /**
+     * @return the desktop elicitation presenter (created with the runtime), or
+     * null when the runtime was never created on this workbench
+     */
+    public JIPipeDesktopAcpElicitationPresenter getAcpElicitationPresenter() {
+        return acpElicitationPresenter;
+    }
+
+    /**
      * The ACP agent runtime of this workbench WITHOUT creating it: the live
      * runtime when the AI panel has already built one, or null otherwise. The
      * monitor page uses this to list the active ACP connections and open
@@ -857,9 +876,9 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
 
     /**
      * The ACP activity snapshot for the status overlay: the session manager's
-     * per-record states with pending permission asks upgraded to
-     * AWAITING_PERMISSION. Empty when the runtime was never created (AI off or
-     * no AI panel used yet); never null.
+     * per-record states with pending permission asks AND pending elicitations
+     * upgraded to AWAITING_PERMISSION. Empty when the runtime was never
+     * created (AI off or no AI panel used yet); never null.
      */
     public List<AcpSessionActivity> getAcpActivitySnapshot() {
         AcpAgentRuntime runtime = peekAcpAgentRuntime();
@@ -867,7 +886,13 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
             return List.of();
         }
         JIPipeDesktopAcpPermissionPresenter presenter = getAcpPermissionPresenter();
-        Set<String> pending = presenter != null ? presenter.pendingAcpSessionIds() : Set.of();
+        Set<String> pending = presenter != null
+                ? new HashSet<>(presenter.pendingAcpSessionIds())
+                : new HashSet<>();
+        JIPipeDesktopAcpElicitationPresenter elicitationPresenter = getAcpElicitationPresenter();
+        if (elicitationPresenter != null) {
+            pending.addAll(elicitationPresenter.pendingAcpSessionIds());
+        }
         return runtime.getSessions().activitySnapshot(pending);
     }
 
@@ -2099,6 +2124,10 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
             if (acpPermissionPresenter != null) {
                 acpPermissionPresenter.dispose();
                 acpPermissionPresenter = null;
+            }
+            if (acpElicitationPresenter != null) {
+                acpElicitationPresenter.dispose();
+                acpElicitationPresenter = null;
             }
             Thread shutdown = new Thread(() -> runtime.shutdown(), "ACP shutdown");
             shutdown.setDaemon(true);

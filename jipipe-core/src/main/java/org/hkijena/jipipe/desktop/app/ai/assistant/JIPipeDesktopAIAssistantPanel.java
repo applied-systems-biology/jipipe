@@ -79,6 +79,7 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import com.agentclientprotocol.sdk.spec.AcpSchema.CreateElicitationRequest;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PermissionOption;
 import com.agentclientprotocol.sdk.spec.AcpSchema.ToolCallUpdate;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -115,7 +116,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * synchronously, so they are only called on the EDT (here).
  */
 public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbenchPanel
-        implements JIPipeDesktopAcpPermissionPresenter.AskSink {
+        implements JIPipeDesktopAcpPermissionPresenter.AskSink,
+        JIPipeDesktopAcpElicitationPresenter.ElicitationSink {
 
     private static final Logger log = LoggerFactory.getLogger(JIPipeDesktopAIAssistantPanel.class);
 
@@ -241,6 +243,14 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
      * switch. Written and read on the EDT only.
      */
     private String shownAskSessionId;
+
+    /**
+     * The ACP session id of the currently shown inline elicitation card, or
+     * null. Same lifecycle as {@link #shownAskSessionId}: set on adopt,
+     * cleared on an answer, on a revoke (cancel/death), and on a session
+     * switch. Written and read on the EDT only.
+     */
+    private String shownElicitationSessionId;
 
     /**
      * @param workbench the hosting workbench
@@ -636,6 +646,9 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         // by the session close path.
         shownAskSessionId = null;
         chatUI.clearPermissionCard();
+        // Same rule for a pending elicitation card of the previous session.
+        shownElicitationSessionId = null;
+        chatUI.clearElicitationCard();
         // The new session has not seen any context yet: its first prompt
         // carries the context resource link again.
         chatUI.resetContextAttachment();
@@ -1152,6 +1165,10 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         if (presenter != null && presenter.getAskSink() == this) {
             presenter.setAskSink(null);
         }
+        JIPipeDesktopAcpElicitationPresenter elicitationPresenter = workbench.getAcpElicitationPresenter();
+        if (elicitationPresenter != null && elicitationPresenter.getElicitationSink() == this) {
+            elicitationPresenter.setElicitationSink(null);
+        }
         activeHandle.set(null);
     }
 
@@ -1168,6 +1185,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         if (presenter != null) {
             presenter.setAskSink(this);
         }
+        registerElicitationSink();
     }
 
     @Override
@@ -1261,6 +1279,67 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         if (sessionId != null && sessionId.equals(shownAskSessionId)) {
             shownAskSessionId = null;
             chatUI.clearPermissionCard();
+        }
+    }
+
+    // ==================== Elicitations (presenter's inline sink) ====================
+
+    @Override
+    public boolean tryPresentElicitation(JIPipeDesktopAcpElicitationPresenter.PendingElicitationView ask,
+                                         CreateElicitationRequest request) {
+        AcpSessionRecord record = activeRecord;
+        if (record == null || ask.isFinished()) {
+            return false;
+        }
+        // Only the session this panel currently displays asks inline; an ask
+        // of any other (background) session falls back to the dialog.
+        if (!Objects.equals(record.getAgentSideSessionId(), ask.sessionId())) {
+            return false;
+        }
+        shownElicitationSessionId = ask.sessionId();
+        chatUI.showElicitationCard(new JIPipeDesktopAcpElicitationCard(
+                request,
+                content -> {
+                    // Submitted: the card goes away and the agent's turn
+                    // continues with the user's answer.
+                    chatUI.clearElicitationCard();
+                    shownElicitationSessionId = null;
+                    ask.choose(content);
+                },
+                () -> {
+                    // Declined: an explicit no, distinct from a dismissal.
+                    chatUI.clearElicitationCard();
+                    shownElicitationSessionId = null;
+                    ask.decline();
+                },
+                () -> {
+                    // Discarded: the ask ends cancelled (no answer sent).
+                    chatUI.clearElicitationCard();
+                    shownElicitationSessionId = null;
+                    ask.cancel();
+                }));
+        return true;
+    }
+
+    @Override
+    public void revokeElicitations(String sessionId) {
+        // The request was answered cancelled behind the panel's back (session
+        // close, agent death, or the bridge's timeout): drop the card.
+        if (sessionId != null && sessionId.equals(shownElicitationSessionId)) {
+            shownElicitationSessionId = null;
+            chatUI.clearElicitationCard();
+        }
+    }
+
+    /**
+     * Registers this panel as the elicitation presenter's inline sink. Same
+     * contract as {@link #registerPermissionSink()}: idempotent, called on
+     * the lazy paths.
+     */
+    private void registerElicitationSink() {
+        JIPipeDesktopAcpElicitationPresenter presenter = workbench.getAcpElicitationPresenter();
+        if (presenter != null) {
+            presenter.setElicitationSink(this);
         }
     }
 
@@ -1397,6 +1476,8 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         activeHandle.set(null);
         shownAskSessionId = null;
         chatUI.clearPermissionCard();
+        shownElicitationSessionId = null;
+        chatUI.clearElicitationCard();
         // The chat input is hidden on the list card; reset the per-session
         // prompt flag so reopening a session starts from a clean busy state.
         // (A turn in flight on the previous handle finishes in the
