@@ -17,11 +17,6 @@ class AcpMcpPromptGeneratorTest {
     }
 
     @Test
-    void launchJsonRequestNamesTheAgent() {
-        assertTrue(AcpMcpPromptGenerator.acpLaunchJson("OpenCode v2").contains("OpenCode v2"));
-    }
-
-    @Test
     void httpPromptOmitsAuthorizationWithoutToken() {
         String p = AcpMcpPromptGenerator.http("http://127.0.0.1:8781/mcp", null);
         assertTrue(p.contains("http://127.0.0.1:8781/mcp"));

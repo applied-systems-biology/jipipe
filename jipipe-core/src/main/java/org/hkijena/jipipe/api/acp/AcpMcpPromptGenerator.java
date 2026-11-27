@@ -140,23 +140,6 @@ public final class AcpMcpPromptGenerator {
     }
 
     /**
-     * The prompt that asks an agent to emit its ACP launch JSON: the command
-     * and args a client would use to start the agent as an ACP agent, so the
-     * user can add it as a custom agent in JIPipe.
-     *
-     * @param agentName the agent's display name (so the request is clear which
-     *                  agent is being asked)
-     * @return the prompt text
-     */
-    public static String acpLaunchJson(String agentName) {
-        return "Please emit your ACP launch configuration as JSON: the exact command and "
-                + "arguments a client would use to start " + (agentName != null ? agentName : "the agent")
-                + " as an ACP agent (stdio transport). Reply with only the JSON object, "
-                + "for example {\"command\": \"...\", \"args\": [...]}, so I can add it "
-                + "as a custom agent in JIPipe.";
-    }
-
-    /**
      * Renders the launch command as a JSON object of the form
      * {@code {"command": <first element>, "args": [<remaining elements>]}}.
      * The JSON escaping is Jackson's, so a classpath with backslashes (Windows)
