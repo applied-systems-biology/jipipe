@@ -13,6 +13,7 @@ import org.hkijena.jipipe.api.automation.permissions.AutomationPermissionState;
 import org.hkijena.jipipe.desktop.app.automation.JIPipeDesktopMCPIntegration;
 import org.hkijena.jipipe.desktop.JIPipeDesktop;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWindow;
+import org.hkijena.jipipe.desktop.commons.components.ai.JIPipeDesktopAgentTermsDialog;
 import org.hkijena.jipipe.desktop.commons.events.WindowClosedEvent;
 import org.hkijena.jipipe.desktop.commons.events.WindowClosedEventListener;
 import org.hkijena.jipipe.desktop.commons.events.WindowOpenedEvent;
@@ -351,12 +352,24 @@ public class GuiCommand {
     }
 
     /**
-     * The "Enable MCP" settings toggle, applied live: on starts the layer (a no-op when
-     * it already runs), off pauses it (unregister and endpoint stop; the broker stays
-     * alive). Runs on the EDT (the parameter change event source).
+     * The "Enable MCP" settings toggle, applied live: on requires the agent terms (a
+     * declined ask reverts the setting without starting the layer), then starts the
+     * layer (a no-op when it already runs); off pauses it (unregister and endpoint
+     * stop; the broker stays alive). Runs on the EDT (the parameter change event
+     * source).
      */
     private static void onEnableSettingChanged(boolean enabled) {
         if (enabled) {
+            if (!JIPipeDesktopAgentTermsDialog.ensureAccepted(null)) {
+                // Declined: revert without starting the layer. The setter write
+                // fires no change event, so this cannot recurse into this method.
+                MCPApplicationSettings settings = MCPApplicationSettings.getInstance();
+                if (settings != null) {
+                    settings.setEnable(false);
+                    JIPipe.getSettings().saveLater();
+                }
+                return;
+            }
             startMcpFromHooks();
         } else {
             stopMcpFromHooks();

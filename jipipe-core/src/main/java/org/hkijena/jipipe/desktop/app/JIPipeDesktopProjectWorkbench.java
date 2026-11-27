@@ -87,6 +87,7 @@ import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopProjectOverviewUI;
 import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopRawSettingsSection;
 import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopSettingsTab;
 import org.hkijena.jipipe.desktop.commons.components.SplitButton;
+import org.hkijena.jipipe.desktop.commons.components.ai.JIPipeDesktopAgentTermsDialog;
 import org.hkijena.jipipe.desktop.commons.components.ai.statusbar.JIPipeDesktopAIManager;
 import org.hkijena.jipipe.desktop.commons.components.markup.JIPipeDesktopMarkdownReader;
 import org.hkijena.jipipe.desktop.commons.components.project.JIPipeDesktopAccelerationOptionsControl;
@@ -889,6 +890,11 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
      * <p>Must be called on the EDT (it activates dock tabs and panel cards).
      */
     public void startAIChatSession(AcpLaunchConfig config) {
+        // The terms are the back-off switch for agent sessions: asked once,
+        // persisted; declining aborts the session before anything starts.
+        if (!JIPipeDesktopAgentTermsDialog.ensureAccepted(getWindow())) {
+            return;
+        }
         JIPipeDesktopAIAssistantPanel panel = routeToAIAssistantPanel();
         if (panel != null) {
             panel.startNewSession(config);

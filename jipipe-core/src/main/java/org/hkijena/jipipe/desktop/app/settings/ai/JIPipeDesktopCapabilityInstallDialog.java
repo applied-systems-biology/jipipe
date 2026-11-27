@@ -23,11 +23,13 @@ import org.hkijena.jipipe.api.capabilities.JIPipeCapability;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityCandidate;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityProvider;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityRequirementPlan;
+import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityStatus;
 import org.hkijena.jipipe.api.capabilities.JIPipeInstallHint;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
 import org.hkijena.jipipe.api.service.components.JIPipeArtifactsServiceComponent;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.running.JIPipeDesktopRunExecuteUI;
+import org.hkijena.jipipe.desktop.commons.components.ai.JIPipeDesktopAgentTermsDialog;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.automation.settings.MCPApplicationSettings;
 import org.hkijena.jipipe.utils.ThemeUtils;
@@ -259,8 +261,16 @@ public class JIPipeDesktopCapabilityInstallDialog extends JDialog {
      */
     private void afterInstallSteps(JIPipeCapabilityRequirementPlan plan) {
         if (needsMcpReenable(plan)) {
-            MCPApplicationSettings.getInstance().setEnable(true);
-            JIPipe.getSettings().saveLater();
+            // A cancelled download must not unlock MCP: the re-enable only when
+            // every capability the plan covered is actually available now.
+            boolean allAvailable = installTargetIds(plan).stream()
+                    .allMatch(id -> JIPipe.getCapabilities().getStatus(id)
+                            .state() == JIPipeCapabilityStatus.State.AVAILABLE);
+            if (allAvailable
+                    && JIPipeDesktopAgentTermsDialog.ensureAccepted(this)) {
+                MCPApplicationSettings.getInstance().setEnable(true);
+                JIPipe.getSettings().saveLater();
+            }
         }
         setVisible(false);
         refreshAfterInstall();
