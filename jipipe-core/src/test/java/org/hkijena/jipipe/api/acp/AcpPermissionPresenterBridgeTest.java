@@ -58,6 +58,8 @@ class AcpPermissionPresenterBridgeTest {
      * contract the desktop presenter honours when a session closes.
      */
     private static final class FakePresenter implements AcpPermissionPresenter {
+        final java.util.concurrent.CopyOnWriteArrayList<String> cancelledSessions =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
         final AtomicReference<Consumer<RequestPermissionResponse>> answerConsumer = new AtomicReference<>();
         volatile boolean throwOnAsk;
 
@@ -73,6 +75,7 @@ class AcpPermissionPresenterBridgeTest {
 
         @Override
         public void cancelAll(String sessionId) {
+            this.cancelledSessions.add(sessionId);
             Consumer<RequestPermissionResponse> answer = answerConsumer.get();
             if (answer != null) {
                 answer.accept(cancelled());
@@ -140,6 +143,9 @@ class AcpPermissionPresenterBridgeTest {
         assertTrue(response.outcome() instanceof AcpSchema.PermissionCancelled,
                 "expected cancelled on timeout, got " + response.outcome());
         assertTrue(elapsedMillis >= 150, "should have waited out the bound, was " + elapsedMillis + " ms");
+        // The timeout must also release the presenter's pending ask (the UI
+        // card is dropped), not leave it armed for a late, ignored answer.
+        assertEquals(List.of("sess-1"), List.copyOf(presenter.cancelledSessions));
     }
 
     @Test

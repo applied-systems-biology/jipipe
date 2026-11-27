@@ -116,9 +116,17 @@ public final class AcpElicitationBridge {
         }
         if (!completed) {
             // The UI did not answer in time (paused or hidden): a pending ask
-            // cannot hold the agent turn forever. Fail-closed.
+            // cannot hold the agent turn forever. Fail-closed, and release the
+            // presenter's pending ask (dropping its card) so a late answer
+            // cannot hit a dead request.
             logger.warn("ACP elicitation for session {} was not answered within {} ms; cancelling",
                     request.sessionId(), askTimeoutMillis);
+            try {
+                presenter.cancelAll(request.sessionId());
+            } catch (RuntimeException e) {
+                logger.warn("ACP elicitation release for session {} failed: {}",
+                        request.sessionId(), e.toString(), e);
+            }
         }
         CreateElicitationResponse captured = answer.get();
         return captured != null ? captured : cancelled();

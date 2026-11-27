@@ -142,7 +142,15 @@ public final class AcpElicitationForm {
         AcpElicitationField.Kind kind = choices.isEmpty()
                 ? AcpElicitationField.Kind.TEXT
                 : AcpElicitationField.Kind.SINGLE_CHOICE;
-        return new AcpElicitationField(name, schema.title(), schema.description(), kind,
+        // A declared format is a constraint the form does not evaluate; it is
+        // surfaced in the description so the user at least sees it (the agent
+        // re-validates the accepted answer as defense in depth).
+        String description = schema.description();
+        if (schema.format() != null && !schema.format().isBlank()) {
+            description = (description != null && !description.isBlank() ? description + " " : "")
+                    + "(expected format: " + schema.format() + ")";
+        }
+        return new AcpElicitationField(name, schema.title(), description, kind,
                 choices, labels, schema.defaultValue(), null, null,
                 schema.minLength(), schema.maxLength(), schema.pattern(), required, true);
     }
@@ -264,6 +272,12 @@ public final class AcpElicitationForm {
                     number = Double.parseDouble(String.valueOf(value).trim());
                 } catch (NumberFormatException e) {
                     throw new IllegalArgumentException(label + ": enter a number.");
+                }
+                if (!Double.isFinite(number)) {
+                    // NaN and the infinities parse as doubles but cannot be
+                    // serialized to JSON: refuse them here instead of failing
+                    // the protocol far away from the cause.
+                    throw new IllegalArgumentException(label + ": enter a finite number.");
                 }
                 if (field.minimum() != null && number < field.minimum().doubleValue()) {
                     throw new IllegalArgumentException(label + ": must be at least " + field.minimum() + ".");

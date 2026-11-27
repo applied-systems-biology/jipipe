@@ -6,6 +6,8 @@ import com.agentclientprotocol.sdk.client.AcpClient;
 import com.agentclientprotocol.sdk.error.AcpErrorCodes;
 import com.agentclientprotocol.sdk.error.AcpProtocolException;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
+import com.agentclientprotocol.sdk.spec.AcpSchema.CreateElicitationRequest;
+import com.agentclientprotocol.sdk.spec.AcpSchema.CreateElicitationResponse;
 import com.agentclientprotocol.sdk.test.InMemoryTransportPair;
 import com.agentclientprotocol.sdk.test.MockAcpAgent;
 import org.junit.jupiter.api.Test;
@@ -575,5 +577,85 @@ class AcpSessionManagerInMemoryTest {
                 .findFirst().orElseThrow();
         assertNotEquals(AcpSessionActivityState.AWAITING_PERMISSION, withoutAsk.state(),
                 "without the pending id the record's state must not be AWAITING_PERMISSION");
+    }
+
+    /**
+     * Cancelling the turn (the Stop button) must release the session's
+     * pending asks AND elicitations: the protocol requires a cancelled turn's
+     * pending permission requests to be answered cancelled, and a question of
+     * a turn nobody is waiting for must not linger on screen until its
+     * timeout. The release goes through the connection manager's
+     * {@code cancelAsks}, which covers both presenters.
+     */
+    @Test
+    void cancelReleasesPendingAsksAndElicitations(@TempDir Path cwd) throws Exception {
+        InMemoryTransportPair pair = InMemoryTransportPair.create();
+        mockAgent(pair, "x");
+        AcpConnection connection = buildConnection(pair);
+        AcpConnectionManager connections = new AcpConnectionManager();
+        connections.registerExisting(config(AGENT_ID), connection);
+        RecordingPresenter presenter = new RecordingPresenter();
+        connections.setElicitationPresenter(presenter);
+        AcpSessionManager mgr = new AcpSessionManager(connections,
+                AcpSessionManagerInMemoryTest::config, id -> cwd, List::of);
+
+        AcpSessionRecord r = record(cwd, false);
+        AcpSessionManager.AcpSession handle = mgr.open(r);
+        String acpId = r.getAgentSideSessionId();
+        assertNotNull(acpId);
+
+        handle.cancel();
+        waitUntil(() -> !presenter.cancelledSessions.isEmpty());
+        assertEquals(List.of(acpId), List.copyOf(presenter.cancelledSessions),
+                "the cancelled turn must release the session's pending elicitation");
+    }
+
+    /**
+     * A UI-side notice (the elicitation outcome) is appended to the asked
+     * session's record and fanned out, so the transcript export carries it
+     * even when the question was answered through the fallback dialog.
+     */
+    @Test
+    void appendUiNoticeLandsInTheTranscriptAndFansOut(@TempDir Path cwd) {
+        InMemoryTransportPair pair = InMemoryTransportPair.create();
+        mockAgent(pair, "x");
+        AcpConnection connection = buildConnection(pair);
+        AcpSessionManager mgr = manager(connection, cwd);
+        AcpSessionRecord r = record(cwd, false);
+        mgr.open(r);
+        List<AcpTranscriptEntry> seen = new CopyOnWriteArrayList<>();
+        mgr.onUpdate(seen::add);
+
+        String acpId = r.getAgentSideSessionId();
+        mgr.appendUiNotice(acpId, "Question answered");
+
+        assertTrue(r.getTranscript().stream().anyMatch(e ->
+                        e.type() == AcpTranscriptEntryType.NOTICE && "Question answered".equals(e.text())),
+                "the notice must land in the record's transcript");
+        assertTrue(seen.stream().anyMatch(e ->
+                        e.type() == AcpTranscriptEntryType.NOTICE && "Question answered".equals(e.text())),
+                "the notice must fan out to the update consumers");
+        // an unknown session id is a silent no-op, never an exception
+        assertDoesNotThrow(() -> mgr.appendUiNotice("no-such-session", "lost"));
+    }
+
+    /**
+     * A fake elicitation presenter that records the cancelAll calls it
+     * receives (the release contract of a cancelled turn).
+     */
+    private static final class RecordingPresenter implements AcpElicitationPresenter {
+        final java.util.concurrent.CopyOnWriteArrayList<String> cancelledSessions =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        @Override
+        public void elicit(String sessionId, CreateElicitationRequest request,
+                           java.util.function.Consumer<CreateElicitationResponse> answer) {
+            // not used by this test
+        }
+
+        @Override
+        public void cancelAll(String sessionId) {
+            cancelledSessions.add(sessionId);
+        }
     }
 }

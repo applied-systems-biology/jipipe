@@ -1082,6 +1082,13 @@ public class AcpSessionManager {
             } catch (RuntimeException e) {
                 logger.warn("Cancelling session {} failed: {}", record.getId(), e.toString(), e);
             }
+            // The turn is over on the user's side: its pending permission asks
+            // and elicitations can no longer be answered by it. Release them
+            // now (the protocol requires the cancelled turn's pending asks to
+            // be answered cancelled) instead of leaving cards on screen that
+            // collect answers nobody will read, or blocking until the bridge
+            // timeout.
+            connections.cancelAsks(sessionId);
         }
 
         /**
@@ -1145,6 +1152,28 @@ public class AcpSessionManager {
          */
         boolean isClosed() {
             return closed.get();
+        }
+    }
+
+    /**
+     * Appends a UI-originated NOTICE to the transcript of the session with the
+     * given agent-side id and fans it out, so a transient UI event (the
+     * outcome of an elicitation answered through either presentation path)
+     * stays visible in the transcript and its export. A no-op for an unknown
+     * or closed session: a notice must never fail the caller.
+     *
+     * @param agentSideSessionId the ACP session id the notice belongs to
+     * @param text               the notice text
+     */
+    public void appendUiNotice(String agentSideSessionId, String text) {
+        if (agentSideSessionId == null || text == null) {
+            return;
+        }
+        for (AcpSession handle : List.copyOf(sessions.values())) {
+            if (agentSideSessionId.equals(handle.getRecord().getAgentSideSessionId())) {
+                appendAndFanOut(handle.getRecord(), entry(null, AcpTranscriptEntryType.NOTICE, text));
+                return;
+            }
         }
     }
 

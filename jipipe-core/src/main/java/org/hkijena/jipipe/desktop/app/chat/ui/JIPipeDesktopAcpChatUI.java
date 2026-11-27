@@ -151,11 +151,7 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
      * @param card the card component (built by the assistant panel)
      */
     public void showPermissionCard(JComponent card) {
-        permissionCardSlot.removeAll();
-        permissionCardSlot.add(card, BorderLayout.CENTER);
-        permissionCardSlot.setVisible(true);
-        permissionCardSlot.revalidate();
-        permissionCardSlot.repaint();
+        showCard(card, "permission");
     }
 
     /**

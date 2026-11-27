@@ -253,6 +253,14 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     private String shownElicitationSessionId;
 
     /**
+     * The pending elicitation the shown card belongs to, or null: the panel
+     * cancels it when it supersedes the card (a session switch, or a second
+     * question arriving) so no request is left invisible and unanswerable.
+     * Written and read on the EDT only.
+     */
+    private JIPipeDesktopAcpElicitationPresenter.PendingElicitationView shownElicitationAsk;
+
+    /**
      * @param workbench the hosting workbench
      */
     public JIPipeDesktopAIAssistantPanel(JIPipeDesktopProjectWorkbench workbench) {
@@ -646,9 +654,10 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         // by the session close path.
         shownAskSessionId = null;
         chatUI.clearPermissionCard();
-        // Same rule for a pending elicitation card of the previous session.
-        shownElicitationSessionId = null;
-        chatUI.clearElicitationCard();
+        // A pending elicitation of the previous session ends cancelled: its
+        // card is gone, and an invisible request must not linger (the agent
+        // treats it as dismissed).
+        abandonShownElicitation();
         // The new session has not seen any context yet: its first prompt
         // carries the context resource link again.
         chatUI.resetContextAttachment();
@@ -1296,6 +1305,13 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         if (!Objects.equals(record.getAgentSideSessionId(), ask.sessionId())) {
             return false;
         }
+        // A second question replaces the shown one: the hidden request would
+        // be invisible and unanswerable, so it is answered cancelled first
+        // (the agent treats it as dismissed).
+        if (shownElicitationAsk != null && !shownElicitationAsk.isFinished()) {
+            shownElicitationAsk.cancel();
+        }
+        shownElicitationAsk = ask;
         shownElicitationSessionId = ask.sessionId();
         chatUI.showElicitationCard(new JIPipeDesktopAcpElicitationCard(
                 request,
@@ -1304,22 +1320,22 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                     // continues with the user's answer.
                     chatUI.clearElicitationCard();
                     shownElicitationSessionId = null;
+                    shownElicitationAsk = null;
                     ask.choose(content);
-                    appendElicitationNotice("Question answered");
                 },
                 () -> {
                     // Declined: an explicit no, distinct from a dismissal.
                     chatUI.clearElicitationCard();
                     shownElicitationSessionId = null;
+                    shownElicitationAsk = null;
                     ask.decline();
-                    appendElicitationNotice("Question declined (no answer sent)");
                 },
                 () -> {
                     // Discarded: the ask ends cancelled (no answer sent).
                     chatUI.clearElicitationCard();
                     shownElicitationSessionId = null;
+                    shownElicitationAsk = null;
                     ask.cancel();
-                    appendElicitationNotice("Question cancelled (no answer sent)");
                 }));
         return true;
     }
@@ -1339,8 +1355,24 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         // close, agent death, or the bridge's timeout): drop the card.
         if (sessionId != null && sessionId.equals(shownElicitationSessionId)) {
             shownElicitationSessionId = null;
+            shownElicitationAsk = null;
             chatUI.clearElicitationCard();
         }
+    }
+
+    /**
+     * Cancels the shown pending elicitation, if any: a session switch (or the
+     * session list) abandons the card, and a request nobody can see must not
+     * linger until its timeout - it ends cancelled instead (the agent treats
+     * it as dismissed).
+     */
+    private void abandonShownElicitation() {
+        if (shownElicitationAsk != null && !shownElicitationAsk.isFinished()) {
+            shownElicitationAsk.cancel();
+        }
+        shownElicitationAsk = null;
+        shownElicitationSessionId = null;
+        chatUI.clearElicitationCard();
     }
 
     /**
@@ -1352,6 +1384,11 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         JIPipeDesktopAcpElicitationPresenter presenter = workbench.getAcpElicitationPresenter();
         if (presenter != null) {
             presenter.setElicitationSink(this);
+            // Every finished request (inline card or fallback dialog) is
+            // reported into the asked session's transcript: the outcome stays
+            // visible in the export even though the card is transient.
+            presenter.setOutcomeListener((sessionId, text) ->
+                    workbench.getAcpAgentRuntime().getSessions().appendUiNotice(sessionId, text));
         }
     }
 
@@ -1488,8 +1525,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         activeHandle.set(null);
         shownAskSessionId = null;
         chatUI.clearPermissionCard();
-        shownElicitationSessionId = null;
-        chatUI.clearElicitationCard();
+        abandonShownElicitation();
         // The chat input is hidden on the list card; reset the per-session
         // prompt flag so reopening a session starts from a clean busy state.
         // (A turn in flight on the previous handle finishes in the

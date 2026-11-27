@@ -65,7 +65,6 @@ public class JIPipeDesktopAcpElicitationCard extends JPanel {
 
     /** One editor row: the field and the widget(s) collecting its raw value. */
     private final List<FieldRow> rows = new ArrayList<>();
-    private final List<JCheckBox> multiCheckBoxes = new ArrayList<>();
 
     private final JLabel problemLabel = new JLabel();
     private final JButton submitButton;
@@ -322,7 +321,6 @@ public class JIPipeDesktopAcpElicitationCard extends JPanel {
             }
             checkBox.addItemListener(e -> updateSubmitState());
             boxes.add(checkBox);
-            multiCheckBoxes.add(checkBox);
             holder.add(checkBox);
         }
         rows.add(new FieldRow(field, () -> {

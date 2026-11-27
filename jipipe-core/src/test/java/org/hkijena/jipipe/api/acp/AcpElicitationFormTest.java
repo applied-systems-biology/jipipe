@@ -238,4 +238,33 @@ class AcpElicitationFormTest {
                 () -> form.validate(Map.of()));
         assertTrue(missing.getMessage().contains("Name"));
     }
+
+    @Test
+    void numberRejectsNonFiniteValues() {
+        Map<String, com.agentclientprotocol.sdk.spec.AcpSchema.ElicitationPropertySchema> properties = new LinkedHashMap<>();
+        properties.put("threshold", new NumberPropertySchema("number", "Threshold", null, null,
+                null, null, null));
+        AcpElicitationForm form = AcpElicitationForm.of(new ElicitationSchema(properties, null));
+
+        // NaN and the infinities parse as doubles but cannot be serialized to
+        // JSON: the accept must refuse them instead of failing the protocol.
+        assertThrows(IllegalArgumentException.class, () -> form.validate(Map.of("threshold", "NaN")));
+        assertThrows(IllegalArgumentException.class, () -> form.validate(Map.of("threshold", "Infinity")));
+        assertThrows(IllegalArgumentException.class, () -> form.validate(Map.of("threshold", "-Infinity")));
+        assertThrows(IllegalArgumentException.class, () -> form.validate(Map.of("threshold", "1e400")));
+    }
+
+    @Test
+    void stringFormatIsSurfacedInTheDescription() {
+        Map<String, com.agentclientprotocol.sdk.spec.AcpSchema.ElicitationPropertySchema> properties = new LinkedHashMap<>();
+        properties.put("email", new StringPropertySchema("string", "Email", "Where to notify you", null,
+                null, null, null, "email", null, null, null));
+        AcpElicitationForm form = AcpElicitationForm.of(new ElicitationSchema(properties, null));
+
+        AcpElicitationField field = form.fields().get(0);
+        // The constraint is not silently dropped: the user at least sees it.
+        assertTrue(field.description().contains("email"),
+                "the description should surface the format, was: " + field.description());
+        assertTrue(field.description().contains("Where to notify you"));
+    }
 }

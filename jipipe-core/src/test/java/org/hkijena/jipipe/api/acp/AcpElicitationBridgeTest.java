@@ -37,6 +37,7 @@ class AcpElicitationBridgeTest {
      */
     private static final class FakePresenter implements AcpElicitationPresenter {
         final AtomicReference<Consumer<CreateElicitationResponse>> answer = new AtomicReference<>();
+        final List<String> cancelledSessions = new java.util.concurrent.CopyOnWriteArrayList<>();
         volatile boolean throwOnElicit;
         volatile String lastSessionId;
 
@@ -52,6 +53,7 @@ class AcpElicitationBridgeTest {
 
         @Override
         public void cancelAll(String sessionId) {
+            cancelledSessions.add(sessionId);
             Consumer<CreateElicitationResponse> consumer = answer.get();
             if (consumer != null) {
                 consumer.accept(AcpElicitationBridge.cancelled());
@@ -111,6 +113,18 @@ class AcpElicitationBridgeTest {
         presenter.answer.get().accept(null);
         joinQuietly(caller, 5_000);
         assertEquals(ElicitationAction.CANCEL, result.get().action());
+    }
+
+    @Test
+    void timeoutReleasesThePendingAskThroughCancelAll() {
+        // The bound elapsing must also release the presenter's pending ask
+        // (the UI card is dropped), not leave it armed for a late, ignored
+        // answer: the bridge tells the presenter on its way out.
+        FakePresenter presenter = new FakePresenter(); // never answers
+        AcpElicitationBridge bridge = new AcpElicitationBridge(presenter, 50L);
+        CreateElicitationResponse response = bridge.handle(request("s-timeout"));
+        assertEquals(ElicitationAction.CANCEL, response.action());
+        assertEquals(List.of("s-timeout"), presenter.cancelledSessions);
     }
 
     @Test

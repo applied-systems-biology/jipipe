@@ -13,6 +13,7 @@
 
 package org.hkijena.jipipe.desktop.app.ai.assistant;
 
+import com.agentclientprotocol.sdk.spec.AcpSchema;
 import com.agentclientprotocol.sdk.spec.AcpSchema.CreateElicitationRequest;
 import com.agentclientprotocol.sdk.spec.AcpSchema.CreateElicitationResponse;
 import org.hkijena.jipipe.api.acp.AcpElicitationBridge;
@@ -33,6 +34,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -79,6 +81,16 @@ public class JIPipeDesktopAcpElicitationPresenter extends JIPipeDesktopProjectWo
 
     /** True after {@link #dispose()}; new requests are answered cancelled at once. */
     private final AtomicBoolean disposed = new AtomicBoolean(false);
+
+    /**
+     * The outcome listener (the AI assistant panel): fired once per finished
+     * request with the session id and a human-readable outcome, so the
+     * transcript records the question's end whichever presentation path
+     * answered it (inline card or fallback dialog). Fired on the finishing
+     * thread (EDT for button answers, SDK threads for cancellations); the
+     * listener must not block.
+     */
+    private volatile BiConsumer<String, String> outcomeListener;
 
     /**
      * The inline renderer (the AI assistant panel). When set, requests are
@@ -187,6 +199,19 @@ public class JIPipeDesktopAcpElicitationPresenter extends JIPipeDesktopProjectWo
     }
 
     /**
+     * Sets the outcome listener: fired once per finished request with the
+     * session id and a human-readable outcome ("Question answered" /
+     * "Question declined (no answer sent)" / "Question cancelled (no answer
+     * sent)"). Pass null to detach. The panel uses this to append the notice
+     * to the session's transcript, whichever presentation path answered.
+     *
+     * @param listener the outcome listener, or null
+     */
+    public void setOutcomeListener(java.util.function.BiConsumer<String, String> listener) {
+        this.outcomeListener = listener;
+    }
+
+    /**
      * The ACP session ids that currently have pending elicitations, in the
      * same id space as the permission presenter's pending set (the activity
      * snapshot unions both). A copy: the map is mutated concurrently from the
@@ -250,14 +275,23 @@ public class JIPipeDesktopAcpElicitationPresenter extends JIPipeDesktopProjectWo
                 },
                 () -> pending.finish(AcpElicitationBridge.declined()),
                 () -> pending.finish(AcpElicitationBridge.cancelled()));
-        dialog.getContentPane().add(card, BorderLayout.CENTER);
+        // A long form must scroll inside the dialog: the footer stays reachable
+        // even when the fields exceed the window height.
+        JScrollPane scrollPane = new JScrollPane(card);
+        scrollPane.setBorder(null);
+        scrollPane.getVerticalScrollBar().setUnitIncrement(16);
+        dialog.getContentPane().add(scrollPane, BorderLayout.CENTER);
         dialog.pack();
-        // The dialog never grows beyond the window: a long form scrolls
-        // inside the content instead.
-        if (window != null && dialog.getWidth() > window.getWidth()) {
-            dialog.setSize(window.getWidth(), dialog.getHeight());
-        }
+        // The dialog never grows beyond the window: the form scrolls inside
+        // the clamped height instead.
         if (window != null) {
+            if (dialog.getWidth() > window.getWidth()) {
+                dialog.setSize(window.getWidth(), dialog.getHeight());
+            }
+            int maxHeight = (int) (window.getHeight() * 0.9);
+            if (maxHeight > 0 && dialog.getHeight() > maxHeight) {
+                dialog.setSize(dialog.getWidth(), maxHeight);
+            }
             dialog.setLocationRelativeTo(window);
         }
         pending.bindDialog(dialog);
@@ -351,7 +385,34 @@ public class JIPipeDesktopAcpElicitationPresenter extends JIPipeDesktopProjectWo
                 // future consumer must not take the dialog list down with it.
                 logger.warn("ACP elicitation answer consumer failed: {}", e.toString(), e);
             }
+            fireOutcomeListener(response);
             return true;
+        }
+
+        /**
+         * Reports the finished request's outcome to the listener (never
+         * throws): the transcript records the question's end whichever path
+         * answered it.
+         */
+        private void fireOutcomeListener(CreateElicitationResponse response) {
+            java.util.function.BiConsumer<String, String> listener = outcomeListener;
+            if (listener == null) {
+                return;
+            }
+            String action = response != null && response.action() != null ? response.action().value() : null;
+            String text;
+            if (AcpSchema.ElicitationAction.ACCEPT.value().equals(action)) {
+                text = "Question answered";
+            } else if (AcpSchema.ElicitationAction.DECLINE.value().equals(action)) {
+                text = "Question declined (no answer sent)";
+            } else {
+                text = "Question cancelled (no answer sent)";
+            }
+            try {
+                listener.accept(sessionId, text);
+            } catch (RuntimeException e) {
+                logger.warn("ACP elicitation outcome listener failed: {}", e.toString(), e);
+            }
         }
 
         private void removeFromSession() {

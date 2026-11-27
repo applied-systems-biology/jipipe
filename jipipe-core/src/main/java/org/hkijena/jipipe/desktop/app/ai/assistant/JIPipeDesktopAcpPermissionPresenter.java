@@ -285,12 +285,21 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
                 },
                 null,
                 () -> ask.finish(AcpPermissionBridge.cancelled()));
-        dialog.getContentPane().add(card, BorderLayout.CENTER);
+        // A long option list must scroll inside the dialog: the answer buttons
+        // stay reachable even when the options exceed the window height.
+        JScrollPane scrollPane = new JScrollPane(card);
+        scrollPane.setBorder(null);
+        scrollPane.getVerticalScrollBar().setUnitIncrement(16);
+        dialog.getContentPane().add(scrollPane, BorderLayout.CENTER);
         dialog.pack();
-        // The dialog never grows beyond the window: a long list of options
-        // scrolls inside the content instead.
+        // The dialog never grows beyond the window: the options scroll inside
+        // the clamped height instead.
         if (dialog.getWidth() > window.getWidth()) {
             dialog.setSize(window.getWidth(), dialog.getHeight());
+        }
+        int maxHeight = (int) (window.getHeight() * 0.9);
+        if (maxHeight > 0 && dialog.getHeight() > maxHeight) {
+            dialog.setSize(dialog.getWidth(), maxHeight);
         }
         dialog.setLocationRelativeTo(window);
         ask.bindDialog(dialog);
