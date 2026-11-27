@@ -810,7 +810,8 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
         if (acpAgentRuntime == null) {
             acpAgentRuntime = new AcpAgentRuntime(
                     JIPipe.getJIPipeUserDir(false),
-                    this::resolveAcpCwd);
+                    this::resolveAcpCwd,
+                    this::resolveAcpUserPaths);
             // The desktop permission presenter (task 13): answers the agent's
             // session/request_permission prompts. Created here (on the EDT, the
             // only place getAcpAgentRuntime runs) and wired into the runtime's
@@ -940,13 +941,28 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
     }
 
     /**
-     * The working directory for new ACP sessions: the project's workspace
-     * base directory when available, else the project's temporary base
-     * directory. Delegates to the shared ACP context directory helper, so the
-     * agent cwd and the automation read-backs resolve the same tree.
+     * The working directory for new ACP sessions: the project folder (the
+     * user-visible work directory holding the project file and the user's
+     * data), else the project's temporary base directory while the project
+     * has no work directory. Delegates to the shared ACP context directory
+     * helper, so the agent cwd and the automation read-backs resolve the
+     * same tree. NEVER the JIPX workspace folder: that is internal data
+     * inside the project's temporary directory, invisible to the user and
+     * useless to the agent.
      */
     private Path resolveAcpCwd() {
         return AcpAgentContextDirectories.contextDirectory(getProject());
+    }
+
+    /**
+     * The named user paths of the project (project settings) for the agent
+     * context provisioning: the folders the user linked into the project,
+     * rendered into the provisioned instruction block so the agent knows
+     * they exist and what the user calls them. Delegates to the shared ACP
+     * context directory helper.
+     */
+    private Map<String, Path> resolveAcpUserPaths() {
+        return AcpAgentContextDirectories.namedUserPaths(getProject());
     }
 
     /**

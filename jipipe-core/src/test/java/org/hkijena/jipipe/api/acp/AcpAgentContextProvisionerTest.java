@@ -34,9 +34,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * upserted into the launched agent's instruction file between the managed
  * markers (created when absent, appended when the markers are missing, spliced
  * in place when present), the seven skills are written to the agent's own skill
- * root (and to none of the others), provisioning is byte-stable, readable back
- * by the {@link AcpAgentSkillCatalog}, and never throws (failures are logged,
- * the session open must not be blocked).
+ * root (and to none of the others), the project's user paths are rendered into
+ * the managed block (sorted by key, omitted when none), provisioning is
+ * byte-stable, readable back by the {@link AcpAgentSkillCatalog}, and never
+ * throws (failures are logged, the session open must not be blocked).
  */
 class AcpAgentContextProvisionerTest {
 
@@ -304,6 +305,56 @@ class AcpAgentContextProvisionerTest {
         Path blocked = blocker.resolve("sub");
         assertDoesNotThrow(() -> AcpAgentContextProvisioner.provision(blocked, conventions));
         assertDoesNotThrow(() -> AcpAgentContextProvisioner.provision(null, conventions));
+    }
+
+    @Test
+    void rendersTheUserPathsSectionIntoTheManagedBlock(@TempDir Path dir, @TempDir Path datasets) throws IOException {
+        AcpAgentContextProvisioner.provision(dir, AcpAgentConventions.GENERIC, Map.of("datasets", datasets));
+        String block = blockContent(Files.readString(dir.resolve(AcpAgentConventions.AGENTS_MD)));
+        assertTrue(block.contains("## User paths"), "the managed block must contain the user paths section");
+        assertTrue(block.contains("datasets"), "the section must name the user path key");
+        assertTrue(block.contains("`" + datasets.toAbsolutePath() + "`"),
+                "the section must contain the user path's absolute path");
+    }
+
+    @Test
+    void userPathsEntriesAreSortedByKeyRegardlessOfMapOrder(@TempDir Path dir, @TempDir Path alpha, @TempDir Path zeta) throws IOException {
+        Map<String, Path> unordered = new java.util.LinkedHashMap<>();
+        unordered.put("zeta", zeta);
+        unordered.put("alpha", alpha);
+        AcpAgentContextProvisioner.provision(dir, AcpAgentConventions.GENERIC, unordered);
+        String block = blockContent(Files.readString(dir.resolve(AcpAgentConventions.AGENTS_MD)));
+        assertTrue(block.indexOf("alpha") >= 0 && block.indexOf("alpha") < block.indexOf("zeta"),
+                "the entries must be sorted by key for byte-stable provisioning");
+    }
+
+    @Test
+    void userPathsSectionIsOmittedWhenNoPathsAreGiven(@TempDir Path dir) throws IOException {
+        AcpAgentContextProvisioner.provision(dir, AcpAgentConventions.GENERIC, Map.of());
+        String block = blockContent(Files.readString(dir.resolve(AcpAgentConventions.AGENTS_MD)));
+        assertFalse(block.contains("## User paths"), "no section when the project has no user paths");
+
+        // The legacy overloads without a user paths argument keep the stable
+        // output of a project without user paths.
+        AcpAgentContextProvisioner.provision(dir, AcpAgentConventions.OPENCODE);
+        String opencodeBlock = blockContent(Files.readString(dir.resolve(AcpAgentConventions.OPENCODE.instructionFile())));
+        assertFalse(opencodeBlock.contains("## User paths"));
+    }
+
+    @Test
+    void provisioningWithUserPathsIsByteStable(@TempDir Path dir, @TempDir Path datasets) throws IOException {
+        Map<String, Path> userPaths = Map.of("datasets", datasets);
+        AcpAgentContextProvisioner.provision(dir, AcpAgentConventions.GENERIC, userPaths);
+        List<Path> files = sortedFiles(dir);
+        assertFalse(files.isEmpty());
+        List<byte[]> first = hashes(files);
+        AcpAgentContextProvisioner.provision(dir, AcpAgentConventions.GENERIC, userPaths);
+        assertEquals(files, sortedFiles(dir), "the second run must not add or remove files");
+        List<byte[]> second = hashes(sortedFiles(dir));
+        for (int i = 0; i < files.size(); i++) {
+            assertTrue(java.util.Arrays.equals(first.get(i), second.get(i)),
+                    files.get(i) + " must be byte-identical after re-provisioning with user paths");
+        }
     }
 
     private static void assertSkillsProvisioned(Path dir, AcpAgentConventions conventions) {

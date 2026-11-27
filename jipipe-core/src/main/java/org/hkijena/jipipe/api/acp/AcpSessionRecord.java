@@ -27,7 +27,26 @@ public class AcpSessionRecord {
     private String title;
     private String launchConfigId;
     private String agentSideSessionId;
+    /**
+     * The session's working directory: the <b>project folder</b> (the
+     * user-visible work directory holding the project file and the user's
+     * data), resolved at creation time via
+     * {@link AcpAgentContextDirectories#contextDirectory}. NEVER the JIPX
+     * workspace folder (internal data inside the project's temporary
+     * directory - an agent rooted there cannot see any user files). A record
+     * keeps the cwd it was created with; it is the directory "Open session
+     * folder" navigates to.
+     */
     private String cwd;
+    /**
+     * Extra directories the session's sandbox can reach beyond the cwd: the
+     * project's <b>user paths</b> (project settings) as absolute paths,
+     * filled at creation time via
+     * {@link AcpAgentContextDirectories#userPathDirectories}. Users steer
+     * workflows to those linked dataset folders, so the agent must be able
+     * to read them; the provisioned instruction block names them (see
+     * {@link AcpAgentContextProvisioner}).
+     */
     private List<String> additionalDirectories = new ArrayList<>();
     private String modeId;
     private long createdAtEpochMs;

@@ -121,7 +121,7 @@ public class SkillOperations {
 
     /**
      * The catalog's context directory: the open project's ACP context directory
-     * (the workspace base directory, the agent cwd). A null project fails
+     * (the project folder, the agent cwd). A null project fails
      * closed in the catalog (empty results), so no directory is resolved here.
      */
     private static Path contextDirectory(AutomationContext ctx) {

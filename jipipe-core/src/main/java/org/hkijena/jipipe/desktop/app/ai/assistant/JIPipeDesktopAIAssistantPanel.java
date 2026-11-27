@@ -16,6 +16,7 @@ package org.hkijena.jipipe.desktop.app.ai.assistant;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.acp.AcpAgentConventions;
+import org.hkijena.jipipe.api.acp.AcpAgentContextDirectories;
 import org.hkijena.jipipe.api.acp.AcpAgentContextProvisioner;
 import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
 import org.hkijena.jipipe.api.acp.AcpAuthenticationRequiredException;
@@ -92,7 +93,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * the chat card.
  * <p>
  * <b>Session lifecycle.</b> Starting a session creates an
- * {@link AcpSessionRecord} (cwd = the project's workspace directory), adds it
+ * {@link AcpSessionRecord} (cwd = the project folder, the user-visible work
+ * directory holding the project file and the user's data - see
+ * {@link AcpAgentContextDirectories}; its additional directories carry the
+ * project's user paths), adds it
  * to {@code project.getAiSessions()} (persisted as the JIPX {@code ai-sessions}
  * part on save), and opens it on the workbench's {@link AcpAgentRuntime}
  * (blocking, on a background job). Sending a prompt runs the handle's
@@ -547,6 +551,11 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                 "New session",
                 config.getId(),
                 cwd().toString());
+        // The sandbox can reach the project's user paths (the folders the
+        // user linked into the project in the project settings): users steer
+        // workflows to those datasets, so every new session record carries
+        // them as additional directories.
+        record.setAdditionalDirectories(AcpAgentContextDirectories.userPathDirectories(getProject()));
         if (previous != null && previous.getTranscript() != null && !previous.getTranscript().isEmpty()) {
             record.setTranscript(previous.getTranscript());
         }
@@ -759,6 +768,11 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                 "New session",
                 config.getId(),
                 cwd().toString());
+        // The sandbox can reach the project's user paths (the folders the
+        // user linked into the project in the project settings): users steer
+        // workflows to those datasets, so every new session record carries
+        // them as additional directories.
+        record.setAdditionalDirectories(AcpAgentContextDirectories.userPathDirectories(getProject()));
         getProject().getAiSessions().add(record);
         getDesktopProjectWorkbench().setProjectModified(true);
         sessionListPanel.refresh();
@@ -1402,9 +1416,10 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
 
     /**
      * @return the working directory for a new session: the workbench's shared
-     *         ACP runtime resolves it from the project (the JIPX workspace's
-     *         base directory when available, else the project's temporary
-     *         base directory). Never null.
+     *         ACP runtime resolves it from the project (the project folder,
+     *         the user-visible work directory, else the project's temporary
+     *         base directory; see {@link AcpAgentContextDirectories}).
+     *         Never null.
      */
     private Path cwd() {
         return ensureRuntime().cwd();

@@ -12,6 +12,7 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -114,6 +115,13 @@ public class AcpSessionManager {
     private final Supplier<List<AcpSchema.McpServer>> mcpServersSupplier;
 
     /**
+     * Resolves the project's named user paths for the agent context
+     * provisioning (the "User paths" section of the managed block). A
+     * supplier so the paths follow the project across work-directory changes.
+     */
+    private final Supplier<Map<String, Path>> userPathsSupplier;
+
+    /**
      * @param connections         the connection owner (one shared connection per launch config)
      * @param configResolver      maps a launch config id to its {@link AcpLaunchConfig}
      * @param sessionRootProvider maps a launch config id to the transcript root directory
@@ -129,10 +137,36 @@ public class AcpSessionManager {
                              Function<String, AcpLaunchConfig> configResolver,
                              Function<String, Path> sessionRootProvider,
                              Supplier<List<AcpSchema.McpServer>> mcpServersSupplier) {
+        this(connections, configResolver, sessionRootProvider, mcpServersSupplier, Map::of);
+    }
+
+    /**
+     * @param connections         the connection owner (one shared connection per launch config)
+     * @param configResolver      maps a launch config id to its {@link AcpLaunchConfig}
+     * @param sessionRootProvider maps a launch config id to the transcript root directory
+     * @param mcpServersSupplier  resolves the MCP server descriptors offered to
+     *                            the agent in {@code session/new} and
+     *                            {@code session/load} (the JIPipe MCP broker
+     *                            when it is discoverable), or null for none.
+     *                            Called once per open; must be cheap and
+     *                            fail-soft (an empty list opens the session
+     *                            without MCP tools).
+     * @param userPathsSupplier   resolves the project's named user paths
+     *                            ({@link AcpAgentContextDirectories#namedUserPaths})
+     *                            for the agent context provisioning, or null
+     *                            for none. Called once per open; must be cheap
+     *                            and fail-soft.
+     */
+    public AcpSessionManager(AcpConnectionManager connections,
+                             Function<String, AcpLaunchConfig> configResolver,
+                             Function<String, Path> sessionRootProvider,
+                             Supplier<List<AcpSchema.McpServer>> mcpServersSupplier,
+                             Supplier<Map<String, Path>> userPathsSupplier) {
         this.connections = connections;
         this.configResolver = configResolver;
         this.sessionRootProvider = sessionRootProvider;
         this.mcpServersSupplier = mcpServersSupplier != null ? mcpServersSupplier : List::of;
+        this.userPathsSupplier = userPathsSupplier != null ? userPathsSupplier : Map::of;
         // When a shared connection dies on its own, every open session bound to
         // it is closed and told, so a dropped agent cannot leave stale handles.
         connections.onConnectionDied(this::connectionDied);
@@ -298,11 +332,13 @@ public class AcpSessionManager {
         // Provision the launched agent's context (its convention's
         // instruction file plus the seven JIPipe skills in its own skill
         // root; the generic fallback for unknown agents) into the session
-        // cwd so the agent starts with project knowledge. The provisioner
-        // never throws, but a session must open even if provisioning
-        // fails, so this stays guarded.
+        // cwd so the agent starts with project knowledge. The block also
+        // names the project's user paths, so the agent knows which linked
+        // dataset folders exist. The provisioner never throws, but a session
+        // must open even if provisioning fails, so this stays guarded.
         try {
-            AcpAgentContextProvisioner.provision(cwd, AcpAgentConventions.forLaunchConfig(config));
+            AcpAgentContextProvisioner.provision(cwd, AcpAgentConventions.forLaunchConfig(config),
+                    userPathsSupplier.get());
         } catch (Exception e) {
             logger.warn("Provisioning the agent context in {} failed: {}", cwd, e.toString(), e);
         }

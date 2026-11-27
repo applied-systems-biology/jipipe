@@ -23,6 +23,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Provisions the agent context of an ACP session into a project directory:
@@ -122,6 +124,35 @@ public final class AcpAgentContextProvisioner {
     }
 
     /**
+     * Same as {@link #provision(Path, AcpAgentConventions)}, plus the
+     * project's user paths rendered as a "User paths" section into the
+     * managed block, so the agent learns which directories the user linked
+     * into the project (project settings) and what the user calls them. The
+     * section is part of the managed block: re-provisioning replaces it, so
+     * changed user paths are picked up on the next session open. An empty
+     * map (a project without user paths) renders no section and keeps the
+     * output byte-identical to the two-argument overload.
+     *
+     * @param contextDir   the directory to provision (may be null, which is logged and skipped)
+     * @param conventions  the conventions of the launched agent, from
+     *                     {@link AcpAgentConventions#forLaunchConfig(AcpLaunchConfig)}
+     * @param userPaths    the project's named user paths
+     *                     ({@link AcpAgentContextDirectories#namedUserPaths}); null or empty renders no section
+     */
+    public static void provision(Path contextDir, AcpAgentConventions conventions, Map<String, Path> userPaths) {
+        if (contextDir == null) {
+            logger.warn("Cannot provision the agent context: no context directory");
+            return;
+        }
+        try {
+            provision(contextDir, conventions,
+                    withUserPathsSection(readResource(AGENTS_BLOCK_RESOURCE), userPaths));
+        } catch (Exception e) {
+            logger.warn("Provisioning the agent context in {} failed: {}", contextDir, e.toString(), e);
+        }
+    }
+
+    /**
      * Same as {@link #provision(Path, AcpAgentConventions)} with the agents
      * block content given instead of read from the classpath (the seam the
      * upsert tests use).
@@ -196,6 +227,41 @@ public final class AcpAgentContextProvisioner {
             blockLines.remove(blockLines.size() - 1);
         }
         return blockLines;
+    }
+
+    /**
+     * Appends the "User paths" section to the managed block content: one
+     * {@code - <key>: `<absolute path>`} line per user path, sorted by key
+     * (deterministic for a given set, so re-provisioning stays byte-stable
+     * and the upsert cannot duplicate the section). Null or empty user paths
+     * return the block unchanged (a project without user paths renders no
+     * section). The paths are made absolute here so the section stays
+     * readable for the agent no matter how the caller resolved them.
+     */
+    static String withUserPathsSection(String block, Map<String, Path> userPaths) {
+        if (userPaths == null || userPaths.isEmpty()) {
+            return block;
+        }
+        Map<String, Path> sorted = new TreeMap<>();
+        for (Map.Entry<String, Path> entry : userPaths.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                sorted.put(entry.getKey(), entry.getValue());
+            }
+        }
+        if (sorted.isEmpty()) {
+            return block;
+        }
+        StringBuilder section = new StringBuilder(block.stripTrailing());
+        section.append("\n\n## User paths\n\n");
+        section.append("The user linked these directories to the project in the project settings")
+                .append(" (user paths). They are reachable from this session;")
+                .append(" use them to work with datasets stored outside the working directory.");
+        for (Map.Entry<String, Path> entry : sorted.entrySet()) {
+            section.append("\n\n- ").append(entry.getKey()).append(": `")
+                    .append(entry.getValue().toAbsolutePath()).append("`");
+        }
+        section.append("\n");
+        return section.toString();
     }
 
     private static int indexOfLine(List<String> lines, String marker, int from) {

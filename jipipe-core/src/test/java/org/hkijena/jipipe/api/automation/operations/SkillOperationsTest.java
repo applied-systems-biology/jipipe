@@ -72,7 +72,9 @@ public class SkillOperationsTest {
         JIPipeProject project = new JIPipeProject();
         project.setWorkDirectory(workDir);
         Path contextDirectory = AcpAgentContextDirectories.contextDirectory(project);
-        assertTrue(!contextDirectory.equals(workDir), "the context directory must be the workspace base, not the work directory");
+        assertTrue(contextDirectory.equals(workDir),
+                "the context directory must be the project folder (the work directory), "
+                        + "never the JIPX workspace folder");
         writeSkill(contextDirectory, "ws-skill", "ws-skill", "Found via the context directory");
 
         JsonNode result = new SkillOperations.ListSkills().execute(createContext(project), mapper.createObjectNode());

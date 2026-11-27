@@ -423,6 +423,12 @@ public class JIPipeProject implements JIPipeValidatable {
      * working copy of the project's parts in the project's temporary
      * base directory, at {@code <temp base>/jipx-workspace}.
      * <p>
+     * <b>This is internal JIPipe data, not the project folder:</b> never
+     * expose it to the user or root an AI agent session in it (see
+     * {@link org.hkijena.jipipe.api.acp.AcpAgentContextDirectories} for the
+     * ONE definition of the agent context directories - the project folder,
+     * {@link #getWorkDirectory()}).
+     * <p>
      * <b>Ordering:</b> only call this <i>after</i>
      * {@link #setWorkDirectory(Path)} has been called (or after the
      * project has been loaded from a file, which sets the work

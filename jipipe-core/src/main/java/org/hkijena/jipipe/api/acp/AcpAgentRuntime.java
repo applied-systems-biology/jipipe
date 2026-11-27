@@ -34,9 +34,11 @@ import java.util.function.Supplier;
  * resolution fail with a clear "open the AI settings to load the catalog"
  * message rather than fetching inside the restore-ladder job.</li>
  * <li>the <b>session root provider</b> maps a launch config id to the
- * transcript root directory, which is the project's workspace directory
- * (the directory that owns the project's JIPX workspace, i.e. the folder of
- * an open project or the project's temporary base for untitled ones).</li>
+ * transcript root directory, which is the project folder (the user-visible
+ * work directory of an open project, or the project's temporary base for
+ * untitled ones). This is also the cwd of new sessions and the provisioning
+ * target; see {@link AcpAgentContextDirectories} - never the JIPX workspace
+ * folder.</li>
  * </ul>
  * <p>
  * The runtime is engine-level (no Swing): it is created by the UI layer when
@@ -85,13 +87,29 @@ public final class AcpAgentRuntime {
 
     /**
      * @param userDir     the JIPipe user directory (catalog cache + installs live under it)
-     * @param cwdSupplier resolves the project's working directory for NEW sessions
-     *                    (the workspace directory the sessions are rooted at). A
-     *                    supplier so the directory follows the project across
-     *                    save-as / work-directory changes; an existing session
-     *                    record keeps the cwd it was created with.
+     * @param cwdSupplier resolves the project folder for NEW sessions (the
+     *                    context directory, see
+     *                    {@link AcpAgentContextDirectories#contextDirectory}:
+     *                    the user-visible directory holding the project file
+     *                    and the user's data - NEVER the JIPX workspace
+     *                    folder, which is internal data the agent cannot
+     *                    use). A supplier so the directory follows the project
+     *                    across save-as / work-directory changes; an existing
+     *                    session record keeps the cwd it was created with.
      */
     public AcpAgentRuntime(Path userDir, Supplier<Path> cwdSupplier) {
+        this(userDir, cwdSupplier, Map::of);
+    }
+
+    /**
+     * @param userDir           the JIPipe user directory (catalog cache + installs live under it)
+     * @param cwdSupplier       resolves the project folder for NEW sessions (see
+     *                          {@link #AcpAgentRuntime(Path, Supplier)})
+     * @param userPathsSupplier resolves the project's named user paths
+     *                          ({@link AcpAgentContextDirectories#namedUserPaths})
+     *                          for the agent context provisioning
+     */
+    public AcpAgentRuntime(Path userDir, Supplier<Path> cwdSupplier, Supplier<Map<String, Path>> userPathsSupplier) {
         this.userDir = Objects.requireNonNull(userDir, "userDir");
         this.cwdSupplier = Objects.requireNonNull(cwdSupplier, "cwdSupplier");
         this.connections = new AcpConnectionManager();
@@ -99,7 +117,8 @@ public final class AcpAgentRuntime {
                 connections,
                 this::resolveConfig,
                 configId -> cwdSupplier.get(),
-                this::discoverMcpServers);
+                this::discoverMcpServers,
+                userPathsSupplier);
         // Backstop for orderly JVM exit: if the workbench that owns this
         // runtime is not disposed first (an exit path that bypasses window
         // teardown), the shutdown hook still shuts the agent connections down.
