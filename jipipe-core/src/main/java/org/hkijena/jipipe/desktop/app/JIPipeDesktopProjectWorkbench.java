@@ -37,6 +37,7 @@ import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
 import org.hkijena.jipipe.api.acp.AcpAgentContextDirectories;
 import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
+import org.hkijena.jipipe.api.acp.AcpSessionActivity;
 import org.hkijena.jipipe.api.acp.AcpSessionRecord;
 import org.hkijena.jipipe.api.acp.AcpTranscriptEntry;
 import org.hkijena.jipipe.api.project.jipx.JIPipeProjectFairCheck;
@@ -851,6 +852,22 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
      */
     public AcpAgentRuntime peekAcpAgentRuntime() {
         return acpAgentRuntime;
+    }
+
+    /**
+     * The ACP activity snapshot for the status overlay: the session manager's
+     * per-record states with pending permission asks upgraded to
+     * AWAITING_PERMISSION. Empty when the runtime was never created (AI off or
+     * no AI panel used yet); never null.
+     */
+    public List<AcpSessionActivity> getAcpActivitySnapshot() {
+        AcpAgentRuntime runtime = peekAcpAgentRuntime();
+        if (runtime == null) {
+            return List.of();
+        }
+        JIPipeDesktopAcpPermissionPresenter presenter = getAcpPermissionPresenter();
+        Set<String> pending = presenter != null ? presenter.pendingAcpSessionIds() : Set.of();
+        return runtime.getSessions().activitySnapshot(pending);
     }
 
     /**

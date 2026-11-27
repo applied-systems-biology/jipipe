@@ -43,7 +43,8 @@ import java.awt.event.MouseEvent;
  * Structurally parallel to {@link org.hkijena.jipipe.desktop.commons.components.tools.JIPipeDesktopMemoryManager}.
  * <p>
  * It replaces the former AI status control and MCP status control: the graph shows the
- * AI phase timeline and an MCP indicator line (see {@link JIPipeDesktopAIStatusGraph}),
+ * AI phase timeline, the latest status line, and the feature badge row
+ * (see {@link JIPipeDesktopAIStatusGraph}),
  * and the popup merges the embedding model entries with the AI and MCP settings entries.
  * The MCP layer controls (start/stop, server URL and token, grants, pending asks) and
  * the operation and broker logs live in the AI monitor window.
@@ -84,6 +85,9 @@ public class JIPipeDesktopAIManager extends JIPipeDesktopProjectWorkbenchPanel
         aiStatusGraph = new JIPipeDesktopAIStatusGraph(ThemeUtils.getCurrentStyle().getFontSizeTiny(), false);
         initialize();
         aiStatusGraph.startRepaintTimer();
+        // The ACP badge and the ACP entries of the status line (the workbench's
+        // shared ACP runtime: never created just to read an empty state).
+        aiStatusGraph.setAcpActivitySupplier(() -> getDesktopProjectWorkbench().getAcpActivitySnapshot());
 
         // Embedding status changes (weak listener; the service outlives this item).
         JIPipe.getInstance().getAiService().getEmbeddingModelService().getStateChangeEventEmitter().subscribeWeak(this);

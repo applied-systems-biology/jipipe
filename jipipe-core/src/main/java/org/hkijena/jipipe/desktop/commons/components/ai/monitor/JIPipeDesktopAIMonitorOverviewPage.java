@@ -98,6 +98,12 @@ public class JIPipeDesktopAIMonitorOverviewPage extends JIPipeDesktopAIMonitorPa
         activityGraph.setPreferredSize(new Dimension(400, 200));
         activityGraph.setBorder(UIUtils.createControlBorder());
         activityGraph.startRepaintTimer();
+        // ACP data only exists for a project workbench (the monitor can also
+        // host other workbenches): no supplier, no ACP badge and no ACP
+        // status entries there.
+        if (getDesktopWorkbench() instanceof JIPipeDesktopProjectWorkbench projectWorkbench) {
+            activityGraph.setAcpActivitySupplier(projectWorkbench::getAcpActivitySnapshot);
+        }
         formPanel.addWideToForm(activityGraph);
 
         // Embedding model section

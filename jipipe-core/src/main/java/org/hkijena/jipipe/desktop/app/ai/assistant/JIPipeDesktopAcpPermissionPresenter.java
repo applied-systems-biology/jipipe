@@ -37,6 +37,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -209,6 +210,19 @@ public class JIPipeDesktopAcpPermissionPresenter extends JIPipeDesktopProjectWor
     /** @return the current inline ask sink, or null when asks fall back to the dialog. */
     public AskSink getAskSink() {
         return askSink;
+    }
+
+    /**
+     * The ACP session ids that currently have pending permission asks. The keys
+     * of {@link #pendingBySession} are the agent-side session ids (the ones
+     * {@code AcpSessionManager#activitySnapshot(Set)} checks), so the result
+     * is safe to pass straight into the snapshot's pending-ask set. A copy:
+     * the map is mutated concurrently from the SDK delivery threads.
+     *
+     * @return an immutable set of the pending session ids, never null
+     */
+    public Set<String> pendingAcpSessionIds() {
+        return Set.copyOf(pendingBySession.keySet());
     }
 
     @Override
