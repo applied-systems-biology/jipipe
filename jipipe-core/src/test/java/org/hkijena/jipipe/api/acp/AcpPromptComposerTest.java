@@ -45,21 +45,34 @@ class AcpPromptComposerTest {
     void contextAttachmentRidesFirstAsAResourceLink(@TempDir java.nio.file.Path tempDir) throws Exception {
         // The session context travels as a user-invisible resource link to a
         // project-local file (the IntelliJ pattern), ahead of the user's
-        // parts.
+        // parts, PLUS its content inline: the field repro (session of
+        // 2026-11-27) showed an agent that received the link but searched the
+        // disk for the file name instead of reading the URI, and gave up. The
+        // context is a few lines; inline it so no agent depends on link
+        // resolution.
         java.nio.file.Path contextFile = java.nio.file.Files.writeString(
                 tempDir.resolve("session-context.md"), "Project: demo\nLocation: Compartments editor\n");
         List<AcpSchema.ContentBlock> blocks = AcpPromptComposer.toPromptBlocks(
                 List.of("What is here?"), AcpAttachment.file(contextFile));
-        assertEquals(2, blocks.size());
+        assertEquals(3, blocks.size());
         AcpSchema.ResourceLink link = assertInstanceOf(AcpSchema.ResourceLink.class, blocks.get(0));
         assertEquals(contextFile.toUri().toString(), link.uri());
-        AcpSchema.TextContent second = assertInstanceOf(AcpSchema.TextContent.class, blocks.get(1));
+        AcpSchema.TextContent inline = assertInstanceOf(AcpSchema.TextContent.class, blocks.get(1));
+        assertTrue(inline.text().contains("Project: demo"), "the inline context must carry the file content");
+        assertTrue(inline.text().contains("session-context.md"), "the inline context must name the file");
+        AcpSchema.TextContent second = assertInstanceOf(AcpSchema.TextContent.class, blocks.get(2));
         assertEquals("What is here?", second.text());
 
         // Without a context there is no leading block.
         List<AcpSchema.ContentBlock> plain = AcpPromptComposer.toPromptBlocks(
                 List.of("What is here?"), null);
         assertEquals(1, plain.size());
+
+        // A context file that cannot be read degrades to the link only (no
+        // empty inline block).
+        List<AcpSchema.ContentBlock> linkOnly = AcpPromptComposer.toPromptBlocks(
+                List.of("What is here?"), AcpAttachment.file(tempDir.resolve("missing.md")));
+        assertEquals(2, linkOnly.size());
     }
 
     @Test

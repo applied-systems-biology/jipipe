@@ -81,7 +81,11 @@ public final class AcpPromptComposer {
      * and inline attachment entities, in the order the user wove them into
      * their sentence ("look at [a.png], currently we get y"). Empty text
      * segments are dropped, text is stripped, and the context attachment (if
-     * any) rides ahead of everything as a resource link.
+     * any) rides ahead of everything as a resource link PLUS its file
+     * content inline, so an agent that does not resolve links still sees the
+     * context (the field repro of 2026-11-27: an agent received the link,
+     * searched the disk for the file name instead of reading the URI, and
+     * gave up; the context is a few lines, so it travels inline too).
      *
      * @param parts             the ordered parts (each entry a {@code String}
      *                          or an {@code AcpAttachment}); other types are
@@ -95,6 +99,10 @@ public final class AcpPromptComposer {
         List<AcpSchema.ContentBlock> blocks = new ArrayList<>();
         if (contextAttachment != null) {
             blocks.add(blockOf(contextAttachment));
+            String inline = inlineContextText(contextAttachment);
+            if (inline != null) {
+                blocks.add(textBlock(inline));
+            }
         }
         if (parts != null) {
             for (Object part : parts) {
@@ -106,6 +114,38 @@ public final class AcpPromptComposer {
             }
         }
         return blocks;
+    }
+
+    /**
+     * Reads the session context file for the inline copy of the context.
+     * Bounded at 8 KiB: the context is a short state summary, and a runaway
+     * file must not flood the prompt. A read failure returns null (the link
+     * alone rides, the pre-inline behavior).
+     *
+     * @param attachment the context attachment (a File attachment with the
+     *                   path in its detail)
+     * @return the inline text, or null
+     */
+    private static String inlineContextText(AcpAttachment attachment) {
+        if (attachment.getDetail() == null || attachment.getDetail().isBlank()) {
+            return null;
+        }
+        try {
+            java.nio.file.Path file = java.nio.file.Path.of(attachment.getDetail());
+            if (!java.nio.file.Files.isRegularFile(file)) {
+                return null;
+            }
+            String content = java.nio.file.Files.readString(file);
+            if (content.length() > 8192) {
+                content = content.substring(0, 8192) + "\n(... truncated)";
+            }
+            if (content.isBlank()) {
+                return null;
+            }
+            return "[Session context (also at " + attachment.getDetail() + ")]\n" + content.strip();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /**
