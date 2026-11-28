@@ -46,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -137,6 +138,43 @@ public class ModificationOperationsTest {
         Set<JIPipeGraphNode> nodes = project.getGraph().getNodesWithinCompartment(compartment.getProjectCompartmentUUID());
         assertEquals(1, nodes.size(), "the compartment must contain exactly the created note");
         return nodes.iterator().next();
+    }
+
+    @Test
+    void addNodeAcceptsTheCompartmentDisplayName() {
+        // The 2026-11-28 field repro: the agent addressed the compartment by its
+        // display name ("Analysis", as query_compartments and the UI show it).
+        // The write path's resolver only knew UUID and alias, silently resolved
+        // the name to null, and 13 nodes landed in no-compartment limbo:
+        // present in the graph, invisible in every compartment canvas.
+        assumeTrue(hasNodeType(COMMENT_NODE_ID), COMMENT_NODE_ID + " node type not registered - skipping");
+        JIPipeProject project = createProject();
+        AutomationContext ctx = createContext(project);
+        JIPipeProjectCompartment compartment = onlyCompartment(project);
+
+        String alias = JIPipeAutomationAPI.addNode(ctx, "Notes", COMMENT_NODE_ID, 0, 0);
+
+        JIPipeGraphNode node = project.getGraph().findNode(alias);
+        assertNotNull(node, "the node must exist");
+        assertEquals(compartment.getProjectCompartmentUUID(),
+                project.getGraph().getCompartmentUUIDOf(node),
+                "the node must be assigned to the compartment the display name resolves to");
+    }
+
+    @Test
+    void addNodeRefusesAnUnresolvableCompartmentInsteadOfSilentNoCompartment() {
+        // The write path must fail loud like the query path (requireCompartment):
+        // a silently null compartment puts the node in a limbo no canvas displays.
+        assumeTrue(hasNodeType(COMMENT_NODE_ID), COMMENT_NODE_ID + " node type not registered - skipping");
+        JIPipeProject project = createProject();
+        AutomationContext ctx = createContext(project);
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> JIPipeAutomationAPI.addNode(ctx, "Nope", COMMENT_NODE_ID, 0, 0));
+        assertTrue(error.getMessage().contains("Nope"),
+                "the error must name the unresolved reference: " + error.getMessage());
+        assertTrue(project.getGraph().getGraphNodes().isEmpty(),
+                "a refused call must not create a node");
     }
 
     @Test

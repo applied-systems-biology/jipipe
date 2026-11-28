@@ -3076,13 +3076,26 @@ public final class JIPipeAutomationAPI {
         }
     }
 
+    /**
+     * Resolves the compartment reference of the mutating operations (add_node,
+     * move_node, place_node): blank or null means "no compartment" (the add_node
+     * schema's documented omit case), everything else MUST resolve through the
+     * same name-aware lookup the query operations use ({@link #requireCompartment}),
+     * and an unresolvable reference is refused.
+     * <p>
+     * Before the 2026-11-28 fix this resolver only knew UUID and alias and
+     * silently returned null for anything else: an agent addressing the
+     * compartment by its display name ("Analysis", as query_compartments and
+     * the UI show it) had every node silently inserted WITHOUT a compartment -
+     * present in the graph, invisible in every compartment canvas.
+     *
+     * @param ctx           the automation context
+     * @param compartmentId the compartment reference (UUID, alias, or display name), or null/blank for none
+     * @return the compartment UUID, or null when the reference is null or blank
+     * @throws IllegalArgumentException if a non-blank reference cannot be resolved
+     */
     private static UUID resolveCompartmentUUID(AutomationContext ctx, String compartmentId) {
         if (compartmentId == null || compartmentId.isBlank()) return null;
-        try {
-            return UUID.fromString(compartmentId);
-        } catch (IllegalArgumentException e) {
-            var comp = ctx.getProject().findCompartment(compartmentId);
-            return comp != null ? comp.getProjectCompartmentUUID() : null;
-        }
+        return requireCompartment(ctx.getProject(), compartmentId).getProjectCompartmentUUID();
     }
 }

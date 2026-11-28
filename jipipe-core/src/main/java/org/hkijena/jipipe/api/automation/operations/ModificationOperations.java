@@ -49,7 +49,7 @@ public class ModificationOperations {
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
-                .string("compartment-id", "Compartment to add the node to (UUID or alias); omit to add the node without a compartment")
+                .string("compartment-id", "Compartment to add the node to (UUID, alias, or display name); omit to add the node without a compartment")
                 .string("node-type-id", "The id of the node type to add, as returned by list_algorithms").required()
                 .freeFormObject("position", "Where to place the node: either {\"x\": int, \"y\": int} (GRAPH canvas"
                         + " grid cells, 1 cell = 25 px, not screen pixels) or {\"near\": nodeId, \"side\":"
@@ -722,7 +722,10 @@ public class ModificationOperations {
             if (project == null) throw new IllegalStateException("No project available");
             String compartment = params.get("compartment-id").asText();
             String name = params.get("name").asText();
-            var comp = project.findCompartment(compartment);
+            // The name-aware shared resolver (UUID, alias, or display name): the
+            // project's own findCompartment is alias-only, so renaming by the
+            // display name the UI and query_compartments show would refuse.
+            var comp = JIPipeAutomationAPI.findCompartment(project, compartment);
             if (comp == null) throw new IllegalArgumentException("Compartment not found: " + compartment);
             JIPipeAutomationAPI.snapshotAgentHistory(ctx, "rename_compartment",
                     "Renamed compartment '" + compartment + "' to '" + name + "'");
