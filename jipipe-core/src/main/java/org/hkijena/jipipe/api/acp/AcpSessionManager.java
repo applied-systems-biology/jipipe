@@ -707,6 +707,20 @@ public class AcpSessionManager {
     }
 
     /**
+     * Appends one system-side entry (an entry not produced by the agent, e.g.
+     * the MCP layer's operation call records) to the record's transcript:
+     * the same atomic append, update-time bump, and exactly-once fan-out as
+     * every engine entry (the single sink {@link #appendAndFanOut}). Safe off
+     * the EDT; the fan-out consumers marshal themselves.
+     *
+     * @param record the record to append to
+     * @param entry  the system-side entry
+     */
+    public void appendSystemEntry(AcpSessionRecord record, AcpTranscriptEntry entry) {
+        appendAndFanOut(record, entry);
+    }
+
+    /**
      * Fans one session record's id out to the metadata consumers (see
      * {@link #onMetadataChange}). Runs after the state change and never under
      * a lock; a consumer that throws is logged and kept, the same way the

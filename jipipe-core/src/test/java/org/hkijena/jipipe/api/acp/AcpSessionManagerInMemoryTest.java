@@ -206,6 +206,35 @@ class AcpSessionManagerInMemoryTest {
     }
 
     /**
+     * The system-entry door: appending an MCP call notice to a record adds it
+     * to the transcript, fans it out to the update consumers exactly once,
+     * and bumps the record's update time. The MCP layer's transcript entries
+     * ride the same single-sink funnel as the engine's own entries.
+     */
+    @Test
+    void appendSystemEntryAddsToFansOutAndBumpsTheUpdateTime(@TempDir Path cwd) {
+        InMemoryTransportPair pair = InMemoryTransportPair.create();
+        mockAgent(pair, "unused");
+        AcpConnection connection = buildConnection(pair);
+        AcpSessionManager mgr = manager(connection, cwd);
+        List<AcpTranscriptEntry> seen = new CopyOnWriteArrayList<>();
+        mgr.onUpdate(seen::add);
+
+        AcpSessionRecord r = record(cwd, false);
+        long before = r.getUpdatedAtEpochMs();
+        mgr.appendSystemEntry(r, new AcpTranscriptEntry(null, null, AcpTranscriptEntryType.MCP_CALL,
+                "add_node -> ok (120 ms)", null, null, "add_node", null, null, null, null, null));
+
+        assertEquals(1, r.getTranscript().stream()
+                .filter(e -> e.type() == AcpTranscriptEntryType.MCP_CALL
+                        && "add_node".equals(e.toolName())
+                        && "add_node -> ok (120 ms)".equals(e.text()))
+                .count(), "the entry must land in the record's transcript");
+        assertEquals(1, seen.size(), "the fan-out must deliver the entry exactly once");
+        assertTrue(r.getUpdatedAtEpochMs() >= before, "the update time must be bumped");
+    }
+
+    /**
      * A {@code session_info_update} from the agent is session metadata, not
      * transcript text: the manager captures the title and the ISO-8601
      * activity time on the record and fans the record's id out to the

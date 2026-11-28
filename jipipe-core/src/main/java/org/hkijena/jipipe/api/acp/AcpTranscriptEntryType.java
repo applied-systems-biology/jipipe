@@ -27,5 +27,11 @@ public enum AcpTranscriptEntryType {
     /** A usage / cost update for the session header. */
     USAGE,
     /** A compaction of the earlier conversation. */
-    COMPACTION
+    COMPACTION,
+    /**
+     * One MCP operation dispatch attempt, appended by the MCP integration
+     * (not by the agent): the tool name carries the operation id, the text
+     * the outcome line (e.g. {@code ok (120 ms)} or {@code refused: ...}).
+     */
+    MCP_CALL
 }
