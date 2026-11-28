@@ -87,6 +87,7 @@ public final class KdbVectorLane {
     private final List<KdbEntry> entries;
     private final Function<String, float[]> embedder;
     private final Path cacheDir;
+    private final Path bundleDir;
     private final KdbRenderer renderer;
 
     /**
@@ -101,9 +102,31 @@ public final class KdbVectorLane {
      *                 for no persistence (every search computes the vectors)
      */
     public KdbVectorLane(List<KdbEntry> entries, Function<String, float[]> embedder, Path cacheDir) {
+        this(entries, embedder, cacheDir, null);
+    }
+
+    /**
+     * Creates the lane with an additional read-only bundle directory: the
+     * pre-computed entry vectors that release packages ship in the embedding
+     * model bundle ({@code kdb-embeddings/<hash>.bin}), so a fresh install
+     * never computes entry vectors. Lookup order: the user cache first (it
+     * wins - it is written by searches), then the bundle, then the embedder.
+     * A null bundleDir (or a missing file) behaves like the three-argument
+     * constructor.
+     *
+     * @param entries   the corpus entries; the list is copied and not
+     *                  modified
+     * @param embedder  the embedder function, or null to disable the lane
+     * @param cacheDir  the directory for the per entry vector cache, or null
+     *                  for no persistence (every search computes the vectors)
+     * @param bundleDir the read-only directory with pre-computed vectors, or
+     *                  null for none
+     */
+    public KdbVectorLane(List<KdbEntry> entries, Function<String, float[]> embedder, Path cacheDir, Path bundleDir) {
         this.entries = List.copyOf(entries);
         this.embedder = embedder;
         this.cacheDir = cacheDir;
+        this.bundleDir = bundleDir;
         // The renderer renders with raw node ids only (no registry access in
         // the lane) and takes the next steps lines from a graph over the same
         // corpus, so the embedded text matches the rendered text by shape.
@@ -187,6 +210,27 @@ public final class KdbVectorLane {
     }
 
     /**
+     * The SHA-256 hex cache key of an entry's embedding: the hash of exactly
+     * the text {@link #entryEmbeddingText(KdbEntry)} embeds. The public pair
+     * is the pre-calculation contract of the headless {@code
+     * build-embedding-db} command: it renders and hashes the same text the
+     * lane hashes at search time, so a pre-computed file is found by the
+     * lane's cache lookup by construction.
+     */
+    public String entryEmbeddingHash(KdbEntry entry) {
+        return contentHash(embeddingText(entry));
+    }
+
+    /**
+     * The text that is embedded for an entry (the rendered entry text under
+     * the lane's render bound, registry-free). Public for the same
+     * pre-calculation contract as {@link #entryEmbeddingHash(KdbEntry)}.
+     */
+    public String entryEmbeddingText(KdbEntry entry) {
+        return embeddingText(entry);
+    }
+
+    /**
      * The SHA-256 hash of the text, hex encoded: the cache key of the
      * embedding.
      */
@@ -210,10 +254,34 @@ public final class KdbVectorLane {
      * non-finite vector value all count as a miss and never throw.
      */
     private float[] readCache(String hash) {
-        if (cacheDir == null) {
+        float[] fromUserCache = readCacheFile(cacheDir, hash);
+        if (fromUserCache != null) {
+            return fromUserCache;
+        }
+        return readCacheFile(bundleDir, hash);
+    }
+
+    /**
+     * The cached vector of a hash in one directory, or null on a miss: a
+     * missing file, a corrupt or truncated file, an out of range dimension
+     * header, or a non-finite vector value all count as a miss and never
+     * throw.
+     */
+    private static float[] readCacheFile(Path dir, String hash) {
+        return readVectorFile(dir, hash);
+    }
+
+    /**
+     * Reads one vector file of a directory in the cache format, or null on a
+     * miss (a missing, corrupt, or out-of-range file never throws). Public
+     * read side of the cache format: the headless {@code build-embedding-db}
+     * command's read-back verifies its written files through it.
+     */
+    public static float[] readVectorFile(Path dir, String hash) {
+        if (dir == null) {
             return null;
         }
-        Path file = cacheDir.resolve(hash + CACHE_SUFFIX);
+        Path file = dir.resolve(hash + CACHE_SUFFIX);
         if (!Files.isRegularFile(file)) {
             return null;
         }
@@ -251,10 +319,28 @@ public final class KdbVectorLane {
         if (cacheDir == null) {
             return;
         }
-        Path file = cacheDir.resolve(hash + CACHE_SUFFIX);
-        Path temp = cacheDir.resolve(hash + CACHE_SUFFIX + ".tmp");
+        writeVectorFile(cacheDir, hash, vector);
+    }
+
+    /**
+     * Writes one pre-computed entry vector into a directory, in the cache
+     * file format (magic word, dimension, component floats; written to a
+     * temporary name and moved into place). The public write side of the
+     * cache format: the headless {@code build-embedding-db} command uses it
+     * to pre-calculate the corpus vectors that release packages ship in the
+     * embedding model bundle. Best effort like the search-time cache: an I/O
+     * failure is swallowed (the file is simply absent, and the runtime
+     * recomputes the vector).
+     *
+     * @param dir    the target directory (created when missing)
+     * @param hash   the cache key (the SHA-256 hex of the embedded text)
+     * @param vector the vector
+     */
+    public static void writeVectorFile(Path dir, String hash, float[] vector) {
+        Path file = dir.resolve(hash + CACHE_SUFFIX);
+        Path temp = dir.resolve(hash + CACHE_SUFFIX + ".tmp");
         try {
-            Files.createDirectories(cacheDir);
+            Files.createDirectories(dir);
             try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(temp)))) {
                 out.writeInt(CACHE_MAGIC);
                 out.writeInt(vector.length);

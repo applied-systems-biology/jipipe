@@ -45,6 +45,7 @@ import org.hkijena.jipipe.api.service.components.JIPipeAIServiceComponent;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWindow;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphCanvasUI;
+import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.canvas.events.JIPipeDesktopGraphCanvasUIUpdatedEventListener;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.nodeui.JIPipeDesktopGraphNodeUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.flavors.compartments.JIPipeDesktopCompartmentsGraphEditorUI;
@@ -566,14 +567,59 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
             AutomationContext context = new AutomationContext(window != null ? window.getProject() : null,
                     contextKey, progressHandles.create(contextKey), eventBus, jobManager);
             AutomationOperation operation = JIPipe.getAutomation().getOperationRegistry().get(operationId);
+            JsonNode result;
             if (operation != null && operation.requiresEdt()) {
-                return callOnEdt(() -> JIPipe.getAutomation().getOperationRegistry()
+                result = callOnEdt(() -> JIPipe.getAutomation().getOperationRegistry()
                         .execute(operationId, context, params));
+            } else {
+                result = JIPipe.getAutomation().getOperationRegistry().execute(operationId, context, params);
             }
-            return JIPipe.getAutomation().getOperationRegistry().execute(operationId, context, params);
+            if (window != null && RUN_PANEL_OPERATION_IDS.contains(operationId)) {
+                popOutRunPanel(window);
+            }
+            return result;
         } finally {
             recordToolCallEnd();
             emit();
+        }
+    }
+
+    /**
+     * The operation ids whose dispatch starts (or queues) a pipeline run: their
+     * dispatch pops out the graph editor's log panel when the MCP setting
+     * {@code pop-out-run-log} is on. The runs always show in the Tasks
+     * indicator and in an already-open log panel (they are enqueued on the
+     * shared run queue, whose events drive those); the setting only controls
+     * the automatic panel activation, mirroring what a user's Update cache /
+     * Run action does through the desktop run manager.
+     */
+    private static final Set<String> RUN_PANEL_OPERATION_IDS = Set.of(
+            "run_node", "run_compartment", "run_pipeline", "update_cache");
+
+    /**
+     * Activates the log dock of the active graph editor tab of the project
+     * window (deferred to the EDT; a non-graph-editor tab is a no-op). The
+     * same activation a desktop run performs through the run manager's
+     * auto-show-progress.
+     */
+    private void popOutRunPanel(JIPipeDesktopProjectWindow window) {
+        try {
+            if (!MCPApplicationSettings.getInstance().isPopOutRunLog()) {
+                return;
+            }
+            SwingUtilities.invokeLater(() -> {
+                try {
+                    JIPipeDesktopTabPane.DocumentTab selectedTab =
+                            window.getProjectWorkbench().getDocumentTabPane().getSelectedTab();
+                    if (selectedTab != null && selectedTab.getContent() instanceof JIPipeDesktopGraphEditorUI editorUI) {
+                        editorUI.getDockPanel().activatePanel(JIPipeDesktopGraphEditorUI.DOCK_LOG, false);
+                    }
+                } catch (Throwable ignored) {
+                    // The pop-out is cosmetic: it must never fail the dispatch.
+                }
+            });
+        } catch (Throwable ignored) {
+            // Same: cosmetic.
         }
     }
 

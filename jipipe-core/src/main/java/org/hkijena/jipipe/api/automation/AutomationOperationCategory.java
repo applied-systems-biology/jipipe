@@ -17,6 +17,13 @@ public enum AutomationOperationCategory {
      */
     Execute,
     /**
+     * Reads or discards cached results. Cache operations form their own
+     * permission set: cached data may represent expensive computations, so a
+     * user can deny or ask on cache operations without affecting run or
+     * modification grants.
+     */
+    Cache,
+    /**
      * Renders or exports visual artifacts.
      */
     Render,

@@ -1,7 +1,21 @@
 package org.hkijena.jipipe.api.automation;
 
+import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
 import org.hkijena.jipipe.api.run.JIPipeRunnable;
+import org.hkijena.jipipe.api.validation.JIPipeValidationReport;
+import org.hkijena.jipipe.api.validation.JIPipeValidationReportEntry;
+import org.hkijena.jipipe.api.validation.JIPipeValidationReportEntryLevel;
+import org.hkijena.jipipe.api.validation.JIPipeValidationRuntimeException;
+import org.hkijena.jipipe.utils.StringUtils;
+
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Bridges an {@link InstrumentationJob} to the desktop run queue lifecycle.
@@ -25,6 +39,52 @@ import org.hkijena.jipipe.api.run.JIPipeRunnable;
 public final class AutomationRunQueue {
 
     private AutomationRunQueue() {
+    }
+
+    /**
+     * The target node UUIDs of the in-flight automation runs, keyed by job
+     * id. Registered by the run entry points (enqueueAsDesktopRun, the cache
+     * run services) BEFORE the run is enqueued and removed when the run
+     * reaches a terminal event, so query_data can tell an agent that the
+     * cached data it reads is about to be replaced (the stale-read the
+     * blob-analysis agent session misread).
+     */
+    private static final ConcurrentHashMap<String, Set<UUID>> IN_FLIGHT_RUN_TARGETS = new ConcurrentHashMap<>();
+
+    /**
+     * Registers the target node UUIDs of an automation run's job. Call BEFORE
+     * the run is enqueued; the registry entry is removed when the run reaches
+     * a terminal event (the same listeners that mirror the job lifecycle).
+     */
+    public static void registerRunTargets(String jobId, Collection<UUID> targets) {
+        if (targets == null || targets.isEmpty()) {
+            return;
+        }
+        IN_FLIGHT_RUN_TARGETS.put(jobId, Set.copyOf(targets));
+    }
+
+    /**
+     * Removes the registry entry of a job (public for tests that simulate
+     * registrations without a run lifecycle).
+     */
+    public static void unregisterRunTargets(String jobId) {
+        IN_FLIGHT_RUN_TARGETS.remove(jobId);
+    }
+
+    /**
+     * The job ids of the in-flight automation runs that cover the given node.
+     */
+    public static Set<String> inFlightJobsFor(UUID nodeUUID) {
+        if (IN_FLIGHT_RUN_TARGETS.isEmpty() || nodeUUID == null) {
+            return Set.of();
+        }
+        Set<String> result = new HashSet<>();
+        for (Map.Entry<String, Set<UUID>> entry : IN_FLIGHT_RUN_TARGETS.entrySet()) {
+            if (entry.getValue().contains(nodeUUID)) {
+                result.add(entry.getKey());
+            }
+        }
+        return result;
     }
 
     /**
@@ -52,6 +112,7 @@ public final class AutomationRunQueue {
                 return;
             }
             unsubscribeRunLifecycle(executor, started[0], finished[0], interrupted[0]);
+            IN_FLIGHT_RUN_TARGETS.remove(job.getId());
             if (isActive(job)) {
                 job.complete(null);
             }
@@ -61,10 +122,23 @@ public final class AutomationRunQueue {
                 return;
             }
             unsubscribeRunLifecycle(executor, started[0], finished[0], interrupted[0]);
+            IN_FLIGHT_RUN_TARGETS.remove(job.getId());
             if (isActive(job)) {
                 Throwable exception = event.getException();
-                String message = exception == null ? "Run failed"
-                        : exception.getMessage() != null ? exception.getMessage() : exception.toString();
+                String message;
+                // A validation failure carries the actual problem (which node,
+                // what to fix) in its report: the message chain alone is the
+                // class-name chain the bar-plot agent session had to decode.
+                if (exception instanceof JIPipeValidationRuntimeException validationException) {
+                    reportValidationEntries(job.getProgressInfo(), validationException.getReport());
+                    message = describeValidationReport(validationException.getReport());
+                    if (message == null) {
+                        message = exception.getMessage() != null ? exception.getMessage() : exception.toString();
+                    }
+                } else {
+                    message = exception == null ? "Run failed"
+                            : exception.getMessage() != null ? exception.getMessage() : exception.toString();
+                }
                 // Surface the run failure in the job's progress store (the
                 // automation layer's shared per-project chain): get_errors
                 // reports it from there. The job error alone is only visible
@@ -76,6 +150,76 @@ public final class AutomationRunQueue {
         executor.getStartedEventEmitter().subscribe(started[0]);
         executor.getFinishedEventEmitter().subscribe(finished[0]);
         executor.getInterruptedEventEmitter().subscribe(interrupted[0]);
+    }
+
+    /**
+     * The desktop run-parity gate: decides whether a run may proceed, exactly
+     * the check the desktop run manager makes before a user-triggered run.
+     * ERROR entries refuse the run (the job fails with a readable summary and
+     * every entry logged into the job's progress store, so get_errors carries
+     * the report); WARNING entries are advisory: they are logged but do not
+     * block agent workflows.
+     *
+     * @param job    the job of the run; failed in place when refused
+     * @param report the validation report of the run targets
+     * @return true when the run may proceed
+     */
+    public static boolean validateRunOrFail(InstrumentationJob job, JIPipeValidationReport report) {
+        boolean hasErrors = false;
+        for (JIPipeValidationReportEntry entry : report) {
+            if (entry.getLevel() == JIPipeValidationReportEntryLevel.Error) {
+                hasErrors = true;
+            }
+        }
+        reportValidationEntries(job.getProgressInfo(), report);
+        if (!hasErrors) {
+            return true;
+        }
+        job.fail(describeValidationReport(report));
+        return false;
+    }
+
+    /**
+     * Logs every report entry as an error-level line into the progress store:
+     * the readable form an agent reads through get_errors and get_log.
+     */
+    public static void reportValidationEntries(JIPipeProgressInfo progressInfo, JIPipeValidationReport report) {
+        for (JIPipeValidationReportEntry entry : report) {
+            String line = "Validation " + entry.getLevel().name().toLowerCase(Locale.ROOT)
+                    + ": " + StringUtils.orElse(entry.getTitle(), "(untitled)");
+            if (!StringUtils.isNullOrEmpty(entry.getExplanation())) {
+                line += ". " + entry.getExplanation();
+            }
+            if (!StringUtils.isNullOrEmpty(entry.getSolution())) {
+                line += " Solution: " + entry.getSolution();
+            }
+            progressInfo.error(line);
+        }
+    }
+
+    /**
+     * One-line summary of a validation report for a job error message: the
+     * first error's title plus the count of the remaining ones.
+     */
+    public static String describeValidationReport(JIPipeValidationReport report) {
+        String firstTitle = null;
+        int errorCount = 0;
+        for (JIPipeValidationReportEntry entry : report) {
+            if (entry.getLevel() != JIPipeValidationReportEntryLevel.Error) {
+                continue;
+            }
+            errorCount++;
+            if (firstTitle == null) {
+                firstTitle = StringUtils.orElse(entry.getTitle(), "(untitled)");
+            }
+        }
+        if (errorCount == 0) {
+            return null;
+        }
+        if (errorCount == 1) {
+            return "Validation failed: " + firstTitle;
+        }
+        return "Validation failed: " + firstTitle + " (and " + (errorCount - 1) + " more)";
     }
 
     /**

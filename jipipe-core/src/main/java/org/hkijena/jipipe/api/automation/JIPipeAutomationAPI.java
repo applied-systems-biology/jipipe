@@ -49,6 +49,10 @@ import org.hkijena.jipipe.api.parameters.JIPipeParameterTree;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.project.JIPipeProjectMetadata;
 import org.hkijena.jipipe.api.project.JIPipeProjectUserPaths;
+import org.hkijena.jipipe.api.automation.AutomationRunQueue;
+import org.hkijena.jipipe.api.environments.JIPipeEnvironment;
+import org.hkijena.jipipe.api.environments.JIPipeEnvironmentConfigurationCache;
+import org.hkijena.jipipe.api.environments.JIPipeEnvironmentConfigurator;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReport;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReportContext;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReportEntry;
@@ -203,18 +207,25 @@ public final class JIPipeAutomationAPI {
         UUID compartment = graph.getCompartmentUUIDOf(node);
         data.put("compartmentId", compartment != null ? compartment.toString() : null);
         ObjectNode params = data.putObject("parameters");
-        for (JIPipeParameterAccess access : JIPipeParameterTree.getParameters(node).values()) {
-            String key = access.getKey();
+        // The reported keys are the parameter tree's STORAGE PATHS (the exact
+        // keys set_parameter resolves): the blob-analysis agent sessions lost
+        // time twice because query_node reported the access's basename key
+        // ('Category') while the writer needs the full path
+        // ('input-columns/Category'). get_parameter_diff already reports the
+        // tree keys, so this is the same convention.
+        for (Map.Entry<String, JIPipeParameterAccess> entry : JIPipeParameterTree.getParameters(node).entrySet()) {
+            String key = entry.getKey();
+            JIPipeParameterAccess access = entry.getValue();
             if (key == null || key.startsWith("jipipe:") || key.startsWith("jipipe-ui:")) continue;
-            ObjectNode entry = renderParameterValue(access);
+            ObjectNode rendered = renderParameterValue(access);
             if (includeDocs) {
                 String name = access.getName();
                 String description = access.getDescription();
-                entry.put("name", name != null && !name.isBlank() ? name : "");
-                entry.put("description", description != null && !description.isBlank() ? description : "");
-                entry.put("important", access.isImportant());
+                rendered.put("name", name != null && !name.isBlank() ? name : "");
+                rendered.put("description", description != null && !description.isBlank() ? description : "");
+                rendered.put("important", access.isImportant());
             }
-            params.set(key, entry);
+            params.set(key, rendered);
         }
         ArrayNode inputSlots = data.putArray("inputSlots");
         for (JIPipeDataSlot slot : node.getInputSlots()) {
@@ -380,6 +391,30 @@ public final class JIPipeAutomationAPI {
         data.put("nodeId", graph.getAliasIdOf(node));
         data.put("slotName", slotName);
         data.put("rowCount", table.getRowCount());
+        // The stale-read guard: a node covered by an in-flight automation run
+        // reports it, so an agent does not read the previous cached data as a
+        // result (the blob-analysis agent session's misread)
+        java.util.Set<String> inFlightJobs = AutomationRunQueue.inFlightJobsFor(node.getUUIDInParentGraph());
+        if (!inFlightJobs.isEmpty()) {
+            data.put("run-in-flight", true);
+            ArrayNode inFlight = data.putArray("run-jobs");
+            inFlightJobs.stream().sorted().forEach(inFlight::add);
+        }
+        // The item types over ALL rows: '1 row of ImageJ table' must read as
+        // one table ITEM (whose inner table can hold many rows), not as a
+        // collapsed result
+        ObjectNode itemTypes = data.putObject("itemTypes");
+        for (int row = 0; row < table.getRowCount(); row++) {
+            String typeName;
+            try {
+                JIPipeDataItemStore store = table.getDataItemStore(row);
+                Class<? extends JIPipeData> dataClass = store != null ? store.getDataClass() : null;
+                typeName = dataClass != null ? JIPipeData.getNameOf(dataClass) : "?";
+            } catch (Exception e) {
+                typeName = "?";
+            }
+            itemTypes.put(typeName, itemTypes.path(typeName).asInt(0) + 1);
+        }
         ArrayNode columns = data.putArray("columns");
         columns.add("Name");
         for (String col : table.getTextAnnotationColumnNames()) columns.add(col);
@@ -404,6 +439,15 @@ public final class JIPipeAutomationAPI {
                 r.put("Name", strRep != null ? strRep : "row-" + row);
             } catch (Exception e) {
                 r.put("Name", "row-" + row);
+            }
+            // The row's data type display name: '1 row of ImageJ table' must
+            // read as one table ITEM
+            try {
+                JIPipeDataItemStore store = table.getDataItemStore(row);
+                Class<? extends JIPipeData> dataClass = store != null ? store.getDataClass() : null;
+                r.put("itemType", dataClass != null ? JIPipeData.getNameOf(dataClass) : "?");
+            } catch (Exception e) {
+                r.put("itemType", "?");
             }
             for (String col : table.getTextAnnotationColumnNames()) {
                 var ann = table.getTextAnnotationMap(row).get(col);
@@ -624,6 +668,35 @@ public final class JIPipeAutomationAPI {
     }
 
     /**
+     * Builds the pre-run validation report of the given run targets: the
+     * targets and their dependencies (the same call the desktop run manager
+     * makes before a user-triggered run) plus the environment checks across
+     * the project graph (also desktop run manager parity).
+     */
+    public static JIPipeValidationReport buildRunValidationReport(JIPipeProject project, List<JIPipeGraphNode> targets) {
+        JIPipeValidationReport report = new JIPipeValidationReport();
+        for (JIPipeGraphNode target : targets) {
+            project.reportValidity(new UnspecifiedValidationReportContext(), report, target, JIPipeProgressInfo.SILENT);
+        }
+
+        // Check environments (the desktop run manager's createValidationReport)
+        JIPipeEnvironmentConfigurationCache configurationCache = new JIPipeEnvironmentConfigurationCache();
+        Set<JIPipeEnvironment> checkedEnvironments = new HashSet<>();
+        List<JIPipeEnvironmentConfigurator<?>> allEnvironmentReferences = new ArrayList<>();
+        for (JIPipeGraphNode node : project.getGraph().getGraphNodes()) {
+            node.getEnvironmentDependencies(allEnvironmentReferences, configurationCache);
+        }
+        for (JIPipeEnvironmentConfigurator<?> environmentReference : allEnvironmentReferences) {
+            JIPipeEnvironment environment = environmentReference.getBaseEnvironment();
+            if (checkedEnvironments.add(environment)) {
+                environmentReference.reportValidity(new UnspecifiedValidationReportContext(),
+                        JIPipeValidationReportSettings.DEFAULT, report, JIPipeProgressInfo.SILENT);
+            }
+        }
+        return report;
+    }
+
+    /**
      * Runs the given targets through the SAME path a user's run takes: a
      * {@link org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRun}
      * enqueued on the shared {@link org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor}.
@@ -633,6 +706,12 @@ public final class JIPipeAutomationAPI {
      * cancelled exactly like a desktop run. The job mirrors the run lifecycle
      * through the same wiring the cache operations use.
      * <p>
+     * The desktop run-parity gate runs first: a pipeline the desktop refuses
+     * to run (validation errors on the targets or their dependencies, or in
+     * the environments) is refused here too, with the report entries in the
+     * job's progress store and the job failed - instead of a runtime failure
+     * whose wrapped exception hides the actual problem.
+     * <p>
      * The targets are handed in as the pre-copied nodes of the quick run (the
      * quick run copies the graph itself), matching what the desktop quick-run
      * actions do.
@@ -640,6 +719,13 @@ public final class JIPipeAutomationAPI {
     private static void enqueueAsDesktopRun(AutomationContext ctx, InstrumentationJob job,
                                             List<JIPipeGraphNode> targets, RunMode mode) {
         JIPipeProject project = ctx.getProject();
+        if (!AutomationRunQueue.validateRunOrFail(job, buildRunValidationReport(project, targets))) {
+            return;
+        }
+        // The stale-read guard of query_data: the targets are marked in flight
+        // until the run reaches a terminal event
+        AutomationRunQueue.registerRunTargets(job.getId(), targets.stream()
+                .map(node -> node.getUUIDInParentGraph()).collect(java.util.stream.Collectors.toSet()));
         JIPipeDesktopQuickRunSettings settings = new JIPipeDesktopQuickRunSettings(project);
         boolean storeToCache = mode != RunMode.PIPELINE_DISCARD;
         settings.setLoadFromCache(true);

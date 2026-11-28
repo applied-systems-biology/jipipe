@@ -19,6 +19,11 @@ This skill covers making results visible: plot nodes on tables, overlays of ROIs
 - The standard overlay tail: ij1-roi-set-properties, ij1-roi-to-rgb, ij1-color-blend-images, ij1-calibration-copy-physical-dimensions, iji-export-image-v2 (Clara_09.jip, Mona_04.jip, AdrianFeile_VibrioOnChip_06.jip).
 - Group comparisons: table-merge-tables into plot-table:plot-xy-scatter (BloodVessels_04.jip) or plot-table:plot-xy-line for spectra (FISH_19.jip, Mona_06.jip).
 
+## Plot limits and how to go beyond them
+
+- Plot grouping is annotation-driven: the tables that arrive together in one iteration step (matched #-annotation values) become the series of ONE plot; tables with different annotation values become separate plots (4 per-image tables give 4 single-series plots - which is often the better deliverable). A combined multi-series plot needs the tables in one group; a merged single table gives one series.
+- The JFreeChart plot nodes cover the standard statistics plots. For anything beyond them (custom aesthetics, annotated heatmaps, complex statistical figures), do not force the plot nodes: use the Python nodes (the JIPipe-shipped CPython runtime comes with matplotlib; see https://applied-systems-biology.github.io/JIPipe-Documentation/python-integration.html), the R integration for statistical figures (https://applied-systems-biology.github.io/JIPipe-Documentation/r-integration.html), or the ImageJ macro nodes when the user has a macro or needs an ImageJ function (https://applied-systems-biology.github.io/JIPipe-Documentation/imagej-macro-support.html).
+
 ## Deeper knowledge
 
 Search the knowledge base with the search_knowledge operation in the domains bioimage-analysis and tables. Expect kinds pattern for the plot and overlay chains and node-note for LUT and calibration caveats.

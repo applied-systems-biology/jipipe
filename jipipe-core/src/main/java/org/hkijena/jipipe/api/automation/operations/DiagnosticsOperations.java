@@ -272,7 +272,10 @@ public class DiagnosticsOperations {
         }
 
         /**
-         * Adds the error records of the current run's progress store. Records without a node
+         * Adds the error records of the current run's progress store. Both the
+         * structured Error records (a logged Throwable) and the ERROR-level
+         * Log records (the readable validation lines the run-parity gate and
+         * the failure bridge write) are reported. Records without a node
          * reference are skipped when a compartment filter is set.
          */
         private void addRunErrors(ArrayNode errors, AutomationContext ctx, JIPipeProject project,
@@ -282,31 +285,44 @@ public class DiagnosticsOperations {
                 return;
             }
             for (JIPipeProgressRecord record : store.readRecent(MAX_LOG_TAIL)) {
-                if (!(record instanceof JIPipeProgressRecord.Error errorRecord)) {
-                    continue;
+                if (record instanceof JIPipeProgressRecord.Error errorRecord) {
+                    ObjectNode item = mapper.createObjectNode();
+                    item.put("source", "run");
+                    item.put("level", "ERROR");
+                    item.put("message", StringUtils.orElse(errorRecord.c(), "?") + ": "
+                            + StringUtils.orElse(errorRecord.m(), ""));
+                    item.put("ts", errorRecord.ts());
+                    addRunErrorItem(errors, project, graph, compartmentFilter, store, record, item);
+                } else if (record instanceof JIPipeProgressRecord.Log logRecord
+                        && logRecord.lv() >= JIPipeLogLevel.ERROR.value()) {
+                    ObjectNode item = mapper.createObjectNode();
+                    item.put("source", "run");
+                    item.put("level", "ERROR");
+                    item.put("message", StringUtils.orElse(logRecord.m(), ""));
+                    item.put("ts", logRecord.ts());
+                    addRunErrorItem(errors, project, graph, compartmentFilter, store, record, item);
                 }
-                ObjectNode item = mapper.createObjectNode();
-                item.put("source", "run");
-                item.put("level", "ERROR");
-                item.put("message", StringUtils.orElse(errorRecord.c(), "?") + ": "
-                        + StringUtils.orElse(errorRecord.m(), ""));
-                item.put("ts", errorRecord.ts());
-                boolean hasNode = putNodeReference(item, store, record);
-                if (compartmentFilter != null && !hasNode) {
-                    continue;
-                }
-                if (hasNode && graph != null) {
-                    UUID nodeUuid = parseUuid(item.get("node").asText());
-                    if (nodeUuid != null) {
-                        putCompartmentReference(item, project, graph, nodeUuid);
-                    }
-                }
-                if (compartmentFilter != null
-                        && !compartmentFilter.toString().equals(item.path("compartment").asText(null))) {
-                    continue;
-                }
-                errors.add(item);
             }
+        }
+
+        private void addRunErrorItem(ArrayNode errors, JIPipeProject project, JIPipeGraph graph,
+                                     UUID compartmentFilter, JIPipeProgressLog store,
+                                     JIPipeProgressRecord record, ObjectNode item) {
+            boolean hasNode = putNodeReference(item, store, record);
+            if (compartmentFilter != null && !hasNode) {
+                return;
+            }
+            if (hasNode && graph != null) {
+                UUID nodeUuid = parseUuid(item.get("node").asText());
+                if (nodeUuid != null) {
+                    putCompartmentReference(item, project, graph, nodeUuid);
+                }
+            }
+            if (compartmentFilter != null
+                    && !compartmentFilter.toString().equals(item.path("compartment").asText(null))) {
+                return;
+            }
+            errors.add(item);
         }
     }
 

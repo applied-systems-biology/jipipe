@@ -91,6 +91,14 @@ public class AutomationPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerAutomationOperation("run_compartment", new ExecutionOperations.RunCompartment());
         registerAutomationOperation("run_pipeline", new ExecutionOperations.RunPipeline());
         registerAutomationOperation("update_cache", new CacheOperations.UpdateCache());
+        // clear_cache carries its own permission default for the same reason as
+        // graph.remove_compartment: cached data may represent expensive, long-running
+        // computations a user does not want the agent to discard. It forms its own
+        // permission set (the Cache category, shared only with update_cache), so
+        // denying or asking on cache clearing never affects modification or run grants.
+        registerAutomationOperation("clear_cache", new CacheOperations.ClearCache());
+        getService().getAutomation().getPermissionService()
+                .setDefaultState("clear_cache", AutomationPermissionState.Ask);
         registerAutomationOperation("get_job_status", new ExecutionOperations.GetJobStatus());
         registerAutomationOperation("cancel_job", new ExecutionOperations.CancelJob());
         registerAutomationOperation("arrange_nodes", new ArrangeOperations.ArrangeNodes());

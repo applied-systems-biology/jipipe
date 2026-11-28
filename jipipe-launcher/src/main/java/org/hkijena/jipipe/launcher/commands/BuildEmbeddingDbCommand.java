@@ -5,6 +5,11 @@ import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.ai.JIPipeOnnxEmbeddingAIModelRunner;
+import org.hkijena.jipipe.api.knowledge.KdbEntryLoader;
+import org.hkijena.jipipe.api.knowledge.KdbEntry;
+import org.hkijena.jipipe.api.knowledge.KdbLoadResult;
+import org.hkijena.jipipe.api.knowledge.KdbVectorLane;
+import org.hkijena.jipipe.api.knowledge.KnowledgeService;
 import org.hkijena.jipipe.api.microservice.MicroserviceState;
 import org.hkijena.jipipe.api.nodes.database.JIPipeNodeDatabase;
 import org.hkijena.jipipe.api.nodes.database.JIPipeNodeDatabaseEntry;
@@ -26,6 +31,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,6 +43,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 /**
  * The headless {@code build-embedding-db} command: computes embeddings for
@@ -73,6 +80,15 @@ import java.util.concurrent.atomic.AtomicInteger;
  * assume the embedding model runner tolerates concurrent embed calls (the
  * ONNX session is documented thread-safe; the shared tokenizer carries no
  * documented thread-safety guarantee), so 1 is the safe choice.</p>
+ *
+ * <p>The {@code --kdb-output} flag additionally pre-calculates the packaged
+ * KDB corpus vectors (one hash-keyed file per entry, the exact format the
+ * runtime's {@link org.hkijena.jipipe.api.knowledge.KdbVectorLane} reads) so
+ * release packages serve the knowledge base's vector lane without computing
+ * entry vectors - the user-local per-entry cache under the JIPipe user
+ * directory stays the second layer, and a corpus change re-embeds only the
+ * changed entries (the cache key is the content hash of the rendered entry
+ * text).</p>
  *
  * <p>Failure handling is fail-closed: any entry whose embedding throws or is
  * empty aborts the run with exit code 1 and the database is NOT written (no
@@ -138,6 +154,7 @@ public class BuildEmbeddingDbCommand {
         Path modelPath = null;
         Path tokenizerPath = null;
         Path outputPath = null;
+        Path kdbOutputDir = null;
         String modelId = null;
         int numThreads = 1;
         boolean verbose = false;
@@ -173,6 +190,8 @@ public class BuildEmbeddingDbCommand {
                 tokenizerPath = Paths.get(value);
             } else if (arg.equals("--output")) {
                 outputPath = Paths.get(value);
+            } else if (arg.equals("--kdb-output")) {
+                kdbOutputDir = Paths.get(value);
             } else if (arg.equals("--model-id")) {
                 modelId = value;
             } else if (arg.equals("--threads")) {
@@ -194,8 +213,7 @@ public class BuildEmbeddingDbCommand {
             System.err.println("Missing required arguments: --model, --tokenizer, and --output are required");
             HelpCommand.showHelp();
             System.exit(1);
-        }
-        if (numThreads < 1) {
+        }        if (numThreads < 1) {
             System.err.println("Invalid number of threads: " + numThreads);
             System.exit(1);
         }
@@ -333,6 +351,15 @@ public class BuildEmbeddingDbCommand {
             }
             for (Future<?> future : futures) {
                 future.get();
+            }
+
+            // The KDB corpus vectors: pre-calculate the packaged knowledge
+            // base corpus the same way the runtime's vector lane hashes and
+            // reads them, so a fresh install never computes entry vectors.
+            // Fail-closed like the node database: nothing is written when any
+            // entry fails.
+            if (kdbOutputDir != null) {
+                buildKdbVectors(runner, kdbOutputDir, numThreads);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -489,8 +516,81 @@ public class BuildEmbeddingDbCommand {
      *
      * @param outputPath the output file path
      */
-    private static void deleteWrittenOutput(Path outputPath) {
-        try {
+    /**
+     * Pre-calculates the packaged KDB corpus vectors into {@code outputDir}:
+     * renders and hashes every corpus entry exactly like the runtime's
+     * {@link KdbVectorLane} (the lane's cache lookup finds the files by
+     * construction), embeds the texts with the same ONNX runner as the node
+     * database, and writes one vector file per entry. Fail-closed: every
+     * embedding is computed before anything is written, the written files are
+     * read back and compared, and any failure removes the written directory
+     * content and exits with status 1.
+     */
+    private static void buildKdbVectors(JIPipeOnnxEmbeddingAIModelRunner runner, Path outputDir, int numThreads) {
+        System.out.println("Pre-calculating the KDB corpus vectors ...");
+        Path corpusRoot = KnowledgeService.packagedCorpusRoot();
+        KdbLoadResult corpus = new KdbEntryLoader().loadAll(corpusRoot);
+        if (corpus.getEntries().isEmpty()) {
+            System.err.println("The packaged KDB corpus is empty. No KDB vectors were written.");
+            System.exit(1);
+        }
+        KdbVectorLane lane = new KdbVectorLane(corpus.getEntries(), null, null);
+        LinkedHashMap<String, float[]> vectors = new LinkedHashMap<>();
+        List<String> failures = new ArrayList<>();
+        for (KdbEntry entry : corpus.getEntries()) {
+            String hash = lane.entryEmbeddingHash(entry);
+            String text = lane.entryEmbeddingText(entry);
+            try {
+                float[] embedding = runner.embed(text);
+                if (embedding == null || embedding.length == 0) {
+                    failures.add(entry.getEntryKey() + ": the model returned no embedding vector");
+                } else {
+                    vectors.put(hash, embedding);
+                }
+            } catch (Throwable t) {
+                failures.add(entry.getEntryKey() + ": " + (t.getMessage() != null ? t.getMessage() : t.toString()));
+            }
+        }
+        if (!failures.isEmpty()) {
+            System.err.println("Failed to embed " + failures.size() + " of " + corpus.getEntries().size()
+                    + " KDB entries. No KDB vectors were written (fail-closed).");
+            for (String failure : failures) {
+                System.err.println("  " + failure);
+            }
+            System.exit(1);
+        }
+        for (Map.Entry<String, float[]> vectorEntry : vectors.entrySet()) {
+            KdbVectorLane.writeVectorFile(outputDir, vectorEntry.getKey(), vectorEntry.getValue());
+        }
+        // Read-back: every written file is re-read and compared. A mismatch or
+        // an unreadable file removes the written directory content before the
+        // non-zero exit, so no half-verified set is shipped.
+        List<String> readBackFailures = new ArrayList<>();
+        for (Map.Entry<String, float[]> vectorEntry : vectors.entrySet()) {
+            float[] stored = KdbVectorLane.readVectorFile(outputDir, vectorEntry.getKey());
+            if (stored == null || !Arrays.equals(stored, vectorEntry.getValue())) {
+                readBackFailures.add(vectorEntry.getKey());
+            }
+        }
+        if (!readBackFailures.isEmpty()) {
+            System.err.println("KDB vector read-back failed for " + readBackFailures.size() + " of "
+                    + vectors.size() + " files. The written files are removed (fail-closed).");
+            try (Stream<Path> files = Files.list(outputDir)) {
+                for (Path file : files.toList()) {
+                    Files.deleteIfExists(file);
+                }
+            } catch (IOException ignored) {
+                // Best effort: the packaging step validates the JEMB magic of
+                // the node database; the KDB directory is removed on failure
+                // there in the worst case.
+            }
+            System.exit(1);
+        }
+        System.out.println("Pre-calculated " + vectors.size() + " KDB entry vectors (dimension "
+                + vectors.values().iterator().next().length + ") into " + outputDir);
+    }
+
+    private static void deleteWrittenOutput(Path outputPath) {        try {
             if (Files.deleteIfExists(outputPath)) {
                 System.err.println("Removed the unverified output file '" + outputPath + "' (fail-closed: a failed run ships nothing).");
             }

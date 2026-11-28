@@ -298,8 +298,11 @@ public class QueryOperations {
         public String getDescription() {
             return "Get the data table of a node's slot: row count, column names (Name, text-annotation columns, "
                     + "then data-annotation columns), dataAnnotationTypes (data-annotation column to data type id), "
-                    + "and up to limit rows with Name, text-annotation and data-annotation values as readable "
-                    + "strings. Use describe_data for full column schemas";
+                    + "itemTypes (item display name to row count - one row is ONE data item; an 'ImageJ table' item "
+                    + "is itself a table with its own rows), and up to limit rows with Name, itemType, text-annotation "
+                    + "and data-annotation values as readable strings. When an automation run covering this node is "
+                    + "queued or running, run-in-flight is true with the covering jobs in run-jobs: the returned data "
+                    + "is then the PREVIOUS cache, not the incoming result. Use describe_data for full column schemas";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()

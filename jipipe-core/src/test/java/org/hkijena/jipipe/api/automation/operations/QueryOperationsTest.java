@@ -21,21 +21,32 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.JIPipeMutableDependency;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.annotation.JIPipeTextAnnotation;
+import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.annotation.JIPipeTextAnnotationMergeMode;
 import org.hkijena.jipipe.api.automation.AutomationContext;
+import org.hkijena.jipipe.api.automation.AutomationRunQueue;
 import org.hkijena.jipipe.api.automation.InstrumentationEventBus;
 import org.hkijena.jipipe.api.automation.InstrumentationJobManager;
 import org.hkijena.jipipe.api.automation.JIPipeAutomationAPI;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
+import org.hkijena.jipipe.api.data.JIPipeData;
 import org.hkijena.jipipe.api.data.JIPipeDataItemStore;
 import org.hkijena.jipipe.api.data.JIPipeDataSlotInfo;
 import org.hkijena.jipipe.api.data.JIPipeOutputDataSlot;
 import org.hkijena.jipipe.api.data.JIPipeSlotType;
 import org.hkijena.jipipe.api.data.thumbnails.JIPipeTextThumbnailData;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
+import org.hkijena.jipipe.api.nodes.JIPipeGraphNodeRunContext;
+import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
+import org.hkijena.jipipe.api.nodes.algorithm.JIPipeSimpleIteratingAlgorithm;
 import org.hkijena.jipipe.api.nodes.annotation.JIPipeGraphCanvasNote;
 import org.hkijena.jipipe.api.nodes.infos.JIPipeJavaNodeInfo;
+import org.hkijena.jipipe.api.nodes.iterationstep.JIPipeIterationContext;
+import org.hkijena.jipipe.api.nodes.iterationstep.JIPipeSingleIterationStep;
 import org.hkijena.jipipe.api.parameters.JIPipeCustomTextDescriptionParameter;
+import org.hkijena.jipipe.api.parameters.JIPipeDynamicParameterCollection;
+import org.hkijena.jipipe.api.parameters.JIPipeMutableParameterAccess;
+import org.hkijena.jipipe.api.parameters.JIPipeParameter;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterAccess;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterCollection;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterTree;
@@ -780,10 +791,83 @@ public class QueryOperationsTest {
 
         assertEquals(1, result.get("rows").size());
         JsonNode row0 = result.get("rows").get(0);
-        assertEquals(Set.of("Name", "Tag"), fieldNames(row0),
-                "the row must carry no data-annotation fields: " + row0);
+        assertEquals(Set.of("Name", "Tag", "itemType"), fieldNames(row0),
+                "the row must carry no data-annotation fields, but the item type: " + row0);
         assertEquals("row-1", row0.get("Name").asText());
         assertEquals("t-1", row0.get("Tag").asText());
+    }
+
+    /**
+     * The count-table misread of the blob-analysis agent session: the node
+     * emitted ONE table item that itself contained a 4x2 table, and
+     * query_data reported rowCount=1 - the agent read it as the collapse
+     * anti-pattern and spent a large part of its budget disproving its own
+     * correct pipeline. Every row now reports the display name of its data
+     * ("itemType", e.g. 'ImageJ table'), and the response summarizes the
+     * item types over ALL rows, so '1 row of ImageJ table' reads as one
+     * table ITEM, not as a collapsed result.
+     */
+    @Test
+    void queryDataReportsTheItemTypeOfEveryRow() {
+        assumeTrue(hasNodeType(COMMENT_NODE_ID), COMMENT_NODE_ID + " node type not registered - skipping");
+        QueryDataFixture fixture = createQueryDataFixture();
+        JIPipeOutputDataSlot slot = fixture.node().getOutputSlot("Comment");
+        slot.addData(new StringData("row-1"), List.of(), JIPipeTextAnnotationMergeMode.OverwriteExisting,
+                new JIPipeProgressInfo());
+        slot.addData(new StringData("row-2"), List.of(), JIPipeTextAnnotationMergeMode.OverwriteExisting,
+                new JIPipeProgressInfo());
+        AutomationContext ctx = createContext(fixture.project());
+
+        JsonNode result = new QueryOperations.QueryData().execute(ctx,
+                queryDataParams(fixture.project().getGraph().getAliasIdOf(fixture.node()), "Comment"));
+
+        String expectedName = JIPipeData.getNameOf(StringData.class);
+        JsonNode itemTypes = result.get("itemTypes");
+        assertNotNull(itemTypes, "the response must summarize the item types: " + result);
+        assertEquals(1, itemTypes.size(), "one distinct item type: " + itemTypes);
+        assertEquals(2, itemTypes.get(expectedName).asInt(),
+                "both rows are " + expectedName + " items: " + itemTypes);
+        for (JsonNode row : result.get("rows")) {
+            assertEquals(expectedName, row.get("itemType").asText(),
+                    "each row names its data type: " + row);
+        }
+    }
+
+    /**
+     * The stale read of the blob-analysis agent session: query_data during an
+     * in-flight automation run returned the PREVIOUS cached data with no
+     * hint, and the agent built wrong theories on it. When a node is covered
+     * by a queued or running automation run, the response says so and names
+     * the jobs.
+     */
+    @Test
+    void queryDataReportsInFlightAutomationRuns() {
+        assumeTrue(hasNodeType(COMMENT_NODE_ID), COMMENT_NODE_ID + " node type not registered - skipping");
+        QueryDataFixture fixture = createQueryDataFixture();
+        JIPipeOutputDataSlot slot = fixture.node().getOutputSlot("Comment");
+        slot.addData(new StringData("row-1"), List.of(), JIPipeTextAnnotationMergeMode.OverwriteExisting,
+                new JIPipeProgressInfo());
+        AutomationContext ctx = createContext(fixture.project());
+
+        // Simulate an in-flight run covering the node (the run operations
+        // register their targets before enqueueing)
+        java.util.Set<java.util.UUID> targets = java.util.Set.of(fixture.node().getUUIDInParentGraph());
+        AutomationRunQueue.registerRunTargets("test-job-1", targets);
+        try {
+            JsonNode result = new QueryOperations.QueryData().execute(ctx,
+                    queryDataParams(fixture.project().getGraph().getAliasIdOf(fixture.node()), "Comment"));
+
+            assertTrue(result.get("run-in-flight").asBoolean(),
+                    "a covered node reports the in-flight run: " + result);
+            assertEquals("test-job-1", result.get("run-jobs").get(0).asText(),
+                    "the response names the covering jobs: " + result);
+        } finally {
+            AutomationRunQueue.unregisterRunTargets("test-job-1");
+        }
+
+        JsonNode after = new QueryOperations.QueryData().execute(ctx,
+                queryDataParams(fixture.project().getGraph().getAliasIdOf(fixture.node()), "Comment"));
+        assertFalse(after.has("run-in-flight"), "no hint when no run covers the node: " + after);
     }
 
     /**
@@ -1038,6 +1122,79 @@ public class QueryOperationsTest {
                     "jipipe-prefixed keys must stay excluded, but '" + key + "' was emitted");
         }
     }
+
+    /**
+     * A node with a nested dynamic parameter collection (the bar-plot shape:
+     * PlotTables2Algorithm's input-columns is a JIPipeDynamicParameterCollection
+     * whose entries the storage path prefixes). The reader/writer contract of
+     * the blob-analysis agent session: query_node must report the STORAGE PATH
+     * of every parameter - the exact key set_parameter accepts - so an agent
+     * never sets 'Category' when the writer needs 'input-columns/Category'.
+     * get_parameter_diff already reports the tree's full-path keys; query_node
+     * used the access's basename key and the two readers disagreed.
+     */
+    public static class DynamicColumnsNode extends JIPipeSimpleIteratingAlgorithm {
+        private final JIPipeDynamicParameterCollection inputColumns = new JIPipeDynamicParameterCollection();
+
+        public DynamicColumnsNode(JIPipeNodeInfo info) {
+            super(info);
+            JIPipeMutableParameterAccess access = new JIPipeMutableParameterAccess();
+            access.setKey("Category");
+            access.setName("Category");
+            access.setFieldClass(JIPipeExpressionParameter.class);
+            access.set(new JIPipeExpressionParameter());
+            inputColumns.addParameter(access);
+        }
+
+        public DynamicColumnsNode(DynamicColumnsNode other) {
+            super(other);
+        }
+
+        @Override
+        protected void runIteration(JIPipeSingleIterationStep iterationStep, JIPipeIterationContext iterationContext,
+                                    JIPipeGraphNodeRunContext runContext, JIPipeProgressInfo progressInfo) {
+            iterationStep.addOutputData(getFirstOutputSlot(), iterationStep.getInputData(getFirstInputSlot(), JIPipeData.class, progressInfo), progressInfo);
+        }
+
+        @JIPipeParameter("input-columns")
+        public JIPipeDynamicParameterCollection getInputColumns() {
+            return inputColumns;
+        }
+    }
+
+    private static final String DYNAMIC_COLUMNS_NODE_ID = "test-query-node-dynamic-columns";
+
+    @Test
+    void queryNodeReportsStoragePathsThatSetParameterAccepts() {
+        if (!JIPipe.getNodes().hasNodeInfoWithId(DYNAMIC_COLUMNS_NODE_ID)) {
+            JIPipe.getNodes().register(new JIPipeJavaNodeInfo(DYNAMIC_COLUMNS_NODE_ID, DynamicColumnsNode.class),
+                    TEST_DEPENDENCY);
+        }
+        JIPipeProject project = new JIPipeProject();
+        JIPipeProjectCompartment compartment = project.addCompartment("Analysis");
+        JIPipeGraphNode node = JIPipe.createNode(DYNAMIC_COLUMNS_NODE_ID);
+        project.getGraph().insertNode(node, compartment.getProjectCompartmentUUID());
+        AutomationContext ctx = createContext(project);
+        String alias = project.getGraph().getAliasIdOf(node);
+
+        JsonNode result = new QueryOperations.QueryNode().execute(ctx, queryNodeParams(alias));
+
+        JsonNode parameters = result.get("parameters");
+        // The storage path (what set_parameter resolves) must be the reported key
+        assertTrue(parameters.has("input-columns/Category"),
+                "query_node must report the storage path 'input-columns/Category', got keys: " + fieldNames(parameters));
+        assertFalse(parameters.has("Category"),
+                "the bare basename must not be reported: set_parameter rejects it and the error hint lists storage paths");
+
+        // The reported key round-trips into set_parameter (the same tree the writer resolves)
+        ObjectNode setParams = mapper.createObjectNode();
+        setParams.put("node-id", alias);
+        setParams.put("key", "input-columns/Category");
+        setParams.put("value", "\"Category\"");
+        JsonNode setResult = new ModificationOperations.SetParameter().execute(ctx, setParams);
+        assertFalse(setResult.has("error"), "the reported key must be accepted by set_parameter: " + setResult);
+    }
+
 
     /**
      * Minimal canned parameter access for the renderer-seam tests: the key,

@@ -68,6 +68,7 @@ public class AutomationOperationsSchemaTest {
             "run_compartment",
             "run_pipeline",
             "update_cache",
+            "clear_cache",
             "get_job_status",
             "cancel_job",
             "arrange_nodes",

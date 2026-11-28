@@ -14,14 +14,20 @@
 package org.hkijena.jipipe.api.automation;
 
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
+import org.hkijena.jipipe.api.progress.JIPipeLogLevel;
+import org.hkijena.jipipe.api.progress.JIPipeProgressRecord;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
 import org.hkijena.jipipe.api.run.JIPipeRunnable;
 import org.hkijena.jipipe.api.run.JIPipeRunnableWorker;
+import org.hkijena.jipipe.api.validation.JIPipeValidationReport;
+import org.hkijena.jipipe.api.validation.JIPipeValidationRuntimeException;
+import org.hkijena.jipipe.api.validation.contexts.UnspecifiedValidationReportContext;
 import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -108,6 +114,97 @@ class AutomationRunQueueTest {
         assertEquals(InstrumentationJobStatus.FAILED, job.getStatus(),
                 "an interrupted run fails the job");
         assertEquals("disk full", job.getError());
+    }
+
+    /**
+     * The bar-plot failure of the blob-analysis agent session: the run failed
+     * with a JIPipeValidationRuntimeException whose getMessage() is the
+     * class-name chain ("JIPipeValidationRuntimeException: ...") while the
+     * actual problem (which node, what to fix) lives in the carried validation
+     * report. The job error must carry the report's readable content, and the
+     * entries must be logged into the job's progress store so get_errors
+     * shows them.
+     */
+    @Test
+    void anInterruptedValidationRunFailsTheJobWithTheReportContent() {
+        JIPipeQueuedRunnableExecutor executor = JIPipeQueuedRunnableExecutor.getInstance();
+        InstrumentationJobManager jobManager = new InstrumentationJobManager(new InstrumentationEventBus(), "test");
+        InstrumentationJob job = jobManager.createJob("run_node", "Run: Bar plot", new JIPipeProgressInfo());
+        StubRun run = new StubRun();
+        AutomationRunQueue.wireJobToExecutorLifecycle(job, run, executor);
+        executor.getStartedEventEmitter().emit(new JIPipeRunnable.StartedEvent(run,
+                new JIPipeRunnableWorker(run, true)));
+
+        JIPipeValidationReport report = new JIPipeValidationReport();
+        new UnspecifiedValidationReportContext().error()
+                .title("Empty Group column")
+                .explanation("The Group column expression is empty.")
+                .solution("Select an existing column.")
+                .report(report);
+        JIPipeValidationRuntimeException exception = new JIPipeValidationRuntimeException(report);
+
+        executor.getInterruptedEventEmitter().emit(new JIPipeRunnable.InterruptedEvent(
+                new JIPipeRunnableWorker(run, true), exception));
+
+        assertEquals(InstrumentationJobStatus.FAILED, job.getStatus());
+        String error = job.getError();
+        assertTrue(error.contains("Empty Group column"),
+                "the job error must carry the report entry title, not the class-name chain: " + error);
+        // The entries are in the job's progress store (get_errors renders them)
+        boolean found = false;
+        for (JIPipeProgressRecord record : job.getProgressInfo().getStore().readRecent(100)) {
+            if (record instanceof JIPipeProgressRecord.Log logRecord
+                    && logRecord.lv() >= JIPipeLogLevel.ERROR.value()
+                    && logRecord.m().contains("Empty Group column")) {
+                found = true;
+            }
+            if (record instanceof JIPipeProgressRecord.Error errorRecord
+                    && errorRecord.m().contains("Empty Group column")) {
+                found = true;
+            }
+        }
+        assertTrue(found, "the report entries must be logged as error records into the job's progress store");
+    }
+
+    /**
+     * The desktop run-parity gate: a run whose targets fail validation is
+     * refused (the job fails with the report content) and no run is enqueued
+     * on the shared executor.
+     */
+    @Test
+    void theValidationGateRefusesInvalidTargetsAndLogsTheReport() {
+        JIPipeValidationReport report = new JIPipeValidationReport();
+        new UnspecifiedValidationReportContext().error()
+                .title("Node is invalid")
+                .explanation("By test design.")
+                .report(report);
+        InstrumentationJobManager jobManager = new InstrumentationJobManager(new InstrumentationEventBus(), "test");
+        InstrumentationJob job = jobManager.createJob("run_node", "Run: test", new JIPipeProgressInfo());
+
+        boolean proceed = AutomationRunQueue.validateRunOrFail(job, report);
+
+        assertFalse(proceed, "an error report must refuse the run");
+        assertEquals(InstrumentationJobStatus.FAILED, job.getStatus());
+        assertTrue(job.getError().contains("Node is invalid"),
+                "the refusal message carries the entry title: " + job.getError());
+    }
+
+    @Test
+    void theValidationGateAllowsWarningReports() {
+        // Warnings are advisory: the desktop errors panel shows them, but the
+        // agent workflows must not be blocked by them
+        JIPipeValidationReport report = new JIPipeValidationReport();
+        new UnspecifiedValidationReportContext().warning()
+                .title("Advisory")
+                .explanation("A warning.")
+                .report(report);
+        InstrumentationJobManager jobManager = new InstrumentationJobManager(new InstrumentationEventBus(), "test");
+        InstrumentationJob job = jobManager.createJob("run_node", "Run: test", new JIPipeProgressInfo());
+
+        boolean proceed = AutomationRunQueue.validateRunOrFail(job, report);
+
+        assertTrue(proceed, "a warning-only report must not refuse the run");
+        assertEquals(InstrumentationJobStatus.PENDING, job.getStatus());
     }
 
     @Test

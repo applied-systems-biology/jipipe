@@ -2,12 +2,18 @@ package org.hkijena.jipipe.api.automation.operations;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.automation.AsyncAutomationOperation;
 import org.hkijena.jipipe.api.automation.AutomationContext;
+import org.hkijena.jipipe.api.automation.AutomationOperation;
 import org.hkijena.jipipe.api.automation.AutomationOperationCategory;
+import org.hkijena.jipipe.api.automation.AutomationRunQueue;
 import org.hkijena.jipipe.api.automation.AutomationSchemaSpec;
 import org.hkijena.jipipe.api.automation.AutomationRunQueue;
 import org.hkijena.jipipe.api.automation.InstrumentationJob;
+import org.hkijena.jipipe.api.automation.JIPipeAutomationAPI;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
@@ -15,6 +21,7 @@ import org.hkijena.jipipe.api.run.JIPipeRunnable;
 import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRun;
 import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRunSettings;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -75,6 +82,15 @@ public class CacheOperations {
      * executor cancels queued and running runs).
      */
     static void runCacheServices(JIPipeProject project, List<JIPipeGraphNode> targets, String mode, InstrumentationJob job) {
+        // The desktop run-parity gate: refuse to run what the desktop run
+        // manager refuses (validation errors on the targets or their
+        // dependencies, or in the environments)
+        if (!AutomationRunQueue.validateRunOrFail(job, JIPipeAutomationAPI.buildRunValidationReport(project, targets))) {
+            return;
+        }
+        // The stale-read guard of query_data
+        AutomationRunQueue.registerRunTargets(job.getId(), targets.stream()
+                .map(node -> node.getUUIDInParentGraph()).collect(java.util.stream.Collectors.toSet()));
         JIPipeDesktopQuickRunSettings settings = quickRunSettings(project, mode);
         JIPipeDesktopQuickRun run = new JIPipeDesktopQuickRun(project, targets, settings);
         JIPipeQueuedRunnableExecutor executor = JIPipeQueuedRunnableExecutor.getInstance();
@@ -84,7 +100,6 @@ public class CacheOperations {
 
     public static class UpdateCache implements AsyncAutomationOperation {
         private final CacheTrigger trigger;
-
         /**
          * Production constructor: delegates to the desktop cache services.
          */
@@ -128,7 +143,7 @@ public class CacheOperations {
 
         @Override
         public AutomationOperationCategory getCategory() {
-            return AutomationOperationCategory.Execute;
+            return AutomationOperationCategory.Cache;
         }
 
         @Override
@@ -235,9 +250,174 @@ public class CacheOperations {
                 }
             }
         }
+    }
 
-        private static String textOrNull(JsonNode params, String field) {
-            return params.has(field) && !params.get(field).isNull() ? params.get(field).asText() : null;
+    /**
+     * Delegation seam between the clear_cache operation and the project cache.
+     * The production implementation calls {@link org.hkijena.jipipe.api.cache.JIPipeCache#clearAll(UUID, boolean, JIPipeProgressInfo)}
+     * per target - the same call the desktop node context menu's Clear cache
+     * makes (with invalidate=false).
+     */
+    interface CacheClearer {
+        void clear(JIPipeProject project, List<JIPipeGraphNode> targets, boolean invalidate);
+    }
+
+    static String textOrNull(JsonNode params, String field) {
+        return params.has(field) && !params.get(field).isNull() ? params.get(field).asText() : null;
+    }
+
+    /**
+     * Production clear: the desktop Clear cache call per target. invalidate
+     * maps to the cache's invalidateChildren flag (false = remove the data
+     * only, the desktop context action; true = also remove the tracked node
+     * state, a deeper reset).
+     */
+    static void clearCacheEntries(JIPipeProject project, List<JIPipeGraphNode> targets, boolean invalidate) {
+        for (JIPipeGraphNode target : targets) {
+            project.getCache().clearAll(target.getUUIDInParentGraph(), invalidate, new JIPipeProgressInfo());
+        }
+    }
+
+    /**
+     * The agent-side counterpart of the desktop Clear cache action: without it
+     * the agent could fill the cache (update_cache) but could never reset it,
+     * so a stale or broken cache state forced a user intervention.
+     */
+    public static class ClearCache implements AutomationOperation {
+        private final CacheClearer clearer;
+
+        public ClearCache() {
+            this(CacheOperations::clearCacheEntries);
+        }
+
+        ClearCache(CacheClearer clearer) {
+            this.clearer = clearer;
+        }
+
+        @Override
+        public String getId() {
+            return "clear_cache";
+        }
+
+        @Override
+        public boolean requiresEdt() {
+            return true;
+        }
+
+        @Override
+        public String getDescription() {
+            return "Clear the cached data of a node, a compartment, or the whole project - the same 'Clear cache' "
+                    + "the node context menu performs. Use it before re-running after parameter changes that "
+                    + "should take effect, or when a run produced a broken cache state. Cached data may represent "
+                    + "expensive computations: this operation asks for its own permission and is not covered by "
+                    + "modification or run grants. With invalidate=true the cache's tracked node state is removed "
+                    + "as well (a deeper reset)";
+        }
+
+        private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
+                .enumeration("scope", "What to clear: a single node, all nodes of a compartment, or the whole project", "node", "compartment", "pipeline").required()
+                .string("compartment", "Compartment that contains the target(s) (UUID, alias, or name); required when scope is node or compartment")
+                .string("node", "The node id as used by query_graph (alias id or UUID); required when scope is node")
+                .bool("invalidate", "true also removes the cache's tracked node state (a deeper reset); default false removes the cached data only (the desktop Clear cache semantics)").defaultsTo(false)
+                .build();
+
+        @Override
+        public AutomationSchemaSpec getSchemaSpec() {
+            return SPEC;
+        }
+
+        @Override
+        public AutomationOperationCategory getCategory() {
+            return AutomationOperationCategory.Cache;
+        }
+
+        @Override
+        public boolean isReadOnly() {
+            return false;
+        }
+
+        @Override
+        public JsonNode execute(AutomationContext ctx, JsonNode params) {
+            JIPipeProject project = ctx.getProject();
+            if (project == null) {
+                return mapper.createObjectNode().put("error", "No project loaded");
+            }
+            String scope = params.get("scope").asText();
+            boolean invalidate = params.has("invalidate") && params.get("invalidate").asBoolean();
+            List<JIPipeGraphNode> targets;
+            try {
+                targets = resolveClearTargets(ctx, params, scope);
+            } catch (IllegalArgumentException e) {
+                return mapper.createObjectNode().put("error", e.getMessage());
+            }
+            clearer.clear(project, targets, invalidate);
+            ArrayNode cleared = mapper.createObjectNode().putArray("cleared");
+            for (JIPipeGraphNode target : targets) {
+                String alias = ctx.getGraph().getAliasIdOf(target);
+                cleared.add(alias != null ? alias : String.valueOf(ctx.getGraph().getUUIDOf(target)));
+            }
+            ObjectNode data = mapper.createObjectNode();
+            data.set("cleared", cleared);
+            data.put("count", targets.size());
+            data.put("invalidated", invalidate);
+            return data;
+        }
+
+        /**
+         * Resolves the clear targets. Unlike update_cache, a target does not
+         * need to be runnable: clearing a node without cache is a harmless
+         * no-op, and the desktop Clear cache is offered for every algorithm.
+         */
+        private List<JIPipeGraphNode> resolveClearTargets(AutomationContext ctx, JsonNode params, String scope) {
+            JIPipeProject project = ctx.getProject();
+            switch (scope) {
+                case "node": {
+                    String compartment = textOrNull(params, "compartment");
+                    if (compartment == null) {
+                        throw new IllegalArgumentException("compartment is required when scope is 'node'");
+                    }
+                    String node = textOrNull(params, "node");
+                    if (node == null) {
+                        throw new IllegalArgumentException("node is required when scope is 'node'");
+                    }
+                    var resolved = AutomationOperationUtils.findCompartment(project, compartment);
+                    if (resolved == null) {
+                        throw new IllegalArgumentException("Compartment not found: " + compartment);
+                    }
+                    JIPipeGraphNode target = ctx.getGraph().findNode(node);
+                    if (target == null) {
+                        throw new IllegalArgumentException("Node not found: " + node);
+                    }
+                    UUID nodeCompartment = ctx.getGraph().getCompartmentUUIDOf(target);
+                    if (!Objects.equals(nodeCompartment, resolved.getProjectCompartmentUUID())) {
+                        throw new IllegalArgumentException(
+                                "Node '" + node + "' is not in compartment '" + compartment + "'");
+                    }
+                    return List.of(target);
+                }
+                case "compartment": {
+                    String compartment = textOrNull(params, "compartment");
+                    if (compartment == null) {
+                        throw new IllegalArgumentException("compartment is required when scope is 'compartment'");
+                    }
+                    var resolved = AutomationOperationUtils.findCompartment(project, compartment);
+                    if (resolved == null) {
+                        throw new IllegalArgumentException("Compartment not found: " + compartment);
+                    }
+                    List<JIPipeGraphNode> targets = ctx.getGraph()
+                            .getNodesWithinCompartment(resolved.getProjectCompartmentUUID()).stream()
+                            .filter(n -> n.getInfo() != null)
+                            .collect(Collectors.toList());
+                    if (targets.isEmpty()) {
+                        throw new IllegalArgumentException("No nodes in compartment: " + compartment);
+                    }
+                    return targets;
+                }
+                default: {
+                    // 'pipeline': the schema enum restricts the scope to the handled values
+                    return new ArrayList<>(ctx.getGraph().getGraphNodes());
+                }
+            }
         }
     }
 }

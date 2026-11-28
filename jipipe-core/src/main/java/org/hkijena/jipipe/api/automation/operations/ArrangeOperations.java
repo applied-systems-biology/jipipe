@@ -15,6 +15,10 @@ import org.hkijena.jipipe.api.nodes.JIPipeGraph;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.nodes.annotation.JIPipeGraphCanvasNote;
 import org.hkijena.jipipe.api.project.JIPipeProject;
+import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
+import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWindow;
+import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI;
+import org.hkijena.jipipe.desktop.commons.components.tabs.JIPipeDesktopTabPane;
 import org.hkijena.jipipe.plugins.core.nodes.JIPipeCommentNode;
 
 import javax.swing.SwingUtilities;
@@ -70,6 +74,27 @@ public class ArrangeOperations {
      * Runs the runnable on the event dispatch thread (directly when already there,
      * otherwise via invokeAndWait).
      */
+    /**
+     * Fits the arranged compartment's editor into view: opens (or focuses) the
+     * compartment's tab and applies the same fit the fit_to_nodes operation
+     * uses. Deferred on the EDT; a call without an open project window (the
+     * headless case) is a no-op. The arrange rewrites every stored position,
+     * so without this the arranged content can sit far outside the viewport.
+     */
+    private static void fitCompartmentIntoView(JIPipeProject project, JIPipeProjectCompartment compartment,
+                                               AutomationContext ctx) {
+        JIPipeDesktopProjectWindow window = AutomationOperationUtils.resolveDefaultProjectWindow(ctx);
+        if (window == null || window.getProject() != project) {
+            return;
+        }
+        var workbench = window.getProjectWorkbench();
+        SwingUtilities.invokeLater(() -> {
+            JIPipeDesktopTabPane.DocumentTab tab = workbench.getOrOpenPipelineEditorTab(compartment, true);
+            if (tab.getContent() instanceof JIPipeDesktopGraphEditorUI editorUI) {
+                UiStateOperations.FitToNodes.applyFit(editorUI);
+            }
+        });
+    }
     private static void runOnEdt(Runnable runnable) {
         if (SwingUtilities.isEventDispatchThread()) {
             runnable.run();
@@ -225,6 +250,13 @@ public class ArrangeOperations {
                     }
                     graph.getGraphChangedEventEmitter().emit(new JIPipeGraph.GraphChangedEvent(graph));
                 });
+                // Crop the compartment into view: the arrange rewrites every
+                // position, so the content can end up far outside the viewport
+                // (the blob-analysis session's empty canvas). The fit runs
+                // deferred on the EDT like fit_to_nodes, and opens the
+                // compartment's tab when none is open, so the user sees the
+                // arranged result. No open project window: a no-op.
+                fitCompartmentIntoView(project, compartment, ctx);
             }
             ObjectNode data = mapper.createObjectNode();
             data.set("positions", positions);

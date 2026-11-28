@@ -10,7 +10,7 @@ This skill covers the graph itself: nodes, connections, compartments, parameters
 ## Workflow
 
 1. Read the graph before you change it. query_compartments lists the compartments (each is one functional stage), query_graph returns nodes and connections of one compartment or of all, find_nodes locates nodes by name or type, query_node returns the parameters and slots of one node, and get_node_docs explains what a node type does.
-2. Edit through the operations. search_nodes or list_algorithms finds the right node type, add_node places it, set_parameter changes a parameter (query_node first, get_parameter_diff shows what changed), add_connection and remove_connection rewire slots, move_node and arrange_nodes tidy the layout, create_note documents a decision in the graph.
+2. Edit through the operations. search_nodes or list_algorithms finds the right node type, add_node places it, set_parameter changes a parameter (query_node first - it reports the storage paths set_parameter accepts - and get_parameter_diff shows what changed), add_connection and remove_connection rewire slots, move_node and arrange_nodes tidy the layout (arrange_nodes fits the compartment into view after applying), create_note documents a decision in the graph. clear_cache discards cached results of a node, a compartment, or the project (it asks for its own permission); re-run afterwards to recompute.
 3. Verify against a run. run_node executes the pipeline up to one node, run_compartment runs one compartment, run_pipeline runs everything; get_job_status polls the async job, cancel_job stops it, get_errors and get_log explain a failure.
 4. Keep the project consistent. Removing nodes or slots cleans up dangling connections; save_project persists a finished, verified change.
 

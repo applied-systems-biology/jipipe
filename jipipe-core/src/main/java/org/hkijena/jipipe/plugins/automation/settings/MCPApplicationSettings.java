@@ -44,6 +44,7 @@ public class MCPApplicationSettings extends JIPipeDefaultApplicationsSettingsShe
     private int port = 8781;
     private boolean autoStart = false;
     private boolean requireToken = false;
+    private boolean popOutRunLog = true;
     private MCPPermissionStates permissions = new MCPPermissionStates();
 
     public static MCPApplicationSettings getInstance() {
@@ -92,6 +93,17 @@ public class MCPApplicationSettings extends JIPipeDefaultApplicationsSettingsShe
     @JIPipeParameter("require-token")
     public void setRequireToken(boolean requireToken) {
         this.requireToken = requireToken;
+    }
+
+    @SetJIPipeDocumentation(name = "Pop out the log for agent runs", description = "Activate the graph editor's log panel when an agent-triggered run starts (run_node, run_compartment, run_pipeline, update_cache). Agent runs always show in the Tasks indicator and in an already-open log panel, regardless of this setting; it only controls whether the log panel opens by itself.")
+    @JIPipeParameter("pop-out-run-log")
+    public boolean isPopOutRunLog() {
+        return popOutRunLog;
+    }
+
+    @JIPipeParameter("pop-out-run-log")
+    public void setPopOutRunLog(boolean popOutRunLog) {
+        this.popOutRunLog = popOutRunLog;
     }
 
     /**
