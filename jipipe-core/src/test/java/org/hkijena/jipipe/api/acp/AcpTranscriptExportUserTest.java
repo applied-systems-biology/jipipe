@@ -9,6 +9,7 @@ import java.util.List;
 
 import static org.hkijena.jipipe.api.acp.AcpTranscriptEntryType.AGENT_MESSAGE;
 import static org.hkijena.jipipe.api.acp.AcpTranscriptEntryType.AGENT_THOUGHT;
+import static org.hkijena.jipipe.api.acp.AcpTranscriptEntryType.MCP_CALL;
 import static org.hkijena.jipipe.api.acp.AcpTranscriptEntryType.PLAN;
 import static org.hkijena.jipipe.api.acp.AcpTranscriptEntryType.USER_MESSAGE;
 import static org.hkijena.jipipe.api.acp.AcpTranscriptEntryType.USAGE;
@@ -71,6 +72,16 @@ class AcpTranscriptExportUserTest {
     void primerFormatIsUnchanged() {
         AcpSessionRecord r = recordWith(List.of(chunk("a1", "m1", AGENT_MESSAGE, "Hi")));
         assertTrue(AcpTranscriptExport.toMarkdown(r, 100_000).contains("**Agent:**"));
+    }
+
+    @Test
+    void mcpCallsAppearInTheUserMarkdown() {
+        // One bullet line per MCP dispatch attempt (the tool-call line shape,
+        // with the operation id as the name and the outcome as the text).
+        AcpSessionRecord r = recordWith(List.of(new AcpTranscriptEntry("m1", null, MCP_CALL,
+                "ok (120 ms)", null, null, "add_node", List.of(), null, null, null, null)));
+        String md = AcpTranscriptExport.toUserMarkdown(r);
+        assertTrue(md.contains("- add_node: ok (120 ms)"), md);
     }
 
     @Test

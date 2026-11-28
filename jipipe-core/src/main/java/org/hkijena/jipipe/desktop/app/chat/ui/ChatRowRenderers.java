@@ -71,6 +71,7 @@ public final class ChatRowRenderers {
             Map.entry(JIPipeDesktopAcpEntryType.AGENT, new MessageRow()),
             Map.entry(JIPipeDesktopAcpEntryType.AGENT_THOUGHT, new ThinkingRow()),
             Map.entry(JIPipeDesktopAcpEntryType.TOOL_CALL, new ToolCallRow()),
+            Map.entry(JIPipeDesktopAcpEntryType.MCP, new ToolCallRow()),
             Map.entry(JIPipeDesktopAcpEntryType.PLAN, new ThinkingRow()),
             Map.entry(JIPipeDesktopAcpEntryType.NOTICE, new NoticeRow()),
             Map.entry(JIPipeDesktopAcpEntryType.COMPACTION, new NoticeRow()),

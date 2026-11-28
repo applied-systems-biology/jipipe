@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
@@ -38,6 +39,15 @@ class ChatRowRenderersTest {
     @Test
     void unknownTypeResolvesToTheFallback() {
         assertSame(ChatRowRenderers.fallback(), ChatRowRenderers.forType(null));
+    }
+
+    @Test
+    void mcpTypeIsRegisteredWithItsOwnRow() {
+        // The declared-type loop above passes even for an unregistered type
+        // (the fallback is not null): pin the MCP row's registration itself,
+        // so a new MCP entry renders as its own row, not the fallback.
+        assertNotSame(ChatRowRenderers.fallback(),
+                ChatRowRenderers.forType(JIPipeDesktopAcpEntryType.MCP));
     }
 
     @Test

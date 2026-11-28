@@ -123,6 +123,12 @@ public final class AcpTranscriptExport {
                 String status = entry.toolCallStatus() == null ? "" : entry.toolCallStatus();
                 String toolHeader = status.isEmpty() ? "**Tool " + name + ":**" : "**Tool " + name + " (" + status + "):**";
                 return toolHeader + " " + text;
+            case MCP_CALL:
+                if (!hasText) {
+                    return null;
+                }
+                String mcpName = entry.toolName() == null ? "?" : entry.toolName();
+                return "**MCP " + mcpName + ":** " + text;
             case PLAN:
                 return hasText ? "**Plan:** " + text : null;
             case NOTICE:
@@ -290,7 +296,8 @@ public final class AcpTranscriptExport {
                     break;
                 }
                 case TOOL_CALL:
-                case TOOL_CALL_UPDATE: {
+                case TOOL_CALL_UPDATE:
+                case MCP_CALL: {
                     String line = toolCallLine(entry);
                     if (line != null) {
                         blocks.add(line);

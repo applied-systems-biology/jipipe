@@ -25,6 +25,17 @@ class AcpTranscriptRestoreTest {
     }
 
     @Test
+    void exportsMarkdownWithMcpCalls() {
+        // The MCP layer's call records ride the transcript (one entry per
+        // dispatch attempt): the restore primer renders them as MCP lines.
+        AcpSessionRecord r = AcpSessionRecord.create("s", "T", "cfg", "/proj");
+        r.setTranscript(List.of(new AcpTranscriptEntry("m1", null, AcpTranscriptEntryType.MCP_CALL,
+                "ok (120 ms)", null, null, "add_node", List.of(), null, null, null, null)));
+        String md = AcpTranscriptExport.toMarkdown(r, 100_000);
+        assertTrue(md.contains("**MCP add_node:** ok (120 ms)"), md);
+    }
+
+    @Test
     void truncatedExportKeepsHeadAndTail() {
         AcpSessionRecord r = sample();
         String md = AcpTranscriptExport.toMarkdown(r, 10);

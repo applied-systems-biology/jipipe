@@ -40,6 +40,8 @@ public enum JIPipeDesktopAcpEntryType {
             JIPipeDesktopAcpChatLogEntryCollapsibleStrategy.Default),
     TOOL_CALL("Tool call", "actions/tools-wizard.png", JIPipeDesktopAcpChatLogEntryContentType.Text,
             JIPipeDesktopAcpChatLogEntryCollapsibleStrategy.Default),
+    MCP("MCP call", "actions/tools-wizard.png", JIPipeDesktopAcpChatLogEntryContentType.Text,
+            JIPipeDesktopAcpChatLogEntryCollapsibleStrategy.Default),
     PLAN("Plan", "actions/tools-wizard.png", JIPipeDesktopAcpChatLogEntryContentType.Text,
             JIPipeDesktopAcpChatLogEntryCollapsibleStrategy.Default),
     NOTICE("Notice", "actions/dialog-information.png", JIPipeDesktopAcpChatLogEntryContentType.Text,
@@ -115,6 +117,7 @@ public enum JIPipeDesktopAcpEntryType {
             case AGENT_MESSAGE -> AGENT;
             case AGENT_THOUGHT -> AGENT_THOUGHT;
             case TOOL_CALL, TOOL_CALL_UPDATE -> TOOL_CALL;
+            case MCP_CALL -> MCP;
             case PLAN -> PLAN;
             case NOTICE -> NOTICE;
             case USAGE -> STATUS;
