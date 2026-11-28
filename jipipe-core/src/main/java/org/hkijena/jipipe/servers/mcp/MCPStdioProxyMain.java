@@ -62,8 +62,14 @@ public final class MCPStdioProxyMain {
     /** The streamable-HTTP Accept header: the endpoint may answer JSON or SSE. */
     private static final String ACCEPT = "application/json, text/event-stream";
 
-    /** Connect/read timeout for one forwarded request, so a wedged endpoint cannot hang the agent. */
-    private static final int TIMEOUT_MILLIS = 30_000;
+    /**
+     * Connect/read timeout for one forwarded request, so a wedged endpoint cannot hang the agent.
+     * Must exceed the ask bound (JIPipeDesktopMCPIntegration.ASK_TIMEOUT_SECONDS, 300 s) and stay
+     * below the broker's forward timeout (MCPBrokerServer.FORWARD_TIMEOUT, 360 s): an Ask-class
+     * operation legitimately holds the request open for up to the ask bound while the user decides,
+     * and a shorter proxy timeout would fail every such call no matter what the user answers.
+     */
+    private static final int TIMEOUT_MILLIS = 360_000;
 
     private MCPStdioProxyMain() {
         // Entry point - no instantiation.

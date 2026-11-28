@@ -81,6 +81,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
@@ -139,6 +140,9 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
         AutomationInstanceEndpoint.AskPromptHandler,
         AutomationInstanceEndpoint.OperationCallListener,
         ScreenshotSource {
+
+    private static final org.slf4j.Logger logger =
+            org.slf4j.LoggerFactory.getLogger(JIPipeDesktopMCPIntegration.class);
 
     /**
      * Fired on every state change the status controls display. Static so subscriptions
@@ -821,12 +825,40 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
     /**
      * Answers one Ask request. The first answer wins; later answers (from another window's
      * bubble) are no-ops. Safe on the EDT.
+     * <p>
+     * An "Allow always (this project)" answer resolves EVERY pending ask of the same
+     * operation and project, not only the one whose balloon the user clicked: parallel
+     * tool calls queue one ask each, and answering them one balloon at a time leaves the
+     * agent's blocked calls hanging (the field repro of 2026-11-27: one Allow-always
+     * click left nine sibling set_parameter asks waiting, so the agent sat at "Running"
+     * while the same balloon re-appeared). The grant is recorded first, so the sweep and
+     * every later dispatch consult the same state. An answer aimed at an already-spent
+     * ask (a stale balloon) is logged instead of silently dropped.
      */
     public void answerAsk(PendingAsk ask, boolean allow, boolean grantAlways) {
         if (ask == null) {
             return;
         }
-        ask.answer(allow, grantAlways);
+        if (!ask.answer(allow, grantAlways)) {
+            logger.warn("An ask balloon was answered after its request had already been resolved " +
+                    "(stale bubble for operation '{}', project '{}'); the answer was discarded",
+                    ask.getOperationId(), ask.getProjectKey());
+            askPresenter.askAnswered(ask);
+            return;
+        }
+        if (allow && grantAlways) {
+            // Record the grant BEFORE the sweep: the sibling asks resolved below and every
+            // future dispatch must consult the same permission state.
+            JIPipe.getAutomation().getPermissionService().grantAlways(ask.getOperationId(), ask.getProjectKey());
+            for (PendingAsk sibling : askPresenter.getPendingAsks()) {
+                if (sibling != ask
+                        && Objects.equals(sibling.getOperationId(), ask.getOperationId())
+                        && Objects.equals(sibling.getProjectKey(), ask.getProjectKey())) {
+                    sibling.answer(true, false);
+                    askPresenter.askAnswered(sibling);
+                }
+            }
+        }
         askPresenter.askAnswered(ask);
     }
 
