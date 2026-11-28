@@ -42,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class JIPipeXAISessionsPartOrderTest {
 
     private static final String AI_SESSIONS = JIPipeAISessionsPart.PART_KEY;
-    private static final String AI_SESSIONS_PATH = "project/ai-sessions.json";
+    private static final String SESSION_PATH = JIPipeAISessionsPart.sessionPartPath("s1");
 
     @BeforeAll
     static void init() {
@@ -62,25 +62,27 @@ class JIPipeXAISessionsPartOrderTest {
         workspace.materializeFromModel(JIPipeProgressInfo.SILENT);
 
         Map<String, String> parts = readParts(dir);
-        // The part file exists at its default path and round-trips the
-        // session through the part's own reader/writer.
-        Path partFile = dir.resolve(AI_SESSIONS_PATH);
-        assertTrue(partFile.toFile().exists(), "the ai-sessions part file must be written");
-        List<AcpSessionRecord> readBack = JIPipeAISessionsPart.read(Files.readAllBytes(partFile));
-        assertEquals(1, readBack.size());
-        assertEquals("s1", readBack.get(0).getId());
-        assertEquals(1, readBack.get(0).getTranscript().size());
-        // The manifest entry exists at the default path, directly after
-        // compartments and directly before jipipe:doc:parameters.
-        assertEquals(AI_SESSIONS, parts.get(AI_SESSIONS_PATH),
-                "the manifest must list ai-sessions at its default path");
+        // The per-session part file exists at its default path and
+        // round-trips the session through the part's own reader/writer.
+        Path partFile = dir.resolve(SESSION_PATH);
+        assertTrue(partFile.toFile().exists(), "the per-session part file must be written");
+        AcpSessionRecord readBack = JIPipeAISessionsPart.readRecord(Files.readAllBytes(partFile));
+        assertEquals("s1", readBack.getId());
+        assertEquals(1, readBack.getTranscript().size());
+        // The manifest entry exists at the per-session path and key, directly
+        // after compartments and directly before jipipe:doc:parameters.
+        assertEquals(JIPipeAISessionsPart.sessionPartKey("s1"), parts.get(SESSION_PATH),
+                "the manifest must list the per-session part at its default path");
         List<String> order = parts.keySet().stream().toList();
-        int aiIndex = order.indexOf(AI_SESSIONS_PATH);
+        int aiIndex = order.indexOf(SESSION_PATH);
         assertEquals(order.indexOf("project/compartments.json") + 1, aiIndex,
                 "ai-sessions must sit directly after compartments in the parts table");
         assertEquals(order.indexOf("project/jipipe-doc-parameters.json") - 1, aiIndex,
                 "ai-sessions must sit directly before jipipe:doc:parameters in the parts table");
         assertPartsOrderWithinPartKeys(parts);
+        // The legacy single-file part is never written anymore.
+        assertFalse(dir.resolve("project/ai-sessions.json").toFile().exists(),
+                "the legacy single-file part must not be written");
     }
 
     @Test
@@ -92,12 +94,15 @@ class JIPipeXAISessionsPartOrderTest {
         workspace.materializeFromModel(JIPipeProgressInfo.SILENT);
 
         Map<String, String> parts = readParts(dir);
-        assertFalse(parts.containsValue(AI_SESSIONS),
-                "an empty session list must prune the manifest entry");
-        assertFalse(parts.containsKey(AI_SESSIONS_PATH),
-                "an empty session list must prune the manifest path");
-        assertFalse(dir.resolve(AI_SESSIONS_PATH).toFile().exists(),
-                "an empty session list must not write the part file");
+        assertFalse(parts.keySet().stream().anyMatch(k -> k.startsWith(JIPipeAISessionsPart.SESSION_KEY_PREFIX)),
+                "an empty session list must prune the per-session manifest entries");
+        assertFalse(parts.containsKey(SESSION_PATH),
+                "an empty session list must prune the per-session manifest path");
+        assertFalse(dir.resolve(SESSION_PATH).toFile().exists(),
+                "an empty session list must not write a per-session part file");
+        assertFalse(dir.resolve("project/ai-sessions").toFile().exists()
+                        && !listJsonFiles(dir.resolve("project/ai-sessions")).isEmpty(),
+                "an empty session list must not leave session files behind");
         // The remaining parts table never violates the PART_KEYS order.
         assertPartsOrderWithinPartKeys(parts);
     }
@@ -105,6 +110,7 @@ class JIPipeXAISessionsPartOrderTest {
     /**
      * The emitted part sequence (in manifest order) must respect the
      * PART_KEYS order: no part may appear before an earlier PART_KEYS part.
+     * A per-session key counts at the ai-sessions position.
      */
     private static void assertPartsOrderWithinPartKeys(Map<String, String> parts) {
         List<String> partKeys = JIPipeProjectParts.PART_KEYS;
@@ -112,12 +118,24 @@ class JIPipeXAISessionsPartOrderTest {
         int previous = -1;
         for (String emittedKey : emitted) {
             int index = partKeys.indexOf(emittedKey);
+            if (index < 0 && emittedKey.startsWith(JIPipeAISessionsPart.SESSION_KEY_PREFIX)) {
+                index = partKeys.indexOf(AI_SESSIONS);
+            }
             if (index < 0) {
                 continue; // a non-PART_KEYS entry (unknown merge) is not constrained
             }
             assertTrue(index > previous,
                     "part '" + emittedKey + "' must not precede an earlier PART_KEYS part in the parts table");
             previous = index;
+        }
+    }
+
+    private static List<Path> listJsonFiles(Path directory) throws IOException {
+        if (!directory.toFile().isDirectory()) {
+            return List.of();
+        }
+        try (var stream = Files.list(directory)) {
+            return stream.filter(p -> p.getFileName().toString().endsWith(".json")).toList();
         }
     }
 

@@ -15,6 +15,7 @@ package org.hkijena.jipipe.api.project.jipx;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.hkijena.jipipe.api.acp.AcpSessionRecord;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
@@ -29,8 +30,10 @@ import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 /**
  * The directory-based v1 implementation of {@link JIPipeProjectWorkspace}.
@@ -102,20 +105,24 @@ public class JIPipeLocalProjectWorkspace implements JIPipeProjectWorkspace {
         // a missing listed file means a corrupt container.
         Map<String, JsonNode> parts = JIPipeProjectParts.sliceParts(project);
         progressInfo.log("Materializing workspace parts ...");
-        // The container-level ai-sessions part is not a monolith slice: it is
-        // emitted only when the project holds AI sessions (v1 containers have
-        // no such part). It is written below with the part's own mapper, so it
-        // is excluded from the monolith `parts` map here.
-        boolean hasAiSessions = project.getAiSessions() != null && !project.getAiSessions().isEmpty();
+        // The container-level ai-sessions parts are not monolith slices: one
+        // part file per session is emitted only when the project holds AI
+        // sessions (v1 containers have no such part). They are written below
+        // with the part's own mapper, so they are excluded from the monolith
+        // `parts` map here.
+        List<AcpSessionRecord> aiSessions = project.getAiSessions() != null
+                ? project.getAiSessions() : List.of();
+        boolean hasAiSessions = !aiSessions.isEmpty();
         JIPipeXManifest newManifest = JIPipeXManifest.defaultManifest(JIPipe.getJIPipeVersion());
         // Rebuild the parts table in PART_KEYS write order, keeping only the
         // parts that are actually present (the monolith slices plus the
-        // conditional ai-sessions part).
+        // conditional per-session ai-sentries parts).
         newManifest.getParts().clear();
         for (String partKey : JIPipeProjectParts.PART_KEYS) {
             if (partKey.equals(JIPipeAISessionsPart.PART_KEY)) {
-                if (hasAiSessions) {
-                    newManifest.getParts().put(defaultPartPath(partKey), partKey);
+                for (AcpSessionRecord aiSession : aiSessions) {
+                    newManifest.getParts().put(JIPipeAISessionsPart.sessionPartPath(aiSession.getId()),
+                            JIPipeAISessionsPart.sessionPartKey(aiSession.getId()));
                 }
             } else if (parts.containsKey(partKey)) {
                 newManifest.getParts().put(defaultPartPath(partKey), partKey);
@@ -143,13 +150,31 @@ public class JIPipeLocalProjectWorkspace implements JIPipeProjectWorkspace {
             mapper.writerWithDefaultPrettyPrinter().writeValue(partFile.toFile(), entry.getValue());
         }
 
-        // The container-level ai-sessions part is written with its own mapper
-        // (the monolith mapper would drop the transcript), only when the
-        // project holds sessions.
-        if (hasAiSessions) {
-            Path aiSessionsFile = baseDirectory.resolve(defaultPartPath(JIPipeAISessionsPart.PART_KEY));
+        // The per-session ai-sessions parts are written with their own mapper
+        // (the monolith mapper would drop the transcript): one file per
+        // record under project/ai-sessions/. The session storage is
+        // JIPipe-owned, so the writer also migrates the pre-split legacy
+        // single-file part away and prunes the files of deleted sessions
+        // (exactly the files of the current record set remain, so a saved
+        // container never carries stale sessions).
+        Path aiSessionsDir = baseDirectory.resolve("project/ai-sessions");
+        java.util.Set<String> currentSessionFiles = new java.util.HashSet<>();
+        for (AcpSessionRecord aiSession : aiSessions) {
+            Path aiSessionsFile = baseDirectory.resolve(JIPipeAISessionsPart.sessionPartPath(aiSession.getId()));
             PathUtils.createDirectories(aiSessionsFile.getParent());
-            Files.write(aiSessionsFile, JIPipeAISessionsPart.write(project.getAiSessions()));
+            Files.write(aiSessionsFile, JIPipeAISessionsPart.writeRecord(aiSession));
+            currentSessionFiles.add(aiSessionsFile.getFileName().toString());
+        }
+        Files.deleteIfExists(baseDirectory.resolve(defaultPartPath(JIPipeAISessionsPart.PART_KEY)));
+        if (Files.isDirectory(aiSessionsDir)) {
+            try (Stream<Path> orphans = Files.list(aiSessionsDir)) {
+                for (Path orphan : orphans
+                        .filter(p -> p.getFileName().toString().endsWith(".json"))
+                        .filter(p -> !currentSessionFiles.contains(p.getFileName().toString()))
+                        .toList()) {
+                    Files.deleteIfExists(orphan);
+                }
+            }
         }
 
         // Write the manifest
