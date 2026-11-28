@@ -1,10 +1,14 @@
 package org.hkijena.jipipe.api.automation;
 
+import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.automation.operations.AutomationOperationUtils;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionParameter;
 import org.hkijena.jipipe.plugins.expressions.TableColumnSourceExpressionParameter;
 import org.hkijena.jipipe.plugins.parameters.api.enums.JIPipeDynamicEnumParameter;
+import org.hkijena.jipipe.plugins.parameters.library.primitives.optional.OptionalIntegerParameter;
+import org.hkijena.jipipe.plugins.parameters.library.primitives.optional.OptionalTextAnnotationNameParameter;
 import org.hkijena.jipipe.plugins.parameters.library.quantities.Quantity;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.awt.Color;
@@ -13,6 +17,13 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AutomationUtilityHelpersTest {
+
+    @BeforeAll
+    static void ensureJIPipe() {
+        // The deep-copy survival assertions duplicate parameters through the
+        // JIPipe registry (the same path a project snapshot takes)
+        JIPipe.ensureInstance();
+    }
 
     @Test
     void unsupportedTypeReturnsNull() {
@@ -173,5 +184,66 @@ class AutomationUtilityHelpersTest {
         assertTrue(summary.contains("key-29"), "the first 30 keys must be listed: " + summary);
         assertFalse(summary.contains("key-30,"), "key 31 must not be listed: " + summary);
         assertTrue(summary.contains("and 5 more"), "the summary must count the omitted keys: " + summary);
+    }
+
+    /**
+     * The optional-parameter contract (the field bug behind "the agent could
+     * not annotate the data"): an optional parameter (for example an import
+     * node's title-annotation, an OptionalTextAnnotationNameParameter) accepts
+     * a plain content value, which ENABLES the parameter and stores the
+     * content. This mirrors what query_node displays for an enabled optional
+     * parameter (the content's text description), so what an agent reads is
+     * what it can write. Before the fix every encoding was refused and the
+     * annotation could not be created through MCP at all.
+     */
+    @Test
+    void optionalParameterAcceptsPlainContentAndEnables() {
+        Object converted = JIPipeAutomationAPI.convertParameterValue("Image",
+                OptionalTextAnnotationNameParameter.class);
+        assertInstanceOf(OptionalTextAnnotationNameParameter.class, converted);
+        OptionalTextAnnotationNameParameter parameter = (OptionalTextAnnotationNameParameter) converted;
+        assertTrue(parameter.isEnabled(), "a plain content value enables the optional parameter");
+        assertEquals("Image", parameter.getContent());
+        // the value the set_parameter path stores must survive the deep copy
+        // the project snapshot performs
+        assertDoesNotThrow(() -> new OptionalTextAnnotationNameParameter(parameter));
+        assertEquals("Image", new OptionalTextAnnotationNameParameter(parameter).getContent());
+    }
+
+    /**
+     * The full optional-parameter form is the project-file JSON
+     * ({"content": ..., "enabled": ...}, the shape JIPipeOptionalParameter's
+     * own serializer writes); "value" is accepted as the content alias
+     * because the display readers of other parameter types use it.
+     */
+    @Test
+    void optionalParameterAcceptsTheProjectFileJsonObject() {
+        OptionalTextAnnotationNameParameter disabled = (OptionalTextAnnotationNameParameter) JIPipeAutomationAPI
+                .convertParameterValue("{\"enabled\": false, \"content\": \"Image\"}",
+                        OptionalTextAnnotationNameParameter.class);
+        assertFalse(disabled.isEnabled(), "the JSON form sets the enabled flag verbatim");
+        assertEquals("Image", disabled.getContent());
+
+        OptionalTextAnnotationNameParameter aliased = (OptionalTextAnnotationNameParameter) JIPipeAutomationAPI
+                .convertParameterValue("{\"enabled\": true, \"value\": \"Image\"}",
+                        OptionalTextAnnotationNameParameter.class);
+        assertTrue(aliased.isEnabled(), "the JSON form sets the enabled flag verbatim");
+        assertEquals("Image", aliased.getContent(), "'value' is accepted as the content alias");
+    }
+
+    /**
+     * The content of an optional parameter is converted to the content class
+     * (the same encodings a bare parameter of that class accepts).
+     */
+    @Test
+    void optionalParameterConvertsTheContentToTheContentClass() {
+        OptionalIntegerParameter parameter = (OptionalIntegerParameter) JIPipeAutomationAPI
+                .convertParameterValue("5", OptionalIntegerParameter.class);
+        assertTrue(parameter.isEnabled());
+        assertEquals(5, (int) parameter.getContent());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> JIPipeAutomationAPI.convertParameterValue("not-a-number", OptionalIntegerParameter.class),
+                "a content that the content class refuses must refuse the whole value");
     }
 }

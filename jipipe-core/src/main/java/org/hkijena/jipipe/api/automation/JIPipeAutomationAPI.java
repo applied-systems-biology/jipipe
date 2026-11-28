@@ -1,5 +1,6 @@
 package org.hkijena.jipipe.api.automation;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -59,6 +60,7 @@ import org.hkijena.jipipe.desktop.app.grapheditor.commons.canvas.JIPipeDesktopGr
 import org.hkijena.jipipe.plugins.canvasnotes.nodes.DefaultTextBoxGraphCanvasNote;
 import org.hkijena.jipipe.plugins.core.nodes.JIPipeCommentNode;
 import org.hkijena.jipipe.plugins.parameters.api.collections.JIPipeListParameter;
+import org.hkijena.jipipe.plugins.parameters.api.optional.JIPipeOptionalParameter;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 import org.hkijena.jipipe.plugins.publish.rocrate.CreateROCrateRun;
 import org.hkijena.jipipe.plugins.publish.rocrate.ROCrateDockerSettings;
@@ -2959,6 +2961,9 @@ public final class JIPipeAutomationAPI {
         if (List.class.isAssignableFrom(fieldClass)) {
             return parseListValue(value, fieldClass);
         }
+        if (JIPipeOptionalParameter.class.isAssignableFrom(fieldClass)) {
+            return parseOptionalParameterValue(value, fieldClass);
+        }
         Object composite = AutomationOperationUtils.parseCompositeValue(value, fieldClass);
         if (composite != null) {
             return composite;
@@ -2971,10 +2976,77 @@ public final class JIPipeAutomationAPI {
             // every later set_parameter call of the project.
             throw new IllegalArgumentException("Cannot store '" + value + "' in a parameter of type "
                     + fieldClass.getName() + ". Supported encodings: plain text, numbers, booleans, enum names, "
-                    + "paths, JSON arrays for list parameters, and JSON objects {\"key\": ..., \"value\": ...} "
-                    + "for pair parameters (query_node reports the value in that form).");
+                    + "paths, JSON arrays for list parameters, JSON objects {\"key\": ..., \"value\": ...} "
+                    + "for pair parameters (query_node reports the value in that form), and optional "
+                    + "parameters take a plain content value (enables it) or the project-file JSON "
+                    + "{\"enabled\": bool, \"value\"|\"content\": ...}.");
         }
         return value;
+    }
+
+    /**
+     * Creates an instance of an optional parameter class (a
+     * {@link JIPipeOptionalParameter} subclass, for example an import node's
+     * title-annotation) from the agent's value. Two encodings:
+     * <ul>
+     * <li>a plain content value ENABLES the parameter and stores the content
+     * (what query_node displays for an enabled optional parameter is the
+     * content's text description, so what an agent reads is what it can
+     * write)</li>
+     * <li>the project-file JSON object {"enabled": bool, "value"|"content":
+     * ...} (the shape {@link JIPipeOptionalParameter} itself serializes)
+     * controls the enabled flag explicitly; "value" is a content alias</li>
+     * </ul>
+     * The content is converted to the content class with the same converter a
+     * bare parameter of that class goes through. An object without a content
+     * key keeps the default content and only sets the flag. Returns an
+     * instance in every non-error case, so the caller never falls through to
+     * the raw-string refusal for a supported optional type.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static Object parseOptionalParameterValue(String value, Class<?> fieldClass) {
+        JIPipeOptionalParameter parameter;
+        try {
+            var constructor = fieldClass.getDeclaredConstructor();
+            constructor.setAccessible(true);
+            parameter = (JIPipeOptionalParameter) constructor.newInstance();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalArgumentException("Cannot create an instance of the optional parameter type "
+                    + fieldClass.getName() + ": " + e);
+        }
+        String trimmed = value == null ? "" : value.trim();
+        String contentValue = null;
+        boolean enabled = true;
+        if (trimmed.startsWith("{")) {
+            JsonNode root;
+            try {
+                root = mapper.readTree(trimmed);
+            } catch (JsonProcessingException e) {
+                throw new IllegalArgumentException("Invalid optional parameter value '" + value
+                        + "': expected a plain content value or the JSON {\"enabled\": bool, "
+                        + "\"value\"|\"content\": ...} (" + e.getMessage() + ")");
+            }
+            if (!root.isObject()) {
+                throw new IllegalArgumentException("Invalid optional parameter value '" + value
+                        + "': expected a plain content value or the JSON {\"enabled\": bool, "
+                        + "\"value\"|\"content\": ...}");
+            }
+            if (root.has("enabled")) {
+                enabled = root.get("enabled").asBoolean();
+            }
+            JsonNode content = root.has("content") ? root.get("content") : root.get("value");
+            if (content != null && !content.isNull()) {
+                contentValue = content.isTextual() ? content.asText() : content.toString();
+            }
+        } else {
+            contentValue = value;
+        }
+        parameter.setEnabled(enabled);
+        if (contentValue != null) {
+            Object content = convertParameterValue(contentValue, parameter.getContentClass());
+            parameter.setContent(content);
+        }
+        return parameter;
     }
 
     /**

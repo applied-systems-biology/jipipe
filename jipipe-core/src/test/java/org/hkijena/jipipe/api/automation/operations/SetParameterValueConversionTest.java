@@ -33,6 +33,7 @@ import org.hkijena.jipipe.api.parameters.JIPipeParameter;
 import org.hkijena.jipipe.api.nodes.JIPipeTextAnnotationMatchingMethod;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.plugins.parameters.api.collections.JIPipeListParameter;
+import org.hkijena.jipipe.plugins.parameters.library.primitives.optional.OptionalTextAnnotationNameParameter;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -41,6 +42,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -87,6 +89,7 @@ class SetParameterValueConversionTest {
         private DisplayEnum enumValue = DisplayEnum.FirstValue;
         private DisplayEnumList enumList = new DisplayEnumList();
         private StringList stringList = new StringList();
+        private OptionalTextAnnotationNameParameter optionalAnnotation = new OptionalTextAnnotationNameParameter();
 
         @JIPipeParameter("matching-method")
         public DisplayEnum getEnumValue() {
@@ -116,6 +119,16 @@ class SetParameterValueConversionTest {
         @JIPipeParameter("string-list")
         public void setStringList(StringList stringList) {
             this.stringList = stringList;
+        }
+
+        @JIPipeParameter("optional-annotation")
+        public OptionalTextAnnotationNameParameter getOptionalAnnotation() {
+            return optionalAnnotation;
+        }
+
+        @JIPipeParameter("optional-annotation")
+        public void setOptionalAnnotation(OptionalTextAnnotationNameParameter optionalAnnotation) {
+            this.optionalAnnotation = optionalAnnotation;
         }
     }
 
@@ -265,5 +278,37 @@ class SetParameterValueConversionTest {
                 "the error must enumerate the other keys too: " + message);
         assertTrue(message.toLowerCase().contains("full path"),
                 "the error must hint that sub-parameters need their full path: " + message);
+    }
+
+    /**
+     * The optional-parameter contract, fixed from the blob-analysis agent
+     * session (the session could not enable the import node's title
+     * annotation in ANY encoding, so the pipeline could not annotate its data
+     * and the whole per-image grouping collapsed): a plain content value
+     * ENABLES the optional parameter and stores the content, and the
+     * project-file JSON {"enabled": ..., "value"|"content": ...} controls the
+     * flag explicitly. The assertion reads the LIVE node's parameter, the
+     * same path an import node's title annotation takes.
+     */
+    @Test
+    void optionalParameterPlainValueEnablesAndStoresTheContent() {
+        JIPipeGraphNode node = createNode();
+        setParameter(node, "settings/optional-annotation", "Image");
+
+        OptionalTextAnnotationNameParameter stored =
+                ((ConversionTestNode) node).getSettings().getOptionalAnnotation();
+        assertTrue(stored.isEnabled(), "the plain value must enable the optional parameter");
+        assertEquals("Image", stored.getContent());
+    }
+
+    @Test
+    void optionalParameterJsonObjectControlsEnabledAndContent() {
+        JIPipeGraphNode node = createNode();
+        setParameter(node, "settings/optional-annotation", "{\"enabled\": false, \"value\": \"Image\"}");
+
+        OptionalTextAnnotationNameParameter stored =
+                ((ConversionTestNode) node).getSettings().getOptionalAnnotation();
+        assertFalse(stored.isEnabled(), "the JSON form sets the enabled flag verbatim");
+        assertEquals("Image", stored.getContent(), "'value' is accepted as the content alias");
     }
 }

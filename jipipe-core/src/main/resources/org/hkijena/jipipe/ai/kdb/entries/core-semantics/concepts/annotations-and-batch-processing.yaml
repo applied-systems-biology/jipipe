@@ -1,0 +1,54 @@
+kind: concept
+title: "Annotations and batch processing"
+aliases:
+  - annotations
+  - batch processing
+  - iteration
+  - data tables
+  - annotation matching
+  - fan-out
+slots:
+  nodes:
+    - path-to-annotation-simple
+    - import-imagej-imgplus-from-file
+    - annotate-split-by-annotation
+    - table-merge-tables
+    - plot-table:plot-histogram
+body: |
+  JIPipe organizes all data in tables. Each row is one data item (an image, a ROI list,
+  a plot, a folder path), the first column holds the primary data, and additional columns
+  hold text annotations (strings that identify the row, for example the file name) and
+  data annotations (attached data items). Batch processing is the default: a node
+  receives the whole table of its input slot, and JIPipe builds iteration steps from the
+  rows.
+
+  Text annotations are the routing mechanism. They propagate through the pipeline unless
+  a node removes or overwrites them, so annotating once at import is enough: insert
+  "Annotate with file/directory name" (path-to-annotation-simple) between the file
+  listing and the image import, or enable the import node's title annotation
+  (set_parameter key title-annotation with the annotation name as the value). Every item
+  should carry the annotation that identifies it, usually the file name, BEFORE any
+  branch splits or rejoins.
+
+  How iteration steps are built (the input slot's data batch generation settings): simple
+  iteration processes each row of one input. Single data per slot iteration pairs inputs
+  (one image with its ROI list) by matching their #-prefixed text annotation columns;
+  the default matching is "Use columns prefixed with '#' (union, default)". Without a
+  shared annotation there is no unique mapping and JIPipe falls back to pair-wise steps:
+  N images combined with M ROI lists produce N times M outputs (the fan-out symptom: 4
+  images and 4 ROI lists become 16 overlays). Multiple data per slot iteration (merging,
+  for example table-merge-tables) groups rows by the same #-prefixed annotations; without
+  them everything lands in one iteration step (the collapse symptom: per-image tables
+  merge into a single row).
+
+  Consequences for building pipelines: annotate at the source and let propagation do the
+  routing. If counts are wrong after a run, fix the annotations, not the matching: never
+  set a merge node's annotation matching to a custom expression such as TRUE, because
+  that merges everything into one batch and destroys the per-image grouping. Plot series
+  names are expressions over annotation variables (#Name), which requires the annotation
+  to exist; a series-name expression that resolves to nothing is a missing-annotation
+  symptom, not a plot problem. Verify counts after a run: N input images must give N
+  overlays and N count rows before a result is declared done.
+sourceRefs:
+  - "https://applied-systems-biology.github.io/JIPipe-Documentation/annotations.html"
+  - "https://applied-systems-biology.github.io/JIPipe-Documentation/batch-processing.html"
