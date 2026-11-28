@@ -793,6 +793,10 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
                 statusBar.repaint();
             }
         } else if (!aiEnabled && aiStatusBarItem != null) {
+            // Tear the item down BEFORE dropping the reference: without this, a shown
+            // ask bubble survives as a stale orphan (visible, unsubscribed, answering
+            // nothing) - the 2026-11-27 field repro's silent "Allow always".
+            aiStatusBarItem.dispose();
             if (statusBar != null) {
                 statusBar.remove(aiStatusBarItem);
                 statusBar.revalidate();

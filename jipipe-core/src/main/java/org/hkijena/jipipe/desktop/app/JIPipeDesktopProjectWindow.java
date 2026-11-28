@@ -1874,6 +1874,15 @@ public class JIPipeDesktopProjectWindow extends JFrame {
         this.registeredBalloons.add(balloonTip);
     }
 
+    /**
+     * Removes a balloon from the registry, e.g. when its owner component is disposed
+     * while the window stays open (a closed balloon must not linger here: the registry
+     * is a strong reference, and {@link #closeAllBalloons} would re-close it).
+     */
+    public void unregisterBalloon(BalloonTip balloonTip) {
+        this.registeredBalloons.remove(balloonTip);
+    }
+
     public JIPipeDesktopProjectWindow newProjectWindow() {
         JIPipeProject project = getDefaultTemplateProject();
         JIPipeDesktopProjectWindow window = newWindow(context, project, false, true);

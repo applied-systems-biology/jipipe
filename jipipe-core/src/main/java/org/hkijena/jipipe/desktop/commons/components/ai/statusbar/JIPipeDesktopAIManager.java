@@ -360,6 +360,28 @@ public class JIPipeDesktopAIManager extends JIPipeDesktopProjectWorkbenchPanel
     }
 
     /**
+     * Tears the item down when the workbench removes it (the AI setting toggled off):
+     * unsubscribes the status listeners, stops the graph's repaint timer, and closes
+     * the ask bubble. Without this, a bubble shown at removal time survives as a stale
+     * orphan: it stays visible attached to a component no longer in the hierarchy, its
+     * buttons answer an ask the queue has already resolved, and the user's click
+     * silently does nothing while the real ask waits out its bound.
+     * EDT only (the removal path runs on the EDT).
+     */
+    public void dispose() {
+        JIPipe.getInstance().getAiService().getEmbeddingModelService().getStateChangeEventEmitter().unsubscribe(this);
+        JIPipeDesktopMCPIntegration.STATUS_EVENTS.unsubscribe(this);
+        aiStatusGraph.stopRepaintTimer();
+        hideAskBubble();
+        if (askBubble != null) {
+            getDesktopProjectWorkbench().getProjectWindow().unregisterBalloon(askBubble);
+            askBubble.closeBalloon();
+            askBubble = null;
+        }
+        displayedAsk = null;
+    }
+
+    /**
      * Display name of a project key: the project name when the window is open, otherwise
      * the shortened key. Must run on the EDT (reads the open-window set).
      */
