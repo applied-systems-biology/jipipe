@@ -46,7 +46,7 @@ public class GuiCommand {
     });
 
     /**
-     * How long {@link #shutdownMcpOrdered()} waits for the queued shutdown before the
+     * How long {@link #shutdownMcpThenExit()} waits for the queued shutdown before the
      * application exits anyway (the broker also reaps dead instance PIDs).
      */
     private static final int MCP_SHUTDOWN_AWAIT_SECONDS = 10;
@@ -413,21 +413,47 @@ public class GuiCommand {
 
     /**
      * Runs {@link #shutdownMcp()} on the MCP executor, ordered after the queued MCP tasks,
-     * and waits briefly so the unregister POST is not lost to {@link JIPipe#exitLater}.
-     * A still-running startup is cancelled first: its poll loop is interruptible and its
-     * failure path cleans up. {@link #shutdownMcp()} is idempotent, so a shutdown racing
-     * a cancelled startup is a no-op.
+     * and exits once it finished (or the bound expired). The bounded wait happens OFF the
+     * event dispatch thread: the window-closed event fires on the EDT BEFORE the window is
+     * disposed, and a blocking wait there froze the closing window for up to
+     * {@link #MCP_SHUTDOWN_AWAIT_SECONDS} seconds (the field repro behind this change: the
+     * "MCP shutdown did not complete within 10 seconds" case kept the "Closing project"
+     * screen stuck on screen for the full wait). The wait now gates only the exit:
+     * {@link JIPipe#exitLater} runs once the shutdown finished, the bound expired, or the
+     * task failed - so the unregister POST is still confirmed before the JVM halts, but a
+     * slow broker only delays the invisible process teardown, never the visible window
+     * close. A still-running startup is cancelled first: its poll loop is interruptible
+     * and its failure path cleans up. {@link #shutdownMcp()} is idempotent, so a shutdown
+     * racing a cancelled startup is a no-op.
      */
-    private static void shutdownMcpOrdered() {
+    private static void shutdownMcpThenExit() {
         Future<?> startupTask = mcpStartupTask;
         if (startupTask != null) {
             startupTask.cancel(true);
         }
+        Future<?> shutdownTask = MCP_EXECUTOR.submit(loggedMcpTask("shutdown", GuiCommand::shutdownMcp));
+        Thread exitWaiter = new Thread(() -> exitAfterShutdown(shutdownTask, MCP_SHUTDOWN_AWAIT_SECONDS,
+                () -> SwingUtilities.invokeLater(() -> JIPipe.exitLater(0))), "MCP shutdown exit");
+        exitWaiter.setDaemon(true);
+        exitWaiter.start();
+    }
+
+    /**
+     * Waits bounded for the shutdown task, then runs the exit action exactly once: on
+     * completion, when the bound expires (a wedged task must never eat the exit - the
+     * broker also reaps dead instance PIDs), or when the task failed. Package-private and
+     * seam-separated (bound and exit action injectable) so the contract is testable
+     * without the application singletons.
+     *
+     * @param shutdownTask the MCP shutdown task to wait for
+     * @param boundSeconds how long to wait for it before exiting anyway
+     * @param exitAction   the exit action, run exactly once
+     */
+    static void exitAfterShutdown(Future<?> shutdownTask, long boundSeconds, Runnable exitAction) {
         try {
-            MCP_EXECUTOR.submit(loggedMcpTask("shutdown", GuiCommand::shutdownMcp))
-                    .get(MCP_SHUTDOWN_AWAIT_SECONDS, TimeUnit.SECONDS);
+            shutdownTask.get(boundSeconds, TimeUnit.SECONDS);
         } catch (TimeoutException e) {
-            System.err.println("MCP shutdown did not complete within " + MCP_SHUTDOWN_AWAIT_SECONDS
+            System.err.println("MCP shutdown did not complete within " + boundSeconds
                     + " seconds; exiting without confirmed unregister");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -436,6 +462,7 @@ public class GuiCommand {
             System.err.println("MCP shutdown failed: " + (cause != null && cause.getMessage() != null
                     ? cause.getMessage() : String.valueOf(cause)));
         }
+        exitAction.run();
     }
 
     /**
@@ -449,7 +476,7 @@ public class GuiCommand {
 
     /**
      * Unregisters from the broker and stops the instance endpoint. Never throws. Runs on
-     * the MCP executor only (via {@link #shutdownMcpOrdered()} or the startup failure
+     * the MCP executor only (via {@link #shutdownMcpThenExit()} or the startup failure
      * path), so it is always ordered against the other MCP tasks.
      */
     private static synchronized void shutdownMcp() {
@@ -525,8 +552,7 @@ public class GuiCommand {
             submitMcpProjectPush();
             int windowsOpen = JIPipeDesktopProjectWindow.getOpenWindows().size();
             if (windowsOpen == 0) {
-                shutdownMcpOrdered();
-                JIPipe.exitLater(0);
+                shutdownMcpThenExit();
             }
         }
 
