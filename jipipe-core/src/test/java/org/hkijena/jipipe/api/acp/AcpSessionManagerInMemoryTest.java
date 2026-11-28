@@ -149,6 +149,70 @@ class AcpSessionManagerInMemoryTest {
         return r;
     }
 
+    /**
+     * Builds and starts an AcpSyncAgent that answers session/new with the
+     * canned "mock-session" id, streams one agent-message per prompt, and
+     * answers session/list with the given titles (the agent-side names it
+     * reports for its sessions). Returns the agent.
+     */
+    private static AcpSyncAgent startTitledAgent(InMemoryTransportPair pair,
+                                                 java.util.function.Function<AcpSchema.ListSessionsRequest,
+                                                         AcpSchema.ListSessionsResponse> listHandler) {
+        AcpSyncAgent agent = AcpAgent.sync(pair.agentTransport())
+                .newSessionHandler(request -> new AcpSchema.NewSessionResponse("mock-session"))
+                .promptHandler((request, ctx) -> AcpSchema.PromptResponse.endTurn())
+                .listSessionsHandler(listHandler::apply)
+                .build();
+        agent.start();
+        return agent;
+    }
+
+    @Test
+    void refreshTitleFromAgentAdoptsTheAgentSideTitle(@TempDir Path cwd) {
+        InMemoryTransportPair pair = InMemoryTransportPair.create();
+        startTitledAgent(pair, request -> new AcpSchema.ListSessionsResponse(List.of(
+                new AcpSchema.SessionInfo("mock-session", cwd.toString(),
+                        "Blob count and size histograms workflow", null, null, null))));
+        AcpConnection connection = buildConnection(pair);
+        AcpSessionManager mgr = manager(connection, cwd);
+
+        AcpSessionRecord r = record(cwd, false);
+        // The panel derives a first-prompt prefix before the agent names the
+        // session; the agent's title must replace it.
+        r.setTitle("I have blob images in the current fol...");
+        AcpSessionManager.AcpSession handle = mgr.open(r);
+        assertEquals("mock-session", r.getAgentSideSessionId());
+
+        assertTrue(handle.refreshTitleFromAgent());
+        assertEquals("Blob count and size histograms workflow", r.getTitle());
+
+        // Idempotent: the second refresh finds the same title and changes nothing.
+        assertFalse(handle.refreshTitleFromAgent());
+        assertEquals("Blob count and size histograms workflow", r.getTitle());
+
+        handle.close();
+    }
+
+    @Test
+    void refreshTitleFromAgentKeepsTheRecordTitleWhenTheAgentHasNone(@TempDir Path cwd) {
+        InMemoryTransportPair pair = InMemoryTransportPair.create();
+        // The agent lists the session without a title (it does not name
+        // sessions at all): the record's title must survive untouched.
+        startTitledAgent(pair, request -> new AcpSchema.ListSessionsResponse(List.of(
+                new AcpSchema.SessionInfo("mock-session", cwd.toString()))));
+        AcpConnection connection = buildConnection(pair);
+        AcpSessionManager mgr = manager(connection, cwd);
+
+        AcpSessionRecord r = record(cwd, false);
+        r.setTitle("I have blob images in the current fol...");
+        AcpSessionManager.AcpSession handle = mgr.open(r);
+
+        assertFalse(handle.refreshTitleFromAgent());
+        assertEquals("I have blob images in the current fol...", r.getTitle());
+
+        handle.close();
+    }
+
     @Test
     void opensPromptsAndClosesOnTheManager(@TempDir Path cwd) {
         InMemoryTransportPair pair = InMemoryTransportPair.create();

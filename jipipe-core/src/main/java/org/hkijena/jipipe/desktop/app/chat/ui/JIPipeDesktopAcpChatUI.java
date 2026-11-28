@@ -24,6 +24,7 @@ import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLog;
 import org.hkijena.jipipe.desktop.app.chat.api.AcpChatContext;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpChatLogEntry;
 import org.hkijena.jipipe.desktop.app.chat.api.JIPipeDesktopAcpEntryType;
+import org.hkijena.jipipe.desktop.commons.components.selection.JIPipeDesktopRichSelectionBox;
 import org.hkijena.jipipe.desktop.app.shortcuts.JIPipeDesktopShortcutDispatcher;
 import org.hkijena.jipipe.desktop.app.shortcuts.ShortcutScope;
 import org.hkijena.jipipe.api.shortcuts.JIPipeShortcutActions;
@@ -51,6 +52,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -84,12 +86,16 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     private final JPanel sessionControlsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
     /** The attach (+) action: picks files whose paths become inline entities. */
     private final JButton attachButton;
-    /** The commands action: a popup with the agent's slash commands. */
-    private final JButton commandsButton;
-    /** The mode control (OpenChamber-style flat button with a popup menu). */
-    private final JButton modeButton = new JButton();
-    /** The model control (the agent's model picker). */
-    private final JButton modelButton = new JButton();
+    /**
+     * The commands control: a searchable selection popup with the agent's
+     * slash commands (the list can be long; a plain menu would outgrow the
+     * screen). Picking one inserts it and the button returns to its label.
+     */
+    private final JIPipeDesktopRichSelectionBox commandsBox;
+    /** The mode control: a searchable selection popup with the agent's modes. */
+    private final JIPipeDesktopRichSelectionBox modeBox;
+    /** The model control: a searchable selection popup with the agent's model options. */
+    private final JIPipeDesktopRichSelectionBox modelBox;
     private final JLabel usageLabel = new JLabel("");
     /** The context-usage ring (the fill is the used fraction). */
     private final CircularProgressIcon usageIcon = new CircularProgressIcon(16);
@@ -136,9 +142,15 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         this.attachButton = UIUtils.createIconOnlyButton("Add context",
                 JIPipe.RESOURCES.getIcon16("actions/mail-attachment.png"), this::showAttachMenu);
         UIUtils.makeButtonBorderlessWithoutMargin(attachButton);
-        this.commandsButton = UIUtils.createIconOnlyButton("Commands",
-                JIPipe.RESOURCES.getIcon16("actions/terminal.png"), this::showCommandsMenu);
-        UIUtils.makeButtonBorderlessWithoutMargin(commandsButton);
+        this.commandsBox = new JIPipeDesktopRichSelectionBox("Commands", false,
+                this::commandOptions, this::commandPicked);
+        UIUtils.makeButtonFlat(commandsBox);
+        this.modeBox = new JIPipeDesktopRichSelectionBox("Mode", false,
+                this::modeOptions, this::modePicked);
+        UIUtils.makeButtonFlat(modeBox);
+        this.modelBox = new JIPipeDesktopRichSelectionBox("Model", false,
+                this::modelOptions, this::modelPicked);
+        UIUtils.makeButtonFlat(modelBox);
         this.chatToolBar = new JToolBar();
         initialize();
     }
@@ -262,22 +274,16 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         // The session controls live on the left side of the toolbar: the
         // commands, attach, mode and model selectors plus the usage label.
         sessionControlsPanel.setOpaque(false);
-        UIUtils.makeButtonFlat(modeButton);
-        modeButton.setIcon(JIPipe.RESOURCES.getIcon16("actions/dialog-layers.png"));
-        modeButton.setVisible(false);
-        modeButton.addActionListener(e -> showModeMenu());
-        UIUtils.makeButtonFlat(modelButton);
-        modelButton.setIcon(JIPipe.RESOURCES.getIcon16("actions/ai.png"));
-        modelButton.setVisible(false);
-        modelButton.addActionListener(e -> showModelMenu());
+        modeBox.setVisible(false);
+        modelBox.setVisible(false);
         usageLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
         usageLabel.setIcon(usageIcon);
         usageLabel.setVisible(false);
         sessionControlsPanel.add(attachButton);
-        sessionControlsPanel.add(commandsButton);
+        sessionControlsPanel.add(commandsBox);
         sessionControlsPanel.add(Box.createHorizontalStrut(4));
-        sessionControlsPanel.add(modeButton);
-        sessionControlsPanel.add(modelButton);
+        sessionControlsPanel.add(modeBox);
+        sessionControlsPanel.add(modelBox);
         sessionControlsPanel.add(usageLabel);
         sessionControlsPanel.setVisible(true);
         chatToolBar.add(sessionControlsPanel);
@@ -294,40 +300,47 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     }
 
     /**
-     * The commands popup: one item per slash command the agent advertised
-     * through the protocol's {@code available_commands_update} (read live
-     * from the session handle - the list can arrive after the session
-     * opened, and each update replaces the previous one). Picking one
-     * inserts it into the composer (the agent parses the command from the
-     * prompt's first token). An agent that advertised nothing shows a
+     * The commands control's options: one entry per slash command the agent
+     * advertised through the protocol's {@code available_commands_update}
+     * (read live from the session handle - the list can arrive after the
+     * session opened, and each update replaces the previous one). The
+     * description is part of the row text (commands are long), the input
+     * hint is the row tooltip. An agent that advertised nothing shows a
      * disabled note instead of another agent's commands.
      */
-    private void showCommandsMenu() {
+    private List<JIPipeDesktopRichSelectionBox.Option<?>> commandOptions() {
         AcpSessionManager.AcpSession handle = sessionControlsHandle;
         if (handle == null) {
-            return;
+            return List.of();
         }
-        JPopupMenu menu = new JPopupMenu();
         List<AcpSchema.AvailableCommand> commands = handle.getCommands();
         if (commands.isEmpty()) {
-            javax.swing.JMenuItem item = new javax.swing.JMenuItem("The agent offers no commands");
-            item.setEnabled(false);
-            menu.add(item);
-        } else {
-            for (AcpSchema.AvailableCommand command : commands) {
-                String label = "/" + command.name()
-                        + (command.description() == null || command.description().isBlank()
-                        ? "" : "  -  " + command.description());
-                javax.swing.JMenuItem item = new javax.swing.JMenuItem(label,
-                        JIPipe.RESOURCES.getIcon16("actions/terminal.png"));
-                if (command.input() != null && command.input().hint() != null) {
-                    item.setToolTipText(command.input().hint());
-                }
-                item.addActionListener(e -> insertCommand("/" + command.name()));
-                menu.add(item);
-            }
+            return List.of(new JIPipeDesktopRichSelectionBox.Option<>("$none$",
+                    "The agent offers no commands", null, null));
         }
-        menu.show(commandsButton, 0, commandsButton.getHeight());
+        List<JIPipeDesktopRichSelectionBox.Option<?>> options = new ArrayList<>();
+        for (AcpSchema.AvailableCommand command : commands) {
+            String label = "/" + command.name()
+                    + (command.description() == null || command.description().isBlank()
+                    ? "" : "  -  " + command.description());
+            String tooltip = command.input() != null ? command.input().hint() : null;
+            options.add(new JIPipeDesktopRichSelectionBox.Option<>(command.name(), label,
+                    JIPipe.RESOURCES.getIcon16("actions/terminal.png"), null, tooltip));
+        }
+        return options;
+    }
+
+    /**
+     * The commands control's action: inserts the picked command, then returns
+     * the button to its label (a command is an action, not a state).
+     */
+    private void commandPicked(List<JIPipeDesktopRichSelectionBox.Option<?>> selection) {
+        if (selection.isEmpty() || "$none$".equals(selection.get(0).getValue())) {
+            return;
+        }
+        insertCommand("/" + selection.get(0).getValue());
+        commandsBox.setSelectedValues(List.of());
+        commandsBox.refreshDisplay();
     }
 
     /**
@@ -439,46 +452,74 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     }
 
     /**
-     * The mode control's popup: one item per available mode, the current one
-     * checked. Empty (hidden button) when the agent offers no modes.
+     * The mode control's options: one entry per available mode (read live
+     * from the session handle each time the popup opens). Empty (hidden
+     * control) when the agent offers no modes.
      */
-    private void showModeMenu() {
+    private List<JIPipeDesktopRichSelectionBox.Option<?>> modeOptions() {
         AcpSessionManager.AcpSession handle = sessionControlsHandle;
         if (handle == null || handle.getModes() == null) {
-            return;
+            return List.of();
         }
-        JPopupMenu menu = new JPopupMenu();
-        String current = handle.getModes().currentModeId();
+        List<JIPipeDesktopRichSelectionBox.Option<?>> options = new ArrayList<>();
         for (AcpSchema.SessionMode mode : handle.getModes().availableModes()) {
             String name = mode.name() != null ? mode.name() : mode.id();
-            JCheckBoxMenuItem item = new JCheckBoxMenuItem(name, mode.id().equals(current));
-            item.addActionListener(e -> applyMode(mode.id()));
-            menu.add(item);
+            options.add(new JIPipeDesktopRichSelectionBox.Option<>(mode.id(), name,
+                    JIPipe.RESOURCES.getIcon16("actions/dialog-layers.png"), null, mode.description()));
         }
-        menu.show(modeButton, 0, modeButton.getHeight());
+        return options;
     }
 
     /**
-     * The model control's popup: one item per option of the agent's model
-     * config select, the current value checked.
+     * The mode control's action: switches to the picked mode (the re-sync of
+     * the selector happens in {@link #applyMode}).
      */
-    private void showModelMenu() {
+    private void modePicked(List<JIPipeDesktopRichSelectionBox.Option<?>> selection) {
+        if (!selection.isEmpty()) {
+            applyMode((String) selection.get(0).getValue());
+        }
+    }
+
+    /**
+     * The model control's options: one entry per option of the agent's model
+     * config select (read live from the session handle each time the popup
+     * opens). Empty (hidden control) when the agent offers no model select.
+     */
+    private List<JIPipeDesktopRichSelectionBox.Option<?>> modelOptions() {
+        AcpSessionManager.AcpSession handle = sessionControlsHandle;
+        if (handle == null) {
+            return List.of();
+        }
+        AcpSchema.SessionConfigOption option = AcpSessionManager.modelOptionOf(handle.getConfigOptions());
+        if (!(option instanceof AcpSchema.SessionConfigSelect select)) {
+            return List.of();
+        }
+        List<JIPipeDesktopRichSelectionBox.Option<?>> options = new ArrayList<>();
+        for (AcpSchema.SessionConfigSelectOption entry : select.options().allOptions()) {
+            String name = entry.name() != null ? entry.name() : entry.value();
+            options.add(new JIPipeDesktopRichSelectionBox.Option<>(entry.value(), name,
+                    JIPipe.RESOURCES.getIcon16("actions/ai.png"), null, entry.description()));
+        }
+        return options;
+    }
+
+    /**
+     * The model control's action: switches to the picked model value (the
+     * config option's id is read live from the session handle; the re-sync
+     * of the selector happens in {@link #applyModel}).
+     */
+    private void modelPicked(List<JIPipeDesktopRichSelectionBox.Option<?>> selection) {
+        if (selection.isEmpty()) {
+            return;
+        }
         AcpSessionManager.AcpSession handle = sessionControlsHandle;
         if (handle == null) {
             return;
         }
         AcpSchema.SessionConfigOption option = AcpSessionManager.modelOptionOf(handle.getConfigOptions());
-        if (!(option instanceof AcpSchema.SessionConfigSelect select)) {
-            return;
+        if (option instanceof AcpSchema.SessionConfigSelect select) {
+            applyModel(select.id(), (String) selection.get(0).getValue());
         }
-        JPopupMenu menu = new JPopupMenu();
-        for (AcpSchema.SessionConfigSelectOption entry : select.options().allOptions()) {
-            String name = entry.name() != null ? entry.name() : entry.value();
-            JCheckBoxMenuItem item = new JCheckBoxMenuItem(name, entry.value().equals(select.currentValue()));
-            item.addActionListener(e -> applyModel(select.id(), entry.value()));
-            menu.add(item);
-        }
-        menu.show(modelButton, 0, modelButton.getHeight());
     }
 
     /**
@@ -504,56 +545,30 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
      */
     public void setSessionControls(AcpSessionManager.AcpSession handle) {
         sessionControlsHandle = handle;
-        boolean hasControls = false;
         if (handle != null) {
             AcpSchema.SessionModeState modes = handle.getModes();
             if (modes != null && modes.availableModes() != null && !modes.availableModes().isEmpty()) {
-                modeButton.setText(currentModeName(modes));
-                modeButton.setVisible(true);
-                hasControls = true;
+                modeBox.setSelectedValues(List.of(modes.currentModeId()));
+                modeBox.refreshDisplay();
+                modeBox.setVisible(true);
             } else {
-                modeButton.setVisible(false);
+                modeBox.setVisible(false);
             }
             AcpSchema.SessionConfigOption modelOption = AcpSessionManager.modelOptionOf(handle.getConfigOptions());
             if (modelOption instanceof AcpSchema.SessionConfigSelect select) {
-                modelButton.setText(currentModelName(select));
-                modelButton.setVisible(true);
-                hasControls = true;
+                modelBox.setSelectedValues(List.of(select.currentValue()));
+                modelBox.refreshDisplay();
+                modelBox.setVisible(true);
             } else {
-                modelButton.setVisible(false);
+                modelBox.setVisible(false);
             }
         } else {
-            modeButton.setVisible(false);
-            modelButton.setVisible(false);
+            modeBox.setVisible(false);
+            modelBox.setVisible(false);
         }
         sessionControlsPanel.revalidate();
         sessionControlsPanel.repaint();
         refreshBusyState();
-    }
-
-    /**
-     * @return the current mode's display name, or null (no modes)
-     */
-    private static String currentModeName(AcpSchema.SessionModeState modes) {
-        String current = modes.currentModeId();
-        for (AcpSchema.SessionMode mode : modes.availableModes()) {
-            if (mode.id().equals(current)) {
-                return mode.name() != null ? mode.name() : mode.id();
-            }
-        }
-        return current;
-    }
-
-    /**
-     * @return the current value's display name of the model select, or null
-     */
-    private static String currentModelName(AcpSchema.SessionConfigSelect select) {
-        for (AcpSchema.SessionConfigSelectOption option : select.options().allOptions()) {
-            if (option.value().equals(select.currentValue())) {
-                return option.name() != null ? option.name() : option.value();
-            }
-        }
-        return select.currentValue();
     }
 
     /**
@@ -853,15 +868,22 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
 
     private void refreshBusyState() {
         boolean busy = busySupplier.get();
-        setInputEnabled(!busy);
         stopButton.setVisible(busy);
-        sendButton.setVisible(!busy);
-        // The session selectors mirror the input's enabled state: a switch
-        // mid-turn is not meaningful.
-        modeButton.setEnabled(!busy);
-        modelButton.setEnabled(!busy);
-        attachButton.setEnabled(!busy);
-        commandsButton.setEnabled(!busy);
+        // The send button stays visible while a turn runs: sending queues
+        // the message (the panel delivers it when the current turn ends),
+        // so the composer must not flip into a disabled state mid-conversation.
+        sendButton.setVisible(true);
+        // The session selectors mirror the old input rule: a switch mid-turn
+        // is not meaningful. The composer itself stays usable while a turn
+        // runs (queueing); it is disabled only when no session handle is
+        // active (opening, the list card, a closed session) - there is
+        // nothing to queue against then.
+        boolean inputEnabled = sessionControlsHandle != null;
+        setInputEnabled(inputEnabled);
+        modeBox.setEnabled(!busy);
+        modelBox.setEnabled(!busy);
+        attachButton.setEnabled(inputEnabled);
+        commandsBox.setEnabled(inputEnabled);
         // The visible working feedback: a render-only spinner row at the
         // end of the transcript while the agent works (or the session is
         // still opening); a null supplier removes it.

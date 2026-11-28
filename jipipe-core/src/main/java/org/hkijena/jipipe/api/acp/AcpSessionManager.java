@@ -1027,6 +1027,48 @@ public class AcpSessionManager {
         }
 
         /**
+         * Adopts the agent-side title for the record: asks the agent for its
+         * session list (following the cursor pages) and takes the matching
+         * entry's title. Agents such as OpenCode name sessions after the
+         * first turn and never push that title through
+         * {@code session_info_update}, so this is the only way a client
+         * learns the agent's name for the session. A no-op when the session
+         * is closed, has no agent-side session id, or the agent answers
+         * without a title (or with the current one); a failed request keeps
+         * the record's title (a title is cosmetic). Blocking: call off the
+         * EDT.
+         *
+         * @return true when the record's title was changed to the agent's
+         */
+        public boolean refreshTitleFromAgent() {
+            if (closed.get() || sessionId == null) {
+                return false;
+            }
+            try {
+                String cursor = null;
+                do {
+                    AcpSchema.ListSessionsResponse response = connection.getClient().listSessions(
+                            new AcpSchema.ListSessionsRequest(record.getCwd(), cursor, null));
+                    if (response.sessions() != null) {
+                        for (AcpSchema.SessionInfo info : response.sessions()) {
+                            if (sessionId.equals(info.sessionId()) && info.title() != null
+                                    && !info.title().isBlank() && !info.title().equals(record.getTitle())) {
+                                record.setTitle(info.title());
+                                fanOutMetadata(record.getId());
+                                return true;
+                            }
+                        }
+                    }
+                    cursor = response.nextCursor();
+                } while (cursor != null);
+            } catch (RuntimeException e) {
+                logger.debug("Refreshing the agent-side title of session {} failed: {}",
+                        record.getId(), e.toString());
+            }
+            return false;
+        }
+
+        /**
          * Whether a prompt turn of this handle is currently in flight: true
          * between the start of the blocking protocol send and its end (the
          * finally guarantees the release even when the prompt throws). Read by

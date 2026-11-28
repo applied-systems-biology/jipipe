@@ -188,13 +188,15 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     private final AtomicBoolean promptInFlight = new AtomicBoolean(false);
 
     /**
-     * Messages confirmed in the permission card's free-text row while a turn
-     * was in flight (the ask's answer cannot carry text, so the ask ends
-     * cancelled and the text follows as the user's next prompt). Delivered
-     * one per ended turn from the turn's EDT completion callback; cleared
-     * when the user cancels the running turn.
+     * Messages that arrived while a turn was in flight: the permission
+     * card's free-text answers (the ask's answer cannot carry text, so the
+     * ask ends cancelled and the text follows as the user's next prompt)
+     * and composer submissions sent mid-turn. Delivered one per ended turn
+     * from the turn's EDT completion callback; cleared when the user
+     * cancels the running turn (a queued message belongs to the turn the
+     * user just stopped).
      */
-    private final ArrayDeque<String> pendingAfterTurn = new ArrayDeque<>();
+    private final ArrayDeque<AcpPromptSubmission> pendingAfterTurn = new ArrayDeque<>();
     /**
      * The number of opens currently in flight (the blocking restore ladder,
      * on the background job). Non-zero means the chat input stays disabled
@@ -890,9 +892,17 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
             }
             return;
         }
-        if (!promptInFlight.compareAndSet(false, true)) {
-            return; // a turn is already in flight; the input is disabled anyway
+        if (isBusy()) {
+            // A turn is in flight (this panel's own, or an adopted session's)
+            // and ACP rejects concurrent prompts: queue the message. It is
+            // delivered when the current turn ends (the turn's EDT completion
+            // callback runs deliverAfterTurn).
+            pendingAfterTurn.add(submission);
+            chatUI.appendUiEntry(JIPipeDesktopAcpEntryType.NOTICE,
+                    "Message queued - it is sent when the current turn finishes.");
+            return;
         }
+        promptInFlight.set(true);
         // A fresh session's title derives from its first prompt (the session
         // list is title-first; "New session" is only the pre-first-turn state).
         if (activeRecord.getTitle() == null || activeRecord.getTitle().isBlank()
@@ -952,6 +962,21 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                     // session) is already un-busy from the switch.
                     if (activeHandle.get() == handle) {
                         promptInFlight.set(false);
+                    }
+                    // The agent may have named the session during the turn
+                    // (agents such as OpenCode generate a title after the
+                    // first prompt and never push it through
+                    // session_info_update): adopt it so the sessions list
+                    // shows the agent's name, not the first-prompt prefix.
+                    // Runs on this background thread (blocking session/list);
+                    // the metadata fan-out moves the UI update to the EDT.
+                    try {
+                        if (handle.refreshTitleFromAgent() && activeHandle.get() == handle) {
+                            SwingUtilities.invokeLater(() ->
+                                    getDesktopProjectWorkbench().setProjectModified(true));
+                        }
+                    } catch (RuntimeException e) {
+                        // A title is cosmetic; the record keeps its current one.
                     }
                     // Re-arm the chat UI's busy supplier (it re-evaluates
                     // isBusy) so the input re-enables immediately when the
@@ -1255,14 +1280,11 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
 
     /**
      * Sends a message that arrived while a turn was in flight (the card's
-     * free-text answer): delivered on the EDT once the turn ends.
+     * free-text answer): queued by {@link #sendPrompt(AcpPromptSubmission)}
+     * when busy, sent immediately otherwise.
      */
     private void enqueueOrSendAfterTurn(String text) {
-        if (!isBusy()) {
-            sendPrompt(text);
-            return;
-        }
-        pendingAfterTurn.add(text);
+        sendPrompt(text);
     }
 
     /**
@@ -1275,9 +1297,9 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         if (isBusy() || activeHandle.get() == null) {
             return;
         }
-        String text = pendingAfterTurn.poll();
-        if (text != null) {
-            sendPrompt(text);
+        AcpPromptSubmission submission = pendingAfterTurn.poll();
+        if (submission != null) {
+            sendPrompt(submission);
         }
     }
 

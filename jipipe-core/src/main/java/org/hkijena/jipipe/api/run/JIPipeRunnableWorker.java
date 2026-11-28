@@ -112,8 +112,14 @@ public class JIPipeRunnableWorker extends SwingWorker<Throwable, Void> {
             endState = JIPipeProgressNodeState.CANCELLED;
             postInterruptedEvent(e);
         } finally {
-            unsubscribeFromBatchEvents();
+            // Finish the attached store BEFORE unsubscribing: the final batch (the empty-range
+            // terminal signal plus the finish sweep's NodeFinished records for resolve-created
+            // nodes) is delivered on the writer thread during finish() -> close(), so it must
+            // still have a listener. A fast run (shorter than the batch coalesce interval) emits
+            // no intermediate batch - without this order, its log panel keeps eternal spinners
+            // (transcript-8 field report).
             finishAttachedStore(endState);
+            unsubscribeFromBatchEvents();
         }
     }
 
