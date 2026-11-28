@@ -241,6 +241,24 @@ public class JIPipeDesktopAcpChatLogEntry {
                     result.secondaryIcon = statusIcon(status);
                 }
             }
+            case MCP -> {
+                // The MCP call record: the operation id is the row's name
+                // (the secondary title, like a tool call's name), the
+                // outcome line the content, and the carried status (mapped
+                // from the dispatch outcome by the recorder) drives the
+                // status carrier - a finished call must never render as
+                // "Running" (the tool-call row's null-status fallback).
+                result.title = firstNonBlank(entry.text(), entry.toolName(), "MCP call");
+                result.content = text;
+                if (entry.toolName() != null && !entry.toolName().isBlank()) {
+                    result.secondaryTitle = entry.toolName();
+                }
+                String status = entry.toolCallStatus();
+                if (status != null && !status.isBlank()) {
+                    result.toolStatus = Character.toUpperCase(status.charAt(0)) + status.substring(1);
+                    result.secondaryIcon = statusIcon(status);
+                }
+            }
             case STATUS -> {
                 // USAGE entries render as a single status line.
                 if (entry.type() == AcpTranscriptEntryType.USAGE) {

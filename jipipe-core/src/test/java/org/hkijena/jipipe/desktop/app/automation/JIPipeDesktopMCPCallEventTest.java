@@ -35,14 +35,26 @@ class JIPipeDesktopMCPCallEventTest {
 
     private static final BlockingQueue<MCPCallEvent> EVENTS = new LinkedBlockingQueue<>();
 
+    /**
+     * The stable listener reference: the subscribe (@BeforeAll) and the
+     * unsubscribe (@AfterAll) must use the SAME object (a fresh method
+     * reference each call would not match - the same stable-reference rule
+     * the production sinks follow).
+     */
+    private static final MCPCallEventListener LISTENER = EVENTS::add;
+
     @BeforeAll
     static void init() {
         org.hkijena.jipipe.JIPipe.ensureInstance();
-        JIPipeDesktopMCPIntegration.CALL_EVENTS.subscribe(EVENTS::add);
+        JIPipeDesktopMCPIntegration.CALL_EVENTS.subscribe(LISTENER);
     }
 
     @AfterAll
-    static void cleanup() throws InterruptedException {
+    static void cleanup() {
+        // Unsubscribe the strong test listener (symmetry with the BeforeAll
+        // subscribe): a listener left on the static emitter would keep
+        // appending to EVENTS for the rest of the suite run.
+        JIPipeDesktopMCPIntegration.CALL_EVENTS.unsubscribe(LISTENER);
         // Drain leftover events so a later test's listener cannot see them
         EVENTS.clear();
     }

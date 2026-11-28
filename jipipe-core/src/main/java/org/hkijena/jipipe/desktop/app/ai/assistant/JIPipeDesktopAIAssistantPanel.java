@@ -23,10 +23,6 @@ import org.hkijena.jipipe.api.acp.AcpAuthenticationRequiredException;
 import org.hkijena.jipipe.api.acp.AcpConnection;
 import org.hkijena.jipipe.api.acp.AcpDebugAgent;
 import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
-import org.hkijena.jipipe.desktop.app.automation.MCPCallEvent;
-import org.hkijena.jipipe.desktop.app.automation.MCPCallEventListener;
-import org.hkijena.jipipe.desktop.app.automation.JIPipeDesktopMCPIntegration;
-import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWindow;
 import org.hkijena.jipipe.api.acp.AcpRestoreResult;
 import org.hkijena.jipipe.api.acp.AcpSessionManager;
 import org.hkijena.jipipe.api.acp.AcpSessionRecord;
@@ -241,17 +237,6 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     private final Consumer<String> metadataSink = this::onAcpMetadataChange;
 
     /**
-     * This panel's MCP call sink on the integration's call events, held as a
-     * stable object so the add (constructor) and the remove ({@link #dispose()})
-     * use the SAME reference (the same stable-reference rule as
-     * {@link #transcriptSink}). It records what the MCP layer actually
-     * executed (operation, outcome, duration) into the active session's
-     * transcript - the ground truth the exported transcript otherwise lacks
-     * (the agent's own tool calls hide the MCP layer behind their payloads).
-     */
-    private final MCPCallEventListener mcpCallSink = this::onMCPCall;
-
-    /**
      * The ACP session id of the ask currently rendered as the inline
      * permission card, or null. The card belongs to one session: it is
      * cleared on an answer, on a revoke (cancel/death), and on a session
@@ -303,11 +288,6 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         // subscription creates no new side effect. The same reference is
         // removed in dispose().
         workbench.getAcpAgentRuntime().getSessions().onMetadataChange(metadataSink);
-        // This panel's MCP call recording: every dispatch attempt the MCP layer
-        // makes for THIS window's project lands as an MCP_CALL entry in the
-        // active session's transcript (panel and export). The same reference is
-        // removed in dispose().
-        JIPipeDesktopMCPIntegration.CALL_EVENTS.subscribeWeak(mcpCallSink);
         // This panel renders permission asks inline in its chat while it shows
         // the asked session (RooCode-style); the presenter falls back to the
         // floating dialog when no panel matches. The presenter is created with
@@ -641,33 +621,6 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                 chatUI.setSessionControls(handle);
             }
         });
-    }
-
-    /**
-     * Records one MCP operation dispatch attempt in the active session's
-     * transcript: an {@link AcpTranscriptEntryType#MCP_CALL} entry whose tool
-     * name is the operation id and whose text is the outcome line. Only this
-     * window's project is recorded (the event's project key against this
-     * window's session id), and only when a session is selected - calls with
-     * no open session stay in the MCP operation log and the broker log.
-     * <p>
-     * No EDT marshalling: the session manager's append is thread-safe and the
-     * transcript fan-out hops to the EDT itself (the same contract the
-     * {@link #transcriptSink} relies on).
-     */
-    private void onMCPCall(MCPCallEvent event) {
-        if (event.getProjectKey() == null || !event.getProjectKey()
-                .equals(((JIPipeDesktopProjectWindow) getDesktopProjectWorkbench().getWindow()).getSessionId().toString())) {
-            return;
-        }
-        AcpSessionRecord record = activeRecord;
-        if (record == null) {
-            return;
-        }
-        String text = event.getOutcome() + " (" + event.getDurationMs() + " ms)";
-        workbench.getAcpAgentRuntime().getSessions().appendSystemEntry(record, new AcpTranscriptEntry(
-                null, null, AcpTranscriptEntryType.MCP_CALL, text, null, null,
-                event.getOperationId(), null, null, null, null, null));
     }
 
     /**
@@ -1199,10 +1152,6 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
 
     public void dispose() {
         workbench.removeAcpSessionListener(transcriptSink);
-        // Unregister this panel's MCP call sink (the same stable reference the
-        // constructor added), so a disposed panel neither leaks through the
-        // listener list nor records calls into its dead session handle.
-        JIPipeDesktopMCPIntegration.CALL_EVENTS.unsubscribe(mcpCallSink);
         // Unregister this panel's metadata sink from the shared session
         // manager (the same stable reference the constructor added), so a
         // disposed panel neither leaks its component tree through the

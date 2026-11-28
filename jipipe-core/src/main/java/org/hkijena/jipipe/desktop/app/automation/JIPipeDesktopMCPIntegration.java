@@ -1001,15 +1001,18 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
         // execute() incremented for calls that reached dispatch; the clamp keeps the
         // counter non-negative for outcomes that never dispatch (unauthorized, unknown).
         inFlight.updateAndGet(value -> Math.max(0, value - 1));
+        long timestamp = System.currentTimeMillis();
         operationLog.add(new MCPOperationLog.Entry(operationId, projectKey, outcome, durationMs,
-                System.currentTimeMillis()));
+                timestamp));
         if (!"unauthorized".equals(outcome)) {
             lastOperationId = operationId;
         }
         emit();
         // Every outcome fires: the call event is the transcript's ground truth.
+        // The timestamp is the log entry's, so a log row and its transcript
+        // line carry the same instant.
         CALL_EVENTS.emit(new MCPCallEvent(this, operationId, projectKey, outcome, durationMs,
-                System.currentTimeMillis()));
+                timestamp));
     }
 
     /**

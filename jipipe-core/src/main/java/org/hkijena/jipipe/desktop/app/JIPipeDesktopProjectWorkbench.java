@@ -40,6 +40,7 @@ import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
 import org.hkijena.jipipe.api.acp.AcpSessionActivity;
 import org.hkijena.jipipe.api.acp.AcpSessionRecord;
 import org.hkijena.jipipe.api.acp.AcpTranscriptEntry;
+import org.hkijena.jipipe.api.acp.AcpTranscriptEntryType;
 import org.hkijena.jipipe.api.project.jipx.JIPipeProjectFairCheck;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
 import org.hkijena.jipipe.api.service.events.JIPipePluginRegisteredEvent;
@@ -63,6 +64,9 @@ import org.hkijena.jipipe.desktop.app.documentation.JIPipeDataTypeCompendiumUI;
 import org.hkijena.jipipe.desktop.app.documentation.JIPipeDesktopAlgorithmCompendiumUI;
 import org.hkijena.jipipe.desktop.app.documentation.JIPipeDesktopWelcomePanel;
 import org.hkijena.jipipe.api.acp.AcpAttachment;
+import org.hkijena.jipipe.desktop.app.automation.JIPipeDesktopMCPIntegration;
+import org.hkijena.jipipe.desktop.app.automation.MCPCallEvent;
+import org.hkijena.jipipe.desktop.app.automation.MCPCallEventListener;
 import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAIAssistantPanel;
 import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAcpElicitationPresenter;
 import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAcpPermissionPresenter;
@@ -228,6 +232,19 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
      * it. Cleared in {@link #dispose()} with the ACP runtime.
      */
     private volatile String currentAcpSessionId;
+
+    /**
+     * This workbench's MCP call sink on the integration's call events, held
+     * as a stable object so the add ({@link #initialize}) and the remove
+     * ({@link #dispose()}) use the SAME reference. ONE sink per window: every
+     * AI panel of this window shows the same current session, so a per-panel
+     * subscription would append one transcript entry per live panel per
+     * dispatch (persisted duplicates). The sink records into the project's
+     * current session record - the authoritative pointer
+     * {@link #getCurrentAcpSessionRecord} resolves.
+     */
+    private final MCPCallEventListener mcpCallSink = this::onMCPCall;
+
     /**
      * The desktop permission presenter of this workbench (task 13): the UI that
      * shows the agent's permission requests. Created together with the ACP
@@ -526,6 +543,10 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
 
         documentTabPane = new JIPipeDesktopTabPane(true, JIPipeDesktopTabPane.Style.TopPill);
         documentTabPane.getTabbedPane().addChangeListener(e -> onDocumentTabSelectionChanged());
+        // The single MCP call recorder of this window (see mcpCallSink): weak
+        // subscription, so the closed window's workbench is collected instead
+        // of lingering on the static emitter.
+        JIPipeDesktopMCPIntegration.CALL_EVENTS.subscribeWeak(mcpCallSink);
         documentTabPane.setTabPanelBorder(BorderFactory.createEmptyBorder(12, 4, 12, 4));
         documentTabPane.registerSingletonTab(TAB_INTRODUCTION,
                 "Getting started",
@@ -967,6 +988,46 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
      */
     public void setCurrentAcpSession(AcpSessionRecord record) {
         currentAcpSessionId = record != null ? record.getId() : null;
+    }
+
+    /**
+     * Records one MCP operation dispatch attempt in the project's current
+     * session transcript: an {@link AcpTranscriptEntryType#MCP_CALL} entry
+     * whose tool name is the operation id, whose text is the outcome line,
+     * and whose status carrier maps the dispatch outcome ("ok" completed,
+     * everything else failed) so the row never renders a finished call as
+     * "Running". Only this window's project is recorded (the event's project
+     * key against this window's session id), and only when a session is
+     * current - calls with no open session stay in the MCP operation log and
+     * the broker log. ONE recorder per window (see {@link #mcpCallSink}).
+     * <p>
+     * The record resolution and the append join the EDT: the session pointer
+     * and the project's session list are EDT-managed GUI state (the same
+     * threading the pointer's other readers use), and the session manager's
+     * append is thread-safe with its fan-out hopping to the EDT itself.
+     */
+    private void onMCPCall(MCPCallEvent event) {
+        if (event.getProjectKey() == null || !event.getProjectKey()
+                .equals(((JIPipeDesktopProjectWindow) getWindow()).getSessionId().toString())) {
+            return;
+        }
+        String text = event.getOutcome() + " (" + event.getDurationMs() + " ms)";
+        String status = "ok".equals(event.getOutcome()) ? "completed" : "failed";
+        SwingUtilities.invokeLater(() -> {
+            AcpSessionRecord record = getCurrentAcpSessionRecord();
+            if (record == null) {
+                return;
+            }
+            // Peek (not get): an MCP call must never create an ACP runtime as
+            // a side effect. No runtime means no sessions to record into.
+            AcpAgentRuntime runtime = peekAcpAgentRuntime();
+            if (runtime == null) {
+                return;
+            }
+            runtime.getSessions().appendSystemEntry(record, new AcpTranscriptEntry(
+                    null, null, AcpTranscriptEntryType.MCP_CALL, text, null, status,
+                    event.getOperationId(), null, null, null, null, null));
+        });
     }
 
     /**
@@ -2090,6 +2151,10 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
             return;
         }
         disposed = true;
+        // Release the MCP call sink (the same stable reference initialize
+        // added): a disposed workbench must not record calls into a dead
+        // session pointer.
+        JIPipeDesktopMCPIntegration.CALL_EVENTS.unsubscribe(mcpCallSink);
         // Release the keymap subscription; the menu accelerators are
         // display-only, so clear them as well (the dispatcher still fires
         // the actions regardless).

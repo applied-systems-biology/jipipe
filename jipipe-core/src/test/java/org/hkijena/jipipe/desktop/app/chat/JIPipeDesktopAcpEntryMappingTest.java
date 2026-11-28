@@ -43,6 +43,29 @@ class JIPipeDesktopAcpEntryMappingTest {
     }
 
     @Test
+    void mcpCallProjectsOperationIdOutcomeAndStatus() {
+        // The MCP call record: the operation id is the row's name (the
+        // secondary title, like a tool call's name), the outcome line the
+        // content, and the carried status (mapped from the dispatch outcome)
+        // drives the status carrier - a finished call must never render as
+        // "Running" (the tool-call row's null-status fallback).
+        AcpTranscriptEntry ok = new AcpTranscriptEntry("e", null, AcpTranscriptEntryType.MCP_CALL,
+                "ok (120 ms)", null, "completed", "add_node", List.of(), null, null, null, null);
+        JIPipeDesktopAcpChatLogEntry entry = JIPipeDesktopAcpChatLogEntry.from(ok);
+        assertEquals(JIPipeDesktopAcpEntryType.MCP, entry.getType());
+        assertEquals("add_node", entry.getSecondaryTitle(),
+                "the operation id must be the row's name");
+        assertEquals("ok (120 ms)", entry.getContent());
+        assertEquals("Completed", entry.getToolStatus());
+
+        AcpTranscriptEntry refused = new AcpTranscriptEntry("e2", null, AcpTranscriptEntryType.MCP_CALL,
+                "refused (3 ms)", null, "failed", "set_parameter", List.of(), null, null, null, null);
+        JIPipeDesktopAcpChatLogEntry refusedEntry = JIPipeDesktopAcpChatLogEntry.from(refused);
+        assertEquals("set_parameter", refusedEntry.getSecondaryTitle());
+        assertEquals("Failed", refusedEntry.getToolStatus());
+    }
+
+    @Test
     void mapsEdgeCasesAndMergesStreamedChunksByMessageId() {
         // USAGE renders as the UI-only STATUS line; the UI-only states exist
         // for the panel to use; a null entry maps to a sane default (no crash).
