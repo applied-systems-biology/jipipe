@@ -14,8 +14,6 @@
 package org.hkijena.jipipe.api.automation.operations;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.JIPipeMutableDependency;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
@@ -70,8 +68,6 @@ public class ModificationOperationsTest {
     private static final String TEXT_BOX_NODE_ID = "graph-annotation-text-box";
     private static final JIPipeMutableDependency TEST_DEPENDENCY =
             new JIPipeMutableDependency("modification-operations-test", "1.0.0", "modification-operations-test");
-
-    private static final ObjectMapper mapper = new ObjectMapper();
 
     private static boolean registeredCommentNodeHere;
     private static boolean registeredTextBoxNodeHere;
@@ -137,25 +133,6 @@ public class ModificationOperationsTest {
         return project.getCompartments().values().iterator().next();
     }
 
-    private static ObjectNode moveNodeParams(String nodeId, int x, int y) {
-        ObjectNode params = mapper.createObjectNode();
-        params.put("node", nodeId);
-        params.put("x", x);
-        params.put("y", y);
-        return params;
-    }
-
-    private static ObjectNode createNoteParams(String compartment) {
-        // The legacy flat x/y exercise the deprecated one-call alias path: the
-        // tested placement protocol (position + commit + capture) is pinned in
-        // PlaceNoteOperationTest
-        ObjectNode params = mapper.createObjectNode();
-        params.put("compartment", compartment);
-        params.put("x", 0);
-        params.put("y", 0);
-        return params;
-    }
-
     private static JIPipeGraphNode singleNodeInCompartment(JIPipeProject project, JIPipeProjectCompartment compartment) {
         Set<JIPipeGraphNode> nodes = project.getGraph().getNodesWithinCompartment(compartment.getProjectCompartmentUUID());
         assertEquals(1, nodes.size(), "the compartment must contain exactly the created note");
@@ -185,7 +162,7 @@ public class ModificationOperationsTest {
         // "Notes" is the lowercase "notes", so the display name would not resolve
         String alias = JIPipeAutomationAPI.addNode(ctx, compartment.getProjectCompartmentUUID().toString(), COMMENT_NODE_ID, 0, 0);
 
-        JsonNode result = new ModificationOperations.MoveNode().execute(ctx, moveNodeParams(alias, 5, 7));
+        JsonNode result = JIPipeAutomationAPI.moveNode(ctx, alias, 5, 7);
 
         JIPipeGraphNode node = project.getGraph().findNode(alias);
         assertNotNull(node, "the moved node must stay in the graph");
@@ -253,7 +230,7 @@ public class ModificationOperationsTest {
         JIPipeProject project = createProject();
         AutomationContext ctx = createContext(project);
 
-        JsonNode result = new ModificationOperations.MoveNode().execute(ctx, moveNodeParams("missing", 1, 2));
+        JsonNode result = JIPipeAutomationAPI.moveNode(ctx, "missing", 1, 2);
 
         assertTrue(result.has("error"), "an unknown node must yield the error envelope: " + result);
         assertEquals("Node not found: missing", result.get("error").asText());
@@ -290,16 +267,8 @@ public class ModificationOperationsTest {
         AutomationContext ctx = createContext(project);
         JIPipeProjectCompartment compartment = onlyCompartment(project);
 
-        ObjectNode params = createNoteParams(compartment.getProjectCompartmentUUID().toString());
-        params.put("kind", "text-box");
-        params.put("title", "T");
-        params.put("content", "C");
-        params.put("x", 2);
-        params.put("y", 3);
-        params.put("width", 6);
-        params.put("height", 5);
-
-        JsonNode result = new ModificationOperations.CreateNote().execute(ctx, params);
+        String compartmentRef = compartment.getProjectCompartmentUUID().toString();
+        JsonNode result = JIPipeAutomationAPI.createNote(ctx, compartmentRef, "text-box", "T", "C", 2, 3, 6, 5);
 
         JIPipeGraphNode node = singleNodeInCompartment(project, compartment);
         assertEquals(TEXT_BOX_NODE_ID, node.getInfo().getId(), "the created node must be a text box");
@@ -330,11 +299,8 @@ public class ModificationOperationsTest {
         AutomationContext ctx = createContext(project);
         JIPipeProjectCompartment compartment = onlyCompartment(project);
 
-        ObjectNode params = createNoteParams(compartment.getProjectCompartmentUUID().toString());
-        params.put("kind", "comment");
-        params.put("title", "Heads up");
-
-        JsonNode result = new ModificationOperations.CreateNote().execute(ctx, params);
+        JsonNode result = JIPipeAutomationAPI.createNote(ctx,
+                compartment.getProjectCompartmentUUID().toString(), "comment", "Heads up", null, 0, 0, null, null);
 
         JIPipeGraphNode node = singleNodeInCompartment(project, compartment);
         assertEquals(COMMENT_NODE_ID, node.getInfo().getId(), "the created node must be a comment");
@@ -352,8 +318,8 @@ public class ModificationOperationsTest {
         AutomationContext ctx = createContext(project);
         JIPipeProjectCompartment compartment = onlyCompartment(project);
 
-        JsonNode result = new ModificationOperations.CreateNote().execute(ctx,
-                createNoteParams(compartment.getProjectCompartmentUUID().toString()));
+        JsonNode result = JIPipeAutomationAPI.createNote(ctx,
+                compartment.getProjectCompartmentUUID().toString(), "text-box", null, null, 0, 0, null, null);
 
         JIPipeGraphNode node = singleNodeInCompartment(project, compartment);
         Map<String, JIPipeParameterAccess> parameters = JIPipeParameterTree.getParameters(node);
@@ -380,11 +346,8 @@ public class ModificationOperationsTest {
         AutomationContext ctx = createContext(project);
         JIPipeProjectCompartment compartment = onlyCompartment(project);
 
-        ObjectNode params = createNoteParams(compartment.getProjectCompartmentUUID().toString());
-        params.put("kind", "comment");
-        params.put("content", "nope");
-
-        JsonNode result = new ModificationOperations.CreateNote().execute(ctx, params);
+        JsonNode result = JIPipeAutomationAPI.createNote(ctx,
+                compartment.getProjectCompartmentUUID().toString(), "comment", null, "nope", 0, 0, null, null);
 
         assertTrue(result.has("error"), "content on a comment must yield the error envelope: " + result);
         String error = result.get("error").asText();
@@ -400,11 +363,8 @@ public class ModificationOperationsTest {
         AutomationContext ctx = createContext(project);
         JIPipeProjectCompartment compartment = onlyCompartment(project);
 
-        ObjectNode params = createNoteParams(compartment.getProjectCompartmentUUID().toString());
-        params.put("kind", "comment");
-        params.put("width", 5);
-
-        JsonNode result = new ModificationOperations.CreateNote().execute(ctx, params);
+        JsonNode result = JIPipeAutomationAPI.createNote(ctx,
+                compartment.getProjectCompartmentUUID().toString(), "comment", null, null, 0, 0, 5, null);
 
         assertTrue(result.has("error"), "width on a comment must yield the error envelope: " + result);
         String error = result.get("error").asText();
@@ -437,26 +397,26 @@ public class ModificationOperationsTest {
                 "the height description must still state the text-box restriction");
         assertFalse(properties.get("position").has("default"),
                 "the protocol position must not declare a default: " + properties.get("position"));
-        assertTrue(properties.get("x").get("description").asText().contains("DEPRECATED"),
-                "the flat x must be marked deprecated: " + properties.get("x"));
-        assertTrue(properties.get("y").get("description").asText().contains("DEPRECATED"),
-                "the flat y must be marked deprecated: " + properties.get("y"));
+        assertFalse(properties.has("x"),
+                "the flat x/y aliases are removed (the 2026-11-27 field repro placed overlapping"
+                        + " nodes through them): " + properties);
+        assertFalse(properties.has("y"),
+                "the flat x/y aliases are removed (the 2026-11-27 field repro placed overlapping"
+                        + " nodes through them): " + properties);
     }
 
     @Test
-    void registryDispatchedCommentWithAbsentWidthHeightSucceeds() throws Exception {
-        // End-to-end pin of the new contract: absent width/height survive registry default
-        // application (the schema declares none), so execute sees absence and a comment
-        // creation without size succeeds instead of failing the text-box-only guard.
-        // The flat x/y put the call on the deprecated one-call alias path.
-        AutomationOperationRegistry registry = JIPipe.getInstance().getAutomation().getOperationRegistry();
+    void commentWithAbsentWidthHeightSucceeds() {
+        // Pin of the contract: absent width/height (the schema declares no defaults) mean
+        // absence at execute time, so a comment creation without size succeeds instead of
+        // failing the text-box-only guard. The placement protocol itself (position, test,
+        // commit) is pinned in PlaceNoteOperationTest; this test pins the note fields.
         JIPipeProject project = createProject();
         AutomationContext ctx = createContext(project);
         JIPipeProjectCompartment compartment = onlyCompartment(project);
-        ObjectNode params = createNoteParams(compartment.getProjectCompartmentUUID().toString());
-        params.put("kind", "comment");
 
-        JsonNode result = registry.execute("create_note", ctx, params);
+        JsonNode result = JIPipeAutomationAPI.createNote(ctx,
+                compartment.getProjectCompartmentUUID().toString(), "comment", null, null, 0, 0, null, null);
 
         assertFalse(result.has("error"), "a comment creation without width/height must succeed: " + result);
         JIPipeGraphNode node = singleNodeInCompartment(project, compartment);
@@ -470,7 +430,7 @@ public class ModificationOperationsTest {
         JIPipeProject project = createProject();
         AutomationContext ctx = createContext(project);
 
-        JsonNode result = new ModificationOperations.CreateNote().execute(ctx, createNoteParams("Nope"));
+        JsonNode result = JIPipeAutomationAPI.createNote(ctx, "Nope", "text-box", null, null, 0, 0, null, null);
 
         assertTrue(result.has("error"), "an unknown compartment must yield the error envelope: " + result);
         assertEquals("Compartment not found: Nope", result.get("error").asText());
@@ -489,11 +449,8 @@ public class ModificationOperationsTest {
         List<NodeAddedEvent> events = new ArrayList<>();
         ctx.getEventBus().subscribe(NodeAddedEvent.class, events::add);
 
-        ObjectNode params = createNoteParams(compartment.getProjectCompartmentUUID().toString());
-        params.put("kind", "text-box");
-        params.put("title", "Final title");
-
-        JsonNode result = new ModificationOperations.CreateNote().execute(ctx, params);
+        JsonNode result = JIPipeAutomationAPI.createNote(ctx,
+                compartment.getProjectCompartmentUUID().toString(), "text-box", "Final title", null, 0, 0, null, null);
 
         assertEquals(1, events.size(), "the creation must publish exactly one NodeAddedEvent");
         NodeAddedEvent event = events.get(0);
