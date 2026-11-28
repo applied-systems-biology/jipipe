@@ -685,12 +685,11 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     }
 
     /**
-     * Builds the session context's user-invisible attachment: a File
-     * attachment pointing at the project-local context file. The file is
-     * (re)written only when the context changed since it last rode along, so
-     * unchanged turns carry no duplicate link. A null or empty context, or a
-     * failed write, attaches nothing (and leaves the tracker untouched, so
-     * the next turn retries).
+     * Builds the session context's attachment: a File attachment pointing at
+     * the project-local context file. The file is (re)written only when the
+     * context changed since it last rode along, so unchanged turns carry no
+     * duplicate link. A null or empty context, or a failed write, attaches
+     * nothing (and leaves the tracker untouched, so the next turn retries).
      *
      * @return the context attachment, or null
      */
