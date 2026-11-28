@@ -127,11 +127,16 @@ class AcpSessionManagerInMemoryTest {
     }
 
     private static AcpSessionManager manager(AcpConnection connection, Path root) {
+        return manager(connection, root, List.of());
+    }
+
+    private static AcpSessionManager manager(AcpConnection connection, Path root,
+                                             List<AcpSchema.McpServer> mcpServers) {
         AcpConnectionManager connections = new AcpConnectionManager();
         connections.registerExisting(config(AGENT_ID), connection);
         return new AcpSessionManager(connections,
                 AcpSessionManagerInMemoryTest::config,
-                id -> root, List::of);
+                id -> root, () -> mcpServers);
     }
 
     private static AcpSessionRecord record(Path cwd, boolean withTranscript) {
@@ -666,6 +671,69 @@ class AcpSessionManagerInMemoryTest {
                 "the notice must fan out to the update consumers");
         // an unknown session id is a silent no-op, never an exception
         assertDoesNotThrow(() -> mgr.appendUiNotice("no-such-session", "lost"));
+    }
+
+    /**
+     * The debug agent's field bug (#1376): an agent that advertises no MCP
+     * transports (the debug agent's initialize answers only
+     * {@code agentCapabilities.loadSession}) must still open a session while
+     * the broker is offered. The manager filters the offered servers down to
+     * the transports the agent advertised - before the fix the SDK refused
+     * the session call with "Capability not supported by peer:
+     * mcpCapabilities.http" and the session never opened.
+     */
+    @Test
+    void sessionOpenWithoutMcpCapabilityDropsTheBrokerServer(@TempDir Path cwd) {
+        InMemoryTransportPair pair = InMemoryTransportPair.create();
+        MockAcpAgent agent = mockAgent(pair, "hi there");
+        AcpConnection connection = buildConnection(pair);
+        AcpSessionManager mgr = manager(connection, cwd,
+                List.of(new AcpSchema.McpServerHttp("jipipe", "http://127.0.0.1:1/mcp", List.of())));
+
+        AcpSessionRecord r = record(cwd, false);
+        AcpSessionManager.AcpSession handle = assertDoesNotThrow(() -> mgr.open(r),
+                "an agent without MCP transports must still open a session");
+        assertEquals("mock-session", r.getAgentSideSessionId());
+        handle.close();
+
+        // The offered HTTP server was filtered out: the agent saw none.
+        List<AcpSchema.NewSessionRequest> newSessionRequests = agent.getReceivedNewSessionRequests();
+        assertEquals(1, newSessionRequests.size());
+        assertTrue(newSessionRequests.get(0).mcpServers() == null
+                || newSessionRequests.get(0).mcpServers().isEmpty(),
+                "the agent without MCP transports must not be offered servers, got: "
+                        + newSessionRequests.get(0).mcpServers());
+    }
+
+    /**
+     * The filter must not over-drop: an agent that DID advertise
+     * {@code mcpCapabilities.http} (a real agent such as claude code) still
+     * receives the offered HTTP server in its {@code session/new}.
+     */
+    @Test
+    void sessionOpenWithMcpHttpCapabilityPassesTheServerThrough(@TempDir Path cwd) {
+        InMemoryTransportPair pair = InMemoryTransportPair.create();
+        MockAcpAgent agent = MockAcpAgent.builder(pair.agentTransport())
+                .initializeResponse(new AcpSchema.InitializeResponse(1,
+                        new AcpSchema.AgentCapabilities(false,
+                                new AcpSchema.McpCapabilities(true, null), null),
+                        List.of()))
+                .build();
+        agent.start();
+        AcpConnection connection = buildConnection(pair);
+        AcpSessionManager mgr = manager(connection, cwd,
+                List.of(new AcpSchema.McpServerHttp("jipipe", "http://127.0.0.1:1/mcp", List.of())));
+
+        AcpSessionRecord r = record(cwd, false);
+        AcpSessionManager.AcpSession handle = mgr.open(r);
+        assertEquals("mock-session", r.getAgentSideSessionId());
+        handle.close();
+
+        List<AcpSchema.NewSessionRequest> newSessionRequests = agent.getReceivedNewSessionRequests();
+        assertEquals(1, newSessionRequests.size());
+        assertNotNull(newSessionRequests.get(0).mcpServers());
+        assertEquals(1, newSessionRequests.get(0).mcpServers().size());
+        assertInstanceOf(AcpSchema.McpServerHttp.class, newSessionRequests.get(0).mcpServers().get(0));
     }
 
     /**

@@ -312,6 +312,46 @@ public class AcpSessionManager {
         }
     }
 
+    /**
+     * Filters the offered MCP server descriptors down to the transports the
+     * agent advertised in its initialize answer: HTTP and SSE servers only to
+     * an agent that advertised {@code mcpCapabilities.http}/{@code .sse}
+     * (ACP v1, session setup, "Checking Transport Support" - the SDK refuses
+     * the session call otherwise, which is how the debug agent, advertising
+     * no MCP transports, failed every session open with "Capability not
+     * supported by peer: mcpCapabilities.http" once the broker was offered).
+     * Stdio servers always pass; unknown server types pass (the SDK only
+     * guards the two known remote transports). Before the initialize answer
+     * (no capabilities yet) only stdio passes: fail-soft, the session opens
+     * without the broker instead of failing.
+     *
+     * @param servers    the offered servers, possibly null or empty
+     * @param connection the connection the session will open on
+     * @return the servers the agent can actually receive
+     */
+    private static List<AcpSchema.McpServer> supportedMcpServers(List<AcpSchema.McpServer> servers,
+                                                                 AcpConnection connection) {
+        if (servers == null || servers.isEmpty()) {
+            return servers;
+        }
+        boolean http = connection.supportsMcpHttp();
+        boolean sse = connection.supportsMcpSse();
+        if (http && sse) {
+            return servers;
+        }
+        List<AcpSchema.McpServer> supported = new ArrayList<>(servers.size());
+        for (AcpSchema.McpServer server : servers) {
+            if (server instanceof AcpSchema.McpServerHttp && !http) {
+                continue;
+            }
+            if (server instanceof AcpSchema.McpServerSse && !sse) {
+                continue;
+            }
+            supported.add(server);
+        }
+        return supported;
+    }
+
     private AcpSession openOn(AcpSessionRecord record) {
         AcpLaunchConfig config = configResolver.apply(record.getLaunchConfigId());
         if (config == null) {
@@ -343,7 +383,7 @@ public class AcpSessionManager {
             logger.warn("Provisioning the agent context in {} failed: {}", cwd, e.toString(), e);
         }
 
-        List<AcpSchema.McpServer> mcpServers = mcpServersSupplier.get();
+        List<AcpSchema.McpServer> mcpServers = supportedMcpServers(mcpServersSupplier.get(), connection);
         Outcome outcome;
         try {
             if (record.getTranscript() == null || record.getTranscript().isEmpty()) {

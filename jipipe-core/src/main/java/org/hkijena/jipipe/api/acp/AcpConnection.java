@@ -546,6 +546,15 @@ public class AcpConnection {
     }
 
     /**
+     * Whether the agent said it can connect to MCP servers over SSE.
+     * False until the connection is READY.
+     */
+    public boolean supportsMcpSse() {
+        NegotiatedCapabilities caps = agentCapabilities;
+        return caps != null && caps.supportsMcpSse();
+    }
+
+    /**
      * Whether the agent said it accepts embedded context content blocks in prompts.
      * False until the connection is READY.
      */
