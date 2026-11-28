@@ -151,6 +151,14 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
     public static final MCPStatusEventEmitter STATUS_EVENTS = new MCPStatusEventEmitter();
 
     /**
+     * Fired for every MCP operation dispatch attempt, with its full payload
+     * (operation id, project key, outcome, duration): the transcript's ground
+     * truth for what the MCP layer actually executed. Emitted from the
+     * endpoint's HTTP executor thread; listeners marshal themselves.
+     */
+    public static final MCPCallEventEmitter CALL_EVENTS = new MCPCallEventEmitter();
+
+    /**
      * Core-side hook for the MCP lifecycle: starts and stops the whole layer (broker
      * client, endpoint, registration) and reconnects the broker connection after a token
      * rotation (the layer keeps running). Installed by the GUI launcher at startup
@@ -999,6 +1007,9 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
             lastOperationId = operationId;
         }
         emit();
+        // Every outcome fires: the call event is the transcript's ground truth.
+        CALL_EVENTS.emit(new MCPCallEvent(this, operationId, projectKey, outcome, durationMs,
+                System.currentTimeMillis()));
     }
 
     /**
