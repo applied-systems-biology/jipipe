@@ -48,13 +48,82 @@ public final class JIPipeAISessionsPart {
 
     /**
      * The part key of the AI sessions part, as registered in the manifest
-     * parts table.
+     * parts table. This is the LEGACY single-file key: current writers emit
+     * one part per session instead (keys {@link #SESSION_KEY_PREFIX} + the
+     * sanitized record id), and the reader keeps tolerating this key for
+     * containers written before the split.
      */
     public static final String PART_KEY = "ai-sessions";
+
+    /**
+     * The prefix of a per-session part key: {@link #PART_KEY} + a colon +
+     * the session's sanitized record id.
+     */
+    public static final String SESSION_KEY_PREFIX = PART_KEY + ":";
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private JIPipeAISessionsPart() {
+    }
+
+    /**
+     * Sanitizes a record id into a file-safe name: every character outside
+     * {@code [A-Za-z0-9._-]} becomes an underscore, and a null or blank id
+     * falls back to {@code session} (production ids are UUIDs, so this only
+     * ever fires for malformed records).
+     *
+     * @param recordId the record id, may be null or blank
+     * @return the sanitized id, never null or blank
+     */
+    public static String sanitizedId(String recordId) {
+        if (recordId == null || recordId.isBlank()) {
+            return "session";
+        }
+        StringBuilder sb = new StringBuilder(recordId.length());
+        for (int i = 0; i < recordId.length(); i++) {
+            char c = recordId.charAt(i);
+            boolean safe = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+            sb.append(safe ? c : '_');
+        }
+        return sb.toString();
+    }
+
+    /**
+     * The manifest parts-table key of one session's part:
+     * {@link #SESSION_KEY_PREFIX} + the sanitized record id.
+     *
+     * @param recordId the record id
+     * @return the per-session part key
+     */
+    public static String sessionPartKey(String recordId) {
+        return SESSION_KEY_PREFIX + sanitizedId(recordId);
+    }
+
+    /**
+     * The default container entry path of one session's part file:
+     * {@code project/ai-sessions/<sanitized id>.json}.
+     *
+     * @param recordId the record id
+     * @return the per-session part path
+     */
+    public static String sessionPartPath(String recordId) {
+        return "project/ai-sessions/" + sanitizedId(recordId) + ".json";
+    }
+
+    /**
+     * Extracts the record id part of a manifest parts-table key.
+     *
+     * @param partKey the parts-table key, may be null
+     * @return the sanitized record id the key carries, or null when the key
+     *         is not a per-session key (including the exact legacy key
+     *         {@link #PART_KEY}, which is the single-file part)
+     */
+    public static String recordIdFromSessionKey(String partKey) {
+        if (partKey == null || !partKey.startsWith(SESSION_KEY_PREFIX)) {
+            return null;
+        }
+        return partKey.substring(SESSION_KEY_PREFIX.length());
     }
 
     /**
@@ -68,6 +137,56 @@ public final class JIPipeAISessionsPart {
         List<AcpSessionRecord> safe = sessions == null ? new ArrayList<>() : sessions;
         try {
             return MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(safe);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * Serializes ONE session record to its part document (a JSON object).
+     * This is the per-session write path: one file per record, written by
+     * {@code JIPipeLocalProjectWorkspace}.
+     *
+     * @param record the record to persist
+     * @return the part document bytes
+     */
+    public static byte[] writeRecord(AcpSessionRecord record) {
+        try {
+            return MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(record);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * Parses ONE session record from its part document. Malformed input is
+     * corruption: the caller (the reader) turns the exception into the
+     * user-facing container-corruption error.
+     *
+     * @param bytes the part document bytes
+     * @return the record
+     * @throws UncheckedIOException when the document cannot be read as one record
+     */
+    public static AcpSessionRecord readRecord(byte[] bytes) {
+        try {
+            return MAPPER.readValue(bytes, AcpSessionRecord.class);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * Parses ONE session record from an already-parsed part document. The
+     * reader path uses this to avoid re-serializing the parsed node back to
+     * bytes.
+     *
+     * @param node the part document tree
+     * @return the record
+     * @throws UncheckedIOException when the document cannot be read as one record
+     */
+    public static AcpSessionRecord readRecordFromNode(JsonNode node) {
+        try {
+            return MAPPER.treeToValue(node, AcpSessionRecord.class);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
