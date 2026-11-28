@@ -600,37 +600,39 @@ public class PlaceNodeOperationTest {
     }
 
     /**
-     * The legacy flat integer x/y keep the old unvalidated path for one
-     * release cycle: the old response shape plus the deprecated marker, the
-     * node written at the flat coordinates even with a zoomed-out view (the
-     * legacy path runs no gate and no validation), and no modified mark.
+     * The legacy flat integer x/y are removed: the unvalidated one-call path
+     * let an agent batch place overlapping nodes straight around the tested
+     * placement protocol (the 2026-11-27 field repro: 11 parallel add_node
+     * calls on the legacy branch covered each other's ports). The schema no
+     * longer advertises x/y, and a request carrying only them is refused
+     * with the position instruction.
      */
     @Test
-    void legacyFlatIntegerXYStillWorksAndIsMarkedDeprecated() {
+    void legacyFlatIntegerXYAreRemoved() {
         StubViewAccess access = new StubViewAccess(0.5);
         PlacementViews.set(access);
         JIPipeProject project = newProject();
         AutomationContext ctx = createContext(project);
         String compartmentKey = compartmentUUID(project).toString();
 
+        // the schema no longer offers the flat aliases
+        Set<String> schemaKeys = new java.util.LinkedHashSet<>();
+        new ModificationOperations.AddNode().getSchemaSpec().getParameters()
+                .forEach(parameter -> schemaKeys.add(parameter.getName()));
+        assertFalse(schemaKeys.contains("x"), "add_node must not advertise the legacy x");
+        assertFalse(schemaKeys.contains("y"), "add_node must not advertise the legacy y");
+
         ObjectNode params = mapper.createObjectNode();
         params.put("compartment-id", compartmentKey);
         params.put("node-type-id", NARROW_NODE_ID);
         params.put("x", 5);
         params.put("y", 7);
-        ObjectNode response = (ObjectNode) new ModificationOperations.AddNode().execute(ctx, params);
-
-        assertTrue(response.path("deprecated").asBoolean(), "the legacy response must be marked deprecated");
-        assertEquals(5, response.path("x").asInt());
-        assertEquals(7, response.path("y").asInt());
-        assertFalse(response.has("status"), "the legacy response keeps its old shape");
-        String alias = response.path("nodeId").asText();
-        assertFalse(alias.isBlank());
-        JIPipeGraphNode placed = project.getGraph().findNode(alias);
-        assertEquals(new Point(5, 7), placed.getNodeUILocationWithin(compartmentKey));
-        assertEquals(1, compartmentNodes(project, UUID.fromString(compartmentKey)).size());
-        assertTrue(access.modifiedCompartments.isEmpty(),
-                "the legacy path keeps the old behavior: no modified mark");
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new ModificationOperations.AddNode().execute(ctx, params));
+        assertTrue(error.getMessage().contains("position"), "the refusal must name the position parameter");
+        assertEquals(0, compartmentNodes(project, UUID.fromString(compartmentKey)).size(),
+                "the refused request must not place a node");
+        assertTrue(access.modifiedCompartments.isEmpty(), "nothing is written");
     }
 
     /**

@@ -60,6 +60,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -582,34 +583,34 @@ public class PlaceNoteOperationTest {
     }
 
     /**
-     * The legacy flat integer x/y keep the old one-call creation for one
-     * release cycle: the old response shape plus the deprecated marker, the
-     * note created at the flat coordinates with no validation and no
-     * zoom gate.
+     * The legacy flat integer x/y are removed (see the add_node counterpart):
+     * the schema no longer advertises them and a request carrying only them
+     * is refused.
      */
     @Test
-    void legacyCreateNoteAliasDeprecated() {
+    void legacyCreateNoteAliasRemoved() {
         StubViewAccess access = new StubViewAccess(0.5);
         PlacementViews.set(access);
         JIPipeProject project = newProject();
         UUID compartmentUUID = compartmentUUID(project);
         AutomationContext ctx = createContext(project);
+
+        Set<String> schemaKeys = new java.util.LinkedHashSet<>();
+        new ModificationOperations.CreateNote().getSchemaSpec().getParameters()
+                .forEach(parameter -> schemaKeys.add(parameter.getName()));
+        assertFalse(schemaKeys.contains("x"), "create_note must not advertise the legacy x");
+        assertFalse(schemaKeys.contains("y"), "create_note must not advertise the legacy y");
+
         ObjectNode params = mapper.createObjectNode();
         params.put("compartment", compartmentUUID.toString());
         params.put("kind", "text-box");
         params.put("x", 5);
         params.put("y", 7);
 
-        JsonNode response = executeCreateNote(ctx, params);
-
-        assertTrue(response.path("deprecated").asBoolean(), "the legacy response must be marked deprecated");
-        assertFalse(response.path("nodeId").asText().isBlank(), "the legacy response keeps its old shape: " + response);
-        assertEquals(5, response.path("x").asInt());
-        assertEquals(7, response.path("y").asInt());
-        assertFalse(response.has("status"), "the legacy response keeps its old shape");
-        assertEquals(1, noteCount(project, compartmentUUID),
-                "the legacy path creates the note even with a zoomed-out view");
-        assertTrue(access.modifiedCompartments.isEmpty(),
-                "the legacy path keeps the old behavior: no modified mark");
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> executeCreateNote(ctx, params));
+        assertTrue(error.getMessage().contains("position"), "the refusal must name the position parameter");
+        assertEquals(0, noteCount(project, compartmentUUID), "the refused request must not create a note");
+        assertTrue(access.modifiedCompartments.isEmpty(), "nothing is written");
     }
 }

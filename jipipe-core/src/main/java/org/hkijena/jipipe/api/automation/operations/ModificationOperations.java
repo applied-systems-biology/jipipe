@@ -54,7 +54,7 @@ public class ModificationOperations {
                 .freeFormObject("position", "Where to place the node: either {\"x\": int, \"y\": int} (GRAPH canvas"
                         + " grid cells, 1 cell = 25 px, not screen pixels) or {\"near\": nodeId, \"side\":"
                         + " \"left\"|\"right\"|\"above\"|\"below\"} to resolve the spot through the suggester."
-                        + " Required unless the deprecated flat x/y are given")
+                        + " Required. Call without commit first to test the spot")
                 .bool("commit", "false (default) tests the placement and writes NOTHING: the response carries the"
                         + " verdict, the suggestion, and the capture. true writes the node, but only at a position"
                         + " tested before in this project (re-validated immediately before the write)").defaultsTo(false)
@@ -64,10 +64,6 @@ public class ModificationOperations {
                         + " node's first input slot after the commit write (ignored by the tester)")
                 .arrayOfStrings("connect-to", "Optional node ids the new node's first output slot is wired into"
                         + " (their first input slot) after the commit write (ignored by the tester)")
-                .integer("x", "DEPRECATED legacy alias: flat graph canvas column in grid cells (default 0). If x or"
-                        + " y is present, the legacy unvalidated placement runs and the response is marked"
-                        + " deprecated; use position instead")
-                .integer("y", "DEPRECATED legacy alias: flat graph canvas row in grid cells (default 0). See x")
                 .build();
 
         @Override
@@ -89,27 +85,14 @@ public class ModificationOperations {
         public JsonNode execute(AutomationContext ctx, JsonNode params) {
             String compartment = params.has("compartment-id") ? params.get("compartment-id").asText() : null;
             String nodeType = params.get("node-type-id").asText();
-            // The legacy flat integer x/y keep the old unvalidated path for one
-            // release cycle (the I-e deprecation rule): old behavior verbatim,
-            // marked deprecated in the response
-            if (params.has("x") || params.has("y")) {
-                int x = params.has("x") ? params.get("x").asInt() : 0;
-                int y = params.has("y") ? params.get("y").asInt() : 0;
-                String alias = JIPipeAutomationAPI.addNode(ctx, compartment, nodeType, x, y);
-                // Result payload key: the kebab-case convention applies to input parameters only.
-                // The placement coordinates are echoed so an out-of-view placement
-                // (e.g. screen pixels mistaken for graph cells) is visible in the
-                // result instead of only on the canvas.
-                ObjectNode result = new ObjectMapper().createObjectNode();
-                result.put("nodeId", alias);
-                result.put("x", x);
-                result.put("y", y);
-                result.put("deprecated", true);
-                return result;
-            }
-            // The tested placement protocol: position (required here), commit
+            // The tested placement protocol: position (required), commit
             // default false, capture default true
             JsonNode position = params.get("position");
+            if (position == null || position.isNull()) {
+                throw new IllegalArgumentException("position is required: {\"x\": int, \"y\": int} in graph grid"
+                        + " cells, or {\"near\": nodeId, \"side\": \"left\"|\"right\"|\"above\"|\"below\"}."
+                        + " Call without commit first to test the spot");
+            }
             boolean commit = params.path("commit").asBoolean(false);
             boolean capture = params.path("capture").asBoolean(true);
             List<String> connectFrom = stringListValue(params, "connect-from");
@@ -213,7 +196,7 @@ public class ModificationOperations {
                 .freeFormObject("position", "Where to move the node: either {\"x\": int, \"y\": int} (GRAPH canvas"
                         + " grid cells, 1 cell = 25 px, not screen pixels) or {\"near\": nodeId, \"side\":"
                         + " \"left\"|\"right\"|\"above\"|\"below\"} to resolve the spot through the suggester."
-                        + " Required unless the deprecated flat x/y are given")
+                        + " Required. Call without commit first to test the spot")
                 .bool("commit", "false (default) tests the move and writes NOTHING: the response carries the"
                         + " verdict, the node's current position, the suggestion, and the capture. true moves"
                         + " the node, but only to a position tested before in this project (re-validated"
@@ -221,10 +204,6 @@ public class ModificationOperations {
                 .bool("capture", "Attach the placement capture (a model-space render of the tested region with"
                         + " the proposed footprint outlined and the node's current position marked) to the"
                         + " tester response").defaultsTo(true)
-                .integer("x", "DEPRECATED legacy alias: flat graph canvas column in grid cells (default 0). If x or"
-                        + " y is present, the legacy unvalidated move runs and the response is marked"
-                        + " deprecated; use position instead")
-                .integer("y", "DEPRECATED legacy alias: flat graph canvas row in grid cells (default 0). See x")
                 .build();
 
         @Override
@@ -245,19 +224,14 @@ public class ModificationOperations {
         @Override
         public JsonNode execute(AutomationContext ctx, JsonNode params) {
             String nodeId = params.get("node").asText();
-            // The legacy flat integer x/y keep the old unvalidated path for one
-            // release cycle (the I-e deprecation rule): old behavior verbatim,
-            // marked deprecated in the response
-            if (params.has("x") || params.has("y")) {
-                int x = params.has("x") ? params.get("x").asInt() : 0;
-                int y = params.has("y") ? params.get("y").asInt() : 0;
-                ObjectNode result = JIPipeAutomationAPI.moveNode(ctx, nodeId, x, y);
-                result.put("deprecated", true);
-                return result;
-            }
-            // The tested placement protocol: position (required here), commit
+            // The tested placement protocol: position (required), commit
             // default false, capture default true
             JsonNode position = params.get("position");
+            if (position == null || position.isNull()) {
+                throw new IllegalArgumentException("position is required: {\"x\": int, \"y\": int} in graph grid"
+                        + " cells, or {\"near\": nodeId, \"side\": \"left\"|\"right\"|\"above\"|\"below\"}."
+                        + " Call without commit first to test the spot");
+            }
             boolean commit = params.path("commit").asBoolean(false);
             boolean capture = params.path("capture").asBoolean(true);
             return JIPipeAutomationAPI.relocateNode(ctx, nodeId, position, commit, capture);
@@ -297,9 +271,8 @@ public class ModificationOperations {
                 .string("title", "The note title (default: Text box for a text box, Comment for a comment)")
                 .string("content", "Text-box content; only valid for kind text-box")
                 .freeFormObject("position", "Where to place the note: {\"x\": int, \"y\": int} (GRAPH canvas grid"
-                        + " cells, 1 cell = 25 px, not screen pixels). Required unless the deprecated flat x/y are"
-                        + " given. Notes have no connection neighbors, so the {\"near\" shape of add_node and"
-                        + " move_node is not supported")
+                        + " cells, 1 cell = 25 px, not screen pixels). Required. Notes have no connection"
+                        + " neighbors, so the {\"near\" shape of add_node and move_node is not supported")
                 .bool("commit", "false (default) tests the placement and creates NOTHING: the response carries the"
                         + " verdict, the suggestion, and the capture. true creates the note, but only at a position"
                         + " tested before in this project (re-validated immediately before the write)").defaultsTo(false)
@@ -307,10 +280,6 @@ public class ModificationOperations {
                         + " proposed footprint outlined) to the tester response").defaultsTo(true)
                 .integer("width", "Text-box width in grid cells; only valid for kind text-box")
                 .integer("height", "Text-box height in grid cells; only valid for kind text-box")
-                .integer("x", "DEPRECATED legacy alias: flat canvas column in grid cells (default 0). If x or y is"
-                        + " present, the legacy one-call creation runs and the response is marked deprecated; use"
-                        + " position instead")
-                .integer("y", "DEPRECATED legacy alias: flat canvas row in grid cells (default 0). See x")
                 .build();
 
         @Override
@@ -338,21 +307,14 @@ public class ModificationOperations {
             String content = params.has("content") ? params.get("content").asText() : null;
             Integer width = params.has("width") ? params.get("width").asInt() : null;
             Integer height = params.has("height") ? params.get("height").asInt() : null;
-            // The legacy flat integer x/y keep the old one-call creation for one
-            // release cycle (the I-e deprecation rule): old behavior verbatim,
-            // marked deprecated in the response
-            if (params.has("x") || params.has("y")) {
-                int x = params.has("x") ? params.get("x").asInt() : 0;
-                int y = params.has("y") ? params.get("y").asInt() : 0;
-                ObjectNode result = JIPipeAutomationAPI.createNote(ctx, params.get("compartment").asText(),
-                        kind, title, content, x, y, width, height);
-                result.put("deprecated", true);
-                return result;
-            }
-            // The tested placement protocol: position (required here), commit
+            // The tested placement protocol: position (required), commit
             // default false, capture default true. The note fields travel in
             // noteParams, the position through the same placement position
             // handling as add_node and move_node
+            if (params.get("position") == null || params.get("position").isNull()) {
+                throw new IllegalArgumentException("position is required: {\"x\": int, \"y\": int} in graph grid"
+                        + " cells. Call without commit first to test the spot");
+            }
             ObjectNode noteParams = new ObjectMapper().createObjectNode();
             noteParams.put("kind", kind);
             if (title != null) noteParams.put("title", title);

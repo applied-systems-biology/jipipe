@@ -405,13 +405,12 @@ public class MoveNodeOperationTest {
     }
 
     /**
-     * The legacy flat integer x/y keep the old unvalidated move for one
-     * release cycle: the old response shape plus the deprecated marker, the
-     * node moved to the flat coordinates even with a zoomed-out view (the
-     * legacy path runs no gate and no validation), and no modified mark.
+     * The legacy flat integer x/y are removed (see the add_node counterpart):
+     * the schema no longer advertises them and a request carrying only them
+     * is refused.
      */
     @Test
-    void legacyAliasDeprecated() {
+    void legacyFlatIntegerXYAreRemoved() {
         StubViewAccess access = new StubViewAccess(0.5);
         PlacementViews.set(access);
         JIPipeProject project = newProject();
@@ -420,21 +419,22 @@ public class MoveNodeOperationTest {
         String nodeId = project.getGraph().getAliasIdOf(node);
         AutomationContext ctx = createContext(project);
 
+        Set<String> schemaKeys = new java.util.LinkedHashSet<>();
+        new ModificationOperations.MoveNode().getSchemaSpec().getParameters()
+                .forEach(parameter -> schemaKeys.add(parameter.getName()));
+        assertFalse(schemaKeys.contains("x"), "move_node must not advertise the legacy x");
+        assertFalse(schemaKeys.contains("y"), "move_node must not advertise the legacy y");
+
         ObjectNode params = mapper.createObjectNode();
         params.put("node", nodeId);
         params.put("x", 5);
         params.put("y", 7);
-        ObjectNode response = (ObjectNode) new ModificationOperations.MoveNode().execute(ctx, params);
-
-        assertTrue(response.path("deprecated").asBoolean(), "the legacy response must be marked deprecated");
-        assertEquals(nodeId, response.path("node").asText(), "the legacy response keeps its old shape");
-        assertEquals(5, response.path("x").asInt());
-        assertEquals(7, response.path("y").asInt());
-        assertFalse(response.has("status"), "the legacy response keeps its old shape");
-        assertEquals(new Point(5, 7), node.getNodeUILocationWithin(compartmentUUID.toString()),
-                "the legacy path writes the flat coordinates even with a zoomed-out view");
-        assertTrue(access.modifiedCompartments.isEmpty(),
-                "the legacy path keeps the old behavior: no modified mark");
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new ModificationOperations.MoveNode().execute(ctx, params));
+        assertTrue(error.getMessage().contains("position"), "the refusal must name the position parameter");
+        assertEquals(new Point(0, 0), node.getNodeUILocationWithin(compartmentUUID.toString()),
+                "the refused request must not move the node");
+        assertTrue(access.modifiedCompartments.isEmpty(), "nothing is written");
     }
 
     /**
