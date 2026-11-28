@@ -13,6 +13,7 @@
 
 package org.hkijena.jipipe.plugins.expressions;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
 import org.hkijena.jipipe.plugins.expressions.variables.PathFilterExpressionParameterVariablesInfo;
 
 import java.nio.file.Path;
@@ -23,6 +24,11 @@ import java.util.function.Predicate;
 /**
  * Expression for querying strings
  */
+@AddJIPipeDocumentationDescription(description = "This parameter is a path filter expression: it is evaluated for " +
+        "each path and keeps the path when the result is TRUE. Available variables are 'path' (the full path as " +
+        "string), 'name' (the file or folder name), 'parent', and 'absolute_path'. An empty expression or 'true' " +
+        "keeps everything. Examples: <code>\".png\" IN name</code> keeps paths whose name contains .png; " +
+        "<code>name CONTAINS \"Blobs\"</code>.")
 @JIPipeExpressionParameterSettings(variableSource = PathFilterExpressionParameterVariablesInfo.class)
 public class PathQueryExpression extends JIPipeExpressionParameter implements Predicate<Path> {
 

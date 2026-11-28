@@ -20,6 +20,7 @@ import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.google.common.collect.ImmutableList;
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
 import org.hkijena.jipipe.api.parameters.*;
 import org.hkijena.jipipe.plugins.parameters.api.functions.JIPipeFunctionParameter;
 import org.hkijena.jipipe.plugins.parameters.api.pairs.JIPipePairParameter;
@@ -35,6 +36,10 @@ import java.util.*;
  * <p>
  * You should provide a template {@link JIPipeParameterCollection} class (that is instantiable) to automatically populate newly created {@link JIPipeDynamicParameterCollection} with values. Provide this class via the containingCollection() static method
  */
+@AddJIPipeDocumentationDescription(description = "This parameter is a list of parameter groups: each list item is " +
+        "one group of sub-parameters (query_node reports each group's parameters with their storage paths " +
+        "relative to the list, for example items/0/key). The value written by agents is a JSON array of objects, " +
+        "each object mapping the group's parameter keys to their values.")
 @JsonSerialize(using = JIPipeParameterCollectionList.Serializer.class)
 @JsonDeserialize(using = JIPipeParameterCollectionList.Deserializer.class)
 public class JIPipeParameterCollectionList extends JIPipeListParameter<JIPipeDynamicParameterCollection> {

@@ -13,6 +13,7 @@
 
 package org.hkijena.jipipe.plugins.expressions;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
 import org.hkijena.jipipe.api.JIPipeWorkbench;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterAccess;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterTree;
@@ -23,6 +24,9 @@ import java.util.Set;
 /**
  * A parameter that is intended to set or scale an integer
  */
+@AddJIPipeDocumentationDescription(description = "This parameter is a numeric expression: it is evaluated to a " +
+        "number, with the current value available as variable 'x' (or 'default'). Writing a plain number sets it " +
+        "exactly; an expression can derive it, for example <code>x * 2</code> or <code>MAX(x, 10)</code>.")
 @JIPipeExpressionParameterSettings(variableSource = NumericFunctionExpression.VariablesInfo.class)
 public class NumericFunctionExpression extends JIPipeExpressionParameter {
     public NumericFunctionExpression() {
