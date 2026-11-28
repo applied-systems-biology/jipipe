@@ -584,24 +584,28 @@ public class JIPipeDesktopAIStatusGraph extends JPanel implements MCPStatusEvent
                 currentPhase == LLMActivityPhase.ToolCall,
                 acpActivity);
 
-        int x = TEXT_X;
-        for (BadgeChip chip : chips) {
-            int chipWidth = fontMetrics.stringWidth(chip.label()) + 2 * CHIP_H_PADDING;
+        int x = 0;
+        for (int i = 0; i < chips.size(); i++) {
+            BadgeChip chip = chips.get(i);
+            int chipWidth = fontMetrics.stringWidth(chip.label());
             if (x + chipWidth > width - PADDING) {
                 break; // the row ran out of space: omit the remaining chips
             }
-            int arc = Math.min(CHIP_ARC, chipHeight);
             if (chip.active()) {
-                g2d.setColor(theme.getPrimaryColor());
-                g2d.fillRoundRect(x, chipY, chipWidth, chipHeight, arc, arc);
-                g2d.setColor(theme.getTextForeground());
+                g2d.setColor(theme.getSuccessColor());
             } else {
-                g2d.setColor(theme.getTextMuted());
-                g2d.drawRoundRect(x, chipY, chipWidth, chipHeight, arc, arc);
                 g2d.setColor(theme.getTextMuted());
             }
             g2d.drawString(chip.label(), x + CHIP_H_PADDING, baseline);
-            x += chipWidth + CHIP_H_PADDING;
+            x += chipWidth + CHIP_H_PADDING * 2;
+
+            if(i <  chips.size() - 1) {
+                g2d.setColor(theme.getTextForeground());
+                g2d.drawString("·", x, baseline);
+            }
+
+            x += CHIP_H_PADDING;
+
         }
     }
 
