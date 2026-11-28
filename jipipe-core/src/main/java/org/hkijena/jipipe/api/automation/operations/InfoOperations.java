@@ -18,6 +18,9 @@ import org.hkijena.jipipe.api.parameters.JIPipeParameterAccess;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterTree;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.project.jipx.JIPipeProjectFairCheck;
+import org.hkijena.jipipe.plugins.parameters.api.enums.EnumParameterSettings;
+import org.hkijena.jipipe.plugins.parameters.api.enums.JIPipeEnumItemInfoRenderTarget;
+import org.hkijena.jipipe.plugins.parameters.api.enums.JIPipeEnumParameterItemInfo;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 import org.hkijena.jipipe.utils.DocumentationUtils;
 import org.hkijena.jipipe.utils.StringUtils;
@@ -161,6 +164,79 @@ public class InfoOperations {
     }
 
     /**
+     * Node bookkeeping keys are hidden from the agent docs. Everything else
+     * with a {@code jipipe:} prefix is a REAL workflow setting: the batch
+     * generation ({@code jipipe:data-batch-generation/...}, the merging
+     * semantics), adaptive parameters, custom expression variables - the old
+     * blanket "jipipe:" filter hid exactly the parameters the batch-focused
+     * agent sessions needed.
+     */
+    private static boolean isInternalParameterKey(String key) {
+        if (key == null) {
+            return true;
+        }
+        return key.startsWith("jipipe:node:")
+                || key.startsWith("jipipe:ui:")
+                || key.startsWith("jipipe-ui:")
+                || key.startsWith("jipipe:compartment:")
+                || key.equals("jipipe:algorithm:enabled")
+                || key.equals("jipipe:algorithm:pass-through")
+                || key.equals("jipipe:algorithm:runtime-partition");
+    }
+
+    /**
+     * Enum parameters list their accepted values: the constant name (what
+     * set_parameter matches, case-insensitively), the UI label, and - when
+     * the enum carries {@link EnumParameterSettings} item info - the tooltip
+     * the desktop editor shows (for example the column matching strategies
+     * "All into one batch" and "Custom grouping columns"). Without item info
+     * the label falls back to toString and no description is written.
+     */
+    private static void putEnumValues(JIPipeParameterAccess access, ObjectNode entry) {
+        Class<?> fieldClass = access.getFieldClass();
+        if (fieldClass == null || !fieldClass.isEnum()) {
+            return;
+        }
+        JIPipeEnumParameterItemInfo itemInfo = null;
+        EnumParameterSettings settings = fieldClass.getAnnotation(EnumParameterSettings.class);
+        if (settings != null && settings.itemInfo() != null) {
+            try {
+                itemInfo = settings.itemInfo().getDeclaredConstructor().newInstance();
+            } catch (Exception ignored) {
+                // No item info: fall back to names and toString labels
+            }
+        }
+        ArrayNode values = entry.putArray("values");
+        for (Object constant : fieldClass.getEnumConstants()) {
+            Enum<?> value = (Enum<?>) constant;
+            ObjectNode v = values.addObject();
+            v.put("name", value.name());
+            String label = null;
+            String description = null;
+            if (itemInfo != null) {
+                try {
+                    label = itemInfo.getLabel(value, JIPipeEnumItemInfoRenderTarget.Unspecified);
+                    description = itemInfo.getTooltip(value, JIPipeEnumItemInfoRenderTarget.Unspecified);
+                } catch (Exception ignored) {
+                    // Defensive: item info is UI-bound and may not expect
+                    // every render target or value
+                }
+            }
+            if (StringUtils.isNullOrEmpty(label)) {
+                try {
+                    label = value.toString();
+                } catch (Exception ignored) {
+                    label = null;
+                }
+            }
+            v.put("label", StringUtils.orElse(label, value.name()));
+            if (!StringUtils.isNullOrEmpty(description)) {
+                v.put("description", parameterDescriptionToText(description));
+            }
+        }
+    }
+
+    /**
      * The parameter's description, followed by the parameter TYPE's own
      * documentation (for example TableColumnSourceExpressionParameter's
      * select-existing-column / generate-per-row contract and its quoting
@@ -170,19 +246,37 @@ public class InfoOperations {
      */
     private static String parameterTypeDocs(JIPipeParameterAccess access) {
         StringBuilder builder = new StringBuilder(parameterDescriptionToText(access.getDescription()));
-        if (access.getFieldClass() != null) {
-            String typeDocs = DocumentationUtils.getDocumentationDescription(access.getFieldClass());
-            if (!StringUtils.isNullOrEmpty(typeDocs)) {
-                String plain = parameterDescriptionToText(typeDocs);
-                if (!plain.isEmpty() && !plain.equals(builder.toString()) && !builder.toString().contains(plain)) {
-                    if (builder.length() > 0) {
-                        builder.append(" ");
-                    }
-                    builder.append(plain);
+        String typeDocs = findParameterTypeDocs(access.getFieldClass());
+        if (!StringUtils.isNullOrEmpty(typeDocs)) {
+            String plain = parameterDescriptionToText(typeDocs);
+            if (!plain.isEmpty() && !builder.toString().contains(plain)) {
+                if (builder.length() > 0) {
+                    builder.append(" ");
                 }
+                builder.append(plain);
             }
         }
         return builder.toString();
+    }
+
+    /**
+     * The type contract of a parameter field class: the class's own
+     * documentation, or - when the class itself carries none - the nearest
+     * ancestor's (parameter classes frequently extend a documented base, for
+     * example an expression subclass over JIPipeExpressionParameter).
+     * {@code null} when no class in the chain carries a contract.
+     */
+    public static String findParameterTypeDocs(Class<?> fieldClass) {
+        if (fieldClass == null) {
+            return null;
+        }
+        for (Class<?> current = fieldClass; current != null && current != Object.class; current = current.getSuperclass()) {
+            String docs = DocumentationUtils.getDocumentationDescription(current);
+            if (!StringUtils.isNullOrEmpty(docs)) {
+                return docs.trim();
+            }
+        }
+        return null;
     }
 
     /**
@@ -394,7 +488,10 @@ public class InfoOperations {
 
         @Override
         public String getDescription() {
-            return "Get documentation for a node type: description, taxonomy functions, and parameter docs";
+            return "Get documentation for a node type: description, taxonomy functions, and parameter docs. Parameter "
+                    + "entries carry the storage-path key (the exact key set_parameter resolves), the type, and for enum "
+                    + "parameters the accepted values (name as set_parameter accepts it case-insensitively, UI label, and "
+                    + "description where available)";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
@@ -444,13 +541,14 @@ public class InfoOperations {
                 // session tried the bare keys and failed on every one).
                 for (Map.Entry<String, JIPipeParameterAccess> entry : tree.getParameters().entrySet()) {
                     String key = entry.getKey();
-                    if (key.startsWith("jipipe:") || key.startsWith("jipipe-ui:")) continue;
+                    if (isInternalParameterKey(key)) continue;
                     JIPipeParameterAccess access = entry.getValue();
                     ObjectNode p = parameters.addObject();
                     p.put("key", key);
                     p.put("name", access.getName() != null ? access.getName() : key);
                     p.put("description", parameterTypeDocs(access));
                     p.put("type", access.getFieldClass() != null ? access.getFieldClass().getSimpleName() : "?");
+                    putEnumValues(access, p);
                 }
                 putParameterGroupDocs(tree, parameters);
             } catch (Exception e) {

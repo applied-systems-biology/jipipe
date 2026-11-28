@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.automation.AutomationContext;
 import org.hkijena.jipipe.api.automation.AutomationOperationRegistry;
@@ -30,7 +31,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -138,6 +141,76 @@ public class InfoOperationsTest {
             }
         }
         assertTrue(found, "a documented parameter group must appear in the parameters: " + result.get("parameters"));
+    }
+
+    /**
+     * The transcript-7 enum guessing: the agent tried "Custom" for the merge
+     * node's annotation matching method, but the accepted constant name is
+     * "CustomExpression". Enum parameters must list their accepted values:
+     * the constant name (what set_parameter matches case-insensitively) and
+     * the UI label (toString). JIPipeTextAnnotationMatchingMethod carries no
+     * item info, so no description keys appear.
+     */
+    @Test
+    void getNodeDocsEnumValuesFallBackToNames() {
+        ObjectNode params = mapper.createObjectNode();
+        params.put("node-id", "parameters-merge");
+        JsonNode result = new InfoOperations.GetNodeDocs().execute(createContext(null), params);
+        assumeTrue(!result.has("error"), "parameters-merge must be registered in this environment");
+
+        JsonNode entry = findParameterEntry(result, "jipipe:data-batch-generation/annotation-matching-method");
+        assertNotNull(entry, "the enum parameter must be documented: " + result.get("parameters"));
+        JsonNode values = entry.get("values");
+        assertNotNull(values, "an enum parameter must list its values: " + entry);
+
+        JsonNode customExpression = findValue(values, "CustomExpression");
+        assertNotNull(customExpression, "CustomExpression must be listed: " + values);
+        assertEquals("Use custom expression", customExpression.get("label").asText());
+        assertFalse(customExpression.has("description"), "no item info: no description key: " + customExpression);
+
+        JsonNode exactMatch = findValue(values, "ExactMatch");
+        assertNotNull(exactMatch, "ExactMatch must be listed: " + values);
+        assertEquals("Match values exactly", exactMatch.get("label").asText());
+    }
+
+    private static JsonNode findParameterEntry(JsonNode docs, String key) {
+        for (JsonNode entry : docs.get("parameters")) {
+            if (key.equals(entry.get("key").asText())) {
+                return entry;
+            }
+        }
+        return null;
+    }
+
+    private static JsonNode findValue(JsonNode values, String name) {
+        for (JsonNode value : values) {
+            if (name.equals(value.get("name").asText())) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Parameter field classes frequently extend a documented base (for
+     * example an expression subclass over JIPipeExpressionParameter): the
+     * type-doc resolution walks the superclass chain to the nearest
+     * contract.
+     */
+    @Test
+    void typeDocsResolveThroughTheSuperclassChain() {
+        @AddJIPipeDocumentationDescription(description = "The base contract.")
+        class DocumentedBase {
+        }
+        class UndocumentedSub extends DocumentedBase {
+        }
+
+        assertEquals("The base contract.", InfoOperations.findParameterTypeDocs(UndocumentedSub.class),
+                "the subclass inherits the nearest ancestor's contract");
+        assertEquals("The base contract.", InfoOperations.findParameterTypeDocs(DocumentedBase.class),
+                "the documented class carries its own contract");
+        assertNull(InfoOperations.findParameterTypeDocs(Object.class),
+                "no contract anywhere in the chain: null");
     }
 
     /**
