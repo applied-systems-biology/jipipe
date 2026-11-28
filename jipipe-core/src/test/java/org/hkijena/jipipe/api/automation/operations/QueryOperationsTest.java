@@ -722,6 +722,38 @@ public class QueryOperationsTest {
         return params;
     }
 
+    /**
+     * The transcript-7 misread: query_data caps rows at limit and the agent
+     * read a capped response as an accumulating cache ("failed runs appended
+     * instead of replacing"), burned a clear_cache cycle on it. A capped
+     * response must say so (truncated), rowCount stays the full count.
+     */
+    @Test
+    void queryDataMarksCappedResponsesAsTruncated() {
+        assumeTrue(hasNodeType(COMMENT_NODE_ID), COMMENT_NODE_ID + " node type not registered - skipping");
+        QueryDataFixture fixture = createQueryDataFixture();
+        JIPipeOutputDataSlot slot = fixture.node().getOutputSlot("Comment");
+        for (int i = 1; i <= 3; i++) {
+            slot.addData(new StringData("row-" + i), List.of(), JIPipeTextAnnotationMergeMode.OverwriteExisting,
+                    new JIPipeProgressInfo());
+        }
+        AutomationContext ctx = createContext(fixture.project());
+        String nodeId = fixture.project().getGraph().getAliasIdOf(fixture.node());
+
+        ObjectNode cappedParams = queryDataParams(nodeId, "Comment");
+        cappedParams.put("limit", 2);
+        JsonNode capped = new QueryOperations.QueryData().execute(ctx, cappedParams);
+        assertEquals(3, capped.get("rowCount").asInt(), "rowCount stays the full count");
+        assertEquals(2, capped.get("rows").size(), "rows are capped at limit");
+        assertTrue(capped.get("truncated").asBoolean(false),
+                "a capped response must be marked truncated: " + capped);
+
+        JsonNode full = new QueryOperations.QueryData().execute(ctx, queryDataParams(nodeId, "Comment"));
+        assertEquals(3, full.get("rows").size());
+        assertFalse(full.get("truncated").asBoolean(true),
+                "an uncapped response is not truncated: " + full);
+    }
+
     @Test
     void queryDataWithDataAnnotations() {
         assumeTrue(hasNodeType(COMMENT_NODE_ID), COMMENT_NODE_ID + " node type not registered - skipping");

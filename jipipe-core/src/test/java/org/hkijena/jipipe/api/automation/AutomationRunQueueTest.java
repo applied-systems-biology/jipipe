@@ -167,6 +167,69 @@ class AutomationRunQueueTest {
     }
 
     /**
+     * The actual wrap chain of the transcript-7 plot failure: the node's
+     * validation exception is wrapped by JIPipeGraphRun into a second
+     * validation exception (which merges the report) and that one into a
+     * plain RuntimeException whose message is only the class-name chain. The
+     * interrupted handler must walk the cause chain to the nearest
+     * JIPipeValidationRuntimeException instead of inspecting only the top
+     * exception.
+     */
+    @Test
+    void anInterruptedRunWithAWrappedValidationExceptionFailsTheJobWithTheReportContent() {
+        JIPipeQueuedRunnableExecutor executor = JIPipeQueuedRunnableExecutor.getInstance();
+        InstrumentationJob job = newJob();
+        StubRun run = new StubRun();
+        AutomationRunQueue.wireJobToExecutorLifecycle(job, run, executor);
+        executor.getStartedEventEmitter().emit(new JIPipeRunnable.StartedEvent(run,
+                new JIPipeRunnableWorker(run, true)));
+
+        JIPipeValidationReport report = new JIPipeValidationReport();
+        new UnspecifiedValidationReportContext().error()
+                .title("Could not find column!")
+                .explanation("You entered the expression '', but it did not yield in a column.")
+                .solution("Check if the expression is correct.")
+                .report(report);
+        JIPipeValidationRuntimeException nodeFailure = new JIPipeValidationRuntimeException(report);
+        // JIPipeGraphRun.run:271 wraps every run failure into a RuntimeException
+        RuntimeException top = new RuntimeException(nodeFailure);
+
+        executor.getInterruptedEventEmitter().emit(new JIPipeRunnable.InterruptedEvent(
+                new JIPipeRunnableWorker(run, true), top));
+
+        assertEquals(InstrumentationJobStatus.FAILED, job.getStatus());
+        String error = job.getError();
+        assertTrue(error.contains("Could not find column!"),
+                "the job error must walk the cause chain to the validation report, not report the class-name chain: " + error);
+    }
+
+    /**
+     * A failure whose exception chain carries no validation report at all must
+     * still surface a readable message: a RuntimeException created from a
+     * cause has the cause's toString as message, so the handler falls back to
+     * the first cause message before the class-name chain.
+     */
+    @Test
+    void anInterruptedRunWithUnreadableTopMessageFallsBackToTheCauseMessage() {
+        JIPipeQueuedRunnableExecutor executor = JIPipeQueuedRunnableExecutor.getInstance();
+        InstrumentationJob job = newJob();
+        StubRun run = new StubRun();
+        AutomationRunQueue.wireJobToExecutorLifecycle(job, run, executor);
+        executor.getStartedEventEmitter().emit(new JIPipeRunnable.StartedEvent(run,
+                new JIPipeRunnableWorker(run, true)));
+
+        RuntimeException top = new RuntimeException(new IllegalStateException("the actual problem"));
+
+        executor.getInterruptedEventEmitter().emit(new JIPipeRunnable.InterruptedEvent(
+                new JIPipeRunnableWorker(run, true), top));
+
+        assertEquals(InstrumentationJobStatus.FAILED, job.getStatus());
+        String error = job.getError();
+        assertTrue(error.contains("the actual problem"),
+                "the job error must fall back to the cause message: " + error);
+    }
+
+    /**
      * The desktop run-parity gate: a run whose targets fail validation is
      * refused (the job fails with the report content) and no run is enqueued
      * on the shared executor.

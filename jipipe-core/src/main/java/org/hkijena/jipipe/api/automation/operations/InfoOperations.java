@@ -19,6 +19,8 @@ import org.hkijena.jipipe.api.parameters.JIPipeParameterTree;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.project.jipx.JIPipeProjectFairCheck;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
+import org.hkijena.jipipe.utils.DocumentationUtils;
+import org.hkijena.jipipe.utils.StringUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -27,8 +29,10 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -154,6 +158,65 @@ public class InfoOperations {
             return "";
         }
         return new HTMLText(description).toPlainText();
+    }
+
+    /**
+     * The parameter's description, followed by the parameter TYPE's own
+     * documentation (for example TableColumnSourceExpressionParameter's
+     * select-existing-column / generate-per-row contract and its quoting
+     * rules). The type contract is what the desktop parameter editor shows
+     * for these parameters, and without it the agent-facing docs describe
+     * WHAT the parameter is for but not HOW to write its value.
+     */
+    private static String parameterTypeDocs(JIPipeParameterAccess access) {
+        StringBuilder builder = new StringBuilder(parameterDescriptionToText(access.getDescription()));
+        if (access.getFieldClass() != null) {
+            String typeDocs = DocumentationUtils.getDocumentationDescription(access.getFieldClass());
+            if (!StringUtils.isNullOrEmpty(typeDocs)) {
+                String plain = parameterDescriptionToText(typeDocs);
+                if (!plain.isEmpty() && !plain.equals(builder.toString()) && !builder.toString().contains(plain)) {
+                    if (builder.length() > 0) {
+                        builder.append(" ");
+                    }
+                    builder.append(plain);
+                }
+            }
+        }
+        return builder.toString();
+    }
+
+    /**
+     * Appends the documented parameter GROUPS (sub-collections like a plot
+     * node's "Input columns") to the parameters list. Their documentation
+     * explains the contract of the leaf parameters inside them (for example
+     * how to select an existing table column), and without this entry the
+     * agent-facing docs never carried that contract. Entries are appended
+     * after the leaves so existing consumers keep seeing the leaves first.
+     */
+    private static void putParameterGroupDocs(JIPipeParameterTree tree, ArrayNode parameters) {
+        Deque<JIPipeParameterTree.Node> pending = new ArrayDeque<>();
+        pending.push(tree.getRoot());
+        Set<String> emitted = new HashSet<>();
+        while (!pending.isEmpty()) {
+            JIPipeParameterTree.Node node = pending.pop();
+            for (JIPipeParameterTree.Node child : node.getChildren().values()) {
+                pending.push(child);
+            }
+            if (node.getParent() == null) {
+                continue;
+            }
+            String key = String.join("/", node.getPath());
+            String description = node.getDescription() != null && node.getDescription().toPlainText() != null
+                    ? node.getDescription().toPlainText().trim() : "";
+            if (description.isEmpty() || !emitted.add(key)) {
+                continue;
+            }
+            ObjectNode p = parameters.addObject();
+            p.put("key", key);
+            p.put("name", node.getName() != null ? node.getName() : key);
+            p.put("description", parameterDescriptionToText(description));
+            p.put("type", "(parameters)");
+        }
     }
 
     public static class GetProjectInfo implements AutomationOperation {
@@ -373,15 +436,23 @@ public class InfoOperations {
             ArrayNode parameters = data.putArray("parameters");
             try {
                 JIPipeGraphNode instance = info.newInstance();
-                for (JIPipeParameterAccess access : JIPipeParameterTree.getParameters(instance).values()) {
-                    String key = access.getKey();
-                    if (key == null || key.startsWith("jipipe:") || key.startsWith("jipipe-ui:")) continue;
+                JIPipeParameterTree tree = new JIPipeParameterTree(instance);
+                // The keys are the STORAGE PATHS (the full parameter tree path,
+                // e.g. "input-columns/Value"): the exact keys set_parameter
+                // resolves. The access's own key is the local name (e.g.
+                // "Value") and does not round-trip (the transcript-7 plot
+                // session tried the bare keys and failed on every one).
+                for (Map.Entry<String, JIPipeParameterAccess> entry : tree.getParameters().entrySet()) {
+                    String key = entry.getKey();
+                    if (key.startsWith("jipipe:") || key.startsWith("jipipe-ui:")) continue;
+                    JIPipeParameterAccess access = entry.getValue();
                     ObjectNode p = parameters.addObject();
                     p.put("key", key);
                     p.put("name", access.getName() != null ? access.getName() : key);
-                    p.put("description", parameterDescriptionToText(access.getDescription()));
+                    p.put("description", parameterTypeDocs(access));
                     p.put("type", access.getFieldClass() != null ? access.getFieldClass().getSimpleName() : "?");
                 }
+                putParameterGroupDocs(tree, parameters);
             } catch (Exception e) {
                 // Node could not be instantiated in this environment: return the docs without parameters
             }

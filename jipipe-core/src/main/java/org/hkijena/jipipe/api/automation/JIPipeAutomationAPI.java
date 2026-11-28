@@ -431,6 +431,9 @@ public final class JIPipeAutomationAPI {
             }
         }
         int maxRows = Math.min(table.getRowCount(), limit);
+        // The transcript-7 misread: a capped response read as an accumulating
+        // cache. The cap is flagged; rowCount stays the full count.
+        data.put("truncated", table.getRowCount() > maxRows);
         ArrayNode rows = data.putArray("rows");
         for (int row = 0; row < maxRows; row++) {
             ObjectNode r = rows.addObject();

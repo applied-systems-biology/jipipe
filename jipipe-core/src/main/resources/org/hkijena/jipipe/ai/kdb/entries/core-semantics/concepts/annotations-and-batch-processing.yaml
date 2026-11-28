@@ -60,7 +60,10 @@ body: |
   Plot grouping follows the same rule: the tables that arrive together in one iteration
   step (matched #-annotation values) become the series of one plot, tables with
   different annotation values become separate plots (N per-image tables give N
-  single-series plots). The JFreeChart plot nodes cover the standard statistics plots;
+  single-series plots). The plot column parameters (input-columns/Value, Category, ...)
+  are expressions that name a table column: write the column name in double quotes,
+  and set EVERY declared column (including Group) - an empty column expression fails
+  the run. The JFreeChart plot nodes cover the standard statistics plots;
   for figures beyond them use the Python nodes (the shipped CPython runtime ships
   matplotlib), the R integration, or the ImageJ macro nodes (see the python-integration,
   r-integration, and imagej-macro-support documentation pages).

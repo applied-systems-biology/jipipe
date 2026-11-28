@@ -129,15 +129,19 @@ public final class AutomationRunQueue {
                 // A validation failure carries the actual problem (which node,
                 // what to fix) in its report: the message chain alone is the
                 // class-name chain the bar-plot agent session had to decode.
-                if (exception instanceof JIPipeValidationRuntimeException validationException) {
+                // The report can sit in a CAUSE: JIPipeGraphRun wraps node
+                // failures (a validation exception inside a validation
+                // exception inside the RuntimeException it rethrows), so the
+                // cause chain is walked to the nearest validation exception.
+                JIPipeValidationRuntimeException validationException = findValidationException(exception);
+                if (validationException != null) {
                     reportValidationEntries(job.getProgressInfo(), validationException.getReport());
                     message = describeValidationReport(validationException.getReport());
                     if (message == null) {
-                        message = exception.getMessage() != null ? exception.getMessage() : exception.toString();
+                        message = describeExceptionMessage(exception);
                     }
                 } else {
-                    message = exception == null ? "Run failed"
-                            : exception.getMessage() != null ? exception.getMessage() : exception.toString();
+                    message = describeExceptionMessage(exception);
                 }
                 // Surface the run failure in the job's progress store (the
                 // automation layer's shared per-project chain): get_errors
@@ -150,6 +154,43 @@ public final class AutomationRunQueue {
         executor.getStartedEventEmitter().subscribe(started[0]);
         executor.getFinishedEventEmitter().subscribe(finished[0]);
         executor.getInterruptedEventEmitter().subscribe(interrupted[0]);
+    }
+
+    /**
+     * Walks the exception chain (this exception, then its causes) to the
+     * nearest {@link JIPipeValidationRuntimeException}, whose report carries
+     * the readable failure description.
+     */
+    private static JIPipeValidationRuntimeException findValidationException(Throwable exception) {
+        Throwable current = exception;
+        while (current != null) {
+            if (current instanceof JIPipeValidationRuntimeException validationException) {
+                return validationException;
+            }
+            current = current.getCause() != current ? current.getCause() : null;
+        }
+        return null;
+    }
+
+    /**
+     * A readable message for a failure without a validation report: the top
+     * message, else the first cause message, else the class-name chain. A
+     * RuntimeException that was created from a cause carries the cause's
+     * toString as its own message, so the first cause message is the readable
+     * fallback.
+     */
+    private static String describeExceptionMessage(Throwable exception) {
+        if (exception == null) {
+            return "Run failed";
+        }
+        Throwable current = exception;
+        while (current != null) {
+            if (current.getMessage() != null && !current.getMessage().isBlank()) {
+                return current.getMessage();
+            }
+            current = current.getCause() != current ? current.getCause() : null;
+        }
+        return exception.toString();
     }
 
     /**

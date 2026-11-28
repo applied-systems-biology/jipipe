@@ -16,6 +16,7 @@ package org.hkijena.jipipe.api.validation;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.hkijena.jipipe.api.notifications.JIPipeNotificationAction;
 import org.hkijena.jipipe.api.validation.contexts.CustomValidationReportContext;
+import org.hkijena.jipipe.utils.StringUtils;
 
 public class JIPipeValidationRuntimeException extends RuntimeException {
     private final JIPipeValidationReport report;
@@ -80,5 +81,26 @@ public class JIPipeValidationRuntimeException extends RuntimeException {
 
     public JIPipeValidationReport getReport() {
         return report;
+    }
+
+    /**
+     * A readable summary of the report: the entry titles. Without this
+     * override the message is null, and every wrapping layer renders the bare
+     * class name ("java.lang.RuntimeException:
+     * JIPipeValidationRuntimeException: JIPipeValidationRuntimeException"),
+     * which is what agent sessions and desktop logs had to decode.
+     */
+    @Override
+    public String getMessage() {
+        StringBuilder builder = new StringBuilder("Validation failed: ");
+        boolean first = true;
+        for (JIPipeValidationReportEntry entry : report) {
+            if (!first) {
+                builder.append("; ");
+            }
+            first = false;
+            builder.append(StringUtils.orElse(entry.getTitle(), "(untitled)"));
+        }
+        return first ? null : builder.toString();
     }
 }

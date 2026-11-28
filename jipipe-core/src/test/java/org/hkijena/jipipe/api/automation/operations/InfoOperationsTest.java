@@ -112,6 +112,54 @@ public class InfoOperationsTest {
         assertTrue(result.has("error"), "an unknown node id must return an error field");
     }
 
+    /**
+     * The transcript-7 plot failure: the parameter GROUPS (e.g. a plot node's
+     * "Input columns" collection) carry the documentation that explains their
+     * leaf parameters (select an existing column by name, generate one per
+     * row). get_node_docs listed only the leaves, so the group contract never
+     * reached the agent. Documented groups must appear as parameter entries
+     * with their own key, name, and description.
+     */
+    @Test
+    void getNodeDocsListsDocumentedParameterGroups() {
+        String typeId = findNodeTypeIdWithDocumentedGroup();
+        assumeTrue(typeId != null, "no node type with a documented parameter group found in this environment");
+
+        ObjectNode params = mapper.createObjectNode();
+        params.put("node-id", typeId);
+        JsonNode result = new InfoOperations.GetNodeDocs().execute(createContext(null), params);
+
+        boolean found = false;
+        for (JsonNode entry : result.get("parameters")) {
+            if ("jipipe:data-batch-generation".equals(entry.get("key").asText())) {
+                found = true;
+                assertTrue(entry.get("description").asText().contains("iteration"),
+                        "the group entry carries the group's documentation: " + entry);
+            }
+        }
+        assertTrue(found, "a documented parameter group must appear in the parameters: " + result.get("parameters"));
+    }
+
+    /**
+     * A node whose parameter tree contains a documented sub-collection under
+     * the key {@code jipipe:data-batch-generation} (the iteration step
+     * generation settings, documented on every iterating algorithm).
+     */
+    private static String findNodeTypeIdWithDocumentedGroup() {
+        for (JIPipeNodeInfo info : JIPipe.getNodes().getRegisteredNodeInfos().values()) {
+            try {
+                JIPipeGraphNode node = info.newInstance();
+                if (JIPipeParameterTree.getParameters(node).keySet().stream()
+                        .anyMatch(key -> key.startsWith("jipipe:data-batch-generation"))) {
+                    return info.getId();
+                }
+            } catch (Exception ignored) {
+                // Uninstantiable node types are skipped
+            }
+        }
+        return null;
+    }
+
     @Test
     void listAlgorithmsWithQueryReturnsKnownNodeAndNonEmptyIds() {
         String typeId = findAnyNodeTypeId();

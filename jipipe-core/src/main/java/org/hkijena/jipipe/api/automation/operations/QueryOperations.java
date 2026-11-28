@@ -300,9 +300,11 @@ public class QueryOperations {
                     + "then data-annotation columns), dataAnnotationTypes (data-annotation column to data type id), "
                     + "itemTypes (item display name to row count - one row is ONE data item; an 'ImageJ table' item "
                     + "is itself a table with its own rows), and up to limit rows with Name, itemType, text-annotation "
-                    + "and data-annotation values as readable strings. When an automation run covering this node is "
-                    + "queued or running, run-in-flight is true with the covering jobs in run-jobs: the returned data "
-                    + "is then the PREVIOUS cache, not the incoming result. Use describe_data for full column schemas";
+                    + "and data-annotation values as readable strings. rowCount is the FULL row count; when more rows "
+                    + "exist than limit, rows are capped and truncated is true. When an automation run covering this "
+                    + "node is queued or running, run-in-flight is true with the covering jobs in run-jobs: the "
+                    + "returned data is then the PREVIOUS cache, not the incoming result. Use describe_data for full "
+                    + "column schemas";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
