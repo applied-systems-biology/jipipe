@@ -2,6 +2,7 @@ package org.hkijena.jipipe.api.automation;
 
 import org.hkijena.jipipe.api.automation.operations.AutomationOperationUtils;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionParameter;
+import org.hkijena.jipipe.plugins.expressions.TableColumnSourceExpressionParameter;
 import org.hkijena.jipipe.plugins.parameters.api.enums.JIPipeDynamicEnumParameter;
 import org.hkijena.jipipe.plugins.parameters.library.quantities.Quantity;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,58 @@ class AutomationUtilityHelpersTest {
         assertEquals(128, parsed.getAlpha());
         assertEquals(255, parsed.getRed());
         assertNotEquals(new Color(128, 0, 128, 255), parsed);
+    }
+
+    @Test
+    void pairParameterAcceptsTheJsonEncoding() {
+        // set_parameter stores the converted value on a JIPipeMutableParameterAccess,
+        // whose deep copy duplicates the value via the parameter type info
+        // (copy construction). A raw String survives the first set but throws
+        // "No such accessible constructor" on every later snapshot of the
+        // project - so the converter must never hand back a raw String for a
+        // pair parameter.
+        Object parsed = AutomationOperationUtils.parseCompositeValue(
+                "{\"key\": \"ExistingColumn\", \"value\": \"Area\"}",
+                TableColumnSourceExpressionParameter.class);
+        assertInstanceOf(TableColumnSourceExpressionParameter.class, parsed);
+        TableColumnSourceExpressionParameter pair = (TableColumnSourceExpressionParameter) parsed;
+        assertEquals(TableColumnSourceExpressionParameter.TableSourceType.ExistingColumn, pair.getKey());
+        assertEquals("Area", pair.getValue().getExpression());
+        // the value the set_parameter path stores must survive the deep copy
+        // the project snapshot performs
+        assertDoesNotThrow(() -> new TableColumnSourceExpressionParameter(pair));
+    }
+
+    @Test
+    void pairParameterAcceptsABareValueAsColumnName() {
+        Object parsed = AutomationOperationUtils.parseCompositeValue("Area", TableColumnSourceExpressionParameter.class);
+        assertInstanceOf(TableColumnSourceExpressionParameter.class, parsed);
+        TableColumnSourceExpressionParameter pair = (TableColumnSourceExpressionParameter) parsed;
+        assertEquals(TableColumnSourceExpressionParameter.TableSourceType.ExistingColumn, pair.getKey());
+        assertEquals("Area", pair.getValue().getExpression());
+    }
+
+    @Test
+    void malformedPairNamesTheAcceptedEncoding() {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> AutomationOperationUtils.parseCompositeValue("{\"key\": \"Nope\", \"value\": 1}",
+                        TableColumnSourceExpressionParameter.class));
+        assertTrue(e.getMessage().contains("ExistingColumn") || e.getMessage().contains("key"));
+    }
+
+    @Test
+    void conversionRefusesAValueThatDoesNotFitTheParameterType() {
+        // The last-line defense against the poisoned-parameter wedge: a value the
+        // converter cannot decode into the parameter's type is refused at
+        // set_parameter time, never stored raw (a stored type mismatch throws
+        // "No such accessible constructor" inside every later project snapshot,
+        // wedging all set_parameter calls of the project).
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> JIPipeAutomationAPI.convertParameterValue("Area", java.awt.Point.class));
+        assertTrue(e.getMessage().contains("Point"));
+        assertTrue(e.getMessage().contains("Area"));
+        // a value that fits its declared type is kept (Object-typed parameter)
+        assertEquals("Area", JIPipeAutomationAPI.convertParameterValue("Area", Object.class));
     }
 
     @Test

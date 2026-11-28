@@ -2827,7 +2827,7 @@ public final class JIPipeAutomationAPI {
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static Object convertParameterValue(String value, Class<?> fieldClass) {
+    static Object convertParameterValue(String value, Class<?> fieldClass) {
         if (fieldClass == String.class) {
             return value;
         }
@@ -2872,7 +2872,21 @@ public final class JIPipeAutomationAPI {
             return parseListValue(value, fieldClass);
         }
         Object composite = AutomationOperationUtils.parseCompositeValue(value, fieldClass);
-        return composite != null ? composite : value;
+        if (composite != null) {
+            return composite;
+        }
+        if (fieldClass != null && !fieldClass.isInstance(value)) {
+            // Refuse instead of storing a raw String of the wrong type: the
+            // stored value is deep-copied by every project snapshot (copy
+            // construction through the parameter type info), where a type
+            // mismatch throws "No such accessible constructor" and wedges
+            // every later set_parameter call of the project.
+            throw new IllegalArgumentException("Cannot store '" + value + "' in a parameter of type "
+                    + fieldClass.getName() + ". Supported encodings: plain text, numbers, booleans, enum names, "
+                    + "paths, JSON arrays for list parameters, and JSON objects {\"key\": ..., \"value\": ...} "
+                    + "for pair parameters (query_node reports the value in that form).");
+        }
+        return value;
     }
 
     /**
