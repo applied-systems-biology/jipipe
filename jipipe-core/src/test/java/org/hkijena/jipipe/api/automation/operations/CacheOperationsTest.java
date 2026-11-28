@@ -610,21 +610,23 @@ public class CacheOperationsTest {
         JsonNode positions = result.get("positions");
         assertNotNull(positions, "arrange_nodes must return the new positions");
         assertEquals(3, positions.size(), "every node of the compartment must appear in the positions");
-        int xFirst = positionX(positions, project.getGraph().getAliasIdOf(fixture.first()));
-        int xSecond = positionX(positions, project.getGraph().getAliasIdOf(fixture.second()));
-        int xThird = positionX(positions, project.getGraph().getAliasIdOf(fixture.third()));
-        assertTrue(xFirst < xSecond, "the chain source must be left of its successor");
-        assertTrue(xSecond < xThird, "the chain middle must be left of its target");
-        assertNotEquals(xFirst, xSecond);
+        // JIPipe's layout convention is vertical: topological depth maps to
+        // rows, so the chain flows downward in one column.
+        int yFirst = positionY(positions, project.getGraph().getAliasIdOf(fixture.first()));
+        int ySecond = positionY(positions, project.getGraph().getAliasIdOf(fixture.second()));
+        int yThird = positionY(positions, project.getGraph().getAliasIdOf(fixture.third()));
+        assertTrue(yFirst < ySecond, "the chain source must be above its successor");
+        assertTrue(ySecond < yThird, "the chain middle must be above its target");
+        assertNotEquals(yFirst, ySecond);
         // The graph model must carry the new locations
-        assertEquals(xFirst, fixture.first().getNodeUILocationWithin(
-                project.getCompartments().keySet().iterator().next().toString()).x);
+        assertEquals(yFirst, fixture.first().getNodeUILocationWithin(
+                project.getCompartments().keySet().iterator().next().toString()).y);
     }
 
-    private static int positionX(JsonNode positions, String alias) {
+    private static int positionY(JsonNode positions, String alias) {
         for (JsonNode position : positions) {
             if (alias.equals(position.get("node").asText())) {
-                return position.get("x").asInt();
+                return position.get("y").asInt();
             }
         }
         throw new AssertionError("no position returned for node " + alias);

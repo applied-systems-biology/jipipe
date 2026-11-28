@@ -114,7 +114,7 @@ public class ArrangeOperationsTest {
             registeredTextBoxNodeHere = true;
         }
         // Two algorithm nodes connected into a chain are the smallest layout
-        // that exercises a two-column topological layering. No production node
+        // that exercises a two-row topological layering. No production node
         // type on this test classpath is guaranteed to have both an input and
         // an output slot, so the test registers a minimal concrete algorithm
         // for that purpose (the DummyAlgorithm nested class below, the same
@@ -327,7 +327,8 @@ public class ArrangeOperationsTest {
         assertNotNull(positions, "apply == true must return the positions");
 
         // Each algorithm node's stored location must equal its returned
-        // position: two connected nodes must end up in two columns
+        // position: two connected nodes must end up in two rows (JIPipe's
+        // vertical layout convention - the chain flows downward)
         for (String alias : new String[]{fixture.firstAlias(), fixture.secondAlias()}) {
             JsonNode position = returnedPosition(result, alias);
             assertNotNull(position, "the algorithm node " + alias + " must have a returned position");
@@ -338,7 +339,10 @@ public class ArrangeOperationsTest {
         }
         int xFirst = returnedPosition(result, fixture.firstAlias()).get("x").asInt();
         int xSecond = returnedPosition(result, fixture.secondAlias()).get("x").asInt();
-        assertTrue(xFirst < xSecond, "the chain source must be left of its successor");
+        int yFirst = returnedPosition(result, fixture.firstAlias()).get("y").asInt();
+        int ySecond = returnedPosition(result, fixture.secondAlias()).get("y").asInt();
+        assertEquals(xFirst, xSecond, "the chain stays in one column");
+        assertTrue(yFirst < ySecond, "the chain source must be above its successor");
     }
 
     @Test
@@ -460,11 +464,15 @@ public class ArrangeOperationsTest {
         // The strides adapt to the widest and tallest arranged node footprint:
         // max footprint cells + 1 border cell + 3-cell base gap. The wide node
         // is the compartment's widest node; every node is 3 cells tall.
-        assertEquals(wideWidth + 1 + 3, firstPosition.get("x").asInt() - widePosition.get("x").asInt(),
-                "the column stride must make room for the widest footprint, the border, and the base gap");
+        // JIPipe's layout convention is vertical: topological depth maps to
+        // rows (the depth stride makes room for the tallest footprint), and
+        // same-depth nodes spread along the column axis (the sibling stride
+        // makes room for the widest footprint).
+        assertEquals(wideWidth + 1 + 3, secondPosition.get("x").asInt() - firstPosition.get("x").asInt(),
+                "the sibling stride must make room for the widest footprint, the border, and the base gap");
         assertEquals(NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + 1 + 3,
-                Math.abs(secondPosition.get("y").asInt() - firstPosition.get("y").asInt()),
-                "the row stride must make room for the tallest footprint, the border, and the base gap");
+                Math.abs(firstPosition.get("y").asInt() - widePosition.get("y").asInt()),
+                "the depth stride must make room for the tallest footprint, the border, and the base gap");
 
         // The border-expanded footprints of all arranged nodes are pairwise
         // non-overlapping (the invariant the adaptive spacing exists to keep)

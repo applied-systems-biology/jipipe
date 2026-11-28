@@ -485,8 +485,13 @@ public class PlaceNodeOperationTest {
         assertFalse(alias.isBlank(), "the commit response must carry the placed node's id");
         assertFalse(commitResponse.path("suggestion").path("reason").asText().isBlank(),
                 "the commit response carries the next free-spot suggestion");
-        assertNotEquals(2, commitResponse.path("suggestion").path("x").asInt(),
-                "the commit's suggestion is computed after the write: never the just-written spot");
+        // JIPipe's layout convention is vertical: the next suggestion is the
+        // next free ROW below the placed node - the same column, never the
+        // just-written spot (a different y).
+        assertNotEquals(2, commitResponse.path("suggestion").path("y").asInt(),
+                "the commit's suggestion is computed after the write: the next row below, never the just-written spot");
+        assertEquals(2, commitResponse.path("suggestion").path("x").asInt(),
+                "the suggestion stays in the placed node's column (the vertical chain convention)");
         JIPipeGraphNode placed = project.getGraph().findNode(alias);
         assertTrue(compartmentNodes(project, UUID.fromString(compartmentKey)).contains(placed));
         assertEquals(NARROW_NODE_ID, placed.getInfo().getId());

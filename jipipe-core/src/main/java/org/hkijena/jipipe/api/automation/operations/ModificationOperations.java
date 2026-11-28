@@ -54,6 +54,8 @@ public class ModificationOperations {
                 .freeFormObject("position", "Where to place the node: either {\"x\": int, \"y\": int} (GRAPH canvas"
                         + " grid cells, 1 cell = 25 px, not screen pixels) or {\"near\": nodeId, \"side\":"
                         + " \"left\"|\"right\"|\"above\"|\"below\"} to resolve the spot through the suggester."
+                        + " JIPipe layouts flow VERTICALLY (top to bottom): place each successive node of a chain"
+                        + " below the previous one - the response's suggestion follows this convention."
                         + " Required. Call without commit first to test the spot")
                 .bool("commit", "false (default) tests the placement and writes NOTHING: the response carries the"
                         + " verdict, the suggestion, and the capture. true writes the node, but only at a position"

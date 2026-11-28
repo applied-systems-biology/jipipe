@@ -13,17 +13,12 @@
 
 package org.hkijena.jipipe.api.automation.placement;
 
-import org.hkijena.jipipe.api.data.JIPipeDataSlot;
 import org.hkijena.jipipe.api.nodes.JIPipeGraph;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.utils.StringUtils;
 
 import java.awt.Dimension;
 import java.awt.Point;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -49,9 +44,7 @@ import java.util.UUID;
  * The suggester suggests for ALGORITHM nodes: the tested rect is the given
  * footprint and only algorithm nodes can block it (a note may sit under an
  * algorithm node by convention). All spots are confirmed free by the validator
- * or by construction. Ties (several
- * connected neighbors) break by alias sort, the
- * <code>ArrangeOperations</code> convention. The class is stateless apart
+ * or by construction. The class is stateless apart
  * from the footprint cache and needs no EDT.
  */
 public class PlacementSuggester {
@@ -129,38 +122,12 @@ public class PlacementSuggester {
 
         Set<JIPipeGraphNode> compartmentNodes = graph.getNodesWithinCompartment(compartmentUUID);
 
-        // Right of the first predecessor: the predecessor feeds the reference,
-        // so the new node goes into the gap toward the reference.
-        List<JIPipeGraphNode> predecessors = sortedPlacedNeighbors(graph, compartmentUUID,
-                predecessorsOf(graph, reference, compartmentNodes));
-        if (!predecessors.isEmpty()) {
-            JIPipeGraphNode predecessor = predecessors.get(0);
-            Point location = predecessor.getNodeUILocationWithin(compartmentKey);
-            int width = footprintCache.footprintOf(predecessor.getInfo()).width;
-            GridPos pos = new GridPos(location.x + width + PlacementValidator.HARD_BORDER_CELLS + 1, location.y);
-            if (isFree(graph, compartmentUUID, pos, footprint)) {
-                return new Suggestion(pos, "right of " + PlacementValidator.nodeIdOf(graph, predecessor)
-                        + ", which feeds " + referenceId);
-            }
-        }
-
-        // Left of the first successor: the successor takes the reference's
-        // output, so the new node goes into the gap toward the successor.
-        List<JIPipeGraphNode> successors = sortedPlacedNeighbors(graph, compartmentUUID,
-                successorsOf(graph, reference, compartmentNodes));
-        if (!successors.isEmpty()) {
-            JIPipeGraphNode successor = successors.get(0);
-            Point location = successor.getNodeUILocationWithin(compartmentKey);
-            GridPos pos = new GridPos(location.x - (footprint.width() + PlacementValidator.HARD_BORDER_CELLS + 1),
-                    location.y);
-            if (isFree(graph, compartmentUUID, pos, footprint)) {
-                return new Suggestion(pos, "left of " + PlacementValidator.nodeIdOf(graph, successor)
-                        + ", which takes " + referenceId + "'s output");
-            }
-        }
-
         // Below the reference, stepping one row down past every occupied row:
-        // the compartment holds finitely many nodes, so a free row always exists.
+        // JIPipe's layout convention is vertical (the UI's own "add next
+        // step" flow drops below the output, and the auto-layout arranges
+        // layers as rows), so the default walk continues the chain downward
+        // regardless of connected neighbors. The compartment holds finitely
+        // many nodes, so a free row always exists.
         int y = referenceLocation.y + footprintCache.footprintOf(reference.getInfo()).height
                 + PlacementValidator.HARD_BORDER_CELLS + 1;
         boolean skipped = false;
@@ -187,9 +154,12 @@ public class PlacementSuggester {
         if (bounds == null) {
             return new Suggestion(new GridPos(1, 1), "content edge of the compartment: no placed nodes yet");
         }
-        GridPos pos = new GridPos(bounds.x() + bounds.width() + PlacementValidator.HARD_BORDER_CELLS,
-                bounds.y() + PlacementValidator.HARD_BORDER_CELLS);
-        return new Suggestion(pos, "content edge of the compartment: first free spot right of the placed nodes");
+        // The first free row BELOW the placed nodes, left-aligned with the
+        // content: JIPipe's layout convention is vertical (the UI's own
+        // auto-layout arranges layers as rows).
+        GridPos pos = new GridPos(bounds.x() + PlacementValidator.HARD_BORDER_CELLS,
+                bounds.y() + bounds.height() + PlacementValidator.HARD_BORDER_CELLS);
+        return new Suggestion(pos, "content edge of the compartment: first free row below the placed nodes");
     }
 
     /**
@@ -246,70 +216,6 @@ public class PlacementSuggester {
             return null;
         }
         return node;
-    }
-
-    /**
-     * Returns the connected predecessors of the reference within the
-     * compartment: the sources of its incoming slot connections. The same
-     * edge traversal <code>ArrangeOperations.computeDepths</code> uses: self
-     * loops and connections that leave the compartment are skipped.
-     */
-    private Set<JIPipeGraphNode> predecessorsOf(JIPipeGraph graph, JIPipeGraphNode reference,
-                                                Set<JIPipeGraphNode> compartmentNodes) {
-        Set<JIPipeGraphNode> predecessors = new HashSet<>();
-        for (JIPipeDataSlot inputSlot : reference.getInputSlots()) {
-            for (JIPipeDataSlot incomingSlot : graph.getInputIncomingSourceSlots(inputSlot)) {
-                JIPipeGraphNode source = incomingSlot.getNode();
-                if (source == reference || !compartmentNodes.contains(source)) {
-                    continue;
-                }
-                predecessors.add(source);
-            }
-        }
-        return predecessors;
-    }
-
-    /**
-     * Returns the connected successors of the reference within the
-     * compartment: the targets of its outgoing slot connections. The same
-     * edge traversal <code>ArrangeOperations.computeDepths</code> uses: self
-     * loops and connections that leave the compartment are skipped.
-     */
-    private Set<JIPipeGraphNode> successorsOf(JIPipeGraph graph, JIPipeGraphNode reference,
-                                              Set<JIPipeGraphNode> compartmentNodes) {
-        Set<JIPipeGraphNode> successors = new HashSet<>();
-        for (JIPipeDataSlot outputSlot : reference.getOutputSlots()) {
-            for (JIPipeDataSlot outgoingSlot : graph.getOutputOutgoingTargetSlots(outputSlot)) {
-                JIPipeGraphNode target = outgoingSlot.getNode();
-                if (target == reference || !compartmentNodes.contains(target)) {
-                    continue;
-                }
-                successors.add(target);
-            }
-        }
-        return successors;
-    }
-
-    /**
-     * Filters the neighbors to those with a stored location (an unplaced
-     * neighbor cannot anchor a spot) and sorts them deterministically: alias
-     * id first, UUID string as tiebreaker (the
-     * <code>ArrangeOperations</code> convention).
-     */
-    private List<JIPipeGraphNode> sortedPlacedNeighbors(JIPipeGraph graph, UUID compartmentUUID,
-                                                        Set<JIPipeGraphNode> neighbors) {
-        String compartmentKey = StringUtils.nullToEmpty(compartmentUUID);
-        List<JIPipeGraphNode> sorted = new ArrayList<>();
-        for (JIPipeGraphNode neighbor : neighbors) {
-            if (neighbor.getNodeUILocationWithin(compartmentKey) != null) {
-                sorted.add(neighbor);
-            }
-        }
-        sorted.sort(Comparator.comparing((JIPipeGraphNode node) -> {
-            String alias = graph.getAliasIdOf(node);
-            return alias != null ? alias : String.valueOf(graph.getUUIDOf(node));
-        }).thenComparing(node -> String.valueOf(graph.getUUIDOf(node))));
-        return sorted;
     }
 
     /**

@@ -38,7 +38,9 @@ import java.util.UUID;
  * The existing auto-layout implementations (Sugiyama, MST) consume a live
  * {@link org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphCanvasUI}
  * and are not callable from headless automation contexts. arrange_nodes therefore applies
- * a deterministic layered fallback: columns by topological depth, spacing that adapts to
+ * a deterministic layered fallback: rows by topological depth (JIPipe's layout
+ * convention is vertical - the chain flows downward, matching the UI's own
+ * auto-layout), spacing that adapts to
  * the compartment's actual node footprints.
  * <p>
  * The operation does not require the event dispatch thread: the layout math and the
@@ -93,7 +95,8 @@ public class ArrangeOperations {
 
         @Override
         public String getDescription() {
-            return "Arrange the algorithm nodes of a WHOLE COMPARTMENT in topological layers and return the proposed positions "
+            return "Arrange the algorithm nodes of a WHOLE COMPARTMENT into vertical topological layers (JIPipe's layout "
+                    + "convention: the chain flows downward - each layer is a row) and return the proposed positions "
                     + "(grid cells, 1 cell = 25 px). The column and row spacing adapts to the compartment's actual node "
                     + "footprints: the widest and tallest arranged node plus a 1-cell border and a gap, so nodes never "
                     + "overlap. This rewrites every stored position: do not use it to fix a single "
@@ -181,15 +184,19 @@ public class ArrangeOperations {
 
             boolean apply = params.has("apply") && params.get("apply").asBoolean();
             Map<JIPipeGraphNode, Integer> depths = computeDepths(graph, nodes);
-            Map<Integer, Integer> rowCounter = new HashMap<>();
+            Map<Integer, Integer> depthCounter = new HashMap<>();
             ArrayNode positions = mapper.createObjectNode().putArray("positions");
             record Placement(JIPipeGraphNode node, Point location) {
             }
             List<Placement> placements = new ArrayList<>();
             for (JIPipeGraphNode node : nodes) {
-                int column = depths.getOrDefault(node, 0);
-                int row = rowCounter.merge(column, 1, Integer::sum) - 1;
-                Point location = new Point(MARGIN + column * columnSpacing, MARGIN + row * rowSpacing);
+                // JIPipe's layout convention is vertical (the UI's own
+                // auto-layout arranges layers as rows): topological depth maps
+                // to rows (y), and same-depth nodes spread along the column
+                // axis (x).
+                int depth = depths.getOrDefault(node, 0);
+                int indexInDepth = depthCounter.merge(depth, 1, Integer::sum) - 1;
+                Point location = new Point(MARGIN + indexInDepth * columnSpacing, MARGIN + depth * rowSpacing);
                 placements.add(new Placement(node, location));
                 ObjectNode position = positions.addObject();
                 String alias = graph.getAliasIdOf(node);

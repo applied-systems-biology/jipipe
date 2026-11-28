@@ -42,12 +42,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Tests the placement suggester, the agent placement protocol's answer to
  * "where should the node go": a fixed deterministic walk from the reference
  * node that only ever returns validator-free spots.
- * The default order anchors at the connected neighbor: a predecessor is fed
- * by the new node, so the spot goes right of the predecessor (into the gap
- * toward the reference); a successor takes the new node's output, so the spot
- * goes left of the successor. Without any connected neighbor the spot goes
- * below the reference, skipping occupied rows outward. Without a usable
- * reference the spot goes to the compartment content's free edge.
+ * JIPipe's layout convention is vertical (the UI's own "add next step" flow
+ * drops below the output, and the auto-layout arranges layers as rows): the
+ * default walk continues the chain DOWNWARD - below the reference, skipping
+ * occupied rows - regardless of connected neighbors. An explicit preferred
+ * side takes the first candidate. Without a usable reference the spot goes
+ * to the compartment content's free edge, the first free row below the
+ * placed nodes.
  */
 class PlacementSuggesterTest {
 
@@ -133,28 +134,35 @@ class PlacementSuggesterTest {
     }
 
     @Test
-    void suggestsRightOfThePredecessor() {
+    void suggestsBelowTheReferenceEvenWithAPredecessor() {
+        // JIPipe's layout convention is vertical: the next chain step goes
+        // below the reference, even when the reference has a predecessor
+        // (the predecessor sits above in a vertical chain; the old
+        // "right of the predecessor" spot would sit beside it, breaking the
+        // downward flow).
         JIPipeProject project = newProject();
         UUID compartmentUUID = onlyCompartmentUUID(project);
         JIPipeGraphNode predecessor = addNode(project, compartmentUUID, NARROW_NODE_ID, 0, 0);
-        // The reference sits well below the candidate rows so the spot right
-        // of the predecessor is free.
-        JIPipeGraphNode reference = addNode(project, compartmentUUID, NARROW_NODE_ID, 0, 10);
+        int referenceY = 10;
+        JIPipeGraphNode reference = addNode(project, compartmentUUID, NARROW_NODE_ID, 0, referenceY);
         project.getGraph().connect(predecessor.getOutputSlots().get(0), reference.getInputSlots().get(0));
-        int width = footprintWidth();
 
         PlacementSuggester.Suggestion suggestion = new PlacementSuggester()
                 .suggest(project.getGraph(), compartmentUUID, newFootprint(),
                         project.getGraph().getAliasIdOf(reference), null);
 
-        assertEquals(new GridPos(width + PlacementValidator.HARD_BORDER_CELLS + 1, 0), suggestion.pos(),
-                "the suggestion must sit right of the predecessor, past the border and one clear cell");
-        assertTrue(suggestion.reason().contains(project.getGraph().getAliasIdOf(predecessor)),
-                "the reason must name the predecessor, got: " + suggestion.reason());
+        assertEquals(new GridPos(0, referenceY + NodeFootprintCache.FOOTPRINT_GRID_HEIGHT
+                + PlacementValidator.HARD_BORDER_CELLS + 1), suggestion.pos(),
+                "the suggestion must continue the chain below the reference");
+        assertTrue(suggestion.reason().contains(project.getGraph().getAliasIdOf(reference)),
+                "the reason must name the reference, got: " + suggestion.reason());
     }
 
     @Test
-    void suggestsLeftOfTheSuccessor() {
+    void suggestsBelowTheReferenceEvenWithASuccessor() {
+        // A successor right of the reference does not steer the default walk
+        // sideways: the chain continues below the reference (an insertion
+        // spot is the agent's explicit side choice).
         JIPipeProject project = newProject();
         UUID compartmentUUID = onlyCompartmentUUID(project);
         JIPipeGraphNode reference = addNode(project, compartmentUUID, NARROW_NODE_ID, 0, 0);
@@ -162,17 +170,16 @@ class PlacementSuggesterTest {
         // footprint width.
         JIPipeGraphNode successor = addNode(project, compartmentUUID, NARROW_NODE_ID, 3 * footprintWidth() + 4, 0);
         project.getGraph().connect(reference.getOutputSlots().get(0), successor.getInputSlots().get(0));
-        int width = footprintWidth();
 
         PlacementSuggester.Suggestion suggestion = new PlacementSuggester()
                 .suggest(project.getGraph(), compartmentUUID, newFootprint(),
                         project.getGraph().getAliasIdOf(reference), null);
 
-        int expectedX = successor.getNodeUILocationWithin(compartmentUUID.toString()).x - (width + PlacementValidator.HARD_BORDER_CELLS + 1);
-        assertEquals(new GridPos(expectedX, 0), suggestion.pos(),
-                "the suggestion must sit left of the successor, past the border and one clear cell");
-        assertTrue(suggestion.reason().contains(project.getGraph().getAliasIdOf(successor)),
-                "the reason must name the successor, got: " + suggestion.reason());
+        assertEquals(new GridPos(0, NodeFootprintCache.FOOTPRINT_GRID_HEIGHT
+                + PlacementValidator.HARD_BORDER_CELLS + 1), suggestion.pos(),
+                "the suggestion must continue the chain below the reference");
+        assertTrue(suggestion.reason().contains(project.getGraph().getAliasIdOf(reference)),
+                "the reason must name the reference, got: " + suggestion.reason());
     }
 
     @Test
@@ -298,16 +305,20 @@ class PlacementSuggesterTest {
         assertTrue(validator.validate(project.getGraph(), compartmentUUID, aboveRect, false).free(),
                 "the preferred-side spot must be validator-free");
 
-        // The content edge of a non-empty compartment is free as well.
+        // The content edge of a non-empty compartment is free as well: the
+        // first free ROW BELOW the placed nodes (JIPipe's vertical layout
+        // convention - the UI's own auto-layout arranges layers as rows),
+        // left-aligned with the content.
         JIPipeProject edgeProject = newProject();
         UUID edgeUUID = onlyCompartmentUUID(edgeProject);
         addNode(edgeProject, edgeUUID, NARROW_NODE_ID, 0, 0);
         PlacementSuggester.Suggestion contentEdge = new PlacementSuggester()
                 .suggest(edgeProject.getGraph(), edgeUUID, newFootprint(), null, null);
-        assertEquals(new GridPos(width + border + 1, 0), contentEdge.pos(),
-                "the content edge must sit right of the placed nodes, top aligned with the content start");
-        assertTrue(contentEdge.reason().contains("content edge"),
-                "the reason must say it is the content edge, got: " + contentEdge.reason());
+        assertEquals(new GridPos(0,
+                NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + 2 * PlacementValidator.HARD_BORDER_CELLS), contentEdge.pos(),
+                "the content edge must sit below the placed nodes, left-aligned with the content");
+        assertTrue(contentEdge.reason().contains("below the placed nodes"),
+                "the reason must say it continues below the content, got: " + contentEdge.reason());
         GridRect edgeRect = new GridRect(contentEdge.pos().x(), contentEdge.pos().y(),
                 newFootprint().width(), newFootprint().height());
         assertTrue(validator.validate(edgeProject.getGraph(), edgeUUID, edgeRect, false).free(),
