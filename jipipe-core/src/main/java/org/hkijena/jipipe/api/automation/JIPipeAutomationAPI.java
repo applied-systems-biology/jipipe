@@ -80,6 +80,9 @@ import java.util.StringJoiner;
  */
 public final class JIPipeAutomationAPI {
 
+    private static final org.slf4j.Logger logger =
+            org.slf4j.LoggerFactory.getLogger(JIPipeAutomationAPI.class);
+
     private static final ObjectMapper mapper = new ObjectMapper();
 
     private JIPipeAutomationAPI() {
@@ -2531,9 +2534,49 @@ public final class JIPipeAutomationAPI {
 
     // ── Node Search ──
 
+    /**
+     * Searches available JIPipe node types through the calibrated node
+     * search (the same {@link org.hkijena.jipipe.api.nodes.database.JIPipeNodeDatabase}
+     * query the node browser UI runs: tokens, typo tolerance, usage prior,
+     * merged ranking), falling back to the plain substring scan when the
+     * database is unavailable. The field repro (session of 2026-11-27) had
+     * an agent whose "merge tables" query found nothing and whose
+     * "threshold" query never surfaced "Auto threshold 2D (8-bit)" because
+     * an unranked registry-order page of 20 crowded it out; the calibrated
+     * search answers both correctly.
+     * <p>
+     * Result ids are the registered node type ids {@code add_node}
+     * consumes: database alias entries (create-node-by-info and node
+     * examples) are mapped back to their origin id, and entries without one
+     * (node templates) carry a {@code kind: "template"} marker instead.
+     *
+     * @param ctx   the automation context (unused; the catalog is global)
+     * @param query the search text
+     * @param limit the maximum number of results
+     * @return the response object with a {@code results} array
+     */
     public static JsonNode searchNodes(AutomationContext ctx, String query, int limit) {
         ObjectNode data = mapper.createObjectNode();
         ArrayNode results = data.putArray("results");
+        List<org.hkijena.jipipe.api.nodes.database.JIPipeNodeDatabaseEntry> entries = calibratedNodeSearch(query);
+        if (entries != null) {
+            int count = 0;
+            for (org.hkijena.jipipe.api.nodes.database.JIPipeNodeDatabaseEntry entry : entries) {
+                if (count >= limit) {
+                    break;
+                }
+                ObjectNode r = results.addObject();
+                String originNodeId = entry.getOriginNodeId();
+                r.put("id", originNodeId != null ? originNodeId : entry.getId());
+                if (originNodeId == null) {
+                    r.put("kind", "template");
+                }
+                r.put("name", entry.getName());
+                r.put("description", entry.getDescription() != null ? entry.getDescription().toPlainText() : "");
+                count++;
+            }
+            return data;
+        }
         var nodeInfos = JIPipe.getNodes().getRegisteredNodeInfos().values();
         String lowerQuery = query.toLowerCase();
         int count = 0;
@@ -2550,6 +2593,42 @@ public final class JIPipeAutomationAPI {
             }
         }
         return data;
+    }
+
+    /**
+     * Runs the calibrated node search, or returns null when it cannot serve
+     * the query (the caller then falls back to the plain substring scan).
+     * The database builds asynchronously on first use; an early call forces
+     * one synchronous build so an agent's first search is not served an
+     * empty index. The results carry the node browser's default kind
+     * selection (#1404): multi-node system patterns are hidden, exactly as
+     * in the UI (an agent cannot place a multi-node pattern through
+     * add_node anyway). A database without node-type entries (an empty
+     * registry, or a build that ran before the taxonomy was ready) cannot
+     * serve node searches and falls back.
+     */
+    private static List<org.hkijena.jipipe.api.nodes.database.JIPipeNodeDatabaseEntry> calibratedNodeSearch(String query) {
+        try {
+            org.hkijena.jipipe.api.nodes.database.JIPipeNodeDatabase database =
+                    org.hkijena.jipipe.api.nodes.database.JIPipeNodeDatabase.getInstance();
+            if (database.getEntries().isEmpty()) {
+                new org.hkijena.jipipe.api.nodes.database.JIPipeNodeDatabaseBuilderRun(database).run();
+            }
+            boolean hasNodeEntries = database.getEntries().stream()
+                    .anyMatch(entry -> entry.getId().startsWith("create-node-by-info:"));
+            if (!hasNodeEntries) {
+                return null;
+            }
+            java.util.Set<org.hkijena.jipipe.api.nodes.database.entries.NodeEntryKind> kinds =
+                    org.hkijena.jipipe.api.nodes.database.entries.NodeEntryKind.defaultKinds();
+            return database.query(query, org.hkijena.jipipe.api.nodes.database.JIPipeNodeDatabasePipelineVisibility.Pipeline,
+                            false, true, java.util.Set.of()).stream()
+                    .filter(entry -> org.hkijena.jipipe.api.nodes.database.entries.NodeEntryKind.matches(entry, kinds))
+                    .toList();
+        } catch (Throwable e) {
+            logger.warn("The calibrated node search failed, falling back to the plain catalog scan: {}", e.toString(), e);
+            return null;
+        }
     }
 
     // ── RO-Crate ──
