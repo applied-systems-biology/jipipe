@@ -516,12 +516,12 @@ public class MoveNodeOperationTest {
         assertEquals(project.getGraph().getAliasIdOf(neighbor), occupants.get(0).path("nodeId").asText(),
                 "the occupant id must be the graph's alias id");
         int width = movableFootprintWidth();
-        assertEquals(new GridRect(40, 0, width, NodeFootprintCache.FOOTPRINT_GRID_HEIGHT).expandedBy(1),
+        assertEquals(new GridRect(40, 0, width, NodeFootprintCache.FOOTPRINT_GRID_HEIGHT),
                 new GridRect(occupants.get(0).path("rect").path("x").asInt(),
                         occupants.get(0).path("rect").path("y").asInt(),
                         occupants.get(0).path("rect").path("width").asInt(),
                         occupants.get(0).path("rect").path("height").asInt()),
-                "the occupant rect must be the footprint expanded by the border");
+                "the occupant rect must be the footprint at the stored location");
         assertEquals(new Point(0, 0), mover.getNodeUILocationWithin(compartmentUUID.toString()),
                 "the tester phase must not move anything");
     }
@@ -574,9 +574,9 @@ public class MoveNodeOperationTest {
         ObjectNode response = relocate(ctx, moverId, nearPosition(anchorId, "right"), false, false);
 
         assertEquals("free", response.path("status").asText());
-        int expectedX = movableFootprintWidth() + 2;
+        int expectedX = movableFootprintWidth() + 1;
         assertEquals(expectedX, response.path("position").path("requested").path("x").asInt(),
-                "the requested position is the suggester's spot right of the anchor");
+                "the requested position is the suggester's spot right of the anchor (1 empty cell)");
         assertEquals(0, response.path("position").path("requested").path("y").asInt());
         assertEquals(expectedX, response.path("position").path("final").path("x").asInt());
         assertEquals(expectedX, response.path("suggestion").path("x").asInt(),
@@ -588,10 +588,10 @@ public class MoveNodeOperationTest {
 
         // An unknown side value is ignored: the suggester's default order
         // applies (a lone anchor with no connections: the spot goes below;
-        // the anchor sits at (0, 0): 0 + 3 rows + border + 1 clear cell)
+        // the anchor sits at (0, 0): 0 + 3 rows + the 1-empty-cell gap)
         ObjectNode unknownSide = relocate(ctx, moverId, nearPosition(anchorId, "diagonal"), false, false);
         assertEquals(0, unknownSide.path("position").path("final").path("x").asInt());
-        assertEquals(5, unknownSide.path("position").path("final").path("y").asInt(),
+        assertEquals(4, unknownSide.path("position").path("final").path("y").asInt(),
                 "the unknown side falls back to the default walk below the anchor");
     }
 

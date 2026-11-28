@@ -33,12 +33,15 @@ import java.util.UUID;
  * agent can wire predecessor to the new node); else if the reference feeds a
  * successor, the spot goes left of that successor; else the spot goes below
  * the reference, stepping one row down past any occupied row (the walk never
- * gives up). A preferred side ("left", "right", "above", "below", the
- * operations' <code>{near, side}</code> parameter) takes the first candidate,
+ * gives up). Every spot leaves 1 empty grid cell between the new node and
+ * its anchor (the layout convention; the UI's own "add next step" flow
+ * places the cursor 1 cell below the output). A preferred side ("left",
+ * "right", "above", "below", the operations' <code>{near, side}</code>
+ * parameter) takes the first candidate,
  * anchored at the reference itself; the rest of the order continues when that
  * candidate is occupied. Without a usable reference (none given, unknown id,
  * or no stored location) the spot goes to the compartment content's free
- * edge: right of the content bounds plus the border, top aligned with the
+ * edge: the first free row below the content bounds, left aligned with the
  * content start; (1, 1) when the content is empty.
  * <p>
  * The suggester suggests for ALGORITHM nodes: the tested rect is the given
@@ -126,10 +129,10 @@ public class PlacementSuggester {
         // JIPipe's layout convention is vertical (the UI's own "add next
         // step" flow drops below the output, and the auto-layout arranges
         // layers as rows), so the default walk continues the chain downward
-        // regardless of connected neighbors. The compartment holds finitely
+        // regardless of connected neighbors. The gap is 1 empty grid cell
+        // (the layout convention). The compartment holds finitely
         // many nodes, so a free row always exists.
-        int y = referenceLocation.y + footprintCache.footprintOf(reference.getInfo()).height
-                + PlacementValidator.HARD_BORDER_CELLS + 1;
+        int y = referenceLocation.y + footprintCache.footprintOf(reference.getInfo()).height + 1;
         boolean skipped = false;
         while (true) {
             GridPos pos = new GridPos(referenceLocation.x, y);
@@ -143,11 +146,12 @@ public class PlacementSuggester {
     }
 
     /**
-     * Suggests the compartment content's free edge: right of the content
-     * bounds (all algorithm nodes' occupied rects) plus the border, top
-     * aligned with the content start; (1, 1) when no placed algorithm node
-     * exists. The spot is free by construction: every occupied rect ends at
-     * or before the bounds' right edge, so nothing can reach the candidate.
+     * Suggests the compartment content's free edge: the first free row below
+     * the content bounds (all algorithm nodes' occupied rects), left aligned
+     * with the content, 1 empty grid cell below the deepest node (the layout
+     * convention); (1, 1) when no placed algorithm node exists. The spot is
+     * free by construction: every occupied rect ends at
+     * or before the bounds' bottom edge, so nothing can reach the candidate.
      */
     private Suggestion suggestFromContentEdge(JIPipeGraph graph, UUID compartmentUUID) {
         GridRect bounds = contentBounds(graph, compartmentUUID);
@@ -157,15 +161,15 @@ public class PlacementSuggester {
         // The first free row BELOW the placed nodes, left-aligned with the
         // content: JIPipe's layout convention is vertical (the UI's own
         // auto-layout arranges layers as rows).
-        GridPos pos = new GridPos(bounds.x() + PlacementValidator.HARD_BORDER_CELLS,
-                bounds.y() + bounds.height() + PlacementValidator.HARD_BORDER_CELLS);
+        GridPos pos = new GridPos(bounds.x(),
+                bounds.y() + bounds.height() + 1);
         return new Suggestion(pos, "content edge of the compartment: first free row below the placed nodes");
     }
 
     /**
      * Returns the union rect of all algorithm nodes' occupied rects (cached
-     * footprint expanded by the hard border) within the compartment, or null
-     * if no placed algorithm node exists. Notes never bound the content: the
+     * footprint) within the compartment, or null if no placed algorithm node
+     * exists. Notes never bound the content: the
      * suggester places algorithm nodes, and notes may sit under them.
      */
     private GridRect contentBounds(JIPipeGraph graph, UUID compartmentUUID) {
@@ -184,8 +188,7 @@ public class PlacementSuggester {
                 continue;
             }
             Dimension footprint = footprintCache.footprintOf(node.getInfo());
-            GridRect rect = new GridRect(location.x, location.y, footprint.width, footprint.height)
-                    .expandedBy(PlacementValidator.HARD_BORDER_CELLS);
+            GridRect rect = new GridRect(location.x, location.y, footprint.width, footprint.height);
             if (!any) {
                 left = rect.x();
                 top = rect.y();
@@ -220,19 +223,18 @@ public class PlacementSuggester {
 
     /**
      * Returns the candidate spot for one of the four sides of the anchor
-     * node, or null for an unknown side. "right" and "below" offset by the
-     * anchor's extent plus the border and one clear cell; "left" and "above"
-     * offset by the new node's extent (the candidate itself must fit between
-     * the anchor and the spot) plus the border and one clear cell.
+     * node, or null for an unknown side. Every offset leaves 1 empty grid
+     * cell between the anchor and the new node (the layout convention):
+     * "right" and "below" offset by the anchor's extent plus one cell;
+     * "left" and "above" offset by the new node's extent plus one cell.
      */
     private GridPos displace(JIPipeGraphNode anchor, Point anchorLocation, String side, GridRect footprint) {
         Dimension anchorFootprint = footprintCache.footprintOf(anchor.getInfo());
-        int border = PlacementValidator.HARD_BORDER_CELLS;
         return switch (side) {
-            case "right" -> new GridPos(anchorLocation.x + anchorFootprint.width + border + 1, anchorLocation.y);
-            case "left" -> new GridPos(anchorLocation.x - (footprint.width() + border + 1), anchorLocation.y);
-            case "below" -> new GridPos(anchorLocation.x, anchorLocation.y + anchorFootprint.height + border + 1);
-            case "above" -> new GridPos(anchorLocation.x, anchorLocation.y - (footprint.height() + border + 1));
+            case "right" -> new GridPos(anchorLocation.x + anchorFootprint.width + 1, anchorLocation.y);
+            case "left" -> new GridPos(anchorLocation.x - (footprint.width() + 1), anchorLocation.y);
+            case "below" -> new GridPos(anchorLocation.x, anchorLocation.y + anchorFootprint.height + 1);
+            case "above" -> new GridPos(anchorLocation.x, anchorLocation.y - (footprint.height() + 1));
             default -> null;
         };
     }

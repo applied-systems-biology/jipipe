@@ -45,7 +45,8 @@ public class ModificationOperations {
                     + " (the write re-validates immediately before it runs). Positions are GRAPH coordinates in grid"
                     + " cells (1 cell = 25 px), not screen pixels; negative coordinates are rejected"
                     + " (expand_canvas makes room). connect-from / connect-to wire the new node in the same commit"
-                    + " call";
+                    + " call. Layout convention: vertical flow, 1 empty grid cell between nodes (the suggester's"
+                    + " {near, side} spots follow it)";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
@@ -55,8 +56,9 @@ public class ModificationOperations {
                         + " grid cells, 1 cell = 25 px, not screen pixels) or {\"near\": nodeId, \"side\":"
                         + " \"left\"|\"right\"|\"above\"|\"below\"} to resolve the spot through the suggester."
                         + " JIPipe layouts flow VERTICALLY (top to bottom): place each successive node of a chain"
-                        + " below the previous one - the response's suggestion follows this convention."
-                        + " Required. Call without commit first to test the spot")
+                        + " below the previous one, leaving 1 empty grid cell between the nodes (the suggester's"
+                        + " spots follow this convention; prefer {\"near\": previous, \"side\": \"below\"} over"
+                        + " hand-computed coordinates). Required. Call without commit first to test the spot")
                 .bool("commit", "false (default) tests the placement and writes NOTHING: the response carries the"
                         + " verdict, the suggestion, and the capture. true writes the node, but only at a position"
                         + " tested before in this project (re-validated immediately before the write)").defaultsTo(false)
@@ -198,6 +200,8 @@ public class ModificationOperations {
                 .freeFormObject("position", "Where to move the node: either {\"x\": int, \"y\": int} (GRAPH canvas"
                         + " grid cells, 1 cell = 25 px, not screen pixels) or {\"near\": nodeId, \"side\":"
                         + " \"left\"|\"right\"|\"above\"|\"below\"} to resolve the spot through the suggester."
+                        + " JIPipe layouts flow VERTICALLY: a chain node goes below its predecessor with"
+                        + " 1 empty grid cell between the nodes (the suggester's spots follow this)."
                         + " Required. Call without commit first to test the spot")
                 .bool("commit", "false (default) tests the move and writes NOTHING: the response carries the"
                         + " verdict, the node's current position, the suggestion, and the capture. true moves"

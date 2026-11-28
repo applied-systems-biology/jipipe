@@ -38,25 +38,94 @@ public class MSTGraphAutoLayoutImplementation implements JIPipeGraphAutoLayoutIm
         if (canvasUI.getNodeUIs().size() <= 1)
             return;
 
-        DefaultDirectedGraph<Node, Edge> graph = generateGraph(canvasUI, canvasUI.getNodeUIs().values());
+        JIPipeGraph projectGraph = canvasUI.getGraph();
+
+        // Free-floating nodes (no connected slots within this compartment)
+        // join no spanning tree: the layout would line them up along the
+        // track axis (a horizontal row, against the vertical convention).
+        // They are stacked vertically right of the laid-out content instead,
+        // the same treatment the Sugiyama layout gives them.
+        Set<JIPipeDesktopGraphNodeUI> freeFloating = new LinkedHashSet<>();
+        for (JIPipeDesktopGraphNodeUI ui : canvasUI.getNodeUIs().values()) {
+            boolean connected = false;
+            outer:
+            for (JIPipeDataSlot inputSlot : ui.getNode().getInputSlots()) {
+                for (JIPipeDataSlot sourceSlot : projectGraph.getInputIncomingSourceSlots(inputSlot)) {
+                    if (Objects.equals(sourceSlot.getNode().getCompartmentUUIDInParentGraph(),
+                            inputSlot.getNode().getCompartmentUUIDInParentGraph())) {
+                        connected = true;
+                        break outer;
+                    }
+                }
+            }
+            if (!connected) {
+                outer:
+                for (JIPipeDataSlot outputSlot : ui.getNode().getOutputSlots()) {
+                    for (JIPipeDataSlot targetSlot : projectGraph.getOutputOutgoingTargetSlots(outputSlot)) {
+                        if (Objects.equals(outputSlot.getNode().getCompartmentUUIDInParentGraph(),
+                                targetSlot.getNode().getCompartmentUUIDInParentGraph())) {
+                            connected = true;
+                            break outer;
+                        }
+                    }
+                }
+            }
+            if (!connected) {
+                freeFloating.add(ui);
+            }
+        }
+
+        Set<JIPipeDesktopGraphNodeUI> uis = new LinkedHashSet<>(canvasUI.getNodeUIs().values());
+        uis.removeAll(freeFloating);
+        if (uis.isEmpty()) {
+            // Every node is free-floating: no spanning tree exists. Skip the
+            // MST entirely and stack everything vertically (the Sugiyama
+            // layout's treatment).
+            stackFreeFloatingVertically(canvasUI, canvasUI.getNodeUIs().values());
+            return;
+        }
+
+        DefaultDirectedGraph<Node, Edge> mstGraph = generateGraph(canvasUI, uis);
 
         // Extract the sorted list of roots
         // Sorted from highest to lowest depth
-        int track = generateTracks(canvasUI.getGraph(), graph);
+        int track = generateTracks(projectGraph, mstGraph);
 
         // Squash tracks (make them consecutive)
-        squashTracks(graph, track);
+        squashTracks(mstGraph, track);
 
-//        try {
-//            DOTExporter<Node, Edge> exporter = new DOTExporter<>(new IntegerComponentNameProvider<>(),
-//                    new StringComponentNameProvider<>(),
-//                    new StringComponentNameProvider<>());
-//            exporter.exportGraph(graph, new File("tracks.dot"));
-//        } catch (ExportException e) {
-//            e.printStackTrace();
-//        }
+        autoLayoutVertical(mstGraph, canvasUI.getZoom());
 
-        autoLayoutVertical(graph, canvasUI.getZoom());
+        // Stack the free-floating nodes vertically right of the laid-out
+        // content (the vertical convention; 1 empty grid cell between them)
+        stackFreeFloatingVertically(canvasUI, freeFloating);
+    }
+
+    /**
+     * Stacks the given node UIs vertically right of every other placed
+     * content, one empty grid cell between them (the layout convention; the
+     * same placement the Sugiyama layout uses for its free-floating nodes).
+     * Nothing happens when the set is empty.
+     *
+     * @param canvasUI the canvas being laid out
+     * @param uis      the free-floating node UIs (not a canvasUI snapshot:
+     *                 an empty set skips the pass)
+     */
+    private void stackFreeFloatingVertically(JIPipeDesktopGraphCanvasUI canvasUI, Set<JIPipeDesktopGraphNodeUI> uis) {
+        if (uis.isEmpty()) {
+            return;
+        }
+        int minX = JIPipeDesktopGraphCanvasGrid.GRID_WIDTH * 4;
+        for (JIPipeDesktopGraphNodeUI ui : canvasUI.getNodeUIs().values()) {
+            if (!uis.contains(ui)) {
+                minX = Math.max(ui.getRightX(), minX);
+            }
+        }
+        int y = JIPipeDesktopGraphCanvasGrid.GRID_HEIGHT;
+        for (JIPipeDesktopGraphNodeUI ui : uis) {
+            ui.moveToClosestGridPoint(new Point(minX, y), true, true);
+            y += ui.getHeight() + JIPipeDesktopGraphCanvasGrid.GRID_HEIGHT;
+        }
     }
 
     private int generateTracks(JIPipeGraph projectGraph, DefaultDirectedGraph<Node, Edge> graph) {

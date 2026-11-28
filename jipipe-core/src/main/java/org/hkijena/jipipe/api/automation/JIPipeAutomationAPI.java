@@ -691,8 +691,14 @@ public final class JIPipeAutomationAPI {
         JIPipeGraphNode node = info.newInstance();
         UUID compartmentUuid = resolveCompartmentUUID(ctx, compartmentId);
         snapshotAgentHistory(ctx, "add_node", "Added node '" + nodeTypeId + "' at (x: " + x + ", y: " + y + ")");
-        graph.insertNode(node, compartmentUuid);
+        // The location BEFORE the insert: insertNode fires the graph change
+        // event synchronously, and the open compartment canvas reacts inside
+        // that event by creating the node UI. A missing stored location makes
+        // the canvas auto-place the UI at the graph editor cursor, and the
+        // location write after the event fires nothing to correct it (the
+        // field bug: the last node added rendered at the canvas origin).
         node.setNodeUILocationWithin(compartmentUuid != null ? compartmentUuid.toString() : "", new Point(x, y));
+        graph.insertNode(node, compartmentUuid);
         String alias = graph.getAliasIdOf(node);
         ctx.getEventBus().publish(new NodeAddedEvent(ctx.getProjectId(), compartmentUuid != null ? compartmentUuid.toString() : null, alias, nodeTypeId, node.getName()));
         return alias;
@@ -1467,8 +1473,11 @@ public final class JIPipeAutomationAPI {
         }
         UUID compartmentUuid = compartment.getProjectCompartmentUUID();
         snapshotAgentHistory(ctx, "create_note", "Created note '" + kind + "' at (x: " + x + ", y: " + y + ")");
-        graph.insertNode(node, compartmentUuid);
+        // The location BEFORE the insert: the same canvas race contract as
+        // addNode (the canvas creates the note UI inside the synchronous
+        // graph change event and needs the stored location to exist)
         node.setNodeUILocationWithin(compartmentUuid.toString(), new Point(x, y));
+        graph.insertNode(node, compartmentUuid);
         String alias = graph.getAliasIdOf(node);
         UUID uuid = graph.getUUIDOf(node);
         ctx.getEventBus().publish(new NodeAddedEvent(ctx.getProjectId(), compartmentUuid.toString(), alias, nodeTypeId, finalName));

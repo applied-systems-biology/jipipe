@@ -34,6 +34,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -91,6 +92,35 @@ public class AutomationInstanceEndpointTest {
         assertEquals("proj1", listener.calls.get(0).projectKey());
         assertEquals("ok", listener.calls.get(0).outcome());
         assertTrue(listener.calls.get(0).durationMs() >= 0);
+        // The call event carries a compact request summary, so a transcript
+        // row records WHAT was called with, not only that it succeeded
+        assertEquals("{\"message\":\"hello\"}", listener.calls.get(0).requestSummary(),
+                "the call event must carry the compact request summary");
+    }
+
+    @Test
+    public void theRequestSummaryIsTruncatedToOneLine() throws Exception {
+        startEndpoint();
+        String longValue = "x".repeat(500);
+        HttpResponse<String> response = postOperation("echo_test", endpoint.getSecret(),
+                "{\"project-key\":\"proj1\",\"params\":{\"message\":\"" + longValue + "\"}}");
+        assertEquals(200, response.statusCode());
+        String summary = listener.calls.get(0).requestSummary();
+        assertNotNull(summary, "a request with params must produce a summary");
+        assertTrue(summary.length() <= 140, "the summary must stay compact, got " + summary.length());
+        assertFalse(summary.contains("\n"), "the summary must be one line");
+        assertTrue(summary.startsWith("{\"message\":"),
+                "the summary must start with the params JSON, got: " + summary);
+    }
+
+    @Test
+    public void aRequestWithoutParamsCarriesNoSummary() throws Exception {
+        startEndpoint();
+        HttpResponse<String> response = postOperation("echo_test", endpoint.getSecret(),
+                "{\"project-key\":\"proj1\"}");
+        assertEquals(200, response.statusCode());
+        assertNull(listener.calls.get(0).requestSummary(),
+                "no params means no summary (the transcript row keeps the bare outcome)");
     }
 
     @Test
@@ -107,6 +137,8 @@ public class AutomationInstanceEndpointTest {
         // The request body carried "project-key":"proj1": a null key proves the body was
         // not read or parsed on the unauthorized path (secret check runs first).
         assertNull(listener.calls.get(0).projectKey());
+        assertNull(listener.calls.get(0).requestSummary(),
+                "the unauthorized path never parses the body, so there is no summary");
     }
 
     @Test
@@ -497,15 +529,17 @@ public class AutomationInstanceEndpointTest {
         }
     }
 
-    private record Call(String operationId, String projectKey, String outcome, long durationMs) {
+    private record Call(String operationId, String projectKey, String outcome, long durationMs,
+                        String requestSummary) {
     }
 
     private static class RecordingListener implements AutomationInstanceEndpoint.OperationCallListener {
         private final List<Call> calls = new ArrayList<>();
 
         @Override
-        public void onCall(String operationId, String projectKey, String outcome, long durationMs) {
-            calls.add(new Call(operationId, projectKey, outcome, durationMs));
+        public void onCall(String operationId, String projectKey, String outcome, long durationMs,
+                           String requestSummary) {
+            calls.add(new Call(operationId, projectKey, outcome, durationMs, requestSummary));
         }
     }
 

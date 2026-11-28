@@ -44,9 +44,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Tests the placement validator, the geometry truth of the agent placement
- * protocol: an algorithm node occupies its cached footprint expanded by the
- * hard 1-cell border (the expansion is inclusive, so touching the border
- * already collides), notes (text-box canvas notes and comment nodes) are
+ * protocol: an algorithm node occupies its cached footprint (a candidate
+ * collides only when it shares at least one cell with an occupant - the
+ * 1-empty-cell spacing between nodes is the layout convention, not a
+ * validation rule), notes (text-box canvas notes and comment nodes) are
  * validated only against other notes with unexpanded rects, and occupants
  * carry the graph's alias ids.
  */
@@ -169,22 +170,23 @@ class PlacementValidatorTest {
     }
 
     @Test
-    void touchingTheBorderCollides() {
+    void touchingWithoutSharingACellIsFree() {
         JIPipeProject project = newProject();
         UUID compartmentUUID = onlyCompartmentUUID(project);
         addNode(project, compartmentUUID, NARROW_NODE_ID, 0, 0);
         NodeFootprintCache cache = new NodeFootprintCache();
         int footprintWidth = cache.footprintOf(infoOf(NARROW_NODE_ID)).width;
         // The candidate's left edge sits exactly on the node's right edge: the
-        // rects touch but share no cell. Only the inclusive 1-cell border makes
-        // this a collision.
+        // rects touch but share no cell. The validator is a pure overlap check
+        // (the 1-empty-cell spacing is the layout convention, not a rule);
+        // touching placements stay legal.
         GridRect candidate = new GridRect(footprintWidth, 0, footprintWidth, NodeFootprintCache.FOOTPRINT_GRID_HEIGHT);
 
         PlacementValidator.Verdict verdict = new PlacementValidator(cache)
                 .validate(project.getGraph(), compartmentUUID, candidate, false);
 
-        assertFalse(verdict.free(), "the border is inclusive: a candidate touching it must collide");
-        assertEquals(1, verdict.occupants().size(), "exactly the neighbor must block");
+        assertTrue(verdict.free(), "rects that share no cell must be free");
+        assertTrue(verdict.occupants().isEmpty(), "a free verdict must carry no occupants");
     }
 
     @Test
@@ -227,8 +229,8 @@ class PlacementValidatorTest {
         PlacementValidator.Occupant occupant = verdict.occupants().get(0);
         assertEquals(placedProject.getGraph().getAliasIdOf(narrow), occupant.nodeId(),
                 "the occupant id must be the graph's alias id");
-        assertEquals(new GridRect(5, 7, narrowWidth, NodeFootprintCache.FOOTPRINT_GRID_HEIGHT).expandedBy(1),
-                occupant.rect(), "the occupant rect must be the cached footprint expanded by the border");
+        assertEquals(new GridRect(5, 7, narrowWidth, NodeFootprintCache.FOOTPRINT_GRID_HEIGHT),
+                occupant.rect(), "the occupant rect must be the cached footprint at the stored location");
 
         // A wide-slot node blocks a spot a narrow node does not: the same
         // candidate one clear cell right of the node at the origin.

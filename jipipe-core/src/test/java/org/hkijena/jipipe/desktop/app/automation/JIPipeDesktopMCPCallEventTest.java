@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -63,7 +64,7 @@ class JIPipeDesktopMCPCallEventTest {
     void onCallFiresTheEventWithTheFullPayload() throws InterruptedException {
         JIPipeDesktopMCPIntegration integration = JIPipeDesktopMCPIntegration.getOrCreate();
         long before = System.currentTimeMillis();
-        integration.onCall("add_node", "project-key", "ok", 120);
+        integration.onCall("add_node", "project-key", "ok", 120, "{\"node-type-id\":\"plot-table:plot-histogram\"}");
 
         MCPCallEvent event = EVENTS.poll(10, TimeUnit.SECONDS);
         assertNotNull(event, "onCall must fire a call event");
@@ -72,16 +73,19 @@ class JIPipeDesktopMCPCallEventTest {
         assertEquals("ok", event.getOutcome());
         assertEquals(120, event.getDurationMs());
         assertTrue(event.getTimestamp() >= before, "the timestamp must be set");
+        assertEquals("{\"node-type-id\":\"plot-table:plot-histogram\"}", event.getRequestSummary(),
+                "the event must carry the request summary (the transcript row's payload)");
     }
 
     @Test
     void refusedOutcomesFireToo() throws InterruptedException {
         JIPipeDesktopMCPIntegration integration = JIPipeDesktopMCPIntegration.getOrCreate();
-        integration.onCall("set_parameter", "project-key", "refused", 3);
+        integration.onCall("set_parameter", "project-key", "refused", 3, null);
 
         MCPCallEvent event = EVENTS.poll(10, TimeUnit.SECONDS);
         assertNotNull(event, "a refused dispatch must fire the event as well");
         assertEquals("set_parameter", event.getOperationId());
         assertEquals("refused", event.getOutcome());
+        assertNull(event.getRequestSummary(), "a call without a summary carries null");
     }
 }

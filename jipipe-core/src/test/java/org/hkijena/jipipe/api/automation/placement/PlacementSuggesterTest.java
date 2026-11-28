@@ -152,7 +152,7 @@ class PlacementSuggesterTest {
                         project.getGraph().getAliasIdOf(reference), null);
 
         assertEquals(new GridPos(0, referenceY + NodeFootprintCache.FOOTPRINT_GRID_HEIGHT
-                + PlacementValidator.HARD_BORDER_CELLS + 1), suggestion.pos(),
+                + 1), suggestion.pos(),
                 "the suggestion must continue the chain below the reference");
         assertTrue(suggestion.reason().contains(project.getGraph().getAliasIdOf(reference)),
                 "the reason must name the reference, got: " + suggestion.reason());
@@ -176,7 +176,7 @@ class PlacementSuggesterTest {
                         project.getGraph().getAliasIdOf(reference), null);
 
         assertEquals(new GridPos(0, NodeFootprintCache.FOOTPRINT_GRID_HEIGHT
-                + PlacementValidator.HARD_BORDER_CELLS + 1), suggestion.pos(),
+                + 1), suggestion.pos(),
                 "the suggestion must continue the chain below the reference");
         assertTrue(suggestion.reason().contains(project.getGraph().getAliasIdOf(reference)),
                 "the reason must name the reference, got: " + suggestion.reason());
@@ -193,7 +193,7 @@ class PlacementSuggesterTest {
                 .suggest(project.getGraph(), compartmentUUID, newFootprint(),
                         project.getGraph().getAliasIdOf(reference), null);
 
-        assertEquals(new GridPos(0, NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + PlacementValidator.HARD_BORDER_CELLS + 1),
+        assertEquals(new GridPos(0, NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + 1),
                 suggestion.pos(), "without a connected neighbor the suggestion must go below the reference");
         assertTrue(suggestion.reason().contains(project.getGraph().getAliasIdOf(reference)),
                 "the reason must name the reference, got: " + suggestion.reason());
@@ -206,16 +206,16 @@ class PlacementSuggesterTest {
         JIPipeGraphNode reference = addNode(project, compartmentUUID, NARROW_NODE_ID, 0, 0);
         // Occupy the spot below the reference and the next free row after it:
         // the walk must step past both blockers row by row.
-        int firstBlockerY = NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + PlacementValidator.HARD_BORDER_CELLS + 1;
+        int firstBlockerY = NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + 1;
         addNode(project, compartmentUUID, NARROW_NODE_ID, 0, firstBlockerY);
-        int secondBlockerY = firstBlockerY + NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + PlacementValidator.HARD_BORDER_CELLS;
+        int secondBlockerY = firstBlockerY + NodeFootprintCache.FOOTPRINT_GRID_HEIGHT;
         addNode(project, compartmentUUID, NARROW_NODE_ID, 0, secondBlockerY);
 
         PlacementSuggester.Suggestion suggestion = new PlacementSuggester()
                 .suggest(project.getGraph(), compartmentUUID, newFootprint(),
                         project.getGraph().getAliasIdOf(reference), null);
 
-        int expectedY = secondBlockerY + NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + PlacementValidator.HARD_BORDER_CELLS;
+        int expectedY = secondBlockerY + NodeFootprintCache.FOOTPRINT_GRID_HEIGHT;
         assertEquals(new GridPos(0, expectedY), suggestion.pos(),
                 "the walk must skip the occupied rows below the reference and land on the first free row");
         assertTrue(suggestion.reason().contains(project.getGraph().getAliasIdOf(reference)),
@@ -260,7 +260,6 @@ class PlacementSuggesterTest {
     @Test
     void suggestionIsAlwaysFree() {
         int width = footprintWidth();
-        int border = PlacementValidator.HARD_BORDER_CELLS;
 
         // A -> reference -> successor, with every default candidate blocked:
         // right of the predecessor, left of the successor, and the row below
@@ -275,9 +274,9 @@ class PlacementSuggesterTest {
         JIPipeGraphNode successor = addNode(project, compartmentUUID, NARROW_NODE_ID, successorX, 0);
         project.getGraph().connect(predecessor.getOutputSlots().get(0), reference.getInputSlots().get(0));
         project.getGraph().connect(reference.getOutputSlots().get(0), successor.getInputSlots().get(0));
-        addNode(project, compartmentUUID, NARROW_NODE_ID, width + border + 1, 0);
-        addNode(project, compartmentUUID, NARROW_NODE_ID, successorX - (width + border + 1), 0);
-        int belowY = referenceY + NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + border + 1;
+        addNode(project, compartmentUUID, NARROW_NODE_ID, width + 1, 0);
+        addNode(project, compartmentUUID, NARROW_NODE_ID, successorX - (width + 1), 0);
+        int belowY = referenceY + NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + 1;
         addNode(project, compartmentUUID, NARROW_NODE_ID, 0, belowY);
 
         PlacementValidator validator = new PlacementValidator(new NodeFootprintCache());
@@ -285,7 +284,7 @@ class PlacementSuggesterTest {
                 .suggest(project.getGraph(), compartmentUUID, newFootprint(),
                         project.getGraph().getAliasIdOf(reference), null);
 
-        int expectedY = belowY + NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + border;
+        int expectedY = belowY + NodeFootprintCache.FOOTPRINT_GRID_HEIGHT;
         assertEquals(new GridPos(0, expectedY), suggestion.pos(),
                 "with all default candidates blocked the walk must step down to the first free row");
         GridRect suggestedRect = new GridRect(suggestion.pos().x(), suggestion.pos().y(),
@@ -298,7 +297,7 @@ class PlacementSuggesterTest {
         PlacementSuggester.Suggestion above = new PlacementSuggester()
                 .suggest(project.getGraph(), compartmentUUID, newFootprint(),
                         project.getGraph().getAliasIdOf(reference), "above");
-        assertEquals(new GridPos(0, referenceY - (NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + border + 1)), above.pos(),
+        assertEquals(new GridPos(0, referenceY - (NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + 1)), above.pos(),
                 "the preferred side above must anchor at the reference");
         GridRect aboveRect = new GridRect(above.pos().x(), above.pos().y(),
                 newFootprint().width(), newFootprint().height());
@@ -315,8 +314,8 @@ class PlacementSuggesterTest {
         PlacementSuggester.Suggestion contentEdge = new PlacementSuggester()
                 .suggest(edgeProject.getGraph(), edgeUUID, newFootprint(), null, null);
         assertEquals(new GridPos(0,
-                NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + 2 * PlacementValidator.HARD_BORDER_CELLS), contentEdge.pos(),
-                "the content edge must sit below the placed nodes, left-aligned with the content");
+                NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + 1), contentEdge.pos(),
+                "the content edge must sit one empty cell below the placed nodes, left-aligned with the content");
         assertTrue(contentEdge.reason().contains("below the placed nodes"),
                 "the reason must say it continues below the content, got: " + contentEdge.reason());
         GridRect edgeRect = new GridRect(contentEdge.pos().x(), contentEdge.pos().y(),

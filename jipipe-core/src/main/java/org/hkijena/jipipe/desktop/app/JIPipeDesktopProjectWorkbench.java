@@ -993,9 +993,12 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
     /**
      * Records one MCP operation dispatch attempt in the project's current
      * session transcript: an {@link AcpTranscriptEntryType#MCP_CALL} entry
-     * whose tool name is the operation id, whose text is the outcome line,
-     * and whose status carrier maps the dispatch outcome ("ok" completed,
-     * everything else failed) so the row never renders a finished call as
+     * whose tool name is the operation id, whose text is the outcome line
+     * plus the compact request summary (what the agent called with; the
+     * ground truth when an exported transcript is used to debug agent
+     * mistakes), and whose status carrier maps the dispatch outcome ("ok"
+     * completed, everything else failed) so the row never renders a finished
+     * call as
      * "Running". Only this window's project is recorded (the event's project
      * key against this window's session id), and only when a session is
      * current - calls with no open session stay in the MCP operation log and
@@ -1011,7 +1014,10 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
                 .equals(((JIPipeDesktopProjectWindow) getWindow()).getSessionId().toString())) {
             return;
         }
-        String text = event.getOutcome() + " (" + event.getDurationMs() + " ms)";
+        String outcomeLine = event.getOutcome() + " (" + event.getDurationMs() + " ms)";
+        String text = event.getRequestSummary() != null
+                ? outcomeLine + " " + event.getRequestSummary()
+                : outcomeLine;
         String status = "ok".equals(event.getOutcome()) ? "completed" : "failed";
         SwingUtilities.invokeLater(() -> {
             AcpSessionRecord record = getCurrentAcpSessionRecord();

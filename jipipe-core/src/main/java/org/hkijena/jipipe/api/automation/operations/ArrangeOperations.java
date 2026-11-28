@@ -10,7 +10,6 @@ import org.hkijena.jipipe.api.automation.AutomationOperationCategory;
 import org.hkijena.jipipe.api.automation.AutomationSchemaSpec;
 import org.hkijena.jipipe.api.automation.JIPipeAutomationAPI;
 import org.hkijena.jipipe.api.automation.placement.NodeFootprintCache;
-import org.hkijena.jipipe.api.automation.placement.PlacementValidator;
 import org.hkijena.jipipe.api.data.JIPipeDataSlot;
 import org.hkijena.jipipe.api.nodes.JIPipeGraph;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
@@ -56,11 +55,11 @@ public class ArrangeOperations {
      * The pure gap, in grid cells, between a node's border-expanded footprint
      * and the next node in the same direction. The column and row strides are
      * computed per compartment: the widest and tallest arranged node footprint
-     * plus the placement protocol's 1-cell hard border plus this gap. 3 cells
-     * (75 px) is a whole-cell gap that keeps arranged nodes visually separated
-     * beyond the mandatory border.
+     * plus this gap. 1 cell (25 px) is the layout convention's empty cell
+     * between nodes (the same spacing the placement suggester and the UI's
+     * own auto-layout use).
      */
-    private static final int BASE_GAP_CELLS = 3;
+    private static final int BASE_GAP_CELLS = 1;
 
     /**
      * Distance of the first column and row from the canvas origin.
@@ -98,8 +97,8 @@ public class ArrangeOperations {
             return "Arrange the algorithm nodes of a WHOLE COMPARTMENT into vertical topological layers (JIPipe's layout "
                     + "convention: the chain flows downward - each layer is a row) and return the proposed positions "
                     + "(grid cells, 1 cell = 25 px). The column and row spacing adapts to the compartment's actual node "
-                    + "footprints: the widest and tallest arranged node plus a 1-cell border and a gap, so nodes never "
-                    + "overlap. This rewrites every stored position: do not use it to fix a single "
+                    + "footprints: the widest and tallest arranged node plus the 1-empty-cell layout convention gap, so "
+                    + "nodes never overlap. This rewrites every stored position: do not use it to fix a single "
                     + "node - move_node places one node. PREVIEW BY DEFAULT: nothing is written unless apply is true - "
                     + "an apply records the previous positions in the undo history, but inspect the proposal first. "
                     + "Canvas notes and comments are "
@@ -159,8 +158,8 @@ public class ArrangeOperations {
 
             // Adaptive spacing: the strides make room for the compartment's
             // actual node footprints (the widest arranged node defines the
-            // column stride, the tallest the row stride) plus the placement
-            // protocol's 1-cell hard border plus the base gap. Everything is
+            // column stride, the tallest the row stride) plus the 1-empty-cell
+            // layout convention gap. Everything is
             // in grid cells, the unit of the stored node UI locations (the
             // same unit the placement validator reads), so a wide slot-heavy
             // node can no longer overlap its neighbor, and the previous fixed
@@ -179,8 +178,8 @@ public class ArrangeOperations {
                 maxWidthCells = Math.max(maxWidthCells, footprint.width);
                 maxHeightCells = Math.max(maxHeightCells, footprint.height);
             }
-            int columnSpacing = maxWidthCells + PlacementValidator.HARD_BORDER_CELLS + BASE_GAP_CELLS;
-            int rowSpacing = maxHeightCells + PlacementValidator.HARD_BORDER_CELLS + BASE_GAP_CELLS;
+            int columnSpacing = maxWidthCells + BASE_GAP_CELLS;
+            int rowSpacing = maxHeightCells + BASE_GAP_CELLS;
 
             boolean apply = params.has("apply") && params.get("apply").asBoolean();
             Map<JIPipeGraphNode, Integer> depths = computeDepths(graph, nodes);

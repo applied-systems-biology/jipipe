@@ -453,6 +453,10 @@ the "find matching node" flow drops the next node below the output
 (`placeCursorBelowOutput`), and the auto-layout arranges topological layers as rows
 (`rearrangeSugiyamaVertical`). Everything the automation layer does must agree:
 
+- The spacing convention is **1 empty grid cell between nodes** (25 px at 100% zoom; ruling
+  2026-11-28). The placement suggester leaves exactly that gap below/beside the anchor, the
+  validator is a pure overlap check (spacing is a convention, not a validation rule), and
+  `arrange_nodes` strides are the max footprint plus the 1-cell convention gap.
 - The placement suggester's default walk continues the chain downward (below the reference, skipping
   occupied rows); its content-edge fallback proposes the first free row below the content.
 - `arrange_nodes` maps topological depth to rows (siblings spread along the column axis).

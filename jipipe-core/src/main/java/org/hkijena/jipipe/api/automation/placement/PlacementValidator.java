@@ -29,12 +29,15 @@ import java.util.UUID;
  * The geometry truth of the agent placement protocol: decides whether a
  * tested grid spot is free.
  * An algorithm node occupies its {@link NodeFootprintCache} footprint at its
- * stored location, expanded by the hard {@link #HARD_BORDER_CELLS}-cell
- * border (the expansion is inclusive: touching the border already collides).
+ * stored location; a candidate collides exactly when it shares at least one
+ * cell with an occupant. The spacing between nodes is the layout convention
+ * (1 empty grid cell; the suggester and the agent-facing docs carry it), not
+ * a validation rule: users place touching nodes in the UI, and agents may
+ * too.
  * Notes (text-box canvas notes and comment nodes, the same set
  * <code>ArrangeOperations</code> excludes from the layout) are validated only
  * against other notes: a note candidate ignores algorithm nodes and vice
- * versa, and note-vs-note uses the unexpanded rects. A text-box note's rect
+ * versa. A text-box note's rect
  * is its declared grid-width/grid-height; a comment node's rect comes from
  * the footprint cache. Nodes without a stored location in the target
  * compartment have no placed rect and never block.
@@ -43,14 +46,6 @@ import java.util.UUID;
  * verdict path itself is stateless and needs no EDT.
  */
 public class PlacementValidator {
-
-    /**
-     * The hard border around every algorithm node, in grid cells.
-     * The occupied rect is the footprint expanded by this many cells, and the
-     * expansion is inclusive: a candidate that only touches the border already
-     * collides.
-     */
-    public static final int HARD_BORDER_CELLS = 1;
 
     private final NodeFootprintCache footprintCache;
 
@@ -131,7 +126,7 @@ public class PlacementValidator {
 
     /**
      * Returns the occupied rect of an algorithm node: the cached footprint
-     * expanded by the hard border.
+     * at the stored location.
      *
      * @param node     the algorithm node
      * @param location the stored grid location
@@ -139,7 +134,7 @@ public class PlacementValidator {
      */
     private GridRect algorithmRect(JIPipeGraphNode node, Point location) {
         Dimension footprint = footprintCache.footprintOf(node.getInfo());
-        return new GridRect(location.x, location.y, footprint.width, footprint.height).expandedBy(HARD_BORDER_CELLS);
+        return new GridRect(location.x, location.y, footprint.width, footprint.height);
     }
 
     /**

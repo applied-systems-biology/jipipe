@@ -318,7 +318,7 @@ public class PlaceNodeOperationTest {
     /**
      * A colliding tester call returns status collides with the occupant
      * list: the neighbor's alias id and its exact occupied rect (the
-     * footprint expanded by the hard border).
+     * footprint at the stored location).
      */
     @Test
     void collidesReturnsOccupants() {
@@ -336,12 +336,12 @@ public class PlaceNodeOperationTest {
         assertEquals(project.getGraph().getAliasIdOf(neighbor), occupants.get(0).path("nodeId").asText(),
                 "the occupant id must be the graph's alias id");
         int width = narrowFootprintWidth();
-        assertEquals(new GridRect(0, 0, width, NodeFootprintCache.FOOTPRINT_GRID_HEIGHT).expandedBy(1),
+        assertEquals(new GridRect(0, 0, width, NodeFootprintCache.FOOTPRINT_GRID_HEIGHT),
                 new GridRect(occupants.get(0).path("rect").path("x").asInt(),
                         occupants.get(0).path("rect").path("y").asInt(),
                         occupants.get(0).path("rect").path("width").asInt(),
                         occupants.get(0).path("rect").path("height").asInt()),
-                "the occupant rect must be the footprint expanded by the border");
+                "the occupant rect must be the footprint at the stored location");
         assertEquals(1, compartmentNodes(project, compartmentUUID).size(),
                 "the tester phase must not write anything");
     }
@@ -541,9 +541,9 @@ public class PlaceNodeOperationTest {
                 nearPosition(referenceId, "right"), false, false, null, null);
 
         assertEquals("free", response.path("status").asText());
-        int expectedX = narrowFootprintWidth() + 2;
+        int expectedX = narrowFootprintWidth() + 1;
         assertEquals(expectedX, response.path("position").path("requested").path("x").asInt(),
-                "the requested position is the suggester's spot right of the anchor");
+                "the requested position is the suggester's spot right of the anchor (1 empty cell)");
         assertEquals(0, response.path("position").path("requested").path("y").asInt());
         assertEquals(expectedX, response.path("position").path("final").path("x").asInt());
         assertEquals(expectedX, response.path("suggestion").path("x").asInt(),
@@ -555,11 +555,11 @@ public class PlaceNodeOperationTest {
 
         // An unknown side value is ignored: the suggester's default order
         // applies (a lone reference has no neighbors, so the spot goes below;
-        // the reference sits at (0, 0): 0 + 3 rows + border + 1 clear cell)
+        // the reference sits at (0, 0): 0 + 3 rows + the 1-empty-cell gap)
         ObjectNode unknownSide = testPlace(ctx, compartmentUUID.toString(),
                 nearPosition(referenceId, "diagonal"), false, false, null, null);
         assertEquals(0, unknownSide.path("position").path("final").path("x").asInt());
-        assertEquals(5, unknownSide.path("position").path("final").path("y").asInt(),
+        assertEquals(4, unknownSide.path("position").path("final").path("y").asInt(),
                 "the unknown side falls back to the default walk below the reference");
     }
 
@@ -638,6 +638,63 @@ public class PlaceNodeOperationTest {
         assertEquals(0, compartmentNodes(project, UUID.fromString(compartmentKey)).size(),
                 "the refused request must not place a node");
         assertTrue(access.modifiedCompartments.isEmpty(), "nothing is written");
+    }
+
+    /**
+     * The canvas race contract (the field bug behind "the node rendered at
+     * the canvas origin"): the graph change event of an automation add fires
+     * SYNCHRONOUSLY while the node is inserted, and the open compartment
+     * canvas reacts inside that event by creating the node UI. When the UI
+     * is created, the stored location must already be set - otherwise the
+     * canvas finds no location and auto-places the node at the graph editor
+     * cursor (the canvas top left for an untouched canvas). The location
+     * write after the event fires nothing, so the UI would stay at the
+     * cursor until the next graph change re-snaps it; the last node added
+     * never gets that re-sync.
+     */
+    @Test
+    void theAddEventSeesTheStoredLocation() {
+        JIPipeProject project = newProject();
+        AutomationContext ctx = createContext(project);
+        String compartmentKey = compartmentUUID(project).toString();
+        List<Point> locationsAtEvent = new ArrayList<>();
+        project.getGraph().getGraphChangedEventEmitter().subscribe(event -> {
+            for (JIPipeGraphNode node : event.getGraph().getGraphNodes()) {
+                locationsAtEvent.add(node.getNodeUILocationWithin(compartmentKey));
+            }
+        });
+
+        JIPipeAutomationAPI.addNode(ctx, compartmentKey, NARROW_NODE_ID, 5, 7);
+
+        assertEquals(1, locationsAtEvent.size(), "exactly one graph change event must have fired");
+        assertEquals(new Point(5, 7), locationsAtEvent.get(0),
+                "the stored location must already be set when the graph change event fires:"
+                        + " the canvas creates the node UI inside that event");
+    }
+
+    /**
+     * The same canvas race contract for the note creation path: the note's
+     * stored location must be set before the graph change event fires.
+     */
+    @Test
+    void theNoteCreationEventSeesTheStoredLocation() {
+        JIPipeProject project = newProject();
+        AutomationContext ctx = createContext(project);
+        String compartmentKey = compartmentUUID(project).toString();
+        List<Point> locationsAtEvent = new ArrayList<>();
+        project.getGraph().getGraphChangedEventEmitter().subscribe(event -> {
+            for (JIPipeGraphNode node : event.getGraph().getGraphNodes()) {
+                locationsAtEvent.add(node.getNodeUILocationWithin(compartmentKey));
+            }
+        });
+
+        ObjectNode result = JIPipeAutomationAPI.createNote(ctx, compartmentKey, "comment",
+                "Note", null, 2, 3, null, null);
+        assertFalse(result.has("error"), () -> "the note must be created: " + result);
+
+        assertEquals(1, locationsAtEvent.size(), "exactly one graph change event must have fired");
+        assertEquals(new Point(2, 3), locationsAtEvent.get(0),
+                "the stored location must already be set when the graph change event fires");
     }
 
     /**

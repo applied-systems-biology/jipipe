@@ -418,16 +418,16 @@ public class ArrangeOperationsTest {
     /**
      * The adaptive spacing: a compartment whose widest node is a wide
      * slot-heavy algorithm gets column and row strides that make room for the
-     * measured footprints plus the 1-cell hard border, so the border-expanded
+     * measured footprints plus the 1-empty-cell layout convention gap, so the
      * footprints of the arranged nodes are pairwise non-overlapping. The
-     * stride assertions pin the formula (max footprint cells + 1 border cell
-     * + 3-cell base gap, all in grid cells, the stored-location unit); they
+     * stride assertions pin the formula (max footprint cells + the 1-cell
+     * convention gap, all in grid cells, the stored-location unit); they
      * are what distinguishes the adaptive spacing from the previous fixed
      * 380/160 cell strides, under which the overlap check alone passes
      * vacuously.
      */
     @Test
-    void arrangeRespectsTheBorderWithWideNodes() {
+    void arrangeRespectsTheConventionWithWideNodes() {
         assumeTrue(hasNodeType(DUMMY_ALGORITHM_NODE_ID) && hasNodeType(WIDE_ALGORITHM_NODE_ID),
                 "node types not registered - skipping");
 
@@ -445,8 +445,8 @@ public class ArrangeOperationsTest {
         project.getGraph().connect(wide.getOutputSlots().get(0), second.getInputSlots().get(0));
 
         int wideWidth = new NodeFootprintCache().footprintOf(wide.getInfo()).width;
-        assertTrue(wideWidth + 1 + 3 < 380,
-                "fixture precondition: the wide node's footprint plus border and gap must be "
+        assertTrue(wideWidth + 1 < 380,
+                "fixture precondition: the wide node's footprint plus the convention gap must be "
                         + "a different (smaller) stride than the previous fixed 380, otherwise the "
                         + "stride assertions cannot distinguish adaptive from fixed spacing (got "
                         + wideWidth + " cells)");
@@ -462,34 +462,35 @@ public class ArrangeOperationsTest {
         assertNotNull(secondPosition, "the second successor must have a returned position");
 
         // The strides adapt to the widest and tallest arranged node footprint:
-        // max footprint cells + 1 border cell + 3-cell base gap. The wide node
+        // max footprint cells + the 1-empty-cell convention gap. The wide node
         // is the compartment's widest node; every node is 3 cells tall.
         // JIPipe's layout convention is vertical: topological depth maps to
         // rows (the depth stride makes room for the tallest footprint), and
         // same-depth nodes spread along the column axis (the sibling stride
         // makes room for the widest footprint).
-        assertEquals(wideWidth + 1 + 3, secondPosition.get("x").asInt() - firstPosition.get("x").asInt(),
-                "the sibling stride must make room for the widest footprint, the border, and the base gap");
-        assertEquals(NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + 1 + 3,
+        assertEquals(wideWidth + 1, secondPosition.get("x").asInt() - firstPosition.get("x").asInt(),
+                "the sibling stride must make room for the widest footprint plus the convention gap");
+        assertEquals(NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + 1,
                 Math.abs(firstPosition.get("y").asInt() - widePosition.get("y").asInt()),
-                "the depth stride must make room for the tallest footprint, the border, and the base gap");
+                "the depth stride must make room for the tallest footprint plus the convention gap");
 
         // The border-expanded footprints of all arranged nodes are pairwise
-        // non-overlapping (the invariant the adaptive spacing exists to keep)
+        // The footprints of all arranged nodes are pairwise non-overlapping
+        // (the invariant the adaptive spacing exists to keep)
         Map<String, GridRect> expandedRects = new HashMap<>();
         for (String alias : List.of(wideAlias, firstAlias, secondAlias)) {
             JsonNode position = returnedPosition(result, alias);
             JIPipeGraphNode node = project.getGraph().findNode(alias);
             Dimension footprint = new NodeFootprintCache().footprintOf(node.getInfo());
             expandedRects.put(alias, new GridRect(position.get("x").asInt(), position.get("y").asInt(),
-                    footprint.width, footprint.height).expandedBy(PlacementValidator.HARD_BORDER_CELLS));
+                    footprint.width, footprint.height));
         }
         List<String> aliases = new ArrayList<>(expandedRects.keySet());
         for (int i = 0; i < aliases.size(); i++) {
             for (int j = i + 1; j < aliases.size(); j++) {
                 assertFalse(expandedRects.get(aliases.get(i)).intersects(expandedRects.get(aliases.get(j))),
                         aliases.get(i) + " and " + aliases.get(j)
-                                + " must not overlap after border expansion: "
+                                + " must not overlap after the arrange: "
                                 + expandedRects.get(aliases.get(i)) + " vs " + expandedRects.get(aliases.get(j)));
             }
         }

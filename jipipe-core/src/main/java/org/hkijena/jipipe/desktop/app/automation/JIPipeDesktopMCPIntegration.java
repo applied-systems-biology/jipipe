@@ -997,7 +997,8 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
     // ── OperationCallListener ──
 
     @Override
-    public void onCall(String operationId, String projectKey, String outcome, long durationMs) {
+    public void onCall(String operationId, String projectKey, String outcome, long durationMs,
+                       String requestSummary) {
         // execute() incremented for calls that reached dispatch; the clamp keeps the
         // counter non-negative for outcomes that never dispatch (unauthorized, unknown).
         inFlight.updateAndGet(value -> Math.max(0, value - 1));
@@ -1012,7 +1013,7 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
         // The timestamp is the log entry's, so a log row and its transcript
         // line carry the same instant.
         CALL_EVENTS.emit(new MCPCallEvent(this, operationId, projectKey, outcome, durationMs,
-                timestamp));
+                timestamp, requestSummary));
     }
 
     /**
