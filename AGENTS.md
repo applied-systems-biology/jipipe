@@ -446,6 +446,22 @@ JIPipe exposes its automation operations to external agents over MCP (Model Cont
    excluded from the tool catalog)
 4. Fire events via `ctx.getEventBus().publish(...)` so connected clients are notified of changes
 
+### Layout convention: vertical (IMPORTANT)
+
+JIPipe workflows flow **vertically, top to bottom**. The UI's own behavior is the convention source:
+the "find matching node" flow drops the next node below the output
+(`placeCursorBelowOutput`), and the auto-layout arranges topological layers as rows
+(`rearrangeSugiyamaVertical`). Everything the automation layer does must agree:
+
+- The placement suggester's default walk continues the chain downward (below the reference, skipping
+  occupied rows); its content-edge fallback proposes the first free row below the content.
+- `arrange_nodes` maps topological depth to rows (siblings spread along the column axis).
+- Agent-facing texts (operation schemas, the provisioned `agents-block.md`) state the convention:
+  place each successive node of a chain below the previous one.
+
+Do not introduce placement or layout logic that prefers horizontal flow; an agent that lays a chain
+out left to right is a bug against this convention (2026-11-28 field repro).
+
 ## Progress system (6.0.0)
 
 Progress logging is store-based, in the `api/progress` package: [`JIPipeProgressLog`](jipipe-core/src/main/java/org/hkijena/jipipe/api/progress/JIPipeProgressLog.java)

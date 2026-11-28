@@ -21,5 +21,6 @@ Before you plan changes, load the 2-3 skills your request touches. opencode disc
 ### Rules
 
 - Read before you edit: inspect the affected nodes with query_graph and query_node; find_nodes locates nodes and get_node_docs explains a node type.
+- Layout convention: JIPipe workflows flow VERTICALLY, top to bottom. When you build a chain, place each successive node below the previous one (y grows, x stays), or follow the position suggestion the placement operations return. arrange_nodes re-lays a whole compartment into vertical layers. A left-to-right layout is wrong in JIPipe.
 - Your skills name the knowledge-base domains to search; call search_knowledge before answering a non-trivial question about JIPipe.
 - Validation: prefer pipelines whose intermediate and final results are visible: plots, overlays, exports. Numbers without a view are not validation; add the plot before you declare done.
