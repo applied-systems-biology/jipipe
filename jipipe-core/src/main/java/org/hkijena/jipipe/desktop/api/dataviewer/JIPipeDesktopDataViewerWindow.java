@@ -91,12 +91,12 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
      * rebuilt in {@link #rebuildUI()}.
      */
     private final JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar();
-    private final JPanel flexContent = new JPanel(new BorderLayout());
     /**
-     * The component attached to the content pane's NORTH: the toolbar stacked above the flex
-     * content. The focus view toggle hides this whole wrapper.
+     * The content flex row: the toolbar at NORTH and the dock panel at CENTER. Attached to the
+     * content pane's CENTER so the toolbar keeps the row slot where the ribbon was while the
+     * dock panel fills the remaining window height.
      */
-    private final JPanel topContent = UIUtils.boxVertical(toolBar, flexContent);
+    private final JPanel flexContent = new JPanel(new BorderLayout());
     private final JIPipeDesktopDockPanel dockPanel = new JIPipeDesktopDockPanel();
     private final JPanel contentPane = new JPanel(new BorderLayout());
     private final JToolBar staticStatusBar = new JToolBar();
@@ -211,8 +211,9 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         setContentPane(contentPane);
         dockPanel.setRightPanelWidth(350);
+        flexContent.add(toolBar, BorderLayout.NORTH);
         flexContent.add(dockPanel, BorderLayout.CENTER);
-        contentPane.add(topContent, BorderLayout.NORTH);
+        contentPane.add(flexContent, BorderLayout.CENTER);
 
         JPanel statusBar = new JPanel(new BorderLayout());
         statusBar.setOpaque(true);
@@ -259,10 +260,10 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
     private void updateFocusView() {
         if (toggleFocusView.isSelected()) {
             dockPanel.setHideToolbars(true);
-            topContent.setVisible(false);
+            toolBar.setVisible(false);
         } else {
             dockPanel.setHideToolbars(false);
-            topContent.setVisible(true);
+            toolBar.setVisible(true);
         }
         revalidate();
         repaint(50);
