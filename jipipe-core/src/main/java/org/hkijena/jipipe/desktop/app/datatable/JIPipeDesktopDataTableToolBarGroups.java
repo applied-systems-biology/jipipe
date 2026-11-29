@@ -14,7 +14,6 @@
 package org.hkijena.jipipe.desktop.app.datatable;
 
 import org.hkijena.jipipe.JIPipe;
-import org.hkijena.jipipe.api.data.JIPipeDataTable;
 import org.hkijena.jipipe.desktop.commons.components.project.JIPipeDesktopDataPreviewControlUI;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
@@ -23,8 +22,8 @@ import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
 import java.awt.Component;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Supplier;
 
 import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
@@ -46,14 +45,13 @@ public class JIPipeDesktopDataTableToolBarGroups {
      * Fit columns, Compact columns, the Previews toggle, and the Size control row.
      *
      * @param toolBar            the toolbar that receives the group
-     * @param tableSupplier      the displayed data table (source for the group's actions)
      * @param openAsTab          opens the current table in a new tab
      * @param openFilteredTable  opens the current filtered table in a new tab
      * @param fitColumns         fits the table columns to their contents
      * @param compactColumns     auto-sizes the columns to the default size
      * @param togglePreviews     runs after the previews setting was toggled (e.g. reload the table)
      */
-    public static void installToolBarGroups(JIPipeDesktopToolBar toolBar, Supplier<JIPipeDataTable> tableSupplier,
+    public static void installToolBarGroups(JIPipeDesktopToolBar toolBar,
                                             Runnable openAsTab, Runnable openFilteredTable, Runnable fitColumns,
                                             Runnable compactColumns, Runnable togglePreviews) {
         JIPipeDesktopToolBar.Group table = toolBar.getOrCreateGroup("table", "Table", Tier.TERTIARY);
@@ -78,9 +76,16 @@ public class JIPipeDesktopDataTableToolBarGroups {
     }
 
     /**
-     * Builds the {@code export} group (tier {@link Tier#SECONDARY}): one menu button whose items
-     * come from the given supplier (the Export bands' actions as menu items). Null entries are
-     * rendered as separators by this method itself, so callers hand in their items verbatim.
+     * Builds the {@code export} group (tier {@link Tier#SECONDARY}, order 2): exactly one menu
+     * button whose popup contains the union of the items of all contributors. The first caller
+     * on a fresh toolbar creates the Export menu button; every later caller appends its items
+     * to the same button's popup (after a separator), so hosts that merge contributors (the
+     * data viewer window adds its data and data table items, then the data table UI adds its
+     * table items) render one Export menu in contribution order.
+     * <p>
+     * Null entries mark band boundaries and are rendered as separators between the entries, so
+     * callers hand in their items verbatim. An item whose label and tooltip match an entry that
+     * is already in the popup is skipped instead of rendered twice.
      * <p>
      * Callers must re-call this method on every toolbar rebuild: the menu items bind to the
      * displayed table at call time.
@@ -90,17 +95,84 @@ public class JIPipeDesktopDataTableToolBarGroups {
      * @return the export menu action
      */
     public static JIPipeDesktopToolBarAction buildExportMenu(JIPipeDesktopToolBar toolBar, Supplier<List<JMenuItem>> exportItems) {
-        JIPipeDesktopToolBar.Group export = toolBar.getOrCreateGroup("export", "Export", Tier.SECONDARY);
-        List<Component> items = new ArrayList<>();
-        for (JMenuItem item : exportItems.get()) {
-            items.add(item != null ? item : new JPopupMenu.Separator());
+        JIPipeDesktopToolBar.Group export = toolBar.getOrCreateGroup("export", "Export", Tier.SECONDARY, 2);
+        JIPipeDesktopToolBarAction action = findExportMenuAction(export);
+        if (action == null) {
+            action = JIPipeDesktopToolBarAction.menuButton("Export",
+                    "Exports the data",
+                    JIPipe.RESOURCES.getIcon16("actions/document-export.png"));
+            export.addAction(action);
         }
-        JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.menuButton("Export",
-                "Exports the data",
-                JIPipe.RESOURCES.getIcon16("actions/document-export.png"),
-                items.toArray(new Component[0]));
-        export.addAction(action);
+        JPopupMenu menu = action.getPopupMenu();
+        boolean addedItem = false;
+        boolean pendingSeparator = false;
+        for (JMenuItem item : exportItems.get()) {
+            if (item == null) {
+                // Band boundary: materialized in front of the next item that is actually
+                // added, so a leading or trailing null does not leave a stray separator
+                if (!endsWithSeparator(menu) && !pendingSeparator) {
+                    pendingSeparator = true;
+                }
+            } else if (!containsMenuEntry(menu, item)) {
+                // The first item of a later contributor is separated from the previous
+                // contributor's items; items of the same contributor stay together
+                if (pendingSeparator || (!addedItem && !endsWithSeparator(menu))) {
+                    menu.addSeparator();
+                }
+                pendingSeparator = false;
+                menu.add(item);
+                addedItem = true;
+            }
+        }
         return action;
+    }
+
+    /**
+     * Returns the Export menu button of the given group: the first action item that owns a
+     * popup menu.
+     *
+     * @param export the export group
+     * @return the action, or null when no contributor created the menu yet
+     */
+    private static JIPipeDesktopToolBarAction findExportMenuAction(JIPipeDesktopToolBar.Group export) {
+        for (JIPipeDesktopToolBar.Item item : export.getItems()) {
+            if (item instanceof JIPipeDesktopToolBarAction action && action.getPopupMenu() != null) {
+                return action;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Returns whether the popup is empty or already ends with a separator, so the caller does
+     * not stack two separators or open the menu with one.
+     *
+     * @param menu the popup
+     * @return true when a separator must not be added at the end
+     */
+    private static boolean endsWithSeparator(JPopupMenu menu) {
+        int count = menu.getComponentCount();
+        return count == 0 || menu.getComponent(count - 1) instanceof JPopupMenu.Separator;
+    }
+
+    /**
+     * Returns whether the popup already contains an entry with the same label and tooltip (the
+     * user-visible identity of a menu entry): such an item is a duplicate and must not be
+     * rendered twice.
+     *
+     * @param menu the popup
+     * @param item the candidate item
+     * @return true when an identical entry is present
+     */
+    private static boolean containsMenuEntry(JPopupMenu menu, JMenuItem item) {
+        for (Component component : menu.getComponents()) {
+            if (component instanceof JMenuItem existing
+                    && Objects.equals(existing.getText(), item.getText())
+                    && Objects.equals(existing.getToolTipText(), item.getToolTipText())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

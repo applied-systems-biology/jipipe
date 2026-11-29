@@ -343,7 +343,6 @@ public class JIPipeDesktopExtendedDataTableUI extends JIPipeDesktopWorkbenchPane
      */
     public void buildToolBar(JIPipeDesktopToolBar toolBar) {
         JIPipeDesktopDataTableToolBarGroups.installToolBarGroups(toolBar,
-                this::getDataTable,
                 this::openTableInNewTab,
                 this::openFilteredTableInNewTab,
                 table::packAll,

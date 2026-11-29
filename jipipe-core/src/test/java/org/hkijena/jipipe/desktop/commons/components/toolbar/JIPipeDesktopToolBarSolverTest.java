@@ -104,4 +104,19 @@ class JIPipeDesktopToolBarSolverTest {
         int drawers = JIPipeDesktopToolBarSolver.solve(10, list, new GroupState[list.size()]);
         assertEquals(3, drawers);
     }
+
+    @Test
+    void deadEndReturnsSimulatedDrawerCountAndRevertsOutToExpanded() {
+        List<DegradableGroup> list = List.of(
+                new DegradableGroup(Tier.ANCHOR, 0, 400, 400),
+                new DegradableGroup(Tier.PRIMARY, 0, 300, 110));
+        GroupState[] out = new GroupState[list.size()];
+        // Impossible width: the ANCHOR alone exceeds it and no group can degrade further. The
+        // documented dead-end contract: the return is the drawer count the simulation reached
+        // while out is reverted to all EXPANDED, so consumers re-measure and detect the
+        // unrecoverable overflow
+        int drawers = JIPipeDesktopToolBarSolver.solve(10, list, out);
+        assertEquals(1, drawers);
+        assertArrayEquals(new GroupState[]{GroupState.EXPANDED, GroupState.EXPANDED}, out);
+    }
 }

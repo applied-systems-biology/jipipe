@@ -34,8 +34,8 @@ public class ImagePlusDataViewer extends JIPipeDesktopDataViewer {
     private final JIPipeDesktopLegacyImageViewer legacyImageViewer;
     /**
      * The legacy image viewer still builds a ribbon (its own migration follows in a later
-     * stage), so this viewer feeds it with an unattached internal ribbon: the viewer plugins'
-     * actions stay compiled while the toolbar row shows the window-level groups only.
+     * stage), so this viewer hosts the ribbon visibly above its content: interim until the
+     * stage-3/4 toolbar port brings the viewer plugins' actions to the toolbar row.
      */
     private final JIPipeDesktopRibbon ribbon = new JIPipeDesktopRibbon();
     private boolean panelSetupDone = false;
@@ -55,6 +55,9 @@ public class ImagePlusDataViewer extends JIPipeDesktopDataViewer {
     }
 
     private void initialize() {
+        // Interim until the stage-3/4 toolbar port: the legacy image viewer still builds a
+        // ribbon, so the viewer shows it above its content
+        add(ribbon, BorderLayout.NORTH);
         add(legacyImageViewer, BorderLayout.CENTER);
     }
 

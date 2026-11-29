@@ -355,10 +355,7 @@ public class JIPipeDesktopExtendedMultiDataTableUI extends JIPipeDesktopWorkbenc
      * @param toolBar the toolbar that receives the groups
      */
     public void buildToolBar(JIPipeDesktopToolBar toolBar) {
-        // The builder's tableSupplier is unused and this UI displays several tables, so it
-        // stays null here
         JIPipeDesktopDataTableToolBarGroups.installToolBarGroups(toolBar,
-                () -> null,
                 this::openTableInNewTab,
                 this::openFilteredTableInNewTab,
                 table::packAll,

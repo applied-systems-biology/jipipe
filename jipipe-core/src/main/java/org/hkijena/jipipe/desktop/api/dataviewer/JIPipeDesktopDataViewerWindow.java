@@ -26,6 +26,7 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchAccess;
 import org.hkijena.jipipe.desktop.app.commandbar.JIPipeDesktopCommandBar;
 import org.hkijena.jipipe.desktop.app.datatable.JIPipeDesktopDataTableRowJumper;
+import org.hkijena.jipipe.desktop.app.datatable.JIPipeDesktopDataTableToolBarGroups;
 import org.hkijena.jipipe.desktop.app.datatracer.JIPipeDesktopDataTracerUI;
 import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRun;
 import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRunSettings;
@@ -433,20 +434,30 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
                     this::refreshFromLocalCache));
         }
         if (dataBrowser != null) {
-            List<Component> exportItems = new ArrayList<>();
-            exportItems.add(UIUtils.createMenuItem("As files", "Exports the data as file(s) according to a custom-set name", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportAsFilesCustom));
-            exportItems.add(UIUtils.createMenuItem("Into directory", "Exports the data as file(s) into a directory using JIPipe's standard naming", JIPipe.RESOURCES.getIcon16("actions/folder-new.png"), this::exportAsFilesIntoDirectory));
-            if (dataTableBrowser != null) {
-                exportItems.add(null);
-                exportItems.add(UIUtils.createMenuItem("As *.zip", "Exports the data table into a *.zip file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportDataTableToZip));
-                exportItems.add(UIUtils.createMenuItem("Into directory", "Exports the data as file(s) into a directory using JIPipe's standard naming", JIPipe.RESOURCES.getIcon16("actions/folder-new.png"), this::exportDataTableToFolder));
-            }
-            toolBar.getOrCreateGroup("export", "Export", JIPipeDesktopToolBarSolver.Tier.SECONDARY, 2)
-                    .addAction(JIPipeDesktopToolBarAction.menuButton("Export",
-                            "Exports the displayed data",
-                            JIPipe.RESOURCES.getIcon16("actions/document-export.png"),
-                            exportItems.toArray(new Component[0])));
+            // Single-owner composition: the window contributes the first items to the one
+            // Export menu button; the data table UI appends its items on the same rebuild
+            JIPipeDesktopDataTableToolBarGroups.buildExportMenu(toolBar, this::createWindowExportMenuItems);
         }
+    }
+
+    /**
+     * Builds the window's export menu items: the data band for the displayed data and, for data
+     * tables, the data table band. The items open the one Export menu button that
+     * {@link JIPipeDesktopDataTableToolBarGroups#buildExportMenu} composes; the data table UI
+     * appends its items on the same rebuild.
+     *
+     * @return the export menu items (null entries become separators)
+     */
+    private List<JMenuItem> createWindowExportMenuItems() {
+        List<JMenuItem> exportItems = new ArrayList<>();
+        exportItems.add(UIUtils.createMenuItem("As files", "Exports the data as file(s) according to a custom-set name", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportAsFilesCustom));
+        exportItems.add(UIUtils.createMenuItem("Into directory", "Exports the data as file(s) into a directory using JIPipe's standard naming", JIPipe.RESOURCES.getIcon16("actions/folder-new.png"), this::exportAsFilesIntoDirectory));
+        if (dataTableBrowser != null) {
+            exportItems.add(null);
+            exportItems.add(UIUtils.createMenuItem("As *.zip", "Exports the data table into a *.zip file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportDataTableToZip));
+            exportItems.add(UIUtils.createMenuItem("Into directory", "Exports the data table as file(s) into a directory using JIPipe's standard naming", JIPipe.RESOURCES.getIcon16("actions/folder-new.png"), this::exportDataTableToFolder));
+        }
+        return exportItems;
     }
 
     private void traceData() {
