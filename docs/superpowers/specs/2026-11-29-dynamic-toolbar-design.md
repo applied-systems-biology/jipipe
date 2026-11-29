@@ -41,6 +41,9 @@ builds directly on the result.
 - Changes to the command bar (#1346), the search toolbars under table UIs, or any theming
   system.
 - The feature work of WI #1401 itself (filtering, sorting, view profiles).
+- Redesigning row navigation in the data viewer: the Row N/M control migrates as the plain
+  indicator it is today (the caret shown for it in the mockups was dropped by decision), and
+  WI #1401 owns any redesign of how row navigation works.
 
 ## Anti-goals (would make this a failure)
 
@@ -205,7 +208,7 @@ slot.
   exactly the pattern `rebuildUI()` uses today. All measurement and layout run on the EDT;
   the layout solver stays pure arithmetic, fed measured widths by a small adapter.
 - Standard groups of the data viewer window (from the inventory): Data (anchor: Previous,
-  Row N/M with the row-jump menu it currently lacks, Next), Cache (priority 1: Update cache
+  Row N/M as the plain indicator it is today, Next), Cache (priority 1: Update cache
   menu, Trace, Auto-refresh, Refresh; only when locally cached), Export (priority 2, one menu
   button: As files, Into directory, table ZIP, table directory, CSV/Excel, annotations as
   table), plus the active viewer's groups (table: Open as tab, Filter, Fit columns, Compact
