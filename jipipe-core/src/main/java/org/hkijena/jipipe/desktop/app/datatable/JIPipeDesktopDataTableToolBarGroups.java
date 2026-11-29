@@ -21,6 +21,7 @@ import org.hkijena.jipipe.plugins.settings.application.JIPipeGeneralDataApplicat
 import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
+import java.awt.BorderLayout;
 import java.awt.Component;
 import java.util.List;
 import java.util.Objects;
@@ -29,10 +30,10 @@ import java.util.function.Supplier;
 import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 
 /**
- * Shared builders for the data table toolbar groups (work item #1400). The data table UIs build
- * their Table and Export content through this class so the adaptive toolbar and the legacy ribbon
- * render the same actions: the runnables and the previews handling live here, the callers hand in
- * their action targets and export menu items.
+ * Shared builders for the data table toolbar groups and the data table bottom toolbar
+ * (work item #1400). The data table UIs build their Table and Export content and their
+ * bottom toolbar through this class: the runnables and the previews handling live here,
+ * the callers hand in their action targets, export menu items, and info labels.
  */
 public class JIPipeDesktopDataTableToolBarGroups {
 
@@ -42,18 +43,19 @@ public class JIPipeDesktopDataTableToolBarGroups {
 
     /**
      * Builds the {@code table} group (tier {@link Tier#TERTIARY}): Open as tab, Filter,
-     * Fit columns, Compact columns, the Previews toggle, and the Size control row.
+     * Fit columns, and Compact columns. The preview state controls (the Enable previews
+     * toggle and the Size control) are not part of the row: they live in the bottom toolbar
+     * of the extended data table UIs ({@link #createBottomToolBar}).
      *
-     * @param toolBar            the toolbar that receives the group
-     * @param openAsTab          opens the current table in a new tab
-     * @param openFilteredTable  opens the current filtered table in a new tab
-     * @param fitColumns         fits the table columns to their contents
-     * @param compactColumns     auto-sizes the columns to the default size
-     * @param togglePreviews     runs after the previews setting was toggled (e.g. reload the table)
+     * @param toolBar           the toolbar that receives the group
+     * @param openAsTab         opens the current table in a new tab
+     * @param openFilteredTable opens the current filtered table in a new tab
+     * @param fitColumns        fits the table columns to their contents
+     * @param compactColumns    auto-sizes the columns to the default size
      */
     public static void installToolBarGroups(JIPipeDesktopToolBar toolBar,
                                             Runnable openAsTab, Runnable openFilteredTable, Runnable fitColumns,
-                                            Runnable compactColumns, Runnable togglePreviews) {
+                                            Runnable compactColumns) {
         JIPipeDesktopToolBar.Group table = toolBar.getOrCreateGroup("table", "Table", Tier.TERTIARY);
         table.addAction(JIPipeDesktopToolBarAction.button("Open as tab",
                 "Opens the current table in a new tab",
@@ -67,12 +69,52 @@ public class JIPipeDesktopDataTableToolBarGroups {
         table.addAction(JIPipeDesktopToolBarAction.button("Compact columns",
                 "Auto-size columns to the default size",
                 JIPipe.RESOURCES.getIcon16("actions/zoom-fit-width.png"), compactColumns));
-        table.addAction(JIPipeDesktopToolBarAction.toggle("Enable previews",
+    }
+
+    /**
+     * Creates the bottom toolbar of the extended data table UIs: one row in the status bar
+     * convention of the data viewer window (a plain row with the info label at the leading
+     * edge and a flat control cluster at the trailing edge). The cluster holds the preview
+     * state controls that moved here from the toolbar row: the Enable previews toggle and
+     * the Size control, with their exact previous behavior. The bottom toolbar is always
+     * visible with the table: it is a status bar, not an adaptive row.
+     *
+     * @param infoLabel           the row count label: owned and updated by the caller
+     * @param afterPreviewsChange runs after the previews setting was toggled (e.g. reload the table)
+     * @return the bottom toolbar
+     */
+    public static JComponent createBottomToolBar(JLabel infoLabel, Runnable afterPreviewsChange) {
+        infoLabel.setBorder(UIUtils.createEmptyBorder(4));
+
+        JToolBar stateControlsBar = new JToolBar();
+        stateControlsBar.setFloatable(false);
+        stateControlsBar.setBorder(null);
+        stateControlsBar.setOpaque(false);
+        stateControlsBar.addSeparator();
+        stateControlsBar.add(createPreviewStateControls(afterPreviewsChange));
+
+        JPanel bottomToolBar = new JPanel(new BorderLayout());
+        bottomToolBar.add(infoLabel, BorderLayout.WEST);
+        bottomToolBar.add(stateControlsBar, BorderLayout.EAST);
+        return bottomToolBar;
+    }
+
+    /**
+     * Creates the preview state controls of the bottom toolbar: the Enable previews toggle
+     * followed by the Size control. Both keep their exact behavior from their time in the
+     * toolbar row: the toggle reads and writes the generate-cache-previews setting and runs
+     * the follow-up action, and the Size control edits the preview-size setting.
+     *
+     * @param afterPreviewsChange runs after the previews setting was toggled (e.g. reload the table)
+     * @return the controls as one component
+     */
+    public static Component createPreviewStateControls(Runnable afterPreviewsChange) {
+        JIPipeDesktopToolBarAction previewsToggle = JIPipeDesktopToolBarAction.toggle("Enable previews",
                 "Allows to toggle previews on and off",
                 JIPipe.RESOURCES.getIcon16("actions/zoom.png"),
                 isGenerateCachePreviews(),
-                toggle -> setGenerateCachePreviews(toggle.isSelected(), togglePreviews)));
-        table.add(new JIPipeDesktopToolBar.Item(createSizeControl()));
+                toggle -> setGenerateCachePreviews(toggle.isSelected(), afterPreviewsChange));
+        return UIUtils.boxHorizontal(previewsToggle.getFirstComponent(), createSizeControl());
     }
 
     /**
@@ -176,8 +218,8 @@ public class JIPipeDesktopDataTableToolBarGroups {
     }
 
     /**
-     * Returns whether cache previews are currently generated (shared by the toolbar toggle and
-     * the legacy ribbon toggle).
+     * Returns whether cache previews are currently generated (read by the bottom toolbar's
+     * Enable previews toggle).
      *
      * @return the previews setting
      */
@@ -186,8 +228,8 @@ public class JIPipeDesktopDataTableToolBarGroups {
     }
 
     /**
-     * Applies the previews toggle: writes the setting, then runs the follow-up action. Shared by
-     * the toolbar toggle and the legacy ribbon toggle.
+     * Applies the previews toggle: writes the setting, then runs the follow-up action. Shared
+     * by the bottom toolbar's Enable previews toggle.
      *
      * @param selected    the new toggle state
      * @param afterChange runs after the setting was written
@@ -198,8 +240,8 @@ public class JIPipeDesktopDataTableToolBarGroups {
     }
 
     /**
-     * Returns the Size control row: the label in front of the preview size control. Shared by the
-     * toolbar group and the legacy ribbon band.
+     * Returns the Size control row: the label in front of the preview size control. Part of
+     * the preview state controls of the bottom toolbar ({@link #createPreviewStateControls}).
      *
      * @return the component
      */

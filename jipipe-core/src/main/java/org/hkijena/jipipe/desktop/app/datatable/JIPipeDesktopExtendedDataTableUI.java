@@ -181,9 +181,9 @@ public class JIPipeDesktopExtendedDataTableUI extends JIPipeDesktopWorkbenchPane
             }
         });
 
-        // Add info label
-        infoLabel.setBorder(UIUtils.createEmptyBorder(4));
-        add(infoLabel, BorderLayout.SOUTH);
+        // Bottom toolbar: the info label at the leading edge and the preview state controls
+        // (moved here from the Table group of the adaptive toolbar) at the trailing edge
+        add(JIPipeDesktopDataTableToolBarGroups.createBottomToolBar(infoLabel, this::reloadTable), BorderLayout.SOUTH);
 
         // Menu/Toolbar: the search toolbar row stays below the toolbar; the adaptive toolbar
         // itself is hosted by the data viewer window (viewer embedding) or by this UI
@@ -346,8 +346,7 @@ public class JIPipeDesktopExtendedDataTableUI extends JIPipeDesktopWorkbenchPane
                 this::openTableInNewTab,
                 this::openFilteredTableInNewTab,
                 table::packAll,
-                () -> UIUtils.packDataTable(table),
-                this::reloadTable);
+                () -> UIUtils.packDataTable(table));
         JIPipeDesktopDataTableToolBarGroups.buildExportMenu(toolBar, this::createExportMenuItems);
     }
 

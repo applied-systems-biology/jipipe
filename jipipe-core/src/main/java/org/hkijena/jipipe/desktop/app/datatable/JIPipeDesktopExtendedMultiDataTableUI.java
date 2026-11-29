@@ -199,9 +199,9 @@ public class JIPipeDesktopExtendedMultiDataTableUI extends JIPipeDesktopWorkbenc
         // Search toolbar
         initializeToolbar(menuContainerPanel);
 
-        // Add info label
-        infoLabel.setBorder(UIUtils.createEmptyBorder(4));
-        add(infoLabel, BorderLayout.SOUTH);
+        // Bottom toolbar: the info label at the leading edge and the preview state controls
+        // (moved here from the Table group of the adaptive toolbar) at the trailing edge
+        add(JIPipeDesktopDataTableToolBarGroups.createBottomToolBar(infoLabel, this::reloadTable), BorderLayout.SOUTH);
     }
 
     private void showContextMenu(MouseEvent e) {
@@ -359,8 +359,7 @@ public class JIPipeDesktopExtendedMultiDataTableUI extends JIPipeDesktopWorkbenc
                 this::openTableInNewTab,
                 this::openFilteredTableInNewTab,
                 table::packAll,
-                () -> UIUtils.packDataTable(table),
-                this::reloadTable);
+                () -> UIUtils.packDataTable(table));
         JIPipeDesktopDataTableToolBarGroups.buildExportMenu(toolBar, this::createExportMenuItems);
     }
 

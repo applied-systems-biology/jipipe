@@ -1,11 +1,22 @@
 package org.hkijena.jipipe.desktop;
 
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.notifications.JIPipeNotificationInbox;
+import org.hkijena.jipipe.api.data.JIPipeData;import org.hkijena.jipipe.api.data.JIPipeDataTable;
+import org.hkijena.jipipe.api.project.JIPipeProject;
+import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
+import org.hkijena.jipipe.desktop.app.datatable.JIPipeDesktopExtendedDataTableUI;
+import org.hkijena.jipipe.desktop.app.datatable.JIPipeDesktopExtendedMultiDataTableUI;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver;
+import org.hkijena.jipipe.desktop.commons.components.tabs.JIPipeDesktopTabPane;
 import org.hkijena.jipipe.desktop.commons.theme.JIPipeDesktopUITheme;
+import org.hkijena.jipipe.plugins.cef.JIPipeCefClientService;
 import org.hkijena.jipipe.utils.ThemeUtils;
+import org.hkijena.jipipe.utils.data.OwningStore;
+import net.imagej.patcher.LegacyInjector;
+import org.scijava.Context;
 
 import javax.imageio.ImageIO;
 import javax.swing.*;
@@ -21,10 +32,13 @@ import java.util.List;
  * Dev tool that renders real UIs and captures them as PNGs. Not a test: a screenshot driver so
  * agents can look at the UIs they change. Run via:
  * <pre>
- * xvfb-run -a -s "-screen 0 1600x1200x24" java -cp \
+ * xvfb-run -a -s "-screen 0 1600x1200x24" java --add-opens=java.base/java.lang=ALL-UNNAMED -cp \
  *     jipipe-core/target/classes:jipipe-core/target/test-classes:$(cat cp.txt) \
  *     org.hkijena.jipipe.desktop.UITestScreenshotDriver &lt;mode&gt; &lt;output-dir&gt;
  * </pre>
+ * The add-opens flag is required: the data-table-ui mode boots the JIPipe runtime, whose
+ * ImageJ1 legacy patcher needs it (the Maven test run passes the same flag via the surefire
+ * argLine).
  * Modes are extensible: each mode writes its PNGs into the output directory and returns. The
  * capture renders the real component tree (theme, layout, and open popups included) into an
  * image via {@code printAll}: reading the X root window back is unreliable under Xvfb, and the
@@ -33,6 +47,13 @@ import java.util.List;
  * at their screen positions.
  */
 public final class UITestScreenshotDriver {
+
+    static {
+        // Arms the ImageJ1 legacy patcher before anything loads ij.* classes: the data
+        // table UI mode boots the JIPipe runtime, and this driver has no launcher session
+        // (the test suite arms the same patcher via its LauncherSessionListener)
+        LegacyInjector.preinit();
+    }
 
     private UITestScreenshotDriver() {
     }
@@ -58,6 +79,7 @@ public final class UITestScreenshotDriver {
             });
             switch (mode) {
                 case "toolbar" -> runToolbarMode(outputDir);
+                case "data-table-ui" -> runDataTableUIMode(outputDir);
                 default -> {
                     System.err.println("Unknown mode: " + mode);
                     exitCode = 2;
@@ -418,6 +440,147 @@ public final class UITestScreenshotDriver {
             for (Component child : container.getComponents()) {
                 invalidateTree(child);
             }
+        }
+    }
+
+    // ==================================================================
+    // Mode: data-table-ui (the extended data table UIs, work item #1400)
+    // ==================================================================
+
+    /**
+     * Renders the real {@link JIPipeDesktopExtendedDataTableUI} and the real
+     * {@link JIPipeDesktopExtendedMultiDataTableUI}, each with an empty data table, and
+     * captures a wide and a narrow window of both: the adaptive toolbar row (the slimmed
+     * Table group plus the Export menu), the search row, the table header, and the bottom
+     * toolbar with the info label and the preview state controls. The UIs are constructed
+     * against a stub workbench: their constructors need a workbench reference and a
+     * {@code Store<JIPipeDataTable>}, but the layout does not need a live project workbench.
+     * The info labels get a representative text in the exact format the UIs produce
+     * (rows plus selection count) to stress the narrow width.
+     */
+    private static void runDataTableUIMode(Path outputDir) throws Exception {
+        // The UIs read the application settings singleton (the Size control and the toggle
+        // state), which requires the JIPipe runtime
+        JIPipe.ensureInstance();
+        JFrame[] frameHolder = new JFrame[1];
+
+        SwingUtilities.invokeAndWait(() -> {
+            JIPipeDesktopExtendedDataTableUI ui = new JIPipeDesktopExtendedDataTableUI(
+                    new StubDesktopWorkbench(), new OwningStore<>(new JIPipeDataTable(JIPipeData.class)), false, false);
+            setRepresentativeInfoText(ui, "1234 rows, 12 selected");
+            JFrame frame = new JFrame("Data table UI screenshot driver");
+            // Undecorated: the X11 peer would paint its title bar over the top of the content
+            // (the frame reports no insets there), which corrupts the printAll capture
+            frame.setUndecorated(true);
+            frame.setLayout(new BorderLayout());
+            frame.add(ui, BorderLayout.CENTER);
+            frame.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+            frame.setLocation(50, 50);
+            frame.setVisible(true);
+            frameHolder[0] = frame;
+        });
+        applySizeAndSettle(frameHolder[0], 1200, 400);
+        capture(frameHolder[0], outputDir.resolve("data-table-wide.png"));
+        applySizeAndSettle(frameHolder[0], 520, 400);
+        capture(frameHolder[0], outputDir.resolve("data-table-narrow.png"));
+        SwingUtilities.invokeAndWait(() -> frameHolder[0].dispose());
+
+        SwingUtilities.invokeAndWait(() -> {
+            JIPipeDesktopExtendedMultiDataTableUI ui = new JIPipeDesktopExtendedMultiDataTableUI(
+                    new StubDesktopWorkbench(), List.of(new OwningStore<>(new JIPipeDataTable(JIPipeData.class))), false);
+            setRepresentativeInfoText(ui, "1234 rows across 3 tables, 12 selected");
+            JFrame frame = new JFrame("Data table UI screenshot driver");
+            frame.setUndecorated(true);
+            frame.setLayout(new BorderLayout());
+            frame.add(ui, BorderLayout.CENTER);
+            frame.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+            frame.setLocation(50, 50);
+            frame.setVisible(true);
+            frameHolder[0] = frame;
+        });
+        applySizeAndSettle(frameHolder[0], 1200, 400);
+        capture(frameHolder[0], outputDir.resolve("data-table-multi-wide.png"));
+        applySizeAndSettle(frameHolder[0], 520, 400);
+        capture(frameHolder[0], outputDir.resolve("data-table-multi-narrow.png"));
+        SwingUtilities.invokeAndWait(() -> frameHolder[0].dispose());
+    }
+
+    /**
+     * Sets the info label of a data table UI to a representative text: the label with the
+     * "N rows" text is found in the component tree (the UIs update it themselves; the driver
+     * only replaces the content with the same format a selection produces).
+     */
+    private static void setRepresentativeInfoText(Container container, String text) {
+        for (Component child : container.getComponents()) {
+            if (child instanceof JLabel label && label.getText() != null && label.getText().endsWith("rows")) {
+                label.setText(text);
+                return;
+            }
+            if (child instanceof Container nested) {
+                setRepresentativeInfoText(nested, text);
+            }
+        }
+    }
+
+    /**
+     * A stub workbench for the data table UI modes: the UIs only store the workbench
+     * reference during construction (the project-bound listeners need a project workbench,
+     * which this stub is not).
+     */
+    private static class StubDesktopWorkbench implements JIPipeDesktopWorkbench {
+        @Override
+        public JIPipeCefClientService getCefClientService() {
+            return null;
+        }
+
+        @Override
+        public JIPipeDesktopTabPane getDocumentTabPane() {
+            return null;
+        }
+
+        @Override
+        public Window getWindow() {
+            return null;
+        }
+
+        @Override
+        public boolean isProjectModified() {
+            return false;
+        }
+
+        @Override
+        public void setProjectModified(boolean oldModified) {
+
+        }
+
+        @Override
+        public void sendStatusBarText(String text) {
+
+        }
+
+        @Override
+        public Context getContext() {
+            return null;
+        }
+
+        @Override
+        public JIPipeNotificationInbox getNotificationInbox() {
+            return null;
+        }
+
+        @Override
+        public void showMessageDialog(String message, String title) {
+
+        }
+
+        @Override
+        public void showErrorDialog(String message, String title) {
+
+        }
+
+        @Override
+        public JIPipeProject getProject() {
+            return null;
         }
     }
 

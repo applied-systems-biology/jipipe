@@ -3,8 +3,11 @@ package org.hkijena.jipipe.desktop.commons.components.toolbar;
 import org.hkijena.jipipe.desktop.app.datatable.JIPipeDesktopDataTableToolBarGroups;
 import org.junit.jupiter.api.Test;
 
+import javax.swing.JButton;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
+import javax.swing.JToggleButton;
+import java.awt.Component;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -160,5 +163,38 @@ class JIPipeDesktopToolBarGroupCompositionTest {
         assertEquals(List.of("As files", "To CSV/Excel", "Open as table", "As ZIP", "As directory"),
                 menuLabels(action.getPopupMenu()));
         assertEquals(7, action.getPopupMenu().getComponentCount());
+    }
+
+    // ==================================================================
+    // Table group composition (work item #1400, bottom toolbar task: the
+    // preview state controls moved into the bottom toolbars)
+    // ==================================================================
+
+    @Test
+    void tableGroupHoldsOnlyTheFourRowActions() {
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+        JIPipeDesktopDataTableToolBarGroups.installToolBarGroups(toolBar, () -> {
+        }, () -> {
+        }, () -> {
+        }, () -> {
+        });
+
+        JIPipeDesktopToolBar.Group table = toolBar.getGroup("table");
+        assertEquals(Tier.TERTIARY, table.getTier());
+        assertEquals(4, table.getItems().size());
+
+        // The row holds exactly the four flat buttons: the preview state controls live in
+        // the bottom toolbar and must not return to the row
+        List<String> labels = new ArrayList<>();
+        for (JIPipeDesktopToolBar.Item value : table.getItems()) {
+            assertInstanceOf(JIPipeDesktopToolBarAction.class, value);
+            JIPipeDesktopToolBarAction tableAction = (JIPipeDesktopToolBarAction) value;
+            assertNull(tableAction.getPopupMenu());
+            Component component = tableAction.getFirstComponent();
+            assertInstanceOf(JButton.class, component);
+            assertFalse(component instanceof JToggleButton, "the previews toggle belongs in the bottom toolbar");
+            labels.add(((JButton) component).getText());
+        }
+        assertEquals(List.of("Open as tab", "Filter", "Fit columns", "Compact columns"), labels);
     }
 }
