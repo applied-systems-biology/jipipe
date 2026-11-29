@@ -26,7 +26,7 @@ import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewer;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchAccess;
 import org.hkijena.jipipe.desktop.app.JIPipeDummyWorkbench;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.plugins.imagejdatatypes.datatypes.ImagePlusData;
 import org.hkijena.jipipe.plugins.imagejdatatypes.util.ImageJUtils;
 import org.hkijena.jipipe.plugins.imageviewer.legacy.api.JIPipeDesktopLegacyImageViewerOverlay;
@@ -162,9 +162,15 @@ public class JIPipeDesktopLegacyImageViewer extends JPanel implements JIPipeDesk
         add(imageViewerPanel2D, BorderLayout.CENTER);
     }
 
-    public void buildRibbon(JIPipeDesktopRibbon ribbon) {
+    /**
+     * Adds the groups of the viewer (view, export) and of all plugins to the toolbar. Follows
+     * the toolbar lifecycle: callers clear the toolbar, call this method, then rebuild it.
+     *
+     * @param toolBar the toolbar
+     */
+    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
 
-        imageViewerPanel2D.buildRibbon(ribbon);
+        imageViewerPanel2D.buildToolBar(toolBar);
     }
 
     public void buildDock(JIPipeDesktopDockPanel dockPanel) {

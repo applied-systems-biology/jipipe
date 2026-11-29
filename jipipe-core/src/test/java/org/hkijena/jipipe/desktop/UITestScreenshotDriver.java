@@ -10,7 +10,9 @@ import org.hkijena.jipipe.api.parameters.JIPipeParameterCollection.ParameterChan
 import org.hkijena.jipipe.api.parameters.JIPipeParameterCollection.ParameterStructureChangedEventEmitter;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterCollection.ParameterUIChangedEventEmitter;
 import org.hkijena.jipipe.api.project.JIPipeProject;
+import org.hkijena.jipipe.desktop.app.JIPipeDesktopDummyWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
+import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewer;
 import org.hkijena.jipipe.desktop.app.datatable.JIPipeDesktopDataTableToolBarGroups;
 import org.hkijena.jipipe.desktop.app.datatable.JIPipeDesktopExtendedDataTableUI;
 import org.hkijena.jipipe.desktop.app.datatable.JIPipeDesktopExtendedMultiDataTableUI;
@@ -31,6 +33,8 @@ import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.utils.data.OwningStore;
 import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
+import ij.ImagePlus;
+import ij.process.ByteProcessor;
 import net.imagej.patcher.LegacyInjector;
 import org.scijava.Context;
 
@@ -42,7 +46,9 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Dev tool that renders real UIs and captures them as PNGs. Not a test: a screenshot driver so
@@ -99,6 +105,7 @@ public final class UITestScreenshotDriver {
                 case "table-editor" -> runTableEditorMode(outputDir);
                 case "core-consumers" -> runCoreConsumersMode(outputDir);
                 case "dock-toolbar" -> runDockToolBarMode(outputDir);
+                case "image-viewer" -> runImageViewerMode(outputDir);
                 default -> {
                     System.err.println("Unknown mode: " + mode);
                     exitCode = 2;
@@ -952,6 +959,119 @@ public final class UITestScreenshotDriver {
     }
 
     // ==================================================================
+    // Mode: image-viewer (the legacy image viewer, work item #1400)
+    // ==================================================================
+
+    /**
+     * Renders the real {@code JIPipeDesktopLegacyImageViewer} (lives in plugins/jipipe-plugin-ij;
+     * loaded via reflection so this core test tree keeps no compile dependency on the plugin
+     * module; run this mode with the plugin module's target/classes on the classpath) with a
+     * small generated 64x64 ImagePlus, hosted exactly like the real assemblies: the viewer's
+     * toolbar row at NORTH, the viewer inside a {@link JIPipeDesktopDockPanel} at CENTER, and a
+     * status bar at SOUTH (the flow of {@code MaskDrawerFormData} and of the data viewer
+     * window). The default plugin set (Calibration, Pixel info, LUT manager, Composite manager,
+     * ROI manager, Measurement drawer) contributes its groups. Captures a wide window, a narrow
+     * window (the plugin groups degrade into collapsed menus and the drawer), and the open
+     * Export menu popup. The mode boots the JIPipe runtime (the viewer reads the settings
+     * singletons, the dock panel registers a shortcut scope) and draws through ImageJ1 (armed by
+     * the static initializer).
+     */
+    private static void runImageViewerMode(Path outputDir) throws Exception {
+        JIPipe.ensureInstance();
+        JFrame[] frameHolder = new JFrame[1];
+
+        SwingUtilities.invokeAndWait(() -> {
+            try {
+                // The viewer and its plugins live in plugins/jipipe-plugin-ij: reflection keeps
+                // this core test tree compile-independent of the plugin module
+                Class<?> viewerClass = Class.forName("org.hkijena.jipipe.plugins.imageviewer.legacy.JIPipeDesktopLegacyImageViewer");
+                List<Class<?>> pluginTypes = new ArrayList<>();
+                for (String pluginClassName : List.of(
+                        "org.hkijena.jipipe.plugins.imageviewer.legacy.plugins2d.CalibrationPlugin2D",
+                        "org.hkijena.jipipe.plugins.imageviewer.legacy.plugins2d.PixelInfoPlugin2D",
+                        "org.hkijena.jipipe.plugins.imageviewer.legacy.plugins2d.LUTManagerPlugin2D",
+                        "org.hkijena.jipipe.plugins.imageviewer.legacy.plugins2d.CompositeManagerPlugin2D",
+                        "org.hkijena.jipipe.plugins.imageviewer.legacy.plugins2d.roimanager.ROIManagerPlugin2D",
+                        "org.hkijena.jipipe.plugins.imageviewer.legacy.plugins2d.maskdrawer.MeasurementDrawerPlugin2D")) {
+                    pluginTypes.add(Class.forName(pluginClassName));
+                }
+                Object viewer = viewerClass.getConstructor(JIPipeDesktopWorkbench.class, List.class, JIPipeDesktopDataViewer.class, Map.class)
+                        .newInstance(new JIPipeDesktopDummyWorkbench(), pluginTypes, null, new HashMap<>());
+
+                // A small deterministic test image (diagonal gradient)
+                ByteProcessor processor = new ByteProcessor(64, 64);
+                for (int y = 0; y < 64; y++) {
+                    for (int x = 0; x < 64; x++) {
+                        processor.putPixelValue(x, y, (x * 4 + y) % 256);
+                    }
+                }
+                ImagePlus imagePlus = new ImagePlus("Dummy", processor);
+
+                // The real assembly flow: dock and status bar first, then the toolbar, then the
+                // image (refreshFormPanel needs the dock panel)
+                JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+                JIPipeDesktopDockPanel dockPanel = new JIPipeDesktopDockPanel();
+                JToolBar statusBar = new JToolBar();
+                statusBar.setFloatable(false);
+                viewerClass.getMethod("buildDock", JIPipeDesktopDockPanel.class).invoke(viewer, dockPanel);
+                viewerClass.getMethod("buildStatusBar", JToolBar.class).invoke(viewer, statusBar);
+                viewerClass.getMethod("buildToolBar", JIPipeDesktopToolBar.class).invoke(viewer, toolBar);
+                viewerClass.getMethod("setImagePlus", ImagePlus.class).invoke(viewer, imagePlus);
+                toolBar.rebuild();
+                dockPanel.setMainComponent((JComponent) viewer);
+
+                JFrame frame = new JFrame("Image viewer screenshot driver");
+                // Undecorated: the X11 peer would paint its title bar over the top of the content
+                // (the frame reports no insets there), which corrupts the printAll capture
+                frame.setUndecorated(true);
+                frame.setLayout(new BorderLayout());
+                frame.add(toolBar, BorderLayout.NORTH);
+                frame.add(dockPanel, BorderLayout.CENTER);
+                frame.add(statusBar, BorderLayout.SOUTH);
+                frame.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+                frame.setLocation(50, 50);
+                frame.setVisible(true);
+                frameHolder[0] = frame;
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        applySizeAndSettle(frameHolder[0], 1200, 700);
+        capture(frameHolder[0], outputDir.resolve("image-viewer-wide.png"));
+        applySizeAndSettle(frameHolder[0], 560, 700);
+        capture(frameHolder[0], outputDir.resolve("image-viewer-narrow.png"));
+
+        // The Export menu popup at the wide size: the single Export button with the merged
+        // items of the former Image, Snapshot, and Animation bands, with the ImageJ submenu
+        // open (raw/rendered rows)
+        applySizeAndSettle(frameHolder[0], 1200, 700);
+        SwingUtilities.invokeAndWait(() -> {
+            JButton exportButton = findButton(frameHolder[0], "Export");
+            if (exportButton == null) {
+                throw new IllegalStateException("The Export menu button is not on the row");
+            }
+            exportButton.dispatchEvent(new MouseEvent(exportButton, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0,
+                    exportButton.getWidth() / 2, exportButton.getHeight() / 2, 1, false, MouseEvent.BUTTON1));
+        });
+        settle();
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu popup = findVisiblePopup(frameHolder[0]);
+            if (popup == null) {
+                throw new IllegalStateException("The Export menu popup did not open");
+            }
+            JMenu imageJMenu = findSubMenuByLabel(popup, "ImageJ");
+            if (imageJMenu == null) {
+                throw new IllegalStateException("The ImageJ submenu is missing");
+            }
+            imageJMenu.setPopupMenuVisible(true);
+        });
+        settle();
+        capture(frameHolder[0], outputDir.resolve("image-viewer-export-menu.png"));
+
+        SwingUtilities.invokeAndWait(() -> frameHolder[0].dispose());
+    }
+
+    // ==================================================================
     // Component tree helpers
     // ==================================================================
 
@@ -981,6 +1101,24 @@ public final class UITestScreenshotDriver {
             }
             if (child instanceof Container nested) {
                 JButton result = findChevron(nested);
+                if (result != null) {
+                    return result;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Finds the submenu with the given label in a popup (top level or nested)
+     */
+    private static JMenu findSubMenuByLabel(Container container, String label) {
+        for (Component child : container.getComponents()) {
+            if (child instanceof JMenu menu && label.equals(menu.getText())) {
+                return menu;
+            }
+            if (child instanceof Container nested) {
+                JMenu result = findSubMenuByLabel(nested, label);
                 if (result != null) {
                     return result;
                 }

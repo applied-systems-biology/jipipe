@@ -16,7 +16,6 @@ package org.hkijena.jipipe.plugins.imagejdatatypes.display.viewers;
 import org.hkijena.jipipe.api.data.JIPipeData;
 import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewer;
 import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewerWindow;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.plugins.imagejdatatypes.datatypes.ImagePlusData;
 import org.hkijena.jipipe.plugins.imageviewer.legacy.JIPipeDesktopLegacyImageViewer;
@@ -32,12 +31,6 @@ import java.util.List;
 public class ImagePlusDataViewer extends JIPipeDesktopDataViewer {
 
     private final JIPipeDesktopLegacyImageViewer legacyImageViewer;
-    /**
-     * The legacy image viewer still builds a ribbon (its own migration follows in a later
-     * stage), so this viewer hosts the ribbon visibly above its content: interim until the
-     * stage-3/4 toolbar port brings the viewer plugins' actions to the toolbar row.
-     */
-    private final JIPipeDesktopRibbon ribbon = new JIPipeDesktopRibbon();
     private boolean panelSetupDone = false;
     private JIPipeData currentData;
 
@@ -55,17 +48,12 @@ public class ImagePlusDataViewer extends JIPipeDesktopDataViewer {
     }
 
     private void initialize() {
-        // Interim until the stage-3/4 toolbar port: the legacy image viewer still builds a
-        // ribbon, so the viewer shows it above its content
-        add(ribbon, BorderLayout.NORTH);
         add(legacyImageViewer, BorderLayout.CENTER);
     }
 
     @Override
     public void rebuildToolBar(JIPipeDesktopToolBar toolBar) {
-        ribbon.clear();
-        legacyImageViewer.buildRibbon(ribbon);
-        ribbon.rebuildRibbon();
+        legacyImageViewer.buildToolBar(toolBar);
     }
 
     @Override

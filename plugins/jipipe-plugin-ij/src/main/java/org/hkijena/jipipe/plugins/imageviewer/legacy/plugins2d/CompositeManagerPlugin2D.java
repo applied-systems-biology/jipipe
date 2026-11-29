@@ -15,7 +15,7 @@ package org.hkijena.jipipe.plugins.imageviewer.legacy.plugins2d;
 
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.plugins.imageviewer.legacy.JIPipeDesktopLegacyImageViewer;
 import org.hkijena.jipipe.plugins.imageviewer.legacy.JIPipeDesktopLegacyImageViewerPanel2D;
 import org.hkijena.jipipe.plugins.imageviewer.utils.viewer2d.ImageViewer2DCompositeLayerEditor;
@@ -45,7 +45,7 @@ public class CompositeManagerPlugin2D extends GeneralImageViewerPanelPlugin2D {
     }
 
     @Override
-    public void buildRibbon(JIPipeDesktopRibbon ribbon) {
+    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
 
     }
 

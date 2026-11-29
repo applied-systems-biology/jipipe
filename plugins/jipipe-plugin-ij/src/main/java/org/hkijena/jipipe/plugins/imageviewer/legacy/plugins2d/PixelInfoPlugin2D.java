@@ -16,7 +16,7 @@ package org.hkijena.jipipe.plugins.imageviewer.legacy.plugins2d;
 import ij.process.ColorProcessor;
 import ij.process.ImageProcessor;
 import org.hkijena.jipipe.JIPipe;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.plugins.imageviewer.legacy.JIPipeDesktopLegacyImageViewer;
 import org.hkijena.jipipe.plugins.imageviewer.utils.viewer2d.ImageViewerPanelCanvas2D;
 import org.hkijena.jipipe.utils.UIUtils;
@@ -36,7 +36,7 @@ public class PixelInfoPlugin2D extends GeneralImageViewerPanelPlugin2D implement
     }
 
     @Override
-    public void buildRibbon(JIPipeDesktopRibbon ribbon) {
+    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
 
     }
 

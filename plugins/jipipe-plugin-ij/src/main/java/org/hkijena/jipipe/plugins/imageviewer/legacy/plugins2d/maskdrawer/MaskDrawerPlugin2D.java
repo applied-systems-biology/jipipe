@@ -36,7 +36,8 @@ import org.hkijena.jipipe.desktop.commons.components.color.JIPipeDesktopColorCho
 import org.hkijena.jipipe.desktop.commons.components.icons.SolidColorIcon;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
 import org.hkijena.jipipe.desktop.commons.components.parameters.JIPipeDesktopParameterFormPanel;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.*;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.imagejdatatypes.datatypes.Roi2dListData;
 import org.hkijena.jipipe.plugins.imagejdatatypes.util.ImageJIterationUtils;
@@ -57,6 +58,8 @@ import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.utils.ui.BusyCursor;
 import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
 import org.hkijena.jipipe.utils.ui.RoundedLineBorder;
+
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 
 import javax.swing.*;
 import java.awt.*;
@@ -622,47 +625,35 @@ public class MaskDrawerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D i
     }
 
     @Override
-    public void buildRibbon(JIPipeDesktopRibbon ribbon) {
-        JIPipeDesktopRibbon.Task maskTask = ribbon.getOrCreateTask("Mask");
-        JIPipeDesktopRibbon.Band toolsBand = maskTask.getOrCreateBand("Tools");
+    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
+        // Tools
+        JIPipeDesktopToolBar.Group toolsGroup = toolBar.getOrCreateGroup("mask.tools", "Tools", Tier.TERTIARY, 10);
 
-        // Add tools into the ribbon
+        // Add tools into the toolbar
         for (MaskDrawer2DTool tool : registeredTools) {
-            if (tool instanceof MouseMaskDrawer2DTool) {
-                JIPipeDesktopLargeToggleButtonRibbonAction action = new JIPipeDesktopLargeToggleButtonRibbonAction(tool.getName(), tool.getDescription(), tool.getIcon());
-                action.addActionListener(e -> {
-                    if (action.getState()) {
-                        getViewerPanel2D().getCanvas().setTool(tool);
-                    }
-                });
-                tool.addToggleButton(action.getButton(), getViewerPanel2D().getCanvas());
-                toolsBand.add(action);
-            } else {
-                JIPipeDesktopSmallToggleButtonRibbonAction action = new JIPipeDesktopSmallToggleButtonRibbonAction(tool.getName(), tool.getDescription(), tool.getIcon());
-                action.addActionListener(e -> {
-                    if (action.getState()) {
-                        getViewerPanel2D().getCanvas().setTool(tool);
-                    }
-                });
-                tool.addToggleButton(action.getButton(), getViewerPanel2D().getCanvas());
-                toolsBand.add(action);
-            }
+            JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.toggle(tool.getName(), tool.getDescription(), tool.getIcon(), false, button -> {
+                if (button.isSelected()) {
+                    getViewerPanel2D().getCanvas().setTool(tool);
+                }
+            });
+            tool.addToggleButton((JToggleButton) action.getFirstComponent(), getViewerPanel2D().getCanvas());
+            toolsGroup.add(action);
         }
 
         // Additional functions
-        JIPipeDesktopRibbon.Band viewColorsBand = maskTask.addBand("Colors");
-        JIPipeDesktopRibbon.Band viewTweaksBand = maskTask.addBand("Tweaks");
+        JIPipeDesktopToolBar.Group colorsGroup = toolBar.getOrCreateGroup("mask.colors", "Colors", Tier.TERTIARY, 11);
+        JIPipeDesktopToolBar.Group tweaksGroup = toolBar.getOrCreateGroup("mask.tweaks", "Tweaks", Tier.TERTIARY, 12);
 
         maskColorButton.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
         highlightColorButton.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
-        viewColorsBand.add(new JIPipeDesktopRibbon.Action(Arrays.asList(new JLabel("Mask color"), maskColorButton), 1, new Insets(2, 2, 2, 2)));
-        viewColorsBand.add(new JIPipeDesktopRibbon.Action(Arrays.asList(new JLabel("Highlight color"), highlightColorButton), 1, new Insets(2, 2, 2, 2)));
+        colorsGroup.add(new JIPipeDesktopToolBar.Item(Arrays.asList(new JLabel("Mask color"), maskColorButton)));
+        colorsGroup.add(new JIPipeDesktopToolBar.Item(Arrays.asList(new JLabel("Highlight color"), highlightColorButton)));
 
-        viewTweaksBand.add(new JIPipeDesktopRibbon.Action(showGuidesToggle, 1, new Insets(2, 2, 2, 2)));
+        tweaksGroup.add(new JIPipeDesktopToolBar.Item(showGuidesToggle));
 
         // Modify menu
-        JIPipeDesktopRibbon.Band modifyMaskBand = maskTask.addBand("Modify");
-        modifyMaskBand.add(new JIPipeDesktopLargeButtonRibbonAction("Process ...", "Apply a morphological operation", JIPipe.RESOURCES.getIcon32("actions/configure.png"),
+        JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("mask.modify", "Modify", Tier.TERTIARY, 13);
+        modifyGroup.addAction(JIPipeDesktopToolBarAction.menuButton("Process ...", "Apply a morphological operation", JIPipe.RESOURCES.getIcon16("actions/configure.png"),
                 UIUtils.createMenuItem("Invert", "Inverts the mask", JIPipe.RESOURCES.getIcon16("actions/object-inverse.png"), this::applyInvert),
                 null,
                 UIUtils.createMenuItem("Watershed", "Applies a distance transform watershed", JIPipe.RESOURCES.getIcon16("actions/object-tweak-randomize.png"), this::applyWatershed),
@@ -671,15 +662,14 @@ public class MaskDrawerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D i
                 UIUtils.createMenuItem("Erosion", "Applies a 3x3 morphological erosion", JIPipe.RESOURCES.getIcon16("actions/object-tweak-paint.png"), this::applyErode),
                 UIUtils.createMenuItem("Opening", "Applies a 3x3 morphological opening", JIPipe.RESOURCES.getIcon16("actions/object-tweak-paint.png"), this::applyOpen),
                 UIUtils.createMenuItem("Closing", "Applies a 3x3 morphological closing", JIPipe.RESOURCES.getIcon16("actions/object-tweak-paint.png"), this::applyClose)));
-        modifyMaskBand.add(new JIPipeDesktopSmallButtonRibbonAction("Copy to ...", "Copies the current slice to another position", JIPipe.RESOURCES.getIcon16("actions/edit-duplicate.png"), this::copySlice));
-        modifyMaskBand.add(new JIPipeDesktopSmallButtonRibbonAction("Clear", "Sets the whole mask to zero", JIPipe.RESOURCES.getIcon16("actions/tool_color_eraser.png"), this::clearCurrentMask));
+        modifyGroup.addAction(JIPipeDesktopToolBarAction.button("Copy to ...", "Copies the current slice to another position", JIPipe.RESOURCES.getIcon16("actions/edit-duplicate.png"), this::copySlice));
+        modifyGroup.addAction(JIPipeDesktopToolBarAction.button("Clear", "Sets the whole mask to zero", JIPipe.RESOURCES.getIcon16("actions/tool_color_eraser.png"), this::clearCurrentMask));
 
         // Import/Export menu
-        JIPipeDesktopRibbon.Band fileImportExportBand = maskTask.addBand("Import/Export");
-
-        fileImportExportBand.add(new JIPipeDesktopSmallButtonRibbonAction("Import mask", "Imports the mask slice from a *.tif file", JIPipe.RESOURCES.getIcon16("actions/document-import.png"), this::importMask));
-        fileImportExportBand.add(new JIPipeDesktopSmallButtonRibbonAction("Export mask", "Exports the mask slice to a *.tif file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportMask));
-        fileImportExportBand.add(new JIPipeDesktopSmallButtonRibbonAction("To ROI", "Exports the mask to the ROI manager", JIPipe.RESOURCES.getIcon16("data-types/roi.png"), this::addToROIManager));
+        JIPipeDesktopToolBar.Group importExportGroup = toolBar.getOrCreateGroup("mask.import-export", "Import/Export", Tier.TERTIARY, 14);
+        importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Import mask", "Imports the mask slice from a *.tif file", JIPipe.RESOURCES.getIcon16("actions/document-import.png"), this::importMask));
+        importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Export mask", "Exports the mask slice to a *.tif file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportMask));
+        importExportGroup.addAction(JIPipeDesktopToolBarAction.button("To ROI", "Exports the mask to the ROI manager", JIPipe.RESOURCES.getIcon16("data-types/roi.png"), this::addToROIManager));
 
     }
 

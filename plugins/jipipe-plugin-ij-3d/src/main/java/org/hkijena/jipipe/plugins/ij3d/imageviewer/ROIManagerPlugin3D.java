@@ -31,10 +31,8 @@ import org.hkijena.jipipe.desktop.commons.dialogs.Button;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
 import org.hkijena.jipipe.desktop.commons.components.parameters.JIPipeDesktopParameterFormPanel;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopLargeToggleButtonRibbonAction;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallButtonRibbonAction;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallToggleButtonRibbonAction;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.plugins.ij3d.datatypes.Ij3dSuiteRoi;
 import org.hkijena.jipipe.plugins.ij3d.datatypes.Ij3dSuiteRoiListData;
 import org.hkijena.jipipe.plugins.imagejdatatypes.datatypes.Roi2dListData;
@@ -53,6 +51,8 @@ import org.hkijena.jipipe.utils.PathUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
 
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
+
 import javax.swing.*;
 import java.awt.*;
 import java.awt.image.BufferedImage;
@@ -63,7 +63,8 @@ import java.util.stream.Collectors;
 
 public class ROIManagerPlugin3D extends JIPipeDesktopLegacyImageViewerPlugin2D {
     private final JList<Ij3dSuiteRoi> roiListControl = new JList<>();
-    private final JIPipeDesktopLargeToggleButtonRibbonAction displayROIViewMenuItem = new JIPipeDesktopLargeToggleButtonRibbonAction("Display ROI", "Determines whether ROI are displayed", JIPipe.RESOURCES.getIcon32("data-types/roi.png"));
+    private final JToggleButton displayROIViewMenuItem = (JToggleButton) JIPipeDesktopToolBarAction.toggle("Display ROI", "Determines whether ROI are displayed", JIPipe.RESOURCES.getIcon16("data-types/roi.png"), false, button -> {
+    }).getFirstComponent();
     private final List<ROIManagerPlugin3DSelectionContextPanel> selectionContextPanels = new ArrayList<>();
     private final JPanel selectionContentPanelUI = new JPanel();
     private final RoiDrawer roiDrawer = new RoiDrawer();
@@ -195,89 +196,50 @@ public class ROIManagerPlugin3D extends JIPipeDesktopLegacyImageViewerPlugin2D {
     }
 
     @Override
-    public void buildRibbon(JIPipeDesktopRibbon ribbon) {
+    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
 
-        JIPipeDesktopRibbon.Task roiTask = ribbon.getOrCreateTask("3D ROI");
+        // Rendering group (former View menu for general display)
+        JIPipeDesktopToolBar.Group renderingGroup = toolBar.getOrCreateGroup("roi3d.rendering", "Rendering", Tier.TERTIARY, 0);
 
-        // View menu for general display
+        renderingGroup.add(new JIPipeDesktopToolBar.Item(displayROIViewMenuItem));
+
+        renderingGroup.addAction(JIPipeDesktopToolBarAction.button("More settings ...", "Opens more rendering settings", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openRoiDrawingSettings));
+        renderingGroup.addAction(JIPipeDesktopToolBarAction.button("Save settings", "Saves the current settings as default", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveDefaults));
+
+        // List group
+        JIPipeDesktopToolBar.Group listGroup = toolBar.getOrCreateGroup("roi3d.list", "List", Tier.TERTIARY, 1);
+        listGroup.addAction(JIPipeDesktopToolBarAction.toggle("Only selection", "Show only ROI that are selected", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), filterListOnlySelected, (toggle) -> {
+            filterListOnlySelected = toggle.isSelected();
+            updateListModel();
+        }));
+
+        // Selection, modify, and measure groups
+        JIPipeDesktopToolBar.Group selectionGroup = toolBar.getOrCreateGroup("roi3d.selection", "Selection", Tier.TERTIARY, 2);
+        JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("roi3d.modify", "Modify", Tier.TERTIARY, 3);
+        JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("roi3d.measure", "Measure", Tier.TERTIARY, 4);
+
+        selectionGroup.addAction(JIPipeDesktopToolBarAction.button("Select all", "Selects all ROI", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
+        selectionGroup.addAction(JIPipeDesktopToolBarAction.button("Clear selection", "Deselects all ROI", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
+        selectionGroup.addAction(JIPipeDesktopToolBarAction.button("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::invertSelection));
+
+        modifyGroup.addAction(JIPipeDesktopToolBarAction.button("Delete", "Deletes the selected ROI", JIPipe.RESOURCES.getIcon16("actions/delete.png"), this::removeSelectedROIs));
+
+        JIPipeDesktopToolBarAction modifyEditAction = JIPipeDesktopToolBarAction.button("Modify", "Modifies the selected ROI", JIPipe.RESOURCES.getIcon16("actions/edit.png"), () -> {
+        });
+        JPopupMenu modifyEditMenu = new JPopupMenu();
+        UIUtils.addReloadablePopupMenuToButton((JButton) modifyEditAction.getFirstComponent(), modifyEditMenu, () -> reloadEditRoiMenu(modifyEditMenu));
+        modifyEditAction.setPopupMenu(modifyEditMenu);
+        modifyGroup.add(modifyEditAction);
+
+        measureGroup.addAction(JIPipeDesktopToolBarAction.button("Measure", "Measures the ROI and displays the results as table", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureSelectedROI));
+        measureGroup.addAction(JIPipeDesktopToolBarAction.button("Settings ...", "Opens the measurement settings", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openMeasurementSettings));
+
+        // Import/Export group
         {
-            JIPipeDesktopRibbon.Band renderingBand = roiTask.addBand("Rendering");
+            JIPipeDesktopToolBar.Group importExportGroup = toolBar.getOrCreateGroup("roi3d.import-export", "Import/Export", Tier.TERTIARY, 5);
 
-            renderingBand.add(displayROIViewMenuItem);
-
-            renderingBand.add(new JIPipeDesktopSmallButtonRibbonAction("More settings ...", "Opens more rendering settings", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openRoiDrawingSettings));
-//            renderingBand.add(displayROIAsVolumeItem);
-            renderingBand.add(new JIPipeDesktopSmallButtonRibbonAction("Save settings", "Saves the current settings as default", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveDefaults));
-
-        }
-
-        // Filter task
-        {
-            JIPipeDesktopRibbon.Band listBand = roiTask.addBand("List");
-//            Ribbon.Band roiBand = filterTask.addBand("ROI");
-
-            // List band
-//            listBand.add(new SmallToggleButtonAction("Hide invisible", "Show only visible ROI in list", JIPipe.RESOURCES.getIcon16("actions/eye-slash.png"), filterListHideInvisible, (toggle) -> {
-//                filterListHideInvisible = toggle.isSelected();
-//                updateListModel();
-//            }));
-            listBand.add(new JIPipeDesktopSmallToggleButtonRibbonAction("Only selection", "Show only ROI that are selected", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), filterListOnlySelected, (toggle) -> {
-                filterListOnlySelected = toggle.isSelected();
-                updateListModel();
-            }));
-
-//            // ROI band
-//            roiBand.add(new SmallToggleButtonAction("Ignore Z", "If enabled, ROI ignore the Z axis", JIPipe.RESOURCES.getIcon16("actions/layer-flatten-z.png"), roiDrawer.isIgnoreZ(), (toggle) -> {
-//                roiDrawer.setIgnoreZ(toggle.isSelected());
-//                uploadSliceToCanvas();
-//            }));
-//            roiBand.add(new SmallToggleButtonAction("Ignore C", "If enabled, ROI ignore the channel axis", JIPipe.RESOURCES.getIcon16("actions/layer-flatten-c.png"), roiDrawer.isIgnoreC(), (toggle) -> {
-//                roiDrawer.setIgnoreC(toggle.isSelected());
-//                uploadSliceToCanvas();
-//            }));
-//            roiBand.add(new SmallToggleButtonAction("Ignore T", "If enabled, ROI ignore the time/frame axis", JIPipe.RESOURCES.getIcon16("actions/layer-flatten-t.png"), roiDrawer.isIgnoreT(), (toggle) -> {
-//                roiDrawer.setIgnoreT(toggle.isSelected());
-//                uploadSliceToCanvas();
-//            }));
-        }
-
-        // Select/Edit task
-        {
-            JIPipeDesktopRibbon.Band generalBand = roiTask.addBand("Selection");
-            JIPipeDesktopRibbon.Band modifyBand = roiTask.addBand("Modify");
-            JIPipeDesktopRibbon.Band measureBand = roiTask.addBand("Measure");
-
-//            ROIPicker2DTool pickerTool = new ROIPicker2DTool(this);
-//            LargeToggleButtonAction pickerToggle = new LargeToggleButtonAction("Pick", "Allows to select ROI via the mouse", JIPipe.RESOURCES.getIcon32("actions/followmouse.png"));
-//            pickerTool.addToggleButton(pickerToggle.getButton(), getViewerPanel2D().getCanvas());
-//            generalBand.add(pickerToggle);
-
-            generalBand.add(new JIPipeDesktopSmallButtonRibbonAction("Select all", "Selects all ROI", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
-            generalBand.add(new JIPipeDesktopSmallButtonRibbonAction("Clear selection", "Deselects all ROI", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
-            generalBand.add(new JIPipeDesktopSmallButtonRibbonAction("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::invertSelection));
-
-            modifyBand.add(new JIPipeDesktopSmallButtonRibbonAction("Delete", "Deletes the selected ROI", JIPipe.RESOURCES.getIcon16("actions/delete.png"), this::removeSelectedROIs));
-
-            JIPipeDesktopSmallButtonRibbonAction modifyEditAction = new JIPipeDesktopSmallButtonRibbonAction("Modify", "Modifies the selected ROI", JIPipe.RESOURCES.getIcon16("actions/edit.png"), () -> {
-            });
-            JPopupMenu modifyEditMenu = new JPopupMenu();
-            UIUtils.addReloadablePopupMenuToButton(modifyEditAction.getButton(), modifyEditMenu, () -> reloadEditRoiMenu(modifyEditMenu));
-            modifyBand.add(modifyEditAction);
-
-//            measureBand.add(new SmallButtonAction("Metadata", "Shows the metadata of the selected ROI as table", JIPipe.RESOURCES.getIcon16("actions/tag.png"), this::showSelectedROIMetadata));
-
-            JIPipeDesktopSmallButtonRibbonAction measureAction = new JIPipeDesktopSmallButtonRibbonAction("Measure", "Measures the ROI and displays the results as table", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureSelectedROI);
-            measureBand.add(measureAction);
-            measureBand.add(new JIPipeDesktopSmallButtonRibbonAction("Settings ...", "Opens the measurement settings", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openMeasurementSettings));
-
-        }
-
-        // Import/Export task
-        {
-            JIPipeDesktopRibbon.Band importExportBand = roiTask.getOrCreateBand("Import/Export");
-
-            importExportBand.add(new JIPipeDesktopSmallButtonRibbonAction("Import from file", "Imports ROI from a *.roi or *.zip file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importROIsFromFile));
-            importExportBand.add(new JIPipeDesktopSmallButtonRibbonAction("Export to file", "Exports ROI to a *.zip file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportROIsToFile));
+            importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports ROI from a *.roi or *.zip file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importROIsFromFile));
+            importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a *.zip file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportROIsToFile));
         }
     }
 
@@ -376,7 +338,7 @@ public class ROIManagerPlugin3D extends JIPipeDesktopLegacyImageViewerPlugin2D {
                 "Save settings as default",
                 "Do you want to save the ROI display settings as default?")) {
             ImageViewerUIRoi3dDisplayApplicationSettings settings = ImageViewerUIRoi3dDisplayApplicationSettings.getInstance();
-            settings.setShowROI(displayROIViewMenuItem.getState());
+            settings.setShowROI(displayROIViewMenuItem.isSelected());
             JIPipe.autoSaveSettings();
         }
     }
@@ -420,7 +382,7 @@ public class ROIManagerPlugin3D extends JIPipeDesktopLegacyImageViewerPlugin2D {
 
     @Override
     public void postprocessDraw(Graphics2D graphics2D, Rectangle renderArea, ImageSliceIndex sliceIndex) {
-        if (displayROIViewMenuItem.getState()) {
+        if (displayROIViewMenuItem.isSelected()) {
             Roi2dListData rendered = renderedRois.getOrDefault(sliceIndex, null);
             if (rendered == null) {
                 rendered = rois.toRoi2d(sliceIndex.add(1), JIPipeProgressInfo.SILENT);
@@ -435,7 +397,7 @@ public class ROIManagerPlugin3D extends JIPipeDesktopLegacyImageViewerPlugin2D {
 
     @Override
     public void postprocessDrawForExport(BufferedImage image, ImageSliceIndex sliceIndex, double magnification) {
-        if (displayROIViewMenuItem.getState()) {
+        if (displayROIViewMenuItem.isSelected()) {
             Roi2dListData rendered = renderedRois.getOrDefault(sliceIndex, null);
             if (rendered == null) {
                 rendered = rois.toRoi2d(sliceIndex.add(1), JIPipeProgressInfo.SILENT);

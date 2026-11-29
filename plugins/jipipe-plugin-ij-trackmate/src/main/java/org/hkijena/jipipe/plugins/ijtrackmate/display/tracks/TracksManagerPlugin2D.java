@@ -29,10 +29,8 @@ import org.hkijena.jipipe.desktop.app.tableeditor.JIPipeDesktopTableEditor;
 import org.hkijena.jipipe.desktop.commons.components.parameters.JIPipeDesktopParameterFormPanel;
 import org.hkijena.jipipe.desktop.commons.dialogs.Button;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopLargeButtonRibbonAction;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallButtonRibbonAction;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallToggleButtonRibbonAction;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.plugins.ijtrackmate.TrackMatePlugin;
 import org.hkijena.jipipe.plugins.ijtrackmate.datatypes.TrackCollectionData;
 import org.hkijena.jipipe.plugins.ijtrackmate.display.trackscheme.ShowTrackSchemeDataDisplayOperation;
@@ -53,6 +51,8 @@ import org.hkijena.jipipe.utils.NaturalOrderComparator;
 import org.hkijena.jipipe.utils.PathUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
+
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 import org.jgrapht.graph.DefaultWeightedEdge;
 
 import javax.swing.*;
@@ -67,7 +67,8 @@ import java.util.stream.Collectors;
 
 public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D {
     private final JList<Integer> tracksListControl = new JList<>();
-    private final JIPipeDesktopSmallToggleButtonRibbonAction displayTracksViewMenuItem = new JIPipeDesktopSmallToggleButtonRibbonAction("Display tracks", "Determines whether tracks are displayed", JIPipe.RESOURCES.getIcon16("actions/eye.png"));
+    private final JToggleButton displayTracksViewMenuItem = (JToggleButton) JIPipeDesktopToolBarAction.toggle("Display tracks", "Determines whether tracks are displayed", JIPipe.RESOURCES.getIcon16("actions/eye.png"), false, button -> {
+    }).getFirstComponent();
     private final List<SelectionContextPanel> selectionContextPanels = new ArrayList<>();
     private final JPanel selectionContentPanelUI = new JPanel();
     private TrackCollectionData tracksCollection;
@@ -84,7 +85,7 @@ public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2
 
     private void initializeDefaults() {
         ImageViewerUITracksDisplayApplicationSettings settings = ImageViewerUITracksDisplayApplicationSettings.getInstance();
-        displayTracksViewMenuItem.setState(settings.isShowTracks());
+        displayTracksViewMenuItem.setSelected(settings.isShowTracks());
         trackDrawer = new TrackDrawer(settings.getTrackDrawer());
     }
 
@@ -176,7 +177,7 @@ public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2
 
     private void importTracksFromFile() {
         Path path = JIPipeDesktop.openFile(getViewerPanel(), getWorkbench(), JIPipeFileChooserApplicationSettings.LastDirectoryKey.Data, "Import tracks", HTMLText.EMPTY, PathUtils.EXTENSION_FILTER_ZIP);
-        if (path != null && displayTracksViewMenuItem.getState()) {
+        if (path != null && displayTracksViewMenuItem.isSelected()) {
             JIPipeProgressInfo progressInfo = new JIPipeProgressInfo();
             try (JIPipeZIPReadDataStorage storage = new JIPipeZIPReadDataStorage(progressInfo, path)) {
                 TrackCollectionData trackCollectionData = TrackCollectionData.importData(storage, progressInfo);
@@ -193,7 +194,7 @@ public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2
                 "Do you want to save the spot display settings as default?")) {
             ImageViewerUITracksDisplayApplicationSettings settings = ImageViewerUITracksDisplayApplicationSettings.getInstance();
             settings.getTrackDrawer().copyFrom(trackDrawer);
-            settings.setShowTracks(displayTracksViewMenuItem.getState());
+            settings.setShowTracks(displayTracksViewMenuItem.isSelected());
             JIPipe.autoSaveSettings();
         }
     }
@@ -218,7 +219,7 @@ public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2
 
     @Override
     public void postprocessDraw(Graphics2D graphics2D, Rectangle renderArea, ImageSliceIndex sliceIndex) {
-        if (tracksCollection != null && displayTracksViewMenuItem.getState()) {
+        if (tracksCollection != null && displayTracksViewMenuItem.isSelected()) {
             List<Integer> selectedValuesList = tracksListControl.getSelectedValuesList();
             Set<DefaultWeightedEdge> highlight = new HashSet<>();
             for (Integer trackId : selectedValuesList) {
@@ -287,8 +288,8 @@ public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2
         selectionContentPanelUI.setLayout(new BoxLayout(selectionContentPanelUI, BoxLayout.Y_AXIS));
         mainPanel.add(selectionContentPanelUI, BorderLayout.SOUTH);
 
-        // Ribbon actions
-        displayTracksViewMenuItem.addActionListener(this::uploadSliceToCanvas);
+        // Toolbar actions
+        displayTracksViewMenuItem.addActionListener(e -> uploadSliceToCanvas());
     }
 
     public void setTrackCollection(TrackCollectionData tracksCollection) {
@@ -319,94 +320,84 @@ public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2
     }
 
     @Override
-    public void buildRibbon(JIPipeDesktopRibbon ribbon) {
+    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
 
-        JIPipeDesktopRibbon.Task tracksTask = ribbon.getOrCreateTask("Tracks");
+        JIPipeDesktopToolBar.Group selectGroup = toolBar.getOrCreateGroup("tracks.select", "Select", Tier.TERTIARY, 0);
+        JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("tracks.modify", "Modify", Tier.TERTIARY, 1);
+        JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("tracks.measure", "Measure", Tier.TERTIARY, 2);
 
+        selectGroup.addAction(JIPipeDesktopToolBarAction.button("Select all", "Selects all tracks", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
+        selectGroup.addAction(JIPipeDesktopToolBarAction.button("Clear selection", "Deselects all tracks", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
+        selectGroup.addAction(JIPipeDesktopToolBarAction.button("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::invertSelection));
+
+        modifyGroup.addAction(JIPipeDesktopToolBarAction.button("Delete", "Deletes the selected tracks", JIPipe.RESOURCES.getIcon16("actions/delete.png"), () -> removeSelectedTracks(false)));
+
+        measureGroup.addAction(JIPipeDesktopToolBarAction.button("Measure edges", "Measures the tracks and displays the results as table", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureSelectedEdges));
+        measureGroup.addAction(JIPipeDesktopToolBarAction.button("Measure tracks", "Measures the tracks and displays the results as table", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureSelectedTracks));
+
+        JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("tracks.view", "View", Tier.TERTIARY, 3);
+
+        viewGroup.add(new JIPipeDesktopToolBar.Item(displayTracksViewMenuItem));
+
+        JIPipeDesktopToolBarAction colorButton = JIPipeDesktopToolBarAction.button("Color by ...", "Allows to change how tracks are colored", JIPipe.RESOURCES.getIcon16("actions/colors-rgb.png"), () -> {
+        });
+        viewGroup.add(colorButton);
         {
-            JIPipeDesktopRibbon.Band generalBand = tracksTask.getOrCreateBand("Select");
-            JIPipeDesktopRibbon.Band modifyBand = tracksTask.getOrCreateBand("Modify");
-            JIPipeDesktopRibbon.Band measureBand = tracksTask.getOrCreateBand("Measure");
-
-//            ROIPickerTool pickerTool = new ROIPickerTool(this);
-//            LargeToggleButtonAction pickerToggle = new LargeToggleButtonAction("Pick", "Allows to select ROI via the mouse", JIPipe.RESOURCES.getIcon32("actions/followmouse.png"));
-//            pickerTool.addToggleButton(pickerToggle.getButton(), getViewerPanel().getCanvas());
-//            generalBand.add(pickerToggle);
-
-            generalBand.add(new JIPipeDesktopSmallButtonRibbonAction("Select all", "Selects all tracks", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
-            generalBand.add(new JIPipeDesktopSmallButtonRibbonAction("Clear selection", "Deselects all tracks", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
-            generalBand.add(new JIPipeDesktopSmallButtonRibbonAction("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::invertSelection));
-
-            modifyBand.add(new JIPipeDesktopSmallButtonRibbonAction("Delete", "Deletes the selected tracks", JIPipe.RESOURCES.getIcon16("actions/delete.png"), () -> removeSelectedTracks(false)));
-
-            measureBand.add(new JIPipeDesktopSmallButtonRibbonAction("Measure edges", "Measures the tracks and displays the results as table", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureSelectedEdges));
-            measureBand.add(new JIPipeDesktopSmallButtonRibbonAction("Measure tracks", "Measures the tracks and displays the results as table", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureSelectedTracks));
-        }
-        {
-            JIPipeDesktopRibbon.Band generalBand = tracksTask.getOrCreateBand("View");
-            JIPipeDesktopRibbon.Band visualizationBand = tracksTask.getOrCreateBand("View");
-
-            generalBand.add(displayTracksViewMenuItem);
-
-            JIPipeDesktopSmallButtonRibbonAction colorButton = new JIPipeDesktopSmallButtonRibbonAction("Color by ...", "Allows to change how tracks are colored", JIPipe.RESOURCES.getIcon16("actions/colors-rgb.png"));
-            visualizationBand.add(colorButton);
-            {
-                JPopupMenu colorByMenu = UIUtils.addPopupMenuToButton(colorButton.getButton());
-                EdgeFeature.VALUE_LABELS.keySet().stream().sorted(NaturalOrderComparator.INSTANCE).forEach(key -> {
-                    String name = EdgeFeature.VALUE_LABELS.get(key);
-                    JMenuItem colorByMenuEntry = new JMenuItem("Edge: " + name);
-                    colorByMenuEntry.setToolTipText("Colors the track edges by their " + name.toLowerCase(Locale.ROOT));
-                    colorByMenuEntry.addActionListener(e -> {
-                        trackDrawer.setStrokeColorMode(TrackDrawer.StrokeColorMode.PerEdge);
-                        trackDrawer.setStrokeColorEdgeFeature(new EdgeFeature(key));
-                        tracksListCellRenderer.updateColorMaps();
-                        uploadSliceToCanvas();
-                    });
-                    colorByMenu.add(colorByMenuEntry);
+            JPopupMenu colorByMenu = UIUtils.addPopupMenuToButton((JButton) colorButton.getFirstComponent());
+            EdgeFeature.VALUE_LABELS.keySet().stream().sorted(NaturalOrderComparator.INSTANCE).forEach(key -> {
+                String name = EdgeFeature.VALUE_LABELS.get(key);
+                JMenuItem colorByMenuEntry = new JMenuItem("Edge: " + name);
+                colorByMenuEntry.setToolTipText("Colors the track edges by their " + name.toLowerCase(Locale.ROOT));
+                colorByMenuEntry.addActionListener(e -> {
+                    trackDrawer.setStrokeColorMode(TrackDrawer.StrokeColorMode.PerEdge);
+                    trackDrawer.setStrokeColorEdgeFeature(new EdgeFeature(key));
+                    tracksListCellRenderer.updateColorMaps();
+                    uploadSliceToCanvas();
                 });
-                colorByMenu.addSeparator();
-                TrackFeature.VALUE_LABELS.keySet().stream().sorted(NaturalOrderComparator.INSTANCE).forEach(key -> {
-                    String name = TrackFeature.VALUE_LABELS.get(key);
-                    JMenuItem colorByMenuEntry = new JMenuItem("Track: " + name);
-                    colorByMenuEntry.setToolTipText("Colors the tracks by their " + name.toLowerCase(Locale.ROOT));
-                    colorByMenuEntry.addActionListener(e -> {
-                        trackDrawer.setStrokeColorMode(TrackDrawer.StrokeColorMode.PerTrack);
-                        trackDrawer.setStrokeColorTrackFeature(new TrackFeature(key));
-                        tracksListCellRenderer.updateColorMaps();
-                        uploadSliceToCanvas();
-                    });
-                    colorByMenu.add(colorByMenuEntry);
+                colorByMenu.add(colorByMenuEntry);
+            });
+            colorByMenu.addSeparator();
+            TrackFeature.VALUE_LABELS.keySet().stream().sorted(NaturalOrderComparator.INSTANCE).forEach(key -> {
+                String name = TrackFeature.VALUE_LABELS.get(key);
+                JMenuItem colorByMenuEntry = new JMenuItem("Track: " + name);
+                colorByMenuEntry.setToolTipText("Colors the tracks by their " + name.toLowerCase(Locale.ROOT));
+                colorByMenuEntry.addActionListener(e -> {
+                    trackDrawer.setStrokeColorMode(TrackDrawer.StrokeColorMode.PerTrack);
+                    trackDrawer.setStrokeColorTrackFeature(new TrackFeature(key));
+                    tracksListCellRenderer.updateColorMaps();
+                    uploadSliceToCanvas();
                 });
-            }
-
-            JIPipeDesktopSmallButtonRibbonAction displayModeButton = new JIPipeDesktopSmallButtonRibbonAction("Display mode", "Sets the display mode", JIPipe.RESOURCES.getIcon16("actions/distribute-graph-directed.png"));
-            visualizationBand.add(displayModeButton);
-            {
-                JPopupMenu displayMenu = UIUtils.addPopupMenuToButton(displayModeButton.getButton());
-                for (DisplaySettings.TrackDisplayMode displayMode : DisplaySettings.TrackDisplayMode.values()) {
-                    JMenuItem item = new JMenuItem(displayMode.toString());
-                    item.addActionListener(e -> {
-                        trackDrawer.setTrackDisplayMode(displayMode);
-                        uploadSliceToCanvas();
-                    });
-                    displayMenu.add(item);
-                }
-            }
-            visualizationBand.add(new JIPipeDesktopRibbon.Action(new JPanel(), 1, new Insets(2, 2, 2, 2)));
-
-            visualizationBand.add(new JIPipeDesktopSmallButtonRibbonAction("More settings ...", "Opens a dialog where all available visualization settings can be changed", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openDrawingSettings));
-            visualizationBand.add(new JIPipeDesktopSmallButtonRibbonAction("Save settings", "Saves the current settings as default", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveDefaults));
+                colorByMenu.add(colorByMenuEntry);
+            });
+            colorButton.setPopupMenu(colorByMenu);
         }
+
+        JIPipeDesktopToolBarAction displayModeButton = JIPipeDesktopToolBarAction.button("Display mode", "Sets the display mode", JIPipe.RESOURCES.getIcon16("actions/distribute-graph-directed.png"), () -> {
+        });
+        viewGroup.add(displayModeButton);
         {
-            JIPipeDesktopRibbon.Band fileBand = tracksTask.getOrCreateBand("Import/Export");
+            JPopupMenu displayMenu = UIUtils.addPopupMenuToButton((JButton) displayModeButton.getFirstComponent());
+            for (DisplaySettings.TrackDisplayMode displayMode : DisplaySettings.TrackDisplayMode.values()) {
+                JMenuItem item = new JMenuItem(displayMode.toString());
+                item.addActionListener(e -> {
+                    trackDrawer.setTrackDisplayMode(displayMode);
+                    uploadSliceToCanvas();
+                });
+                displayMenu.add(item);
+            }
+            displayModeButton.setPopupMenu(displayMenu);
+        }
 
-            fileBand.add(new JIPipeDesktopSmallButtonRibbonAction("Import from file", "Imports tracks from a file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importTracksFromFile));
-            fileBand.add(new JIPipeDesktopSmallButtonRibbonAction("Export to file", "Exports ROI to a file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportTracksToFile));
-        }
-        {
-            JIPipeDesktopRibbon.Band generalBand = tracksTask.addBand("Tools");
-            generalBand.add(new JIPipeDesktopLargeButtonRibbonAction("Track scheme", "Displays the track scheme", TrackMatePlugin.RESOURCES.getIcon32("trackscheme.png"), this::openTrackScheme));
-        }
+        viewGroup.addAction(JIPipeDesktopToolBarAction.button("More settings ...", "Opens a dialog where all available visualization settings can be changed", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openDrawingSettings));
+        viewGroup.addAction(JIPipeDesktopToolBarAction.button("Save settings", "Saves the current settings as default", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveDefaults));
+
+        JIPipeDesktopToolBar.Group fileGroup = toolBar.getOrCreateGroup("tracks.import-export", "Import/Export", Tier.TERTIARY, 4);
+
+        fileGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports tracks from a file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importTracksFromFile));
+        fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportTracksToFile));
+
+        JIPipeDesktopToolBar.Group toolsGroup = toolBar.getOrCreateGroup("tracks.tools", "Tools", Tier.TERTIARY, 5);
+        toolsGroup.addAction(JIPipeDesktopToolBarAction.button("Track scheme", "Displays the track scheme", TrackMatePlugin.RESOURCES.getIcon16("trackscheme.png"), this::openTrackScheme));
     }
 
     @Override

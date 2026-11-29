@@ -21,7 +21,7 @@ import org.hkijena.jipipe.api.validation.*;
 import org.hkijena.jipipe.api.validation.contexts.CustomValidationReportContext;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopDummyWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.plugins.forms.datatypes.FormData;
 import org.hkijena.jipipe.plugins.imagejdatatypes.datatypes.ImagePlusData;
 import org.hkijena.jipipe.plugins.imagejdatatypes.datatypes.greyscale.ImagePlusGreyscaleMaskData;
@@ -61,12 +61,12 @@ public class MaskDrawerFormData extends FormData {
     private void initializeImageViewer() {
         imageViewerPanelContainer = new JPanel(new BorderLayout(8, 8));
         JIPipeDesktopDockPanel dockPanel = new JIPipeDesktopDockPanel();
-        JIPipeDesktopRibbon ribbon = new JIPipeDesktopRibbon();
-        JToolBar toolBar = new JToolBar();
-        toolBar.setFloatable(false);
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+        JToolBar statusBar = new JToolBar();
+        statusBar.setFloatable(false);
         imageViewerPanelContainer.add(dockPanel, BorderLayout.CENTER);
-        imageViewerPanelContainer.add(ribbon, BorderLayout.NORTH);
-        imageViewerPanelContainer.add(toolBar, BorderLayout.SOUTH);
+        imageViewerPanelContainer.add(toolBar, BorderLayout.NORTH);
+        imageViewerPanelContainer.add(statusBar, BorderLayout.SOUTH);
 
         imageViewerPanel = new JIPipeDesktopLegacyImageViewer(new JIPipeDesktopDummyWorkbench(),
                 Arrays.asList(CalibrationPlugin2D.class,
@@ -78,8 +78,8 @@ public class MaskDrawerFormData extends FormData {
         dockPanel.setMainComponent(imageViewerPanel);
 
         imageViewerPanel.buildDock(dockPanel);
-        imageViewerPanel.buildStatusBar(toolBar);
-        imageViewerPanel.buildRibbon(ribbon);
+        imageViewerPanel.buildStatusBar(statusBar);
+        imageViewerPanel.buildToolBar(toolBar);
 
         maskDrawerPlugin = imageViewerPanel.getPlugin(MaskDrawerPlugin2D.class);
         if (lazyLoadedImage != null) {
@@ -89,8 +89,7 @@ public class MaskDrawerFormData extends FormData {
             lazyLoadedMask = null;
         }
 
-        ribbon.rebuildRibbon();
-        ribbon.selectTask("Mask");
+        toolBar.rebuild();
     }
 
     public JIPipeDesktopLegacyImageViewer getImageViewerPanel() {

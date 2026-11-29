@@ -19,7 +19,7 @@ import org.hkijena.jipipe.api.data.JIPipeDataSource;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchAccess;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.plugins.imagejdatatypes.datatypes.ImagePlusData;
 import org.hkijena.jipipe.plugins.imageviewer.legacy.JIPipeDesktopLegacyImageViewer;
 import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
@@ -111,7 +111,12 @@ public abstract class JIPipeDesktopLegacyImageViewerPlugin implements JIPipeDesk
 
     }
 
-    public abstract void buildRibbon(JIPipeDesktopRibbon ribbon);
+    /**
+     * Adds the groups of this plugin to the toolbar of the image viewer
+     *
+     * @param toolBar the toolbar
+     */
+    public abstract void buildToolBar(JIPipeDesktopToolBar toolBar);
 
     public abstract void buildDock(JIPipeDesktopDockPanel dockPanel);
 
