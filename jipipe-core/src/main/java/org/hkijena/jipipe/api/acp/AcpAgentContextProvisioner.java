@@ -61,7 +61,8 @@ public final class AcpAgentContextProvisioner {
     public static final String END_MARKER = "<!-- JIPipe:end -->";
 
     private static final String AGENTS_BLOCK_RESOURCE = "/org/hkijena/jipipe/api/acp/context/agents-block.md";
-    private static final String SKILL_RESOURCE_PREFIX = "/org/hkijena/jipipe/api/acp/context/skills/";
+    /** The classpath prefix of the shipped skills (also the guard tests' read path). */
+    public static final String SKILL_RESOURCE_PREFIX = "/org/hkijena/jipipe/api/acp/context/skills/";
     private static final String SKILL_FILE_NAME = "SKILL.md";
 
     /**
