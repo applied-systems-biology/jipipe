@@ -10,6 +10,8 @@
 
 **Popups in migrated code:** use `UIUtils.addPopupMenuToButton` plus per-show rebuild (the `addReloadablePopupMenuToButton` helper has a pre-existing pointer-outside bug and must not gain new callers; existing calls in migrated methods are replaced).
 
+**UI screenshot pass (binding for every task that changes visible UI):** after implementation and before committing, the implementer extends `jipipe-core/src/test/java/org/hkijena/jipipe/desktop/UITestScreenshotDriver.java` (test-tree main-class dev tool; run under `xvfb-run -a` with the test classpath: `mvn -q -pl jipipe-core -o test-compile && mvn -q -pl jipipe-core -o dependency:build-classpath -Dmdep.outputFile=/tmp/opencode/jipipe-core-cp.txt && xvfb-run -a java -cp jipipe-core/target/classes:jipipe-core/target/test-classes:$(cat /tmp/opencode/jipipe-core-cp.txt) org.hkijena.jipipe.desktop.UITestScreenshotDriver <mode> <outDir>`), renders the migrated UI in its real theme at representative widths (wide + narrow) and with the relevant popups open, VIEWs each PNG, fixes anything a reasonable user would find broken (clipping, overlap, garbled layout, missing states), re-renders, and lists the PNG paths + judgments in the report. PNGs stay in the SDD workspace screenshots/ directory (uncommitted); the task reviewer receives the same paths and judges them too. This supplements, never replaces, the human partner's final by-eye pass.
+
 ## The two table families (binding for every task; never cross them)
 
 JIPipe has two unrelated table worlds with different components, models, and actions. A
