@@ -46,7 +46,6 @@ import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBa
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeFileChooserApplicationSettings;
-import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.utils.data.WeakStore;
 import org.hkijena.jipipe.utils.debounce.StaticDebouncer;
 import org.hkijena.jipipe.utils.json.JsonUtils;
@@ -155,21 +154,22 @@ public class JIPipeDesktopAlgorithmCacheBrowserUI extends JIPipeDesktopProjectWo
 
     /**
      * Adds the cache browser's groups to the toolbar of the embedded data table UI: the Cache
-     * group (slot selection, AI chat attachment, cache update and management) and the cache
-     * Import/Export items, which merge into the shared Export group (the ribbon relabeled that
-     * shared task the same way).
+     * group (slot selection combo, AI chat attachment, cache update), the Manage group (clear
+     * all and clear outdated), and the cache Import/Export items, which merge into the shared
+     * Export group (the ribbon relabeled that shared task the same way).
      *
      * @param toolBar the toolbar of the embedded data table UI
      */
     private void initializeDataTableAdditionalToolBar(JIPipeDesktopToolBar toolBar) {
         JIPipeDesktopToolBar.Group cache = toolBar.getOrCreateGroup("cache", "Cache", JIPipeDesktopToolBarSolver.Tier.PRIMARY);
 
-        // Displayed results
+        // Displayed results: the combo alone (it disassembles into selectable rows when the
+        // group renders inside a popup)
         JComboBox<JIPipeDataSlot> slotSelection = new JComboBox<>();
 
         initializeSlotSelectionComboBox(slotSelection);
 
-        cache.add(new JIPipeDesktopToolBar.Item(UIUtils.boxHorizontal(new JLabel("Data slot"), Box.createHorizontalStrut(8), slotSelection)));
+        cache.add(new JIPipeDesktopToolBar.Item(slotSelection));
 
         // Attach to AI chat: a summary of the displayed cached result(s)
         // rides along with the next prompt (the cache itself is in memory).
@@ -191,11 +191,12 @@ public class JIPipeDesktopAlgorithmCacheBrowserUI extends JIPipeDesktopProjectWo
                 cacheIntermediateResultsItem));
 
         // Manage the cache
-        cache.addAction(JIPipeDesktopToolBarAction.button("Clear all",
+        JIPipeDesktopToolBar.Group cacheManage = toolBar.getOrCreateGroup("cache-manage", "Manage", JIPipeDesktopToolBarSolver.Tier.TERTIARY);
+        cacheManage.addAction(JIPipeDesktopToolBarAction.button("Clear all",
                 "Clears all cached data of this node",
                 JIPipe.RESOURCES.getIcon16("actions/clear-brush.png"),
                 () -> getProject().getCache().clearAll(this.graphNode.getUUIDInParentGraph(), false, new JIPipeProgressInfo())));
-        cache.addAction(JIPipeDesktopToolBarAction.button("Clear outdated",
+        cacheManage.addAction(JIPipeDesktopToolBarAction.button("Clear outdated",
                 "Clears all cached data of this node that was not generated with the current parameters",
                 JIPipe.RESOURCES.getIcon16("actions/document-open-recent.png"),
                 () -> JIPipeQueuedRunnableExecutor.getInstance().enqueue(new JIPipeCacheClearOutdatedRun(getProject().getCache()))));
@@ -203,10 +204,10 @@ public class JIPipeDesktopAlgorithmCacheBrowserUI extends JIPipeDesktopProjectWo
         // Cache import/export merges into the shared Export group
         JIPipeDesktopToolBar.Group export = toolBar.getOrCreateGroup("export", "Export", JIPipeDesktopToolBarSolver.Tier.SECONDARY);
         export.setLabel("Import/Export");
-        export.addAction(JIPipeDesktopToolBarAction.button("Import",
+        export.addAction(JIPipeDesktopToolBarAction.button("Import cache",
                 "Imports the whole cache from a directory",
                 JIPipe.RESOURCES.getIcon16("actions/document-import.png"), this::importCache));
-        export.addAction(JIPipeDesktopToolBarAction.button("Export",
+        export.addAction(JIPipeDesktopToolBarAction.button("Export cache",
                 "Exports the whole cache into a directory",
                 JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportCache));
 

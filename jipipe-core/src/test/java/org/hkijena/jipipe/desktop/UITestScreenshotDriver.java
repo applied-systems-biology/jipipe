@@ -1,0 +1,560 @@
+package org.hkijena.jipipe.desktop;
+
+import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver;
+import org.hkijena.jipipe.desktop.commons.theme.JIPipeDesktopUITheme;
+import org.hkijena.jipipe.utils.ThemeUtils;
+
+import javax.imageio.ImageIO;
+import javax.swing.*;
+import java.awt.*;
+import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Dev tool that renders real UIs and captures them as PNGs. Not a test: a screenshot driver so
+ * agents can look at the UIs they change. Run via:
+ * <pre>
+ * xvfb-run -a -s "-screen 0 1600x1200x24" java -cp \
+ *     jipipe-core/target/classes:jipipe-core/target/test-classes:$(cat cp.txt) \
+ *     org.hkijena.jipipe.desktop.UITestScreenshotDriver &lt;mode&gt; &lt;output-dir&gt;
+ * </pre>
+ * Modes are extensible: each mode writes its PNGs into the output directory and returns. The
+ * capture renders the real component tree (theme, layout, and open popups included) into an
+ * image via {@code printAll}: reading the X root window back is unreliable under Xvfb, and the
+ * component-tree render shows exactly what a user would see. Popups that do not fit the frame
+ * are realized as separate windows; the capture composites those windows back over the frame
+ * at their screen positions.
+ */
+public final class UITestScreenshotDriver {
+
+    private UITestScreenshotDriver() {
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (args.length < 2) {
+            System.err.println("Usage: UITestScreenshotDriver <mode> <output-dir>");
+            System.exit(2);
+            return;
+        }
+        String mode = args[0];
+        Path outputDir = Path.of(args[1]);
+        Files.createDirectories(outputDir);
+
+        int exitCode = 0;
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                try {
+                    installTheme();
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            });
+            switch (mode) {
+                case "toolbar" -> runToolbarMode(outputDir);
+                default -> {
+                    System.err.println("Unknown mode: " + mode);
+                    exitCode = 2;
+                }
+            }
+        } catch (Throwable t) {
+            t.printStackTrace();
+            exitCode = 1;
+        } finally {
+            System.exit(exitCode);
+        }
+    }
+
+    /**
+     * Installs the default JIPipe Light look (the same modern Metal theme the desktop app
+     * starts with) so the screenshots show the real theme. Plain Metal is set first: the
+     * JIPipe theme scans every UIDefaults key, which forces lazily-created border values, and
+     * those need an already-initialized look-and-feel defaults table (on a fresh JVM the
+     * first-time table is null while it is being built, so the scan would fail).
+     */
+    private static void installTheme() throws Exception {
+        UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
+        ThemeUtils.switchTheme(JIPipeDesktopUITheme.Modern, ThemeUtils.getStyleFromId(ThemeUtils.DEFAULT_STYLE_ID));
+    }
+
+    // ==================================================================
+    // Mode: toolbar (the adaptive toolbar, assembled like the cache browser's)
+    // ==================================================================
+
+    /**
+     * Renders the adaptive toolbar with the cache browser's group composition plus the
+     * non-degrading anchor group of the embedded data table UI, and captures: the wide row,
+     * the narrow row (groups collapsed and drawn), a collapsed-menu popup with the
+     * disassembled combo submenu, and the chevron's drawer with the disassembled combo
+     * submenu.
+     */
+    private static void runToolbarMode(Path outputDir) throws Exception {
+        JFrame[] frameHolder = new JFrame[1];
+        JIPipeDesktopToolBar[] toolBarHolder = new JIPipeDesktopToolBar[1];
+
+        SwingUtilities.invokeAndWait(() -> {
+            JIPipeDesktopToolBar toolBar = buildCacheBrowserLikeToolBar();
+            JFrame frame = new JFrame("Toolbar screenshot driver");
+            // Undecorated: the X11 peer would paint its title bar over the top of the content
+            // (the frame reports no insets there), which corrupts the printAll capture
+            frame.setUndecorated(true);
+            frame.setLayout(new BorderLayout());
+            frame.add(toolBar, BorderLayout.NORTH);
+            JLabel filler = new JLabel("Data table preview", SwingConstants.CENTER);
+            frame.add(filler, BorderLayout.CENTER);
+            frame.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+            frame.setSize(1200, 400);
+            frame.setLocation(50, 50);
+            frame.setVisible(true);
+            frameHolder[0] = frame;
+            toolBarHolder[0] = toolBar;
+        });
+        applySizeAndSettle(frameHolder[0], 1200, 400);
+        capture(frameHolder[0], outputDir.resolve("toolbar-wide.png"));
+
+        applySizeAndSettle(frameHolder[0], 520, 400);
+        capture(frameHolder[0], outputDir.resolve("toolbar-narrow.png"));
+
+        // The collapsed-menu shot needs the Cache group collapsed: shrink until its
+        // collapsed-menu button is on the row
+        int width = 520;
+        while (width > 320) {
+            if (hasCollapsedCacheButton(toolBarHolder[0])) {
+                break;
+            }
+            width -= 20;
+            applySizeAndSettle(frameHolder[0], width, 400);
+        }
+        System.out.println("Collapsed-menu shot at width " + width);
+        openCollapsedMenuPopup(frameHolder[0], toolBarHolder[0]);
+        capture(frameHolder[0], outputDir.resolve("popup-collapsed-menu.png"));
+
+        // The drawer shot needs the Cache group drawn into the drawer (no combo left on the
+        // row); the frame grows tall so the whole drawer content is visible
+        closeAllPopups(frameHolder[0]);
+        while (width > 230) {
+            if (isCacheInDrawer(toolBarHolder[0])) {
+                break;
+            }
+            width -= 20;
+            applySizeAndSettle(frameHolder[0], width, 800);
+        }
+        System.out.println("Drawer shot at width " + width);
+        openDrawerPopup(frameHolder[0], toolBarHolder[0]);
+        capture(frameHolder[0], outputDir.resolve("popup-drawer.png"));
+
+        SwingUtilities.invokeAndWait(() -> frameHolder[0].dispose());
+    }
+
+    /**
+     * Assembles the toolbar like the cache browser's: the Cache group (slot combo, AI chat
+     * attachment, Update cache menu), the Import/Export group, the Manage group, the Table
+     * group, and the anchor group of the embedded data table UI (which never degrades).
+     */
+    private static JIPipeDesktopToolBar buildCacheBrowserLikeToolBar() {
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+
+        JIPipeDesktopToolBar.Group data = toolBar.getOrCreateGroup("data", "Data", JIPipeDesktopToolBarSolver.Tier.ANCHOR);
+        data.addAction(JIPipeDesktopToolBarAction.button("First row", "Goes to the first row",
+                JIPipe.RESOURCES.getIcon16("actions/go-first.png"), () -> {
+                }));
+        data.addAction(JIPipeDesktopToolBarAction.button("Previous row", "Goes to the previous row",
+                JIPipe.RESOURCES.getIcon16("actions/go-previous.png"), () -> {
+                }));
+        data.addAction(JIPipeDesktopToolBarAction.button("Next row", "Goes to the next row",
+                JIPipe.RESOURCES.getIcon16("actions/go-next.png"), () -> {
+                }));
+
+        JIPipeDesktopToolBar.Group cache = toolBar.getOrCreateGroup("cache", "Cache", JIPipeDesktopToolBarSolver.Tier.PRIMARY);
+        JComboBox<String> slotSelection = new JComboBox<>();
+        DefaultComboBoxModel<String> model = new DefaultComboBoxModel<>();
+        model.addElement(null);
+        model.addElement("Output: Image");
+        model.addElement("Output: Table");
+        model.addElement("Output: ROI list");
+        slotSelection.setModel(model);
+        slotSelection.setSelectedItem("Output: Table");
+        cache.add(new JIPipeDesktopToolBar.Item(slotSelection));
+        cache.addAction(JIPipeDesktopToolBarAction.button("Attach to AI chat",
+                "Attaches a summary of the displayed result(s) to the AI chat",
+                JIPipe.RESOURCES.getIcon16("actions/mail-attachment.png"), () -> {
+                }));
+        cache.addAction(JIPipeDesktopToolBarAction.menuButton("Update cache",
+                "Updates the cache. Intermediate results are not stored",
+                JIPipe.RESOURCES.getIcon16("actions/update-cache.png"),
+                new JMenuItem("Update cache"),
+                new JMenuItem("Cache intermediate results")));
+
+        JIPipeDesktopToolBar.Group export = toolBar.getOrCreateGroup("export", "Export", JIPipeDesktopToolBarSolver.Tier.SECONDARY);
+        export.setLabel("Import/Export");
+        export.addAction(JIPipeDesktopToolBarAction.button("Import cache", "Imports the whole cache from a directory",
+                JIPipe.RESOURCES.getIcon16("actions/document-import.png"), () -> {
+                }));
+        export.addAction(JIPipeDesktopToolBarAction.button("Export cache", "Exports the whole cache into a directory",
+                JIPipe.RESOURCES.getIcon16("actions/document-export.png"), () -> {
+                }));
+
+        JIPipeDesktopToolBar.Group cacheManage = toolBar.getOrCreateGroup("cache-manage", "Manage", JIPipeDesktopToolBarSolver.Tier.TERTIARY);
+        cacheManage.addAction(JIPipeDesktopToolBarAction.button("Clear all", "Clears all cached data of this node",
+                JIPipe.RESOURCES.getIcon16("actions/clear-brush.png"), () -> {
+                }));
+        cacheManage.addAction(JIPipeDesktopToolBarAction.button("Clear outdated",
+                "Clears all cached data of this node that was not generated with the current parameters",
+                JIPipe.RESOURCES.getIcon16("actions/document-open-recent.png"), () -> {
+                }));
+
+        JIPipeDesktopToolBar.Group table = toolBar.getOrCreateGroup("table", "Table", JIPipeDesktopToolBarSolver.Tier.TERTIARY, 1);
+        table.addAction(JIPipeDesktopToolBarAction.button("Add row", "Adds a row",
+                JIPipe.RESOURCES.getIcon16("actions/insert-table-row.png"), () -> {
+                }));
+        table.addAction(JIPipeDesktopToolBarAction.button("Remove row", "Removes the selected row",
+                JIPipe.RESOURCES.getIcon16("actions/delete-table-row.png"), () -> {
+                }));
+        table.addAction(JIPipeDesktopToolBarAction.button("Add column", "Adds a column",
+                JIPipe.RESOURCES.getIcon16("actions/insert-table.png"), () -> {
+                }));
+
+        toolBar.rebuild();
+        return toolBar;
+    }
+
+    private static boolean hasCollapsedCacheButton(JIPipeDesktopToolBar toolBar) {
+        boolean[] found = new boolean[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> found[0] = findButton(toolBar, "Cache") != null);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+        return found[0];
+    }
+
+    private static boolean isCacheInDrawer(JIPipeDesktopToolBar toolBar) {
+        boolean[] inDrawer = new boolean[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> inDrawer[0] =
+                    findButton(toolBar, "Cache") == null && !containsComboBox(toolBar));
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+        return inDrawer[0];
+    }
+
+    /**
+     * Shows the collapsed-menu popup of the Cache group by dispatching a real mouse click on
+     * its collapsed-menu button, then opens the disassembled combo submenu inside it.
+     */
+    private static void openCollapsedMenuPopup(JFrame frame, JIPipeDesktopToolBar toolBar) throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            JButton button = findButton(toolBar, "Cache");
+            if (button == null) {
+                throw new IllegalStateException("The Cache group is not collapsed");
+            }
+            button.dispatchEvent(new MouseEvent(button, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0,
+                    button.getWidth() / 2, button.getHeight() / 2, 1, false, MouseEvent.BUTTON1));
+        });
+        settle();
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu popup = findVisiblePopupWithInvoker(frame, "Cache");
+            if (popup == null) {
+                throw new IllegalStateException("The collapsed-menu popup did not open");
+            }
+            JMenu comboSubmenu = findComboSubmenu(popup);
+            if (comboSubmenu != null) {
+                comboSubmenu.setPopupMenuVisible(true);
+            }
+        });
+        settle();
+    }
+
+    /**
+     * Shows the chevron's drawer popup by dispatching a real mouse click, then opens the
+     * disassembled combo submenu inside the drawer.
+     */
+    private static void openDrawerPopup(JFrame frame, JIPipeDesktopToolBar toolBar) throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            JButton chevron = findChevron(toolBar);
+            if (chevron == null) {
+                throw new IllegalStateException("The chevron is not on the row (no group in the drawer)");
+            }
+            chevron.dispatchEvent(new MouseEvent(chevron, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0,
+                    chevron.getWidth() / 2, chevron.getHeight() / 2, 1, false, MouseEvent.BUTTON1));
+        });
+        settle();
+        SwingUtilities.invokeAndWait(() -> {
+            JPopupMenu drawer = findVisiblePopup(frame);
+            if (drawer == null) {
+                throw new IllegalStateException("The drawer popup did not open");
+            }
+            JMenu comboSubmenu = findComboSubmenu(drawer);
+            if (comboSubmenu != null) {
+                comboSubmenu.setPopupMenuVisible(true);
+            }
+        });
+        settle();
+    }
+
+    private static void applySizeAndSettle(JFrame frame, int width, int height) throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            frame.setSize(width, height);
+            // A synchronous full re-layout: relayout() revalidates asynchronously, and the
+            // plain validate() path skips valid children (the root pane chain stays valid
+            // after a relayout filled the row), so stale bounds survive. Invalidating every
+            // container forces validate() to descend through the whole tree.
+            invalidateTree(frame);
+            frame.validate();
+        });
+        settle();
+    }
+
+    /**
+     * Lets the EDT finish pending work (layout and popup realization) before the capture.
+     */
+    private static void settle() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+        });
+    }
+
+    /**
+     * Renders the frame (theme, layout, and open popups included) into a PNG. Runs on the EDT.
+     * Popups realized in their own windows (they do not fit the frame) are composited over the
+     * frame render at their screen positions.
+     */
+    private static void capture(JFrame frame, Path path) throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            try {
+                // Fresh bounds for the whole tree before painting
+                invalidateTree(frame);
+                frame.validate();
+
+                // The frame render
+                BufferedImage frameImage = new BufferedImage(frame.getWidth(), frame.getHeight(), BufferedImage.TYPE_INT_RGB);
+                Graphics2D graphics = frameImage.createGraphics();
+                frame.printAll(graphics);
+                graphics.dispose();
+
+                // Realized popup windows, rendered and composited over the frame
+                Point frameLocation = frame.getLocationOnScreen();
+                List<BufferedImage> popupImages = new ArrayList<>();
+                List<Point> popupOffsets = new ArrayList<>();
+                for (Window window : Window.getWindows()) {
+                    if (window == frame || !window.isShowing() || !containsVisiblePopup(window)) {
+                        continue;
+                    }
+                    BufferedImage popupImage = new BufferedImage(window.getWidth(), window.getHeight(), BufferedImage.TYPE_INT_RGB);
+                    Graphics2D popupGraphics = popupImage.createGraphics();
+                    window.printAll(popupGraphics);
+                    popupGraphics.dispose();
+                    popupImages.add(popupImage);
+                    Point location = window.getLocationOnScreen();
+                    popupOffsets.add(new Point(location.x - frameLocation.x, location.y - frameLocation.y));
+                }
+
+                // The image spans the frame plus every popup window
+                int minX = 0;
+                int minY = 0;
+                int maxX = frameImage.getWidth();
+                int maxY = frameImage.getHeight();
+                for (Point offset : popupOffsets) {
+                    minX = Math.min(minX, offset.x);
+                    minY = Math.min(minY, offset.y);
+                    maxX = Math.max(maxX, offset.x + popupImages.get(popupOffsets.indexOf(offset)).getWidth());
+                    maxY = Math.max(maxY, offset.y + popupImages.get(popupOffsets.indexOf(offset)).getHeight());
+                }
+                BufferedImage image = new BufferedImage(maxX - minX, maxY - minY, BufferedImage.TYPE_INT_RGB);
+                Graphics2D combined = image.createGraphics();
+                // Neutral backdrop for the area outside the frame (popup windows extend past it)
+                combined.setColor(new Color(0xEEEEEE));
+                combined.fillRect(0, 0, image.getWidth(), image.getHeight());
+                combined.drawImage(frameImage, -minX, -minY, null);
+                for (int i = 0; i < popupImages.size(); i++) {
+                    combined.drawImage(popupImages.get(i), popupOffsets.get(i).x - minX, popupOffsets.get(i).y - minY, null);
+                }
+                combined.dispose();
+
+                ImageIO.write(image, "png", path.toFile());
+                System.out.println("Captured " + path);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+    }
+
+    /**
+     * Invalidates every container of the tree (like the package-private invalidateTree).
+     */
+    private static void invalidateTree(Component component) {
+        component.invalidate();
+        if (component instanceof Container container) {
+            for (Component child : container.getComponents()) {
+                invalidateTree(child);
+            }
+        }
+    }
+
+    // ==================================================================
+    // Component tree helpers
+    // ==================================================================
+
+    private static JButton findButton(Container container, String text) {
+        for (Component child : container.getComponents()) {
+            if (child instanceof JButton button && text.equals(button.getText())) {
+                return button;
+            }
+            if (child instanceof Container nested) {
+                JButton result = findButton(nested, text);
+                if (result != null) {
+                    return result;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @return the chevron button (identified by its drawer-count tooltip), or null
+     */
+    private static JButton findChevron(Container container) {
+        for (Component child : container.getComponents()) {
+            if (child instanceof JButton button && button.getToolTipText() != null
+                    && button.getToolTipText().endsWith("more group(s)")) {
+                return button;
+            }
+            if (child instanceof Container nested) {
+                JButton result = findChevron(nested);
+                if (result != null) {
+                    return result;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean containsComboBox(Container container) {
+        for (Component child : container.getComponents()) {
+            if (child instanceof JComboBox) {
+                return true;
+            }
+            if (child instanceof Container nested && containsComboBox(nested)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @return the first visible popup menu in the frame or any helper window (lightweight
+     * popups live in the frame's root pane, heavyweight ones in their own window), or null
+     */
+    private static JPopupMenu findVisiblePopup(JFrame frame) {
+        JPopupMenu popup = findVisiblePopupInContainer(frame);
+        if (popup != null) {
+            return popup;
+        }
+        for (Window window : Window.getWindows()) {
+            popup = findVisiblePopupInContainer(window);
+            if (popup != null) {
+                return popup;
+            }
+        }
+        return null;
+    }
+
+    private static JPopupMenu findVisiblePopupInContainer(Container container) {
+        for (Component child : container.getComponents()) {
+            if (child instanceof JPopupMenu popup && popup.isVisible()) {
+                return popup;
+            }
+            if (child instanceof Container nested) {
+                JPopupMenu result = findVisiblePopupInContainer(nested);
+                if (result != null) {
+                    return result;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static JPopupMenu findVisiblePopupWithInvoker(JFrame frame, String invokerText) {
+        JPopupMenu popup = findVisiblePopupWithInvokerIn(frame, invokerText);
+        if (popup != null) {
+            return popup;
+        }
+        for (Window window : Window.getWindows()) {
+            popup = findVisiblePopupWithInvokerIn(window, invokerText);
+            if (popup != null) {
+                return popup;
+            }
+        }
+        return null;
+    }
+
+    private static JPopupMenu findVisiblePopupWithInvokerIn(Container container, String invokerText) {
+        for (Component child : container.getComponents()) {
+            if (child instanceof JPopupMenu popup && popup.isVisible()
+                    && popup.getInvoker() instanceof AbstractButton invoker
+                    && invokerText.equals(invoker.getText())) {
+                return popup;
+            }
+            if (child instanceof Container nested) {
+                JPopupMenu result = findVisiblePopupWithInvokerIn(nested, invokerText);
+                if (result != null) {
+                    return result;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @return the submenu that mirrors a combo box (its popup holds radio rows), or null
+     */
+    private static JMenu findComboSubmenu(Container container) {
+        for (Component child : container.getComponents()) {
+            if (child instanceof JMenu menu && hasRadioRow(menu.getPopupMenu())) {
+                return menu;
+            }
+            if (child instanceof Container nested) {
+                JMenu result = findComboSubmenu(nested);
+                if (result != null) {
+                    return result;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasRadioRow(Container container) {
+        for (Component child : container.getComponents()) {
+            if (child instanceof JRadioButtonMenuItem) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsVisiblePopup(Container container) {
+        for (Component child : container.getComponents()) {
+            if (child instanceof JPopupMenu popup && popup.isVisible()) {
+                return true;
+            }
+            if (child instanceof Container nested && containsVisiblePopup(nested)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void closeAllPopups(JFrame frame) {
+        JPopupMenu popup = findVisiblePopup(frame);
+        while (popup != null) {
+            popup.setVisible(false);
+            popup = findVisiblePopup(frame);
+        }
+    }
+}
