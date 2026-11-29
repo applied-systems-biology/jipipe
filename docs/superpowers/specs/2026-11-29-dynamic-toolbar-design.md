@@ -103,7 +103,13 @@ mirroring the ribbon package):
 - `JIPipeDesktopToolBar`: the component. Same lifecycle as the ribbon: consumers call
   `clear()`, add groups and items, then `rebuild()`; the toolbar re-lays out from scratch.
 - `JIPipeDesktopToolBar.Group`: stable string `id`, `label`, `Tier`, and an optional order
-  value for ties within a tier.
+  value for ties within a tier. Group visibility is conditional (`setVisible(boolean)` plus a
+  rebuild), which replaces both the ribbon's conditional tasks and its tab preselection
+  (`selectTask`, `setSelectedIndex`): in a single-row toolbar every group is either visible,
+  collapsed, or in the drawer, so "preselect a tab" has no equivalent and no longer needs one.
+  Group IDs are unique per toolbar instance; where band labels collided across ribbon tasks
+  (a "Data" band existed under both the General and the Export tasks), the migrating consumer
+  prefixes with the former task name (for example `export.data`).
 - `JIPipeDesktopToolBar.Item`: one or more `Component`s plus optional `JPopupMenu`, with the
   same convenience factories the ribbon's `Band` had: `addButton`, `addMenuButton`,
   `addToggle`, `addCheckBox`, `addComponent`. Item components are instances owned by the
@@ -150,17 +156,35 @@ submenus as submenus. Component items (combo boxes and similar) render as rows. 
 and Escape close it. Keyboard access to these operations remains the command bar's job
 (Ctrl+P); the drawer is mouse-first by design.
 
+### Ribbon concept mapping
+
+Every ribbon `Band` becomes a toolbar `Group`. The ribbon `Task` level dissolves: it was a
+tab container, and tabs are gone. Consumers that used tasks as conditional contexts express
+that with conditional group visibility instead. Consumers that used `selectTask` or
+`setSelectedIndex` to preselect a tab (the parameter table editor, the ROI and mask drawer
+node forms) lose that need with the tabs: their operation sets are all on one row, ordered by
+tier, and mode-specific groups are shown or hidden by condition.
+
 ### Dock panel toolbars
 
-Dock panels host domain-heavy operation sets in their own compact toolbar rendered at the top
-of the panel content, using the same `Group`/`Item` model. Panel toolbars do not run the
-collapsing algorithm (panel widths are stable and their operation sets are small); they lay
-groups out left to right and clip with a tooltip if ever too narrow (builder latitude: wrap
-instead of clip). Panels affected, from the inventory: ROI 2D and 3D, Mask drawer and
-Measurement drawer, Filaments, Spots, Tracks, and the graph editor's Results (cache browser)
-panel. The dock panel API keeps its `buildDock` contributions; a small addition exposes a
-panel toolbar slot (my call: a method on the panel content analogous to the ribbon-era
-`getMenuManager()` pattern).
+Dock panels host domain-heavy operation sets in their own compact toolbar. Placement (my
+call): the panel toolbar slots into the dock panel's existing toolbar area, the one
+`setHideToolbars` already controls, not a new strip inside the panel content. Focus view and
+panel collapse therefore keep their current semantics without extra coordination.
+
+One panel toolbar per dock panel, composed: every plugin contributing to that panel merges
+its groups via `getOrCreateGroup`, the same mechanism the cache browser uses with the wrapped
+table UI. The rule for where an action lands during the plugin migration: actions that
+operate on the list or settings panel (selection, measurement over listed items) go to the
+panel toolbar; actions that operate on the image canvas view (zoom, fit, overlay rendering)
+stay in the main row's View group. Placeholder items in the ribbon (bare `new JPanel()`
+spacers) are dropped or realized into real items during migration, per item (builder
+latitude).
+
+Panels affected, from the inventory: ROI 2D and 3D, Mask drawer and Measurement drawer,
+Filaments, Spots, Tracks, and the graph editor's Results (cache browser) panel. The dock
+panel API keeps its `buildDock` contributions; a small addition exposes the panel toolbar
+slot.
 
 ### Data viewer window assembly
 
@@ -175,6 +199,11 @@ panel toolbar slot (my call: a method on the panel content analogous to the ribb
   `rebuildToolBar(JIPipeDesktopToolBar)`. All in-repo implementations migrate in the same
   change; no deprecated shim (consistent with the 6.0.0 approach of removing superseded APIs
   outright in this monorepo).
+- Rebuild contract: the toolbar never observes child component visibility. Any condition that
+  changes a group's contents or visibility (cached data appearing, a viewer switching, the
+  preview size control appearing) is followed by an explicit `rebuild()` from the consumer,
+  exactly the pattern `rebuildUI()` uses today. All measurement and layout run on the EDT;
+  the layout solver stays pure arithmetic, fed measured widths by a small adapter.
 - Standard groups of the data viewer window (from the inventory): Data (anchor: Previous,
   Row N/M with the row-jump menu it currently lacks, Next), Cache (priority 1: Update cache
   menu, Trace, Auto-refresh, Refresh; only when locally cached), Export (priority 2, one menu
@@ -215,16 +244,27 @@ collapse first.
 ### Migration order (staged; every stage compiles and runs)
 
 1. New component, pure layout solver, solver unit tests. No consumer changes yet.
-2. Pilot: data viewer window (toolbar + status bar Agent control + automation texts), viewer
-   hook rename, data table UIs and the data table viewers. Unblocks WI #1401.
+2. Pilot, converted together because the window and the embedded table UIs share one
+   composing toolbar instance: data viewer window (toolbar + status bar Agent control +
+   automation texts), viewer hook rename, and the data table UIs (`ExtendedDataTableUI`,
+   `ExtendedMultiDataTableUI`) with their viewers. After this stage the data viewer window is
+   ribbon-free and demoable, and WI #1401 is unblocked.
 3. Remaining core windows: table editor, result data slot tables (plain and merged), plot
    editor and plot display component, string viewer already covered by the hook, project
    overview parameters ribbon, parameter table editor window, `JIPipeDesktopFlexContentPanel`
    (`WITH_RIBBON` becomes `WITH_TOOLBAR`), cache browser as the Results panel toolbar.
 4. Plugin viewers: legacy image viewer minimal port (View group on the row, Export menu,
    plugin operation sets into dock panel toolbars: ROI 2D/3D, Mask, Filaments, Spots,
-   Tracks), path viewer, OMERO viewer, table column viewer.
-5. Delete the ribbon package and the `WITH_RIBBON` flag once no consumer remains.
+   Tracks), path viewer, OMERO viewer, table column viewer. This includes the two node forms
+   that embed their own legacy viewer assembly, `MaskDrawerFormData` and `ROIDrawerFormData`
+   (they build a standalone ribbon today and preselect the Mask tab; with tabs gone the
+   preselection need dissolves, and their mask/ROI tool groups come from the same plugin
+   definitions as the image viewer's).
+5. Delete the ribbon package and the `WITH_RIBBON` flag once no consumer remains. Public
+   ribbon accessors (`getRibbon()` on the windows and UIs) are removed outright in the stages
+   that convert their owners, with the toolbar accessor replacing them; the plugin extension
+   surface is the `rebuildToolBar` hook and the toolbar API, so the compile break has a clear
+   replacement path.
 
 ### Testing
 
