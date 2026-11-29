@@ -6,13 +6,16 @@ import org.hkijena.jipipe.api.data.JIPipeData;
 import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewer;
 import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewerWindow;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.desktop.commons.components.textfield.JIPipeDesktopReadonlyCopyableTextField;
 import org.hkijena.jipipe.plugins.omero.datatypes.*;
 import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
 import java.awt.*;
+
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 
 public class OMERODataViewer extends JIPipeDesktopDataViewer {
 
@@ -26,9 +29,9 @@ public class OMERODataViewer extends JIPipeDesktopDataViewer {
     }
 
     @Override
-    public void rebuildRibbon(JIPipeDesktopRibbon ribbon) {
-        JIPipeDesktopRibbon.Band generalOMEROBand = ribbon.getOrCreateTask("General").getOrCreateBand("OMERO");
-        generalOMEROBand.addLargeButton("Open URL", "Opens the URL to the OMERO entry in your web browser", JIPipe.RESOURCES.getIcon32("actions/internet-amarok.png"), this::openUrl);
+    public void rebuildToolBar(JIPipeDesktopToolBar toolBar) {
+        JIPipeDesktopToolBar.Group omero = toolBar.getOrCreateGroup("omero", "OMERO", Tier.PRIMARY);
+        omero.addAction(JIPipeDesktopToolBarAction.button("Open URL", "Opens the URL to the OMERO entry in your web browser", JIPipe.RESOURCES.getIcon16("actions/internet-amarok.png"), this::openUrl));
     }
 
     private void openUrl() {

@@ -35,7 +35,8 @@ import org.hkijena.jipipe.desktop.JIPipeDesktop;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchPanel;
 import org.hkijena.jipipe.desktop.commons.components.parameters.JIPipeDesktopParameterFormPanel;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.desktop.commons.components.validation.JIPipeDesktopUserFriendlyErrorUI;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
@@ -65,6 +66,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.List;
+
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 
 /**
  * User interface for displaying and creating plots
@@ -103,14 +106,14 @@ public class JFreeChartPlotEditor extends JIPipeDesktopWorkbenchPanel implements
         window.getContentPane().setLayout(new BorderLayout());
         window.setIconImage(UIUtils.getJIPipeIcon128());
         JFreeChartPlotEditor editor = new JFreeChartPlotEditor(workbench);
-        JIPipeDesktopRibbon ribbon = new JIPipeDesktopRibbon();
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar();
         JIPipeDesktopDockPanel dockPanel = new JIPipeDesktopDockPanel();
         editor.rebuildDock(dockPanel);
-        editor.rebuildRibbon(ribbon);
-        ribbon.rebuildRibbon();
+        editor.rebuildToolBar(toolBar);
+        toolBar.rebuild();
         dockPanel.setMainComponent(editor);
         window.getContentPane().add(dockPanel, BorderLayout.CENTER);
-        window.getContentPane().add(ribbon, BorderLayout.NORTH);
+        window.getContentPane().add(toolBar, BorderLayout.NORTH);
         window.setSize(1280, 800);
         window.setLocationRelativeTo(workbench.getWindow());
         window.setVisible(true);
@@ -145,12 +148,12 @@ public class JFreeChartPlotEditor extends JIPipeDesktopWorkbenchPanel implements
                 new JIPipeDesktopPlotAvailableDataManagerUI(getDesktopWorkbench(), this));
     }
 
-    public void rebuildRibbon(JIPipeDesktopRibbon ribbon) {
-        JIPipeDesktopRibbon.Band generalPlotBand = ribbon.getOrCreateTask("General").getOrCreateBand("Plot");
-        generalPlotBand.addLargeButton("Open", "Loads the plot from a *.zip file", JIPipe.RESOURCES.getIcon32("actions/document-open.png"), this::openPlot);
-        generalPlotBand.addLargeButton("Save", "Saves the plot to a *.zip file", JIPipe.RESOURCES.getIcon32("actions/filesave.png"), this::savePlot);
+    public void rebuildToolBar(JIPipeDesktopToolBar toolBar) {
+        JIPipeDesktopToolBar.Group plot = toolBar.getOrCreateGroup("plot", "Plot", Tier.SECONDARY);
+        plot.addAction(JIPipeDesktopToolBarAction.button("Open", "Loads the plot from a *.zip file", JIPipe.RESOURCES.getIcon16("actions/document-open.png"), this::openPlot));
+        plot.addAction(JIPipeDesktopToolBarAction.button("Save", "Saves the plot to a *.zip file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::savePlot));
 
-        plotReader.rebuildRibbon(ribbon);
+        plotReader.rebuildToolBar(toolBar);
     }
 
     private void initialize() {

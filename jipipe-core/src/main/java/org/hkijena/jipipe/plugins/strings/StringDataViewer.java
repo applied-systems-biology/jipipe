@@ -17,8 +17,8 @@ import org.fife.ui.rtextarea.RTextScrollPane;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewer;
 import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewerWindow;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopLargeButtonRibbonAction;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.utils.xml.XmlUtils;
@@ -30,6 +30,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 
 public class StringDataViewer extends JIPipeDesktopDataViewer {
 
@@ -55,16 +57,14 @@ public class StringDataViewer extends JIPipeDesktopDataViewer {
     }
 
     @Override
-    public void rebuildRibbon(JIPipeDesktopRibbon ribbon) {
-        JIPipeDesktopRibbon.Task generalTask = ribbon.getOrCreateTask("General");
-        JIPipeDesktopRibbon.Band editBand = generalTask.getOrCreateBand("Edit");
-        JIPipeDesktopRibbon.Band toolsBand = generalTask.getOrCreateBand("Tools");
-        editBand.add(new JIPipeDesktopLargeButtonRibbonAction("Undo", "Reverts the last action", JIPipe.RESOURCES.getIcon32("actions/edit-undo.png"), editorPane::undoLastAction));
-        editBand.add(new JIPipeDesktopLargeButtonRibbonAction("Redo", "Repeats the last action", JIPipe.RESOURCES.getIcon32("actions/edit-redo.png"), editorPane::redoLastAction));
+    public void rebuildToolBar(JIPipeDesktopToolBar toolBar) {
+        JIPipeDesktopToolBar.Group general = toolBar.getOrCreateGroup("general", "General", Tier.PRIMARY);
+        general.addAction(JIPipeDesktopToolBarAction.button("Undo", "Reverts the last action", JIPipe.RESOURCES.getIcon16("actions/edit-undo.png"), editorPane::undoLastAction));
+        general.addAction(JIPipeDesktopToolBarAction.button("Redo", "Repeats the last action", JIPipe.RESOURCES.getIcon16("actions/edit-redo.png"), editorPane::redoLastAction));
         if (XMLData.class.isAssignableFrom(getDataBrowser().getDataClass())) {
-            toolsBand.add(new JIPipeDesktopLargeButtonRibbonAction("Prettify", "Formats the XML data", JIPipe.RESOURCES.getIcon32("actions/format-text-code.png"), this::formatXML));
+            general.addAction(JIPipeDesktopToolBarAction.button("Prettify", "Formats the XML data", JIPipe.RESOURCES.getIcon16("actions/format-text-code.png"), this::formatXML));
         }
-        toolsBand.add(new JIPipeDesktopLargeButtonRibbonAction("External editor", "Opens the text in an external editor", JIPipe.RESOURCES.getIcon32("actions/open-in-new-window.png"), this::openInExternalEditor));
+        general.addAction(JIPipeDesktopToolBarAction.button("External editor", "Opens the text in an external editor", JIPipe.RESOURCES.getIcon16("actions/open-in-new-window.png"), this::openInExternalEditor));
     }
 
     private void openInExternalEditor() {

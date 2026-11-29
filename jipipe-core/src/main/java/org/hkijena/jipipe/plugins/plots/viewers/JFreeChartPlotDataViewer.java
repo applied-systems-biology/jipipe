@@ -5,7 +5,7 @@ import org.hkijena.jipipe.api.data.JIPipeData;
 import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewer;
 import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewerWindow;
 import org.hkijena.jipipe.desktop.app.ploteditor.JFreeChartPlotEditor;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.plugins.plots.datatypes.JFreeChartPlotData;
 import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
 
@@ -31,8 +31,8 @@ public class JFreeChartPlotDataViewer extends JIPipeDesktopDataViewer {
     }
 
     @Override
-    public void rebuildRibbon(JIPipeDesktopRibbon ribbon) {
-        plotEditor.rebuildRibbon(ribbon);
+    public void rebuildToolBar(JIPipeDesktopToolBar toolBar) {
+        plotEditor.rebuildToolBar(toolBar);
     }
 
     @Override

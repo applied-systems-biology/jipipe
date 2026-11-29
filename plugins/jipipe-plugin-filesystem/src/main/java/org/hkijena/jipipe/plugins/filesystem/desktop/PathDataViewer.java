@@ -4,8 +4,8 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewer;
 import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewerWindow;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopLargeButtonRibbonAction;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.desktop.commons.components.textfield.JIPipeDesktopFancyReadOnlyTextField;
 import org.hkijena.jipipe.plugins.filesystem.dataypes.PathData;
 import org.hkijena.jipipe.utils.UIUtils;
@@ -15,6 +15,8 @@ import java.awt.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 
 public class PathDataViewer extends JIPipeDesktopDataViewer {
 
@@ -37,11 +39,10 @@ public class PathDataViewer extends JIPipeDesktopDataViewer {
     }
 
     @Override
-    public void rebuildRibbon(JIPipeDesktopRibbon ribbon) {
-        JIPipeDesktopRibbon.Task generalTask = ribbon.getOrCreateTask("General");
-        JIPipeDesktopRibbon.Band pathBand = generalTask.getOrCreateBand("Path");
-        pathBand.add(new JIPipeDesktopLargeButtonRibbonAction("Open path", "Opens the path", JIPipe.RESOURCES.getIcon32("actions/document-open.png"), this::openPath));
-        pathBand.add(new JIPipeDesktopLargeButtonRibbonAction("Open parent", "Opens the path's parent directory", JIPipe.RESOURCES.getIcon32("actions/go-parent-folder.png"), this::openParentPath));
+    public void rebuildToolBar(JIPipeDesktopToolBar toolBar) {
+        JIPipeDesktopToolBar.Group path = toolBar.getOrCreateGroup("path", "Path", Tier.PRIMARY);
+        path.addAction(JIPipeDesktopToolBarAction.button("Open path", "Opens the path", JIPipe.RESOURCES.getIcon16("actions/document-open.png"), this::openPath));
+        path.addAction(JIPipeDesktopToolBarAction.button("Open parent", "Opens the path's parent directory", JIPipe.RESOURCES.getIcon16("actions/go-parent-folder.png"), this::openParentPath));
     }
 
     private void openParentPath() {

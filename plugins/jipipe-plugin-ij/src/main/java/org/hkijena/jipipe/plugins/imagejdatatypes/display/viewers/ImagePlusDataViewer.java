@@ -17,6 +17,7 @@ import org.hkijena.jipipe.api.data.JIPipeData;
 import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewer;
 import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewerWindow;
 import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.plugins.imagejdatatypes.datatypes.ImagePlusData;
 import org.hkijena.jipipe.plugins.imageviewer.legacy.JIPipeDesktopLegacyImageViewer;
 import org.hkijena.jipipe.plugins.imageviewer.legacy.JIPipeDesktopLegacyImageViewerPanel2D;
@@ -31,6 +32,12 @@ import java.util.List;
 public class ImagePlusDataViewer extends JIPipeDesktopDataViewer {
 
     private final JIPipeDesktopLegacyImageViewer legacyImageViewer;
+    /**
+     * The legacy image viewer still builds a ribbon (its own migration follows in a later
+     * stage), so this viewer feeds it with an unattached internal ribbon: the viewer plugins'
+     * actions stay compiled while the toolbar row shows the window-level groups only.
+     */
+    private final JIPipeDesktopRibbon ribbon = new JIPipeDesktopRibbon();
     private boolean panelSetupDone = false;
     private JIPipeData currentData;
 
@@ -52,8 +59,10 @@ public class ImagePlusDataViewer extends JIPipeDesktopDataViewer {
     }
 
     @Override
-    public void rebuildRibbon(JIPipeDesktopRibbon ribbon) {
+    public void rebuildToolBar(JIPipeDesktopToolBar toolBar) {
+        ribbon.clear();
         legacyImageViewer.buildRibbon(ribbon);
+        ribbon.rebuildRibbon();
     }
 
     @Override

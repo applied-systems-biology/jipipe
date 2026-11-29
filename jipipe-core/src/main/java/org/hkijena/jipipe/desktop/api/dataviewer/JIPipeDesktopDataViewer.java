@@ -5,7 +5,7 @@ import org.hkijena.jipipe.api.data.JIPipeData;
 import org.hkijena.jipipe.api.data.browser.JIPipeDataBrowser;
 import org.hkijena.jipipe.api.data.browser.JIPipeDataTableBrowser;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchPanel;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
 import org.scijava.Disposable;
@@ -38,16 +38,18 @@ public abstract class JIPipeDesktopDataViewer extends JIPipeDesktopWorkbenchPane
     }
 
     /**
-     * Called after preOnDataChanged() in the phase where the ribbon is re-built
+     * Called after preOnDataChanged() in the phase where the toolbar is re-built. Implementations
+     * add their groups to the toolbar of the {@link JIPipeDesktopDataViewerWindow} via
+     * {@code toolBar.getOrCreateGroup(...)}; the window rebuilds the row afterwards.
      *
-     * @param ribbon the ribbon
+     * @param toolBar the toolbar
      */
-    public void rebuildRibbon(JIPipeDesktopRibbon ribbon) {
+    public void rebuildToolBar(JIPipeDesktopToolBar toolBar) {
 
     }
 
     /**
-     * Called before rebuildRibbon()
+     * Called before rebuildToolBar()
      *
      * @param dockPanel the dock panel
      */
@@ -81,7 +83,7 @@ public abstract class JIPipeDesktopDataViewer extends JIPipeDesktopWorkbenchPane
 
     /**
      * Called when the data browser was changed.
-     * Called after rebuildRibbon(), rebuildDock(), and rebuildStatusBar()
+     * Called after rebuildToolBar(), rebuildDock(), and rebuildStatusBar()
      */
     public void postOnDataChanged() {
 

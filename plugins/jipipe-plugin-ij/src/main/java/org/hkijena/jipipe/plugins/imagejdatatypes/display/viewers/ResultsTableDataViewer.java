@@ -19,11 +19,18 @@ import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewer;
 import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewerWindow;
 import org.hkijena.jipipe.desktop.app.tableeditor.JIPipeDesktopTableEditor;
 import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.plugins.tables.datatypes.ResultsTableData;
 import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
 
 public class ResultsTableDataViewer extends JIPipeDesktopDataViewer {
     private final JIPipeDesktopTableEditor tableEditor;
+    /**
+     * The table editor still builds a ribbon (its own migration follows in a later stage), so
+     * this viewer feeds it with an unattached internal ribbon: the editor's actions stay
+     * compiled while the toolbar row shows the window-level groups only.
+     */
+    private final JIPipeDesktopRibbon ribbon = new JIPipeDesktopRibbon();
 
     public ResultsTableDataViewer(JIPipeDesktopDataViewerWindow dataViewerWindow) {
         super(dataViewerWindow);
@@ -31,7 +38,8 @@ public class ResultsTableDataViewer extends JIPipeDesktopDataViewer {
     }
 
     @Override
-    public void rebuildRibbon(JIPipeDesktopRibbon ribbon) {
+    public void rebuildToolBar(JIPipeDesktopToolBar toolBar) {
+        ribbon.clear();
         tableEditor.setRibbon(ribbon);
     }
 

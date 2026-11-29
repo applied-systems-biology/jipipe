@@ -16,7 +16,8 @@ package org.hkijena.jipipe.plugins.plots.ui;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.desktop.JIPipeDesktop;
 import org.hkijena.jipipe.desktop.app.ploteditor.JFreeChartPlotEditor;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeFileChooserApplicationSettings;
 import org.hkijena.jipipe.utils.PathUtils;
@@ -35,6 +36,8 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Locale;
+
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 
 /**
  * Displays a plot
@@ -65,21 +68,21 @@ public class JIPipeDesktopPlotDisplayComponent extends JPanel {
         chartPanel.setMaximumDrawHeight(Integer.MAX_VALUE);
     }
 
-    public void rebuildRibbon(JIPipeDesktopRibbon ribbon) {
-        JIPipeDesktopRibbon.Band generalViewBand = ribbon.getOrCreateTask("General").getOrCreateBand("View");
-        JIPipeDesktopRibbon.Band exportPlotBand = ribbon.getOrCreateTask("Export").getOrCreateBand("Plot");
-        generalViewBand.addLargeButton("Refresh plot", "Redraws the plot", JIPipe.RESOURCES.getIcon32("actions/view-refresh.png"), this::redrawPlot);
-        exportPlotBand.addLargeMenuButton("As image", "Exports the plot as image", JIPipe.RESOURCES.getIcon32("actions/viewimage.png"),
+    public void rebuildToolBar(JIPipeDesktopToolBar toolBar) {
+        JIPipeDesktopToolBar.Group view = toolBar.getOrCreateGroup("view", "View", Tier.SECONDARY);
+        JIPipeDesktopToolBar.Group exportPlot = toolBar.getOrCreateGroup("export-plot", "Plot", Tier.SECONDARY);
+        view.addAction(JIPipeDesktopToolBarAction.button("Refresh plot", "Redraws the plot", JIPipe.RESOURCES.getIcon16("actions/view-refresh.png"), this::redrawPlot));
+        exportPlot.addAction(JIPipeDesktopToolBarAction.menuButton("As image", "Exports the plot as image", JIPipe.RESOURCES.getIcon16("actions/viewimage.png"),
                 UIUtils.createMenuItem("As *.png (current size)", "Exports the plot in the current size", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), () -> exportPlotToFile(true, FileFormat.PNG)),
                 UIUtils.createMenuItem("As *.jpeg (current size)", "Exports the plot in the current size", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), () -> exportPlotToFile(true, FileFormat.JPEG)),
                 UIUtils.createMenuItem("As *.svg (current size)", "Exports the plot in the current size", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), () -> exportPlotToFile(true, FileFormat.SVG)),
                 null,
                 UIUtils.createMenuItem("As *.png (exported size)", "Exports the plot in the configured exported size", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), () -> exportPlotToFile(false, FileFormat.PNG)),
                 UIUtils.createMenuItem("As *.jpeg (exported size)", "Exports the plot in the configured exported size", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), () -> exportPlotToFile(false, FileFormat.JPEG)),
-                UIUtils.createMenuItem("As *.svg (exported size)", "Exports the plot in the configured exported size", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), () -> exportPlotToFile(false, FileFormat.SVG)));
-        exportPlotBand.addLargeMenuButton("Copy to clipboard", "Copies the snapshot to the clipboard", JIPipe.RESOURCES.getIcon32("actions/edit-copy.png"),
+                UIUtils.createMenuItem("As *.svg (exported size)", "Exports the plot in the configured exported size", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), () -> exportPlotToFile(false, FileFormat.SVG))));
+        exportPlot.addAction(JIPipeDesktopToolBarAction.menuButton("Copy to clipboard", "Copies the snapshot to the clipboard", JIPipe.RESOURCES.getIcon16("actions/edit-copy.png"),
                 UIUtils.createMenuItem("Current size", "Exports the plot in the current size", JIPipe.RESOURCES.getIcon16("actions/edit-copy.png"), () -> exportPlotToClipboard(true)),
-                UIUtils.createMenuItem("Exported size", "Exports the plot in the configured exported size", JIPipe.RESOURCES.getIcon16("actions/edit-copy.png"), () -> exportPlotToClipboard(false)));
+                UIUtils.createMenuItem("Exported size", "Exports the plot in the configured exported size", JIPipe.RESOURCES.getIcon16("actions/edit-copy.png"), () -> exportPlotToClipboard(false))));
 
     }
 

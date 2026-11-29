@@ -23,6 +23,7 @@ import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
 import java.awt.Component;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -78,18 +79,26 @@ public class JIPipeDesktopDataTableToolBarGroups {
 
     /**
      * Builds the {@code export} group (tier {@link Tier#SECONDARY}): one menu button whose items
-     * come from the given supplier (the Export bands' actions as menu items).
+     * come from the given supplier (the Export bands' actions as menu items). Null entries are
+     * rendered as separators by this method itself, so callers hand in their items verbatim.
+     * <p>
+     * Callers must re-call this method on every toolbar rebuild: the menu items bind to the
+     * displayed table at call time.
      *
      * @param toolBar     the toolbar that receives the group
-     * @param exportItems the export actions as menu items
+     * @param exportItems the export actions as menu items (null entries become separators)
      * @return the export menu action
      */
     public static JIPipeDesktopToolBarAction buildExportMenu(JIPipeDesktopToolBar toolBar, Supplier<List<JMenuItem>> exportItems) {
         JIPipeDesktopToolBar.Group export = toolBar.getOrCreateGroup("export", "Export", Tier.SECONDARY);
+        List<Component> items = new ArrayList<>();
+        for (JMenuItem item : exportItems.get()) {
+            items.add(item != null ? item : new JPopupMenu.Separator());
+        }
         JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.menuButton("Export",
                 "Exports the data",
                 JIPipe.RESOURCES.getIcon16("actions/document-export.png"),
-                exportItems.get().toArray(new Component[0]));
+                items.toArray(new Component[0]));
         export.addAction(action);
         return action;
     }

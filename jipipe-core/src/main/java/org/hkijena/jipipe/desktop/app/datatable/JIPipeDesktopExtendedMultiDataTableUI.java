@@ -47,13 +47,10 @@ import org.hkijena.jipipe.desktop.app.resultanalysis.renderers.JIPipeDesktopProj
 import org.hkijena.jipipe.desktop.app.running.JIPipeDesktopRunExecuteUI;
 import org.hkijena.jipipe.desktop.app.tableeditor.JIPipeDesktopTableEditor;
 import org.hkijena.jipipe.desktop.commons.components.renderers.JIPipeDesktopComponentCellRenderer;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopLargeButtonRibbonAction;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallButtonRibbonAction;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallToggleButtonRibbonAction;
 import org.hkijena.jipipe.desktop.commons.components.search.JIPipeDesktopExtendedDataTableSearchTextFieldTableRowFilter;
 import org.hkijena.jipipe.desktop.commons.components.search.JIPipeDesktopSearchTextField;
 import org.hkijena.jipipe.desktop.commons.components.tabs.JIPipeDesktopTabPane;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionParameterVariableInfo;
 import org.hkijena.jipipe.plugins.expressions.ui.ExpressionBuilderUI;
@@ -93,7 +90,7 @@ public class JIPipeDesktopExtendedMultiDataTableUI extends JIPipeDesktopWorkbenc
     private final boolean withCompartmentAndAlgorithm;
     private final JXTable table;
     private final JIPipeDesktopSearchTextField searchTextField = new JIPipeDesktopSearchTextField();
-    private final JIPipeDesktopRibbon ribbon = new JIPipeDesktopRibbon(2);
+    private final JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar();
     private final JIPipeDesktopExtendedMultiDataTableModel multiSlotTable;
     private final JLabel infoLabel = new JLabel();
     private final StaticDebouncer updateStatusDebouncer;
@@ -187,13 +184,17 @@ public class JIPipeDesktopExtendedMultiDataTableUI extends JIPipeDesktopWorkbenc
             }
         });
 
-        // Menu/Toolbar
+        // Menu/Toolbar: the search toolbar row stays below the toolbar; this UI hosts the
+        // adaptive toolbar the same way the data viewer window does, as the NORTH row above
+        // the content
         JPanel menuContainerPanel = new JPanel();
         menuContainerPanel.setLayout(new BoxLayout(menuContainerPanel, BoxLayout.Y_AXIS));
-        add(menuContainerPanel, BorderLayout.NORTH);
-
-        // Ribbon
-        initializeRibbon(menuContainerPanel);
+        JPanel flexContent = new JPanel(new BorderLayout());
+        flexContent.add(toolBar, BorderLayout.NORTH);
+        flexContent.add(menuContainerPanel, BorderLayout.CENTER);
+        add(flexContent, BorderLayout.NORTH);
+        buildToolBar(toolBar);
+        toolBar.rebuild();
 
         // Search toolbar
         initializeToolbar(menuContainerPanel);
@@ -346,11 +347,24 @@ public class JIPipeDesktopExtendedMultiDataTableUI extends JIPipeDesktopWorkbenc
         JIPipeDesktopDataTracerUI.openWindow((JIPipeDesktopProjectWorkbench) getDesktopWorkbench(), id);
     }
 
-    private void initializeRibbon(JPanel menuContainerPanel) {
-        menuContainerPanel.add(ribbon);
-        initializeTableRibbon();
-        initializeExportRibbon();
-        ribbon.rebuildRibbon();
+    /**
+     * Builds the toolbar groups of this UI into the given toolbar: the shared Table group and
+     * the Export menu. The standalone embedding passes the UI's own toolbar at initialization;
+     * the callbacks target the merged tables.
+     *
+     * @param toolBar the toolbar that receives the groups
+     */
+    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
+        // The builder's tableSupplier is unused and this UI displays several tables, so it
+        // stays null here
+        JIPipeDesktopDataTableToolBarGroups.installToolBarGroups(toolBar,
+                () -> null,
+                this::openTableInNewTab,
+                this::openFilteredTableInNewTab,
+                table::packAll,
+                () -> UIUtils.packDataTable(table),
+                this::reloadTable);
+        JIPipeDesktopDataTableToolBarGroups.buildExportMenu(toolBar, this::createExportMenuItems);
     }
 
     private void initializeToolbar(JPanel menuContainerPanel) {
@@ -366,50 +380,16 @@ public class JIPipeDesktopExtendedMultiDataTableUI extends JIPipeDesktopWorkbenc
         searchToolbar.add(searchTextField);
     }
 
-    public JIPipeDesktopRibbon getRibbon() {
-        return ribbon;
-    }
-
-    private void initializeTableRibbon() {
-        JIPipeDesktopRibbon.Task viewTask = ribbon.addTask("Table");
-        JIPipeDesktopRibbon.Band tableBand = viewTask.addBand("General");
-        JIPipeDesktopRibbon.Band previewBand = viewTask.addBand("Previews");
-
-        // Table band
-        tableBand.add(new JIPipeDesktopLargeButtonRibbonAction("Open as tab", "Opens the current table in a new tab", JIPipe.RESOURCES.getIcon32("actions/open-in-new-window.png"), this::openTableInNewTab));
-        tableBand.add(new JIPipeDesktopLargeButtonRibbonAction("Filter", "Opens the current filtered table in a new tab", JIPipe.RESOURCES.getIcon32("actions/view-filter.png"), this::openFilteredTableInNewTab));
-        tableBand.add(new JIPipeDesktopSmallButtonRibbonAction("Fit columns", "Fits the table columns to their contents", JIPipe.RESOURCES.getIcon16("actions/zoom-fit-width.png"), table::packAll));
-        tableBand.add(new JIPipeDesktopSmallButtonRibbonAction("Compact columns", "Auto-size columns to the default size", JIPipe.RESOURCES.getIcon16("actions/zoom-fit-width.png"), () -> UIUtils.packDataTable(table)));
-
-        // Preview band
-        previewBand.add(new JIPipeDesktopSmallToggleButtonRibbonAction("Enable previews", "Allows to toggle previews on and off", JIPipe.RESOURCES.getIcon16("actions/zoom.png"), JIPipeDesktopDataTableToolBarGroups.isGenerateCachePreviews(), (toggle) -> JIPipeDesktopDataTableToolBarGroups.setGenerateCachePreviews(toggle.isSelected(), this::reloadTable)));
-        previewBand.add(new JIPipeDesktopRibbon.Action(JIPipeDesktopDataTableToolBarGroups.createSizeControl(), 1, new Insets(2, 2, 2, 2)));
-    }
-
-    private void initializeExportRibbon() {
-        JIPipeDesktopRibbon.Task exportTask = ribbon.addTask("Export");
-        JIPipeDesktopRibbon.Band dataBand = exportTask.addBand("Data");
-        JIPipeDesktopRibbon.Band metadataBand = exportTask.addBand("Metadata");
-        JIPipeDesktopRibbon.Band tableBand = exportTask.addBand("Table");
-
-        // Data band
-        dataBand.add(new JIPipeDesktopLargeButtonRibbonAction("As files", "Exports all data as files named according to annotations", JIPipe.RESOURCES.getIcon32("actions/document-export.png"), this::exportByMetadataExporter));
-
-        // Metadata band
-        metadataBand.add(new JIPipeDesktopSmallButtonRibbonAction("To CSV/Excel", "Exports the text annotations as table", JIPipe.RESOURCES.getIcon16("actions/table.png"), this::exportMetadataAsFiles));
-        metadataBand.add(new JIPipeDesktopSmallButtonRibbonAction("Open as table", "Opens the text annotations as table", JIPipe.RESOURCES.getIcon16("actions/open-in-new-window.png"), this::exportMetadataAsTableEditor));
-
-        // Table band
-        tableBand.add(new JIPipeDesktopSmallButtonRibbonAction("As ZIP", "Exports the whole table as ZIP file", JIPipe.RESOURCES.getIcon16("actions/package.png"), this::exportAsJIPipeSlotZIP));
-        tableBand.add(new JIPipeDesktopSmallButtonRibbonAction("As directory", "Exports the whole table as directory", JIPipe.RESOURCES.getIcon16("actions/folder-open.png"), this::exportAsJIPipeSlotDirectory));
+    public JIPipeDesktopToolBar getToolBar() {
+        return toolBar;
     }
 
     /**
      * Builds the Export bands' actions as menu items: the shared source for the export menu of
      * the adaptive toolbar (via {@link JIPipeDesktopDataTableToolBarGroups#buildExportMenu}).
-     * The legacy ribbon keeps its Export bands. Null entries become separators. The groups are
-     * identical to the single-table UI; only the action targets differ (they merge the displayed
-     * tables).
+     * The null entries mark the band boundaries; {@code buildExportMenu} renders them as
+     * separators. The groups are identical to the single-table UI; only the action targets
+     * differ (they merge the displayed tables).
      *
      * @return the export menu items
      */

@@ -31,7 +31,6 @@ import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRun;
 import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRunSettings;
 import org.hkijena.jipipe.desktop.app.running.JIPipeDesktopRunExecuteUI;
 import org.hkijena.jipipe.desktop.app.running.queue.JIPipeDesktopCompactRunnableQueueButton;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
 import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallToggleButtonRibbonAction;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
@@ -80,12 +79,6 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
     private final JIPipeQueuedRunnableExecutor downloaderQueue = new JIPipeQueuedRunnableExecutor("Data download");
 
     private final JIPipeDesktopWorkbench workbench;
-    /**
-     * The ribbon hook (work item #1400): not part of the window layout anymore, but kept
-     * constructed so viewers continue to implement {@code rebuildRibbon(JIPipeDesktopRibbon)}
-     * until task 6 renames the hook. Accessible via {@link #getRibbon()}.
-     */
-    private final JIPipeDesktopRibbon ribbon = new JIPipeDesktopRibbon();
     /**
      * The adaptive toolbar (work item #1400): the single row of groups where the ribbon was,
      * rebuilt in {@link #rebuildUI()}.
@@ -318,15 +311,13 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
         currentDataViewer.preOnDataChanged();
         currentDataViewer.rebuildDock(dockPanel);
 
-        // Update the ribbon hook: the ribbon is no longer part of the window layout, but
-        // viewers still populate it via rebuildRibbon(JIPipeDesktopRibbon) until task 6 of
-        // work item #1400 renames the hook
-        ribbon.clear();
-        currentDataViewer.rebuildRibbon(ribbon);
-        ribbon.rebuildRibbon();
-
-        // Update the toolbar
-        rebuildToolBar();
+        // Update the toolbar: the window-level groups first, then the viewer hook
+        // contributes its groups, then the row is recomposed once
+        toolBar.clear();
+        buildWindowToolBarGroups();
+        currentDataViewer.rebuildToolBar(toolBar);
+        toolBar.rebuild();
+        new JIPipeDesktopDataTableRowJumper().install(this);
 
         // Update the status bar
         dynamicStatusBar.removeAll();
@@ -399,8 +390,11 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
         }
     }
 
-    private void rebuildToolBar() {
-        toolBar.clear();
+    /**
+     * Adds the window-level toolbar groups (Data navigation, Cache, Export) to the toolbar.
+     * Called by {@link #rebuildUI()} before the viewer hook contributes its groups.
+     */
+    private void buildWindowToolBarGroups() {
         if (dataTableBrowser != null) {
             JIPipeDesktopToolBar.Group data = toolBar.getOrCreateGroup("data", "Data", JIPipeDesktopToolBarSolver.Tier.ANCHOR);
 
@@ -453,12 +447,6 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
                             JIPipe.RESOURCES.getIcon16("actions/document-export.png"),
                             exportItems.toArray(new Component[0])));
         }
-
-        // The viewer hook contributes no toolbar items yet: viewers still implement
-        // rebuildRibbon (task 6 renames the hook), so this pilot shows the window-level
-        // groups only
-        toolBar.rebuild();
-        new JIPipeDesktopDataTableRowJumper().install(this);
     }
 
     private void traceData() {
@@ -620,10 +608,6 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
 
     public JIPipeLocalDataTableBrowser getDataTableBrowser() {
         return dataTableBrowser;
-    }
-
-    public JIPipeDesktopRibbon getRibbon() {
-        return ribbon;
     }
 
     public JIPipeDesktopDockPanel getDockPanel() {
