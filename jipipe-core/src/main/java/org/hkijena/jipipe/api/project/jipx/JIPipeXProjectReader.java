@@ -15,6 +15,7 @@ package org.hkijena.jipipe.api.project.jipx;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
+import org.hkijena.jipipe.api.acp.AcpSessionRecord;
 import org.hkijena.jipipe.api.notifications.JIPipeNotificationInbox;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.project.io.JIPipeProjectReader;
@@ -132,14 +133,37 @@ public class JIPipeXProjectReader implements JIPipeProjectReader {
         // machinery applies).
         project.fromJson(JIPipeProjectParts.assembleParts(parts, manifest.getJipipeVersion()),
                 context, report, notifications, progressInfo);
-        // (e1) The container-level ai-sessions part is not in the monolith
-        // reassembly: read it straight from the parts map. v1 containers (and
-        // any container without the part) have no "ai-sessions" entry, so a
-        // missing part is tolerance for an empty list, never an error. A part
-        // that is present but malformed is corruption, not tolerance: it gets
-        // the same user-facing context as the other corruption errors.
+        // (e1) The container-level ai-sessions parts are not in the monolith
+        // reassembly: read them straight from the parts map. Two layouts
+        // exist: the split layout (one part per session, keys
+        // "ai-sessions:<id>", one record object per file) and the legacy
+        // pre-split layout (the exact key "ai-sessions", one JSON array
+        // file). v1 containers (and any container without the parts) have
+        // neither, so a missing part is tolerance for an empty list, never
+        // an error. A part that is present but malformed is corruption, not
+        // tolerance: it gets the same user-facing context as the other
+        // corruption errors.
         try {
-            project.setAiSessions(JIPipeAISessionsPart.readFromNode(parts.get(JIPipeAISessionsPart.PART_KEY)));
+            List<AcpSessionRecord> aiSessions = new java.util.ArrayList<>();
+            JsonNode legacyPart = parts.get(JIPipeAISessionsPart.PART_KEY);
+            if (legacyPart != null) {
+                aiSessions.addAll(JIPipeAISessionsPart.readFromNode(legacyPart));
+            }
+            for (Map.Entry<String, JsonNode> entry : parts.entrySet()) {
+                if (JIPipeAISessionsPart.recordIdFromSessionKey(entry.getKey()) == null) {
+                    continue;
+                }
+                try {
+                    aiSessions.add(JIPipeAISessionsPart.readRecordFromNode(entry.getValue()));
+                } catch (UncheckedIOException | IllegalArgumentException e) {
+                    throw new JIPipeValidationRuntimeException(e,
+                            "Invalid JIPipe project crate",
+                            "The '" + entry.getKey() + "' part of '" + path + "' could not be read: " + e.getMessage(),
+                            "The container may be corrupt or was written by an incompatible tool. " +
+                                    "Please check the file or re-save the project.");
+                }
+            }
+            project.setAiSessions(aiSessions);
         } catch (UncheckedIOException | IllegalArgumentException e) {
             throw new JIPipeValidationRuntimeException(e,
                     "Invalid JIPipe project crate",
