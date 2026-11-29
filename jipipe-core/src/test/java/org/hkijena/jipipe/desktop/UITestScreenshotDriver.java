@@ -30,6 +30,7 @@ import org.hkijena.jipipe.plugins.tables.datatypes.ResultsTableData;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.utils.data.OwningStore;
+import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
 import net.imagej.patcher.LegacyInjector;
 import org.scijava.Context;
 
@@ -97,6 +98,7 @@ public final class UITestScreenshotDriver {
                 case "data-table-ui" -> runDataTableUIMode(outputDir);
                 case "table-editor" -> runTableEditorMode(outputDir);
                 case "core-consumers" -> runCoreConsumersMode(outputDir);
+                case "dock-toolbar" -> runDockToolBarMode(outputDir);
                 default -> {
                     System.err.println("Unknown mode: " + mode);
                     exitCode = 2;
@@ -842,6 +844,111 @@ public final class UITestScreenshotDriver {
         public JIPipeProject getProject() {
             return null;
         }
+    }
+
+    // ==================================================================
+    // Mode: dock-toolbar (dock panel toolbars, work item #1400)
+    // ==================================================================
+
+    /**
+     * Renders a real {@link JIPipeDesktopDockPanel} whose left dock panel and bottom dock
+     * panel each hold a PANEL-mode panel toolbar (three and two groups of buttons): the
+     * toolbar must sit directly above the panel content, aligned, with no clipping. Captures
+     * the wide dock and the focus view ({@code setHideToolbars(true)}): the left dock area
+     * collapses with its toolbar, the bottom panel stays displayed with its toolbar hidden.
+     * The panels are registered hidden, then given their panel toolbar, then activated, the
+     * flow the plugin migrations use (register, set, display); the activation mounts the
+     * wrappers and rebuilds the toolbars. The mode boots the JIPipe runtime (the dock panel
+     * registers a shortcut scope in addNotify, which reads the shortcut settings).
+     */
+    private static void runDockToolBarMode(Path outputDir) throws Exception {
+        // The dock panel registers a shortcut scope in addNotify, which reads the shortcut
+        // settings: this mode boots the JIPipe runtime
+        JIPipe.ensureInstance();
+        JFrame[] frameHolder = new JFrame[1];
+        JIPipeDesktopDockPanel[] dockHolder = new JIPipeDesktopDockPanel[1];
+
+        SwingUtilities.invokeAndWait(() -> {
+            JIPipeDesktopDockPanel dockPanel = new JIPipeDesktopDockPanel();
+            dockPanel.setMainComponent(new JLabel("Main component", SwingConstants.CENTER));
+
+            // The left dock panel: simple component + a PANEL-mode panel toolbar with three
+            // groups (composed like the plugin operation sets that move into panel toolbars)
+            JPanel leftContent = new JPanel(new BorderLayout());
+            leftContent.add(new JLabel("Left dock panel content", SwingConstants.CENTER), BorderLayout.CENTER);
+            JIPipeDesktopToolBar leftToolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.PANEL);
+            JIPipeDesktopToolBar.Group roi = leftToolBar.getOrCreateGroup("roi", "ROI", JIPipeDesktopToolBarSolver.Tier.PRIMARY);
+            roi.addAction(JIPipeDesktopToolBarAction.button("Add ROI", "Adds a ROI",
+                    JIPipe.RESOURCES.getIcon16("actions/list-add.png"), () -> {
+                    }));
+            roi.addAction(JIPipeDesktopToolBarAction.button("Delete ROI", "Deletes the selected ROI",
+                    JIPipe.RESOURCES.getIcon16("actions/list-remove.png"), () -> {
+                    }));
+            JIPipeDesktopToolBar.Group measure = leftToolBar.getOrCreateGroup("measure", "Measure", JIPipeDesktopToolBarSolver.Tier.SECONDARY);
+            measure.addAction(JIPipeDesktopToolBarAction.button("Measure", "Measures the selected ROIs",
+                    JIPipe.RESOURCES.getIcon16("actions/table.png"), () -> {
+                    }));
+            JIPipeDesktopToolBar.Group view = leftToolBar.getOrCreateGroup("view", "View", JIPipeDesktopToolBarSolver.Tier.TERTIARY);
+            view.addAction(JIPipeDesktopToolBarAction.button("Fit", "Fits the view",
+                    JIPipe.RESOURCES.getIcon16("actions/zoom-fit-width.png"), () -> {
+                    }));
+            leftToolBar.rebuild();
+
+            // The bottom dock panel: simple component + a PANEL-mode panel toolbar with two
+            // groups (the bottom area does not collapse under the focus view, so its hidden
+            // state is its own case)
+            JPanel bottomContent = new JPanel(new BorderLayout());
+            bottomContent.add(new JLabel("Bottom dock panel content", SwingConstants.CENTER), BorderLayout.CENTER);
+            JIPipeDesktopToolBar bottomToolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.PANEL);
+            JIPipeDesktopToolBar.Group table = bottomToolBar.getOrCreateGroup("table", "Table", JIPipeDesktopToolBarSolver.Tier.PRIMARY);
+            table.addAction(JIPipeDesktopToolBarAction.button("First row", "Goes to the first row",
+                    JIPipe.RESOURCES.getIcon16("actions/go-first.png"), () -> {
+                    }));
+            table.addAction(JIPipeDesktopToolBarAction.button("Previous row", "Goes to the previous row",
+                    JIPipe.RESOURCES.getIcon16("actions/go-previous.png"), () -> {
+                    }));
+            table.addAction(JIPipeDesktopToolBarAction.button("Next row", "Goes to the next row",
+                    JIPipe.RESOURCES.getIcon16("actions/go-next.png"), () -> {
+                    }));
+            JIPipeDesktopToolBar.Group export = bottomToolBar.getOrCreateGroup("export", "Export", JIPipeDesktopToolBarSolver.Tier.SECONDARY);
+            export.addAction(JIPipeDesktopToolBarAction.button("Export", "Exports the table",
+                    JIPipe.RESOURCES.getIcon16("actions/document-export.png"), () -> {
+                    }));
+            bottomToolBar.rebuild();
+
+            // Register hidden, set the panel toolbar, then display: the activation mounts
+            // the wrappers and rebuilds the toolbars (the plugin migration flow)
+            dockPanel.addDockPanel("LEFT_DOCK", "Left dock", JIPipe.RESOURCES.getIcon16("actions/table.png"),
+                    JIPipeDesktopDockPanel.PanelLocation.TopLeft, false, 0, leftContent);
+            dockPanel.setPanelToolBar(dockPanel.getPanels().get("LEFT_DOCK"), leftToolBar);
+            dockPanel.activatePanel("LEFT_DOCK", false);
+            dockPanel.addDockPanel("BOTTOM_DOCK", "Bottom dock", JIPipe.RESOURCES.getIcon16("actions/go-next.png"),
+                    JIPipeDesktopDockPanel.PanelLocation.BottomBottom, false, 0, bottomContent);
+            dockPanel.setPanelToolBar(dockPanel.getPanels().get("BOTTOM_DOCK"), bottomToolBar);
+            dockPanel.activatePanel("BOTTOM_DOCK", false);
+
+            JFrame frame = new JFrame("Dock toolbar screenshot driver");
+            // Undecorated: the X11 peer would paint its title bar over the top of the content
+            // (the frame reports no insets there), which corrupts the printAll capture
+            frame.setUndecorated(true);
+            frame.setLayout(new BorderLayout());
+            frame.add(dockPanel, BorderLayout.CENTER);
+            frame.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+            frame.setLocation(50, 50);
+            frame.setVisible(true);
+            frameHolder[0] = frame;
+            dockHolder[0] = dockPanel;
+        });
+        applySizeAndSettle(frameHolder[0], 1200, 700);
+        capture(frameHolder[0], outputDir.resolve("dock-toolbar.png"));
+
+        // Focus view: the left dock area collapses (toolbar included); the bottom panel
+        // stays displayed without its panel toolbar
+        SwingUtilities.invokeAndWait(() -> dockHolder[0].setHideToolbars(true));
+        applySizeAndSettle(frameHolder[0], 1200, 700);
+        capture(frameHolder[0], outputDir.resolve("dock-toolbar-hidden.png"));
+
+        SwingUtilities.invokeAndWait(() -> frameHolder[0].dispose());
     }
 
     // ==================================================================

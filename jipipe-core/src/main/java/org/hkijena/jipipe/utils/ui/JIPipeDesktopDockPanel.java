@@ -52,8 +52,8 @@ public class JIPipeDesktopDockPanel extends JPanel implements JIPipeDesktopSplit
     private final JPanel rightResizerPanel = new JPanel();
     private final Map<String, Panel> panels = new LinkedHashMap<>();
     private final Map<String, JToggleButton> panelVisibilityToggles = new HashMap<>();
-    // The panel toolbar of each dock panel (work item #1400), keyed by panel ID. Storage
-    // only: rendering these toolbars is owned by a later-stage plan
+    // The panel toolbar of each dock panel (work item #1400), keyed by panel ID. Rendered
+    // above the panel's component whenever the panel is displayed (wrapWithPanelToolBar)
     private final Map<String, JIPipeDesktopToolBar> panelToolBars = new HashMap<>();
     // The pinned dock per side: keys are the lowercase side names (same
     // shape as State.pins), values are dock IDs
@@ -445,25 +445,25 @@ public class JIPipeDesktopDockPanel extends JPanel implements JIPipeDesktopSplit
         if (!hideToolbars) {
             for (Panel panel : getPanelsAtLocation(PanelLocation.TopLeft)) {
                 if (panel.isDisplayed()) {
-                    leftContent.add(panel.getComponent());
+                    leftContent.add(wrapWithPanelToolBar(panel));
                     break;
                 }
             }
             for (Panel panel : getPanelsAtLocation(PanelLocation.BottomLeft)) {
                 if (panel.isDisplayed()) {
-                    leftContent.add(panel.getComponent());
+                    leftContent.add(wrapWithPanelToolBar(panel));
                     break;
                 }
             }
             for (Panel panel : getPanelsAtLocation(PanelLocation.TopRight)) {
                 if (panel.isDisplayed()) {
-                    rightContent.add(panel.getComponent());
+                    rightContent.add(wrapWithPanelToolBar(panel));
                     break;
                 }
             }
             for (Panel panel : getPanelsAtLocation(PanelLocation.BottomRight)) {
                 if (panel.isDisplayed()) {
-                    rightContent.add(panel.getComponent());
+                    rightContent.add(wrapWithPanelToolBar(panel));
                     break;
                 }
             }
@@ -547,7 +547,7 @@ public class JIPipeDesktopDockPanel extends JPanel implements JIPipeDesktopSplit
             if (bottomPanel != null) {
                 instantiatePanelComponent(bottomPanel);
                 mainSplitPane.setTopComponent(UIUtils.wrapInIslandPanelIfNeeded(mainComponent));
-                mainSplitPane.setBottomComponent(UIUtils.wrapInIslandPanelIfNeeded(bottomPanel.getComponent()));
+                mainSplitPane.setBottomComponent(UIUtils.wrapInIslandPanelIfNeeded(wrapWithPanelToolBar(bottomPanel)));
                 mainSplitPane.applyRatio();
                 layeredPaneMain.add(mainSplitPane, BorderLayout.CENTER);
             } else {
@@ -1122,6 +1122,35 @@ public class JIPipeDesktopDockPanel extends JPanel implements JIPipeDesktopSplit
         }
     }
 
+    /**
+     * Returns the displayed content of a panel for the dock assembly: the panel's component,
+     * or a wrapper that renders the panel's panel toolbar (work item #1400) directly above
+     * the component. A panel without a panel toolbar renders exactly as before: its
+     * component is returned unchanged. While the toolbars are hidden (focus view), the panel
+     * toolbar is omitted so it hides together with the dock content. Every display assembly
+     * runs through this method (it is called by {@link #updateContent(List)}), so the
+     * wrapper is rebuilt consistently when a panel is activated, deactivated, moved, or the
+     * layout changes; the remount also rebuilds the toolbar so it picks up group changes
+     * made after the toolbar was constructed. The rebuild is skipped off the EDT (the
+     * toolbar rebuild requires the EDT; off-EDT assembly happens only in headless
+     * constructions, where nothing is displayed).
+     */
+    private JComponent wrapWithPanelToolBar(Panel panel) {
+        JIPipeDesktopToolBar toolBar = panelToolBars.get(panel.getId());
+        JComponent component = panel.getComponent();
+        if (toolBar == null || hideToolbars || component == null) {
+            return component;
+        }
+        JPanel wrapper = new JPanel(new BorderLayout());
+        wrapper.setOpaque(false);
+        wrapper.add(toolBar, BorderLayout.NORTH);
+        wrapper.add(component, BorderLayout.CENTER);
+        if (SwingUtilities.isEventDispatchThread()) {
+            toolBar.rebuild();
+        }
+        return wrapper;
+    }
+
     public <T extends JComponent> T getPanelComponent(String id, Class<T> klass) {
         Panel panel = panels.getOrDefault(id, null);
         if (panel != null) {
@@ -1185,6 +1214,7 @@ public class JIPipeDesktopDockPanel extends JPanel implements JIPipeDesktopSplit
         for (Panel panel : ImmutableList.copyOf(panels.values())) {
             if (predicate.test(panel)) {
                 panelVisibilityToggles.remove(panel.getId());
+                panelToolBars.remove(panel.getId());
                 panels.remove(panel.getId());
                 if (panel.getLocation() != null) {
                     removedSides.add(panel.getLocation().getPinSide());
@@ -1217,6 +1247,7 @@ public class JIPipeDesktopDockPanel extends JPanel implements JIPipeDesktopSplit
         boolean found = false;
         for (Panel panel : ImmutableList.copyOf(panels.values())) {
             panelVisibilityToggles.remove(panel.getId());
+            panelToolBars.remove(panel.getId());
             panels.remove(panel.getId());
             found = true;
         }
@@ -1231,8 +1262,17 @@ public class JIPipeDesktopDockPanel extends JPanel implements JIPipeDesktopSplit
     }
 
     /**
-     * Stores the panel toolbar of a dock panel (work item #1400). Storage only: rendering the
-     * toolbar into the dock UI is owned by a later-stage plan.
+     * Stores the panel toolbar of a dock panel (work item #1400). The toolbar renders
+     * directly above the panel's component whenever the panel is displayed
+     * ({@link #wrapWithPanelToolBar}); the rendering assembles on the next display update, so
+     * callers set the toolbar when they build the panel (panels are typically registered
+     * before they are displayed). Callers create the toolbar with
+     * {@code new JIPipeDesktopToolBar(Mode.PANEL)}: the dock renders it as it is and adds no
+     * collapsing behavior of its own (PANEL mode already lays the groups out left to right
+     * without the solver). The entry survives the re-registration of a panel with the same
+     * ID ({@link #addDockPanel(String, String, Icon, PanelLocation, boolean, int, JComponent)}
+     * replaces the Panel object) and is dropped by the bulk removals
+     * ({@link #removeDockPanelsIf(Predicate)}, {@link #removeAllPanels()}).
      *
      * @param panel   the panel
      * @param toolBar the panel toolbar, or null to drop the entry
