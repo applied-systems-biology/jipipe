@@ -36,6 +36,17 @@ public final class JIPipeDesktopToolBarSolver {
         return group.tier() != Tier.ANCHOR && state != GroupState.DRAWER;
     }
 
+    /**
+     * Computes the per-group states that fit the available width and returns the number of groups in the drawer.
+     * On an unrecoverable dead end (no group can be degraded further and the content still overflows) the method
+     * returns the simulated drawer count while {@code out} is left all EXPANDED; consumers must re-measure to
+     * detect the unrecoverable overflow.
+     *
+     * @param availableWidth the width the row may occupy
+     * @param groups         the groups in row order
+     * @param out            receives the state of every group; {@code out.length} must equal {@code groups.size()}
+     * @return the number of groups placed in the drawer
+     */
     public static int solve(int availableWidth, List<DegradableGroup> groups, GroupState[] out) {
         for (int i = 0; i < out.length; i++) {
             out[i] = GroupState.EXPANDED;
@@ -75,7 +86,8 @@ public final class JIPipeDesktopToolBarSolver {
                         if (out[i] == GroupState.EXPANDED) {
                             victim = i;
                         }
-                    } else if (groups.get(i).order() > groups.get(victim).order() || groups.get(i).order() == groups.get(victim).order()) {
+                    } else if (groups.get(i).order() >= groups.get(victim).order()) {
+                        // Equal orders break to the later insertion index.
                         victim = i;
                     }
                 }

@@ -56,7 +56,11 @@ class JIPipeDesktopToolBarSolverTest {
     void drawerOnlyWhenCollapseCannotRecover() {
         List<DegradableGroup> list = new ArrayList<>(List.of(
                 new DegradableGroup(Tier.SECONDARY, 0, 300, 200)));
-        assertArrayEquals(new GroupState[]{GroupState.DRAWER}, solve(100, list));
+        GroupState[] out = new GroupState[list.size()];
+        // The return is the number of groups in the drawer (happy path)
+        int drawers = JIPipeDesktopToolBarSolver.solve(100, list, out);
+        assertEquals(1, drawers);
+        assertArrayEquals(new GroupState[]{GroupState.DRAWER}, out);
     }
 
     @Test
