@@ -2,17 +2,20 @@ package org.hkijena.jipipe.desktop;
 
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.notifications.JIPipeNotificationInbox;
-import org.hkijena.jipipe.api.data.JIPipeData;import org.hkijena.jipipe.api.data.JIPipeDataTable;
+import org.hkijena.jipipe.api.data.JIPipeData;
+import org.hkijena.jipipe.api.data.JIPipeDataTable;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.datatable.JIPipeDesktopExtendedDataTableUI;
 import org.hkijena.jipipe.desktop.app.datatable.JIPipeDesktopExtendedMultiDataTableUI;
+import org.hkijena.jipipe.desktop.app.tableeditor.JIPipeDesktopTableEditor;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver;
 import org.hkijena.jipipe.desktop.commons.components.tabs.JIPipeDesktopTabPane;
 import org.hkijena.jipipe.desktop.commons.theme.JIPipeDesktopUITheme;
 import org.hkijena.jipipe.plugins.cef.JIPipeCefClientService;
+import org.hkijena.jipipe.plugins.tables.datatypes.ResultsTableData;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.data.OwningStore;
 import net.imagej.patcher.LegacyInjector;
@@ -80,6 +83,7 @@ public final class UITestScreenshotDriver {
             switch (mode) {
                 case "toolbar" -> runToolbarMode(outputDir);
                 case "data-table-ui" -> runDataTableUIMode(outputDir);
+                case "table-editor" -> runTableEditorMode(outputDir);
                 default -> {
                     System.err.println("Unknown mode: " + mode);
                     exitCode = 2;
@@ -502,6 +506,52 @@ public final class UITestScreenshotDriver {
         capture(frameHolder[0], outputDir.resolve("data-table-multi-wide.png"));
         applySizeAndSettle(frameHolder[0], 520, 400);
         capture(frameHolder[0], outputDir.resolve("data-table-multi-narrow.png"));
+        SwingUtilities.invokeAndWait(() -> frameHolder[0].dispose());
+    }
+
+    // ==================================================================
+    // Mode: table-editor (the spreadsheet editor of the ResultsTableData family, work item #1400)
+    // ==================================================================
+
+    /**
+     * Renders the real {@link JIPipeDesktopTableEditor} with a small dummy
+     * {@link ResultsTableData} (four rows, a string and a numeric column), hosted exactly like
+     * the editor's standalone window: the editor's own toolbar at NORTH and the editor at
+     * CENTER. Captures a wide window (the row ordered by tier; lower-tier groups degrade into
+     * the collapsed menus and the drawer per the solver) and a narrow one (the degraded row).
+     * The editor constructor does not need the JIPipe runtime
+     * (it falls back to a detached settings instance), so unlike the data-table-ui mode this
+     * mode boots no runtime.
+     */
+    private static void runTableEditorMode(Path outputDir) throws Exception {
+        JFrame[] frameHolder = new JFrame[1];
+
+        SwingUtilities.invokeAndWait(() -> {
+            ResultsTableData tableData = new ResultsTableData();
+            tableData.addRows(4);
+            tableData.addColumn("Label", true);
+            tableData.addColumn("Value", false);
+            for (int row = 0; row < 4; row++) {
+                tableData.setValueAt("Row " + (row + 1), row, "Label");
+                tableData.setValueAt(row * 10.0, row, "Value");
+            }
+            JIPipeDesktopTableEditor editor = new JIPipeDesktopTableEditor(new StubDesktopWorkbench(), tableData);
+            JFrame frame = new JFrame("Table editor screenshot driver");
+            // Undecorated: the X11 peer would paint its title bar over the top of the content
+            // (the frame reports no insets there), which corrupts the printAll capture
+            frame.setUndecorated(true);
+            frame.setLayout(new BorderLayout());
+            frame.add(editor.getToolBar(), BorderLayout.NORTH);
+            frame.add(editor, BorderLayout.CENTER);
+            frame.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+            frame.setLocation(50, 50);
+            frame.setVisible(true);
+            frameHolder[0] = frame;
+        });
+        applySizeAndSettle(frameHolder[0], 1200, 500);
+        capture(frameHolder[0], outputDir.resolve("table-editor-wide.png"));
+        applySizeAndSettle(frameHolder[0], 560, 500);
+        capture(frameHolder[0], outputDir.resolve("table-editor-narrow.png"));
         SwingUtilities.invokeAndWait(() -> frameHolder[0].dispose());
     }
 
