@@ -26,6 +26,14 @@ FROM maven:3-eclipse-temurin-21-jammy
 # launcher proved to run without any display, but the fallback stays
 # functional in case a future boot needs X.
 #
+# X11/GTK/NSS runtime set: the native libraries of the JCEF (Chromium)
+# bundle that the CEF plugin initializes during service registration
+# (pipeline 5480, 2026-11-29: without them every surefire fork paid a
+# 141 MB JCEF download plus a full UnsatisfiedLinkError stack dump; the
+# flood hit the 4 MB job-log cap and hid a later failure). Derived with
+# ldd over the extracted jcef-bundle native libraries on the old image:
+# the list below resolves every "not found" entry.
+#
 # The institute network filters *.ubuntu.com DNS (observed 2026-11-11: even
 # external resolvers such as 8.8.8.8 cannot resolve archive.ubuntu.com, so
 # this is a network-level filter, not a resolver outage). Sources therefore
@@ -34,6 +42,10 @@ RUN sed -i 's|http://archive.ubuntu.com/ubuntu/|https://mirror.netcologne.de/ubu
     && apt-get update \
     && apt-get install -y --no-install-recommends \
         nsis git git-lfs zip unzip wget curl jq python3 xvfb \
+        libasound2 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libcairo2 \
+        libcups2 libdbus-1-3 libgbm1 libglib2.0-0 libnspr4 libnss3 \
+        libpango-1.0-0 libxcomposite1 libxdamage1 libxi6 libxkbcommon0 \
+        libxrandr2 libxrender1 libxtst6 \
     && rm -rf /var/lib/apt/lists/* \
     && git lfs install
 
