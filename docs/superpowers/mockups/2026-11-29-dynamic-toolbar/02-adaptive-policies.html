@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WI #1400: Dynamic toolbar - 02: adaptive behavior</title>
+<style>
+  :root {
+    --panel: #f7f7f7;
+    --panel-dark: #eeeeee;
+    --border: #cfcfcf;
+    --border-soft: #e0e0e0;
+    --text: #262626;
+    --text-dim: #6b6b6b;
+    --accent: #1976d2;
+    --accent-soft: #e3f0fb;
+    --note-yellow: #fff8d6;
+    --note-yellow-border: #e6d98a;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", system-ui, sans-serif;
+    background: #ffffff;
+    color: var(--text);
+    padding: 24px;
+    font-size: 13px;
+  }
+  h1 { font-size: 18px; margin-bottom: 4px; }
+  h2 { font-size: 14px; margin: 30px 0 2px; display: flex; align-items: center; gap: 8px; }
+  .badge {
+    background: var(--accent); color: #fff; border-radius: 10px;
+    font-size: 11px; padding: 2px 8px; font-weight: 600;
+  }
+  .badge.gray { background: #9e9e9e; }
+  .intro { color: var(--text-dim); margin-bottom: 6px; max-width: 1000px; line-height: 1.5; }
+  .option-desc { color: var(--text-dim); margin: 4px 0 10px; max-width: 900px; line-height: 1.5; }
+  .wlabel { font-size: 11px; color: var(--text-dim); margin: 12px 0 4px; letter-spacing: .04em; text-transform: uppercase; }
+
+  .frame {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel);
+    overflow: hidden;
+    box-shadow: 0 1px 4px rgba(0,0,0,.08);
+    margin-bottom: 6px;
+    position: relative;
+  }
+  .titlebar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 5px 10px; background: #ffffff; border-bottom: 1px solid var(--border-soft);
+    color: var(--text-dim); font-size: 12px;
+  }
+  .titlebar .winbtns { margin-left: auto; display: flex; gap: 6px; color: #b5b5b5; font-size: 11px; }
+
+  .tb {
+    display: flex; align-items: center; gap: 1px;
+    padding: 3px 8px; background: var(--panel);
+    border-bottom: 1px solid var(--border-soft);
+    min-height: 36px; overflow: hidden; white-space: nowrap;
+  }
+  .tb-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 26px; padding: 0 8px; border-radius: 4px;
+    font-size: 12px; color: #3c3c3c; white-space: nowrap; cursor: default; flex: none;
+  }
+  .tb-btn:hover { background: #e8e8e8; }
+  .tb-btn.icon { padding: 0 5px; }
+  .tb-btn.toggle-on { background: var(--accent-soft); color: var(--accent); }
+  .tb-btn .ck {
+    width: 12px; height: 12px; border: 1px solid currentColor; border-radius: 3px;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 9px;
+  }
+  .tb-btn.toggle-on .ck { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .tb-btn .caret { font-size: 8px; opacity: .7; }
+  .sep { width: 1px; height: 18px; background: var(--border); margin: 0 5px; flex: none; }
+  .chev {
+    margin-left: auto; flex: none;
+    display: inline-flex; align-items: center; gap: 4px;
+    height: 26px; padding: 0 7px; border-radius: 4px; color: #3c3c3c; font-size: 12px;
+  }
+  .chev .count { background: var(--accent); color: #fff; font-size: 10px; font-weight: 600; border-radius: 8px; padding: 1px 6px; }
+  .chev.in-flow { margin-left: 2px; }
+
+  .drawer {
+    position: absolute; right: 10px; z-index: 5;
+    width: 230px; background: #ffffff;
+    border: 1px solid var(--border); border-radius: 6px;
+    box-shadow: 0 4px 14px rgba(0,0,0,.18);
+    padding: 5px 0;
+  }
+  .drawer .dsec {
+    font-size: 10px; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--text-dim); padding: 6px 12px 2px;
+  }
+  .drawer .ditem { display: flex; align-items: center; gap: 8px; padding: 4px 12px; font-size: 12px; color: #3c3c3c; }
+  .drawer .ditem:hover { background: #f0f0f0; }
+  .drawer .ck { width: 12px; height: 12px; border: 1px solid currentColor; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; font-size: 9px; }
+  .drawer .ditem.on .ck { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .drawer .dsub { font-size: 11px; color: var(--text-dim); padding: 3px 12px 5px 32px; }
+
+  .i { width: 15px; height: 15px; flex: none; color: #555; }
+  .tb-btn.toggle-on .i { color: var(--accent); }
+
+  .content { background: #ffffff; }
+  .content table { border-collapse: collapse; width: 100%; font-size: 11px; }
+  .content th { text-align: left; font-weight: 600; color: #555; background: var(--panel); border-bottom: 1px solid var(--border-soft); padding: 4px 10px; }
+  .content td { padding: 4px 10px; border-bottom: 1px solid #f2f2f2; color: #777; }
+  .statusbar { display: flex; gap: 16px; padding: 3px 10px; background: var(--panel); border-top: 1px solid var(--border-soft); color: var(--text-dim); font-size: 11px; }
+
+  .tradeoffs { margin: 4px 0 10px 2px; color: var(--text-dim); font-size: 12px; line-height: 1.6; max-width: 900px; }
+  .tradeoffs b { color: var(--text); font-weight: 600; }
+  .footer-note {
+    max-width: 900px; margin-top: 26px; padding: 12px 14px;
+    background: var(--note-yellow); border: 1px solid var(--note-yellow-border); border-radius: 6px;
+    color: #5a5340; font-size: 12px; line-height: 1.6;
+  }
+</style>
+</head>
+<body>
+
+<h1>WI #1400: Dynamic toolbar - adaptive behavior</h1>
+<p class="intro">
+  Shape A is fixed: one row, groups side by side, drawer on the right. What remains is how eagerly the row gives
+  things up as it narrows. The same data viewer window (cached table, row 3/12) is shown at three widths under each
+  policy. The only thing that changes is what survives on the row.
+</p>
+
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <symbol id="i-left" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-right" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-db" viewBox="0 0 16 16"><ellipse cx="8" cy="4" rx="5" ry="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+    <symbol id="i-trace" viewBox="0 0 16 16"><circle cx="5" cy="12" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="11" cy="4" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6.5 10.8 9.5 5.6" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.6-3.7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M13.2 1.8v3h-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-export" viewBox="0 0 16 16"><path d="M8 2.5v7M5.5 7 8 9.5 10.5 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-open" viewBox="0 0 16 16"><path d="M7 3.5H4a1 1 0 0 0-1 1V12a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M9.5 2.5H13.5V6.5M13.2 2.8 8.5 7.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 16 16"><path d="M2.5 3h11l-4.2 5v3.5l-2.6 1.5V8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 16 16"><path d="M1.5 8h13M4 5.5 1.5 8 4 10.5M12 5.5 14.5 8 12 10.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-compact" viewBox="0 0 16 16"><path d="M5.5 8h5M5.5 8 7 6.5M5.5 8 7 9.5M10.5 8 9 6.5M10.5 8 9 9.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 3.5v9M14 3.5v9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11z" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+    <symbol id="i-zip" viewBox="0 0 16 16"><rect x="3" y="2.5" width="10" height="11" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 2.5v2.2M8 6v2.2M8 9.5v2" stroke="currentColor" stroke-width="1.3"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="12.5" cy="8" r="1.4" fill="currentColor"/></symbol>
+  </defs>
+</svg>
+
+<!-- ============================================================ -->
+<h2><span class="badge">P1 - proposed</span> Group granularity: collapse whole groups, keep the anchor chain intact</h2>
+<p class="option-desc">
+  At full width everything shows. As the row narrows, the least important whole group leaves first (here: Table),
+  then the next (Cache). Navigation (prev / next / row) and Agent control are anchors and never move. A group
+  that collapses becomes one menu button carrying its own caret. The drawer only appears once only the anchors
+  remain. Groups never lose just one button while their neighbours come along: a group is present or collapsed.
+</p>
+<div class="tradeoffs">
+  <b>Why:</b> a button disappearing on its own from the middle of a group looks random; a whole group turning into
+  one labelled menu reads as deliberate. The drawer is a rare fallback, so users learn one pattern, not two.
+  <b>Cost:</b> an important single button in a low-priority group is reachable only through the group menu unless
+  its group is promoted while the window is narrow.
+</div>
+
+<div class="wlabel">Width 980 px</div>
+<div class="frame">
+  <div class="titlebar">Cluster Tables - JIPipe <span class="winbtns">&#9633; &times;</span></div>
+  <div class="tb">
+    <span class="tb-btn icon"><svg class="i"><use href="#i-left"/></svg></span>
+    <span class="tb-btn icon"><svg class="i"><use href="#i-right"/></svg></span>
+    <span class="tb-btn">Row 3 / 12 <span class="caret">&#9662;</span></span>
+    <span class="sep"></span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Agent control</span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-db"/></svg> Update cache <span class="caret">&#9662;</span></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-trace"/></svg> Trace</span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Auto-refresh</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-refresh"/></svg> Refresh</span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-export"/></svg> Export <span class="caret">&#9662;</span></span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-open"/></svg> Open as tab</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-filter"/></svg> Filter</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-fit"/></svg> Fit columns</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-compact"/></svg> Compact</span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Previews</span>
+    <span class="chev"><svg class="i"><use href="#i-dots"/></svg></span>
+  </div>
+</div>
+
+<div class="wlabel">Width 700 px</div>
+<div class="frame">
+  <div class="titlebar">Cluster Tables - JIPipe <span class="winbtns">&#9633; &times;</span></div>
+  <div class="tb">
+    <span class="tb-btn icon"><svg class="i"><use href="#i-left"/></svg></span>
+    <span class="tb-btn icon"><svg class="i"><use href="#i-right"/></svg></span>
+    <span class="tb-btn">Row 3 / 12 <span class="caret">&#9662;</span></span>
+    <span class="sep"></span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Agent control</span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-db"/></svg> Update cache <span class="caret">&#9662;</span></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-trace"/></svg> Trace</span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Auto-refresh</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-refresh"/></svg> Refresh</span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-export"/></svg> Export <span class="caret">&#9662;</span></span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-open"/></svg> Table <span class="caret">&#9662;</span></span>
+    <span class="chev"><svg class="i"><use href="#i-dots"/></svg></span>
+  </div>
+</div>
+
+<div class="wlabel">Width 450 px</div>
+<div class="frame">
+  <div class="titlebar">Cluster Tables - JIPipe <span class="winbtns">&#9633; &times;</span></div>
+  <div class="tb">
+    <span class="tb-btn icon"><svg class="i"><use href="#i-left"/></svg></span>
+    <span class="tb-btn icon"><svg class="i"><use href="#i-right"/></svg></span>
+    <span class="tb-btn">Row 3 / 12 <span class="caret">&#9662;</span></span>
+    <span class="sep"></span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Agent control</span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-db"/></svg> Cache <span class="caret">&#9662;</span></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-export"/></svg> Export <span class="caret">&#9662;</span></span>
+    <span class="chev"><svg class="i"><use href="#i-dots"/></svg> <span class="count">6</span></span>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<h2><span class="badge gray">P2</span> Item granularity: everything in one ordered list, trim the tail</h2>
+<p class="option-desc">
+  The row is a single ordered priority list. As it narrows, the last item simply drops into the drawer, then the
+  next, and so on. Groups still draw as separators at full width, but nothing collapses as a unit. The chevron is
+  part of the flow and moves left as more is pushed out.
+</p>
+<div class="tradeoffs">
+  <b>Why:</b> maximum usable content at every width; the cheapest layout rule.
+  <b>Cost:</b> the row ends up as "first three of Cache, none of Table", which reads like an accident. The same
+  action lives on the row at 980 px and in the drawer at 700 px, so users cannot form a fixed picture of where
+  things are. It also spends width on Cache items that are rarely needed, ahead of table operations that are.
+</div>
+
+<div class="wlabel">Width 980 px</div>
+<div class="frame">
+  <div class="titlebar">Cluster Tables - JIPipe <span class="winbtns">&#9633; &times;</span></div>
+  <div class="tb">
+    <span class="tb-btn icon"><svg class="i"><use href="#i-left"/></svg></span>
+    <span class="tb-btn icon"><svg class="i"><use href="#i-right"/></svg></span>
+    <span class="tb-btn">Row 3 / 12 <span class="caret">&#9662;</span></span>
+    <span class="sep"></span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Agent control</span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-db"/></svg> Update cache <span class="caret">&#9662;</span></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-trace"/></svg> Trace</span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Auto-refresh</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-refresh"/></svg> Refresh</span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-export"/></svg> Export <span class="caret">&#9662;</span></span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-open"/></svg> Open as tab</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-filter"/></svg> Filter</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-fit"/></svg> Fit columns</span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Previews</span>
+    <span class="chev"><svg class="i"><use href="#i-dots"/></svg></span>
+  </div>
+</div>
+
+<div class="wlabel">Width 700 px</div>
+<div class="frame">
+  <div class="titlebar">Cluster Tables - JIPipe <span class="winbtns">&#9633; &times;</span></div>
+  <div class="tb">
+    <span class="tb-btn icon"><svg class="i"><use href="#i-left"/></svg></span>
+    <span class="tb-btn icon"><svg class="i"><use href="#i-right"/></svg></span>
+    <span class="tb-btn">Row 3 / 12 <span class="caret">&#9662;</span></span>
+    <span class="sep"></span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Agent control</span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-db"/></svg> Update cache <span class="caret">&#9662;</span></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-trace"/></svg> Trace</span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Auto-refresh</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-refresh"/></svg> Refresh</span>
+    <span class="chev in-flow"><svg class="i"><use href="#i-dots"/></svg> <span class="count">5</span></span>
+  </div>
+</div>
+
+<div class="wlabel">Width 450 px</div>
+<div class="frame">
+  <div class="titlebar">Cluster Tables - JIPipe <span class="winbtns">&#9633; &times;</span></div>
+  <div class="tb">
+    <span class="tb-btn icon"><svg class="i"><use href="#i-left"/></svg></span>
+    <span class="tb-btn icon"><svg class="i"><use href="#i-right"/></svg></span>
+    <span class="tb-btn">Row 3 / 12 <span class="caret">&#9662;</span></span>
+    <span class="sep"></span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Agent control</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-db"/></svg> Update cache <span class="caret">&#9662;</span></span>
+    <span class="chev in-flow"><svg class="i"><use href="#i-dots"/></svg> <span class="count">9</span></span>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<h2><span class="badge gray">P3</span> Group granularity with a promoted primary per group</h2>
+<p class="option-desc">
+  Like P1, but each group also names one primary button that survives when the group collapses. "Table" collapses
+  to a menu and its most frequent operation (Filter) stays on the row beside it; "Cache" keeps Refresh. The drawer
+  practically never opens.
+</p>
+<div class="tradeoffs">
+  <b>Why:</b> keeps the most-used operation of each group one click away at any width.
+  <b>Cost:</b> the row keeps growing one button per group even when space is gone (at 450 px this is already
+  overflowing), so there has to be a second trimming rule on top, and the grading becomes two-level
+  (group priority plus per-group primary), which is the most configuration to maintain.
+</div>
+
+<div class="wlabel">Width 980 px</div>
+<div class="frame">
+  <div class="titlebar">Cluster Tables - JIPipe <span class="winbtns">&#9633; &times;</span></div>
+  <div class="tb">
+    <span class="tb-btn icon"><svg class="i"><use href="#i-left"/></svg></span>
+    <span class="tb-btn icon"><svg class="i"><use href="#i-right"/></svg></span>
+    <span class="tb-btn">Row 3 / 12 <span class="caret">&#9662;</span></span>
+    <span class="sep"></span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Agent control</span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-db"/></svg> Update cache <span class="caret">&#9662;</span></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-trace"/></svg> Trace</span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Auto-refresh</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-refresh"/></svg> Refresh</span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-export"/></svg> Export <span class="caret">&#9662;</span></span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-open"/></svg> Open as tab</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-filter"/></svg> Filter</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-fit"/></svg> Fit columns</span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Previews</span>
+    <span class="chev"><svg class="i"><use href="#i-dots"/></svg></span>
+  </div>
+</div>
+
+<div class="wlabel">Width 700 px</div>
+<div class="frame">
+  <div class="titlebar">Cluster Tables - JIPipe <span class="winbtns">&#9633; &times;</span></div>
+  <div class="tb">
+    <span class="tb-btn icon"><svg class="i"><use href="#i-left"/></svg></span>
+    <span class="tb-btn icon"><svg class="i"><use href="#i-right"/></svg></span>
+    <span class="tb-btn">Row 3 / 12 <span class="caret">&#9662;</span></span>
+    <span class="sep"></span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Agent control</span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-refresh"/></svg> Refresh</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-db"/></svg> Cache <span class="caret">&#9662;</span></span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-export"/></svg> Export <span class="caret">&#9662;</span></span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-filter"/></svg> Filter</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-open"/></svg> Table <span class="caret">&#9662;</span></span>
+    <span class="chev"><svg class="i"><use href="#i-dots"/></svg></span>
+  </div>
+</div>
+
+<div class="wlabel">Width 450 px (overflow: the promoted buttons no longer fit either)</div>
+<div class="frame">
+  <div class="titlebar">Cluster Tables - JIPipe <span class="winbtns">&#9633; &times;</span></div>
+  <div class="tb">
+    <span class="tb-btn icon"><svg class="i"><use href="#i-left"/></svg></span>
+    <span class="tb-btn icon"><svg class="i"><use href="#i-right"/></svg></span>
+    <span class="tb-btn">Row 3 / 12</span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Agent control</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-filter"/></svg> Filter</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-db"/></svg> Cache <span class="caret">&#9662;</span></span>
+    <span class="chev in-flow"><svg class="i"><use href="#i-dots"/></svg> <span class="count">3</span></span>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<h2>The drawer in all policies</h2>
+<p class="option-desc">
+  Whatever policy wins, the drawer looks the same: it opens under the chevron, lists what is not on the row by
+  group, and shows toggle state inline. Shown here for P1 at 450 px.
+</p>
+<div class="frame" style="max-width: 520px;">
+  <div class="titlebar">Cluster Tables - JIPipe <span class="winbtns">&#9633; &times;</span></div>
+  <div class="tb">
+    <span class="tb-btn icon"><svg class="i"><use href="#i-left"/></svg></span>
+    <span class="tb-btn icon"><svg class="i"><use href="#i-right"/></svg></span>
+    <span class="tb-btn">Row 3 / 12 <span class="caret">&#9662;</span></span>
+    <span class="sep"></span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Agent control</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-db"/></svg> Cache <span class="caret">&#9662;</span></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-export"/></svg> Export <span class="caret">&#9662;</span></span>
+    <span class="chev"><svg class="i"><use href="#i-dots"/></svg> <span class="count">6</span></span>
+  </div>
+  <div class="drawer" style="top: 42px;">
+    <div class="dsec">Cache</div>
+    <div class="ditem"><svg class="i"><use href="#i-trace"/></svg> Trace</div>
+    <div class="ditem on"><span class="ck">&#10003;</span> Auto-refresh</div>
+    <div class="ditem"><svg class="i"><use href="#i-refresh"/></svg> Refresh</div>
+    <div class="dsec">Table</div>
+    <div class="ditem"><svg class="i"><use href="#i-open"/></svg> Open as tab</div>
+    <div class="ditem"><svg class="i"><use href="#i-filter"/></svg> Filter</div>
+    <div class="ditem"><svg class="i"><use href="#i-fit"/></svg> Fit columns</div>
+    <div class="ditem on"><span class="ck">&#10003;</span> Enable previews</div>
+  </div>
+  <div class="content" style="min-height: 130px;">
+    <table>
+      <tr><th>Image</th><th>Cluster</th><th>Area</th></tr>
+      <tr><td>img_001.tif</td><td>nucleus_A</td><td>412</td></tr>
+      <tr><td>img_002.tif</td><td>nucleus_B</td><td>388</td></tr>
+    </table>
+  </div>
+</div>
+
+<div class="footer-note">
+  <b>My pick: P1.</b> It satisfies the rule "measure, never assume sizes" the same way as any other policy, but
+  its collapsing rule is the easiest to reason about for users and for the per-window grading effort: each group
+  gets one priority number, and nothing inside a group ever moves on its own. P3 looks helpful until the narrow
+  widths prove it needs a second trimming rule anyway; P2 produces rows that end mid-group and shift every
+  action's location with the window size.
+</div>
+
+</body>
+</html>

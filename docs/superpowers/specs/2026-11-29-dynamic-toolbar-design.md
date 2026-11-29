@@ -1,0 +1,245 @@
+# Dynamic toolbar (replaces the ribbon)
+
+- Date: 2026-11-29
+- Work item: [RGerst/jipipe#1400 "Replace ribbon with dynamic toolbar"](https://asb-git.hki-jena.de/RGerst/jipipe/-/work_items/1400)
+- Status: design approved in brainstorming; ready for planning
+- Companion material:
+  - Mockups (approved as layout authority): `docs/superpowers/mockups/2026-11-29-dynamic-toolbar/01-shape-options.html`, `02-adaptive-policies.html`, `03-grading-ranking.html`
+  - Ribbon inventory and destination map: `docs/investigations/1400-dynamic-toolbar/inventory.md`
+
+## Intent and why
+
+JIPipe's ribbon (`JIPipeDesktopRibbon`, tab strip plus 2 to 3 button rows plus band captions,
+roughly 110 px of chrome) is space-inefficient, bunches operations on the left of each tab, and
+has no width awareness. This change replaces it with a single adaptive toolbar in the style of
+the Google Docs toolbar: one slim row of grouped operations that adapts to the window width,
+with an overflow drawer for what does not fit. Roughly 190 actions across 30 ribbon tabs are
+redistributed onto three surfaces (adaptive row, dock panel toolbars, menus/drawer/command bar)
+so that the row stays a budget instead of a warehouse.
+
+The data table viewers are the pilot because WI #1401 (cache viewer / data table UI overhaul)
+builds directly on the result.
+
+## Goals
+
+- One adaptive toolbar row (approximately 36 px) replaces the ribbon everywhere the ribbon is
+  used today.
+- Whole-group collapsing with an overflow drawer; behavior is deterministic per width.
+- Domain-heavy operation sets move into dedicated dock panel toolbars (ROI, Mask, Filaments,
+  Spots, Tracks, 3D ROI, Results/cache browser).
+- Plugin extensibility is preserved: anything that contributes ribbon groups today
+  (`rebuildRibbon` hook, direct construction) must be able to contribute toolbar groups.
+- Agent-facing texts stay correct: the automation operations no longer point at a ribbon.
+- WI #1401 is unblocked: the data viewer window and the data table UIs are migrated first.
+
+## Non-goals
+
+- Replacing the legacy image viewer with the new image viewer system (separate effort). The
+  legacy viewer receives only a minimal port to stay usable.
+- User-configurable group priorities or customizable toolbars. Rankings are fixed product
+  decisions per window, recorded next to the group definitions.
+- Changes to the command bar (#1346), the search toolbars under table UIs, or any theming
+  system.
+- The feature work of WI #1401 itself (filtering, sorting, view profiles).
+
+## Anti-goals (would make this a failure)
+
+- Any hardcoded text-derived size in the new component (see the repo rule: measure, never
+  assume).
+- Reintroducing tabs, or horizontal-flow layout conventions anywhere in the component.
+- Breaking plugin-contributed viewer UI: a plugin that today adds a ribbon group must keep a
+  documented way to add a toolbar group.
+- Rows whose contents change position on every resize (no item-level trimming; groups degrade
+  as units).
+
+## Constraints
+
+- Java 21, Swing, FlatLaf-style theming via `ThemeUtils`/`UIUtils`; no new dependencies.
+- Repo rules: no em or en dashes in code or prose; stable string literal IDs for anything
+  persisted (group IDs are developer-facing only, but follow the same discipline); no Swing
+  structure tests (the user verifies UI by eye); tests cover non-trivial logic only.
+- The vertical layout convention for workflows is unaffected (this is window chrome).
+- Dialog sizing rules are unaffected; the toolbar itself is a control inside a layout, so all
+  of its dimensions derive from measurement.
+
+## Approaches considered
+
+### Shape of the toolbar (mockup 01)
+
+- **A: single adaptive row, no tabs (chosen).** Approximately 36 px, closest to the work
+  item's Google Docs model. Cost: every group competes for one row, so per-group grading
+  carries the design, and the drawer plus the command bar carry discoverability.
+- B: tabs stay, each tab becomes an adaptive row. Safest migration, but keeps the tab strip
+  (approximately 62 px) and contradicts the work item's own argument that ribbons are often
+  not needed.
+- C: persistent primary row plus a context row. Stable positions, but approximately 74 px,
+  and the window/context boundary blurs in viewers whose operations are both (the string
+  viewer's external editor).
+
+### Collapse policy (mockup 02)
+
+- **P1: whole groups collapse, lowest tier first (chosen).** A group is expanded, collapsed
+  to one labelled menu button, or in the drawer; it never sheds single items. Reads as
+  deliberate, one rule to learn, easy to grade per window.
+- P2: one ordered list, trim the tail item by item. Most content visible, but rows end
+  mid-group and action locations shift with window size.
+- P3: P1 plus one promoted primary button per collapsed group. Helpful until narrow widths
+  force a second trimming rule; two-level grading is the most configuration to maintain.
+
+### Where operations live (inventory)
+
+- Single row for everything (rejected by arithmetic: 190 actions, maybe 14 row slots).
+- **Three surfaces (chosen):** the adaptive row for window-level and primary viewer
+  operations; dock panel toolbars for domain-heavy sets; menus (Export), the drawer, and the
+  existing command bar for the rest.
+
+## The design
+
+### Component
+
+New package `org.hkijena.jipipe.desktop.commons.components.toolbar` (my call on naming,
+mirroring the ribbon package):
+
+- `JIPipeDesktopToolBar`: the component. Same lifecycle as the ribbon: consumers call
+  `clear()`, add groups and items, then `rebuild()`; the toolbar re-lays out from scratch.
+- `JIPipeDesktopToolBar.Group`: stable string `id`, `label`, `Tier`, and an optional order
+  value for ties within a tier.
+- `JIPipeDesktopToolBar.Item`: one or more `Component`s plus optional `JPopupMenu`, with the
+  same convenience factories the ribbon's `Band` had: `addButton`, `addMenuButton`,
+  `addToggle`, `addCheckBox`, `addComponent`. Item components are instances owned by the
+  consumer and are re-added on rebuild (never cloned), so toggle state survives rebuilds
+  exactly as it does today.
+
+Tiers (my call, replacing raw integers): `ANCHOR`, `PRIMARY`, `SECONDARY`, `TERTIARY`.
+`ANCHOR` never leaves the row. Collapse order is `TERTIARY` first, then `SECONDARY`, then
+`PRIMARY`; ties within a tier degrade in reverse insertion order (my call; consumers can
+override with the order value).
+
+### Collapsing algorithm (P1, mockup 02/03)
+
+Each group has three presentation states: `EXPANDED` (items on the row), `COLLAPSED_MENU`
+(one button labelled with the group label plus a caret; the popup lists the group's items,
+toggle state inline, submenus preserved), and `DRAWER` (listed in the overflow drawer under
+the chevron; the group is not on the row at all).
+
+The layout decision is a pure function, separated from Swing so it can be unit-tested:
+
+- Input: available row width; ordered groups, each with tier, anchor flag, and measured
+  widths for `EXPANDED` and `COLLAPSED_MENU` presentation.
+- Output: per-group state plus whether the chevron is visible.
+- Algorithm: start with all groups `EXPANDED`. While the row overflows and any group can
+  degrade, degrade the lowest-tier, least-degraded group one step (`EXPANDED` becomes
+  `COLLAPSED_MENU`; a `COLLAPSED_MENU` group of that tier becomes `DRAWER` before a higher
+  tier expands anything), re-measure, repeat. `ANCHOR` groups never degrade. If nothing can
+  degrade and the row still overflows, the row clips (same failure mode as today's ribbon;
+  acceptable at pathologically small widths).
+- Measurement uses real component preferred sizes (never assumed text sizes). Layout
+  recomputes on resize (coalesced with a short debouncer, as the ribbon repaints today), on
+  `rebuild()`, and on group visibility changes. The decision is not persisted; it is a
+  deterministic function of width and content, so the same width always yields the same row.
+
+A group whose expanded form is a single menu button (the "Export" pattern) is just an item of
+kind menu button inside a normally-laid-out group; no special group state is needed.
+
+### Drawer
+
+The chevron sits at the right end of the row and only appears when at least one group is in
+`DRAWER` state. It opens a popup panel below the row: one section per drawer group, headed by
+the group label, items as rows with icon and label, toggles with visible check state,
+submenus as submenus. Component items (combo boxes and similar) render as rows. Click-outside
+and Escape close it. Keyboard access to these operations remains the command bar's job
+(Ctrl+P); the drawer is mouse-first by design.
+
+### Dock panel toolbars
+
+Dock panels host domain-heavy operation sets in their own compact toolbar rendered at the top
+of the panel content, using the same `Group`/`Item` model. Panel toolbars do not run the
+collapsing algorithm (panel widths are stable and their operation sets are small); they lay
+groups out left to right and clip with a tooltip if ever too narrow (builder latitude: wrap
+instead of clip). Panels affected, from the inventory: ROI 2D and 3D, Mask drawer and
+Measurement drawer, Filaments, Spots, Tracks, and the graph editor's Results (cache browser)
+panel. The dock panel API keeps its `buildDock` contributions; a small addition exposes a
+panel toolbar slot (my call: a method on the panel content analogous to the ribbon-era
+`getMenuManager()` pattern).
+
+### Data viewer window assembly
+
+- `BorderLayout.NORTH`: the `JIPipeDesktopToolBar` where the ribbon was.
+- Status bar: **Agent control moves here** as an icon-only flat toggle (tooltip text
+  unchanged in meaning: allow connected AI agents to navigate and close this window), placed
+  with the other status toggles (focus view, always on top). State semantics unchanged:
+  per-window, never persisted.
+- Focus view continues to hide the toolbar row and dock toolbars together with the dock
+  panels.
+- Viewer hook: `JIPipeDesktopDataViewer.rebuildRibbon(JIPipeDesktopRibbon)` becomes
+  `rebuildToolBar(JIPipeDesktopToolBar)`. All in-repo implementations migrate in the same
+  change; no deprecated shim (consistent with the 6.0.0 approach of removing superseded APIs
+  outright in this monorepo).
+- Standard groups of the data viewer window (from the inventory): Data (anchor: Previous,
+  Row N/M with the row-jump menu it currently lacks, Next), Cache (priority 1: Update cache
+  menu, Trace, Auto-refresh, Refresh; only when locally cached), Export (priority 2, one menu
+  button: As files, Into directory, table ZIP, table directory, CSV/Excel, annotations as
+  table), plus the active viewer's groups (table: Open as tab, Filter, Fit columns, Compact
+  columns, Previews, Size; image: Fit, Center, zoom cluster; string: Undo, Redo, Prettify,
+  External editor; and so on).
+
+### Per-window rankings
+
+Recorded in `docs/investigations/1400-dynamic-toolbar/inventory.md` and mockup 03, derived by
+the rule: actions that change what is displayed outrank actions that change how it is
+displayed; among equals, more frequently used wins; groups whose actions are reachable from a
+context menu rank lowest. Each window's ranking is written next to its group definitions
+during its migration. The table editor maps as: Rows and Columns visible, Select and View
+collapse first.
+
+### Composition and extension points
+
+- Hosts merge groups from embedded components with stable group identities (the cache browser
+  merges the wrapped table UI's Table and Export groups next to its own Cache and
+  Import/Export groups; the data viewer window merges viewer groups next to its own). The
+  toolbar API must make `getOrCreateGroup(id, label, tier)` idempotent for this.
+- Plugin-facing: the ribbon's extension surface (`rebuildRibbon(ribbon)` on viewers, direct
+  ribbon construction in plugins such as the legacy image viewer plugins) becomes the
+  equivalent toolbar surface. Third-party code that used the ribbon classes gets a compile
+  break with a clear replacement, not a silent behavior change.
+
+### Agent-facing text updates (same change as the Agent control move)
+
+- `api/automation/operations/ViewerOperations.java`: roughly five descriptions referencing
+  "the window's ribbon (Data band)" or "the 'Agent control' toggle in the ribbon" are reworded
+  to the status bar toggle.
+- `api/automation/operations/DataOperations.java`: roughly two descriptions likewise.
+- The cache browser's "Attach to AI chat" stays in the Results panel toolbar (icon already
+  fixed to `mail-attachment.png`).
+
+### Migration order (staged; every stage compiles and runs)
+
+1. New component, pure layout solver, solver unit tests. No consumer changes yet.
+2. Pilot: data viewer window (toolbar + status bar Agent control + automation texts), viewer
+   hook rename, data table UIs and the data table viewers. Unblocks WI #1401.
+3. Remaining core windows: table editor, result data slot tables (plain and merged), plot
+   editor and plot display component, string viewer already covered by the hook, project
+   overview parameters ribbon, parameter table editor window, `JIPipeDesktopFlexContentPanel`
+   (`WITH_RIBBON` becomes `WITH_TOOLBAR`), cache browser as the Results panel toolbar.
+4. Plugin viewers: legacy image viewer minimal port (View group on the row, Export menu,
+   plugin operation sets into dock panel toolbars: ROI 2D/3D, Mask, Filaments, Spots,
+   Tracks), path viewer, OMERO viewer, table column viewer.
+5. Delete the ribbon package and the `WITH_RIBBON` flag once no consumer remains.
+
+### Testing
+
+- The layout solver is pure and unit-tested in jipipe-core: tier order, anchor immutability,
+  expanded to menu to drawer transitions, tie-breaks, determinism at fixed width, and
+  termination at tiny widths. These are the non-trivial contracts; per the test policy there
+  are no Swing structure tests, and the user verifies the rendered row by eye in the running
+  app.
+
+## What is left to the builder
+
+- Exact measuring implementation (preferred-size probes versus `FontMetrics`), the resize
+  debouncer, and popup styling within the existing theme utilities.
+- The dock panel toolbar slot API shape.
+- Drawer rendering details (section headers, component-item rows) within the approved mockup.
+- Tie-break order values per window where insertion order is not the natural order.
+- The wording of reworded automation texts (keep the meaning: where the toggle lives and what
+  it does).
