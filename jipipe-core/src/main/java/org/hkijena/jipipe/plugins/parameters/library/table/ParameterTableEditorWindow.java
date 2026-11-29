@@ -35,6 +35,8 @@ import org.hkijena.jipipe.utils.UIUtils;
 import org.jdesktop.swingx.JXTable;
 
 import javax.swing.*;
+import javax.swing.event.PopupMenuEvent;
+import javax.swing.event.PopupMenuListener;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.awt.event.WindowAdapter;
@@ -184,7 +186,27 @@ public class ParameterTableEditorWindow extends JFrame {
                     });
             JButton button = (JButton) action.getFirstComponent();
             JPopupMenu menu = new JPopupMenu();
-            UIUtils.addReloadablePopupMenuToButton(button, menu, () -> reloadGenerateRowsMenu(menu));
+            // Per-show rebuild: the menu is refilled whenever it is about to open (the
+            // listener runs before the popup is realized, so the fresh content defines
+            // the popup size). The fill here keeps the copied submenu of the collapsed-menu
+            // presentation current until the next popup show.
+            menu.addPopupMenuListener(new PopupMenuListener() {
+                @Override
+                public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
+                    reloadGenerateRowsMenu(menu);
+                }
+
+                @Override
+                public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
+
+                }
+
+                @Override
+                public void popupMenuCanceled(PopupMenuEvent e) {
+
+                }
+            });
+            UIUtils.addPopupMenuToButton(button, menu);
             reloadGenerateRowsMenu(menu);
             action.setPopupMenu(menu);
             rows.addAction(action);
@@ -195,7 +217,27 @@ public class ParameterTableEditorWindow extends JFrame {
                     });
             JButton button = (JButton) action.getFirstComponent();
             JPopupMenu menu = new JPopupMenu();
-            UIUtils.addReloadablePopupMenuToButton(button, menu, () -> reloadReplaceRowsMenu(menu));
+            // Per-show rebuild: the menu is refilled whenever it is about to open (the
+            // listener runs before the popup is realized, so the fresh content defines
+            // the popup size). The fill here keeps the copied submenu of the collapsed-menu
+            // presentation current until the next popup show.
+            menu.addPopupMenuListener(new PopupMenuListener() {
+                @Override
+                public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
+                    reloadReplaceRowsMenu(menu);
+                }
+
+                @Override
+                public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
+
+                }
+
+                @Override
+                public void popupMenuCanceled(PopupMenuEvent e) {
+
+                }
+            });
+            UIUtils.addPopupMenuToButton(button, menu);
             reloadReplaceRowsMenu(menu);
             action.setPopupMenu(menu);
             rows.addAction(action);

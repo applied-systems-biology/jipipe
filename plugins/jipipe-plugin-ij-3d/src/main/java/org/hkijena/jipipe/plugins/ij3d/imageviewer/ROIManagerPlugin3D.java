@@ -54,6 +54,8 @@ import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
 import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 
 import javax.swing.*;
+import javax.swing.event.PopupMenuEvent;
+import javax.swing.event.PopupMenuListener;
 import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
@@ -227,7 +229,26 @@ public class ROIManagerPlugin3D extends JIPipeDesktopLegacyImageViewerPlugin2D {
         JIPipeDesktopToolBarAction modifyEditAction = JIPipeDesktopToolBarAction.button("Modify", "Modifies the selected ROI", JIPipe.RESOURCES.getIcon16("actions/edit.png"), () -> {
         });
         JPopupMenu modifyEditMenu = new JPopupMenu();
-        UIUtils.addReloadablePopupMenuToButton((JButton) modifyEditAction.getFirstComponent(), modifyEditMenu, () -> reloadEditRoiMenu(modifyEditMenu));
+        // Per-show rebuild: the menu is refilled whenever it is about to open (the
+        // listener runs before the popup is realized, so the fresh content defines
+        // the popup size)
+        modifyEditMenu.addPopupMenuListener(new PopupMenuListener() {
+            @Override
+            public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
+                reloadEditRoiMenu(modifyEditMenu);
+            }
+
+            @Override
+            public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
+
+            }
+
+            @Override
+            public void popupMenuCanceled(PopupMenuEvent e) {
+
+            }
+        });
+        UIUtils.addPopupMenuToButton((JButton) modifyEditAction.getFirstComponent(), modifyEditMenu);
         modifyEditAction.setPopupMenu(modifyEditMenu);
         modifyGroup.add(modifyEditAction);
 

@@ -1086,8 +1086,10 @@ public final class UITestScreenshotDriver {
      * activation mounts the panel toolbar directly above the panel content, and the main row keeps
      * only the view and export groups (the plugin groups moved into the panel toolbars). Captures
      * the ROI panel and the Mask panel, both wide (a wide right dock area, since the panel
-     * toolbars never collapse). The mode boots the JIPipe runtime (settings
-     * singletons, dock shortcut scope) and draws through ImageJ1 (armed by the static initializer).
+     * toolbars never collapse) and narrow (a ~600 px right dock area, which exercises the
+     * panel toolbar's wrap onto additional rows instead of clipping). The mode boots the
+     * JIPipe runtime (settings singletons, dock shortcut scope) and draws through ImageJ1
+     * (armed by the static initializer).
      */
     private static void runPanelToolBarsMode(Path outputDir) throws Exception {
         JIPipe.ensureInstance();
@@ -1164,9 +1166,20 @@ public final class UITestScreenshotDriver {
         applySizeAndSettle(frameHolder[0], 1750, 700);
         capture(frameHolder[0], outputDir.resolve("panel-toolbars-roi-panel.png"));
 
+        // A narrow right dock area: the panel toolbar wraps onto additional rows instead of
+        // clipping at the dock's width
+        SwingUtilities.invokeAndWait(() -> dockHolder[0].setRightPanelWidth(600));
+        applySizeAndSettle(frameHolder[0], 1750, 700);
+        capture(frameHolder[0], outputDir.resolve("panel-toolbars-roi-panel-narrow.png"));
+
         activateDockPanelByName(dockHolder[0], "Settings");
+        SwingUtilities.invokeAndWait(() -> dockHolder[0].setRightPanelWidth(900));
         applySizeAndSettle(frameHolder[0], 1750, 700);
         capture(frameHolder[0], outputDir.resolve("panel-toolbars-mask-panel.png"));
+
+        SwingUtilities.invokeAndWait(() -> dockHolder[0].setRightPanelWidth(600));
+        applySizeAndSettle(frameHolder[0], 1750, 700);
+        capture(frameHolder[0], outputDir.resolve("panel-toolbars-mask-panel-narrow.png"));
 
         SwingUtilities.invokeAndWait(() -> frameHolder[0].dispose());
     }

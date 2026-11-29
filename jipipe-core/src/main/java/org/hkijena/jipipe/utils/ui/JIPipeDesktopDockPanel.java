@@ -1113,12 +1113,18 @@ public class JIPipeDesktopDockPanel extends JPanel implements JIPipeDesktopSplit
 
     /**
      * Adds the stand-in's component to the side's content, instantiating it
-     * from the supplier when needed.
+     * from the supplier when needed. The component routes through
+     * {@link #wrapWithPanelToolBar(Panel)} like every regular display, so a
+     * stand-in renders its panel toolbar as well (a pinned panel shown as a
+     * stand-in would otherwise be the one state without its panel toolbar).
+     * No panel is wrapped twice: the stand-in path only fills a side whose
+     * content is empty (no dock on that side is user-displayed), while the
+     * regular display path only renders user-displayed docks of that side.
      */
     private void displayStandIn(Panel standIn, List<JComponent> content) {
         instantiatePanelComponent(standIn);
         if (standIn.getComponent() != null) {
-            content.add(standIn.getComponent());
+            content.add(wrapWithPanelToolBar(standIn));
         }
     }
 

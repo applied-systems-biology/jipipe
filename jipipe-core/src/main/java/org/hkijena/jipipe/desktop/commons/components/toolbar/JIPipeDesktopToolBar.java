@@ -14,6 +14,7 @@
 package org.hkijena.jipipe.desktop.commons.components.toolbar;
 
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.desktop.commons.components.layouts.JIPipeDesktopWrapLayout;
 import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
@@ -44,7 +45,8 @@ import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDeskto
  *     not on the row at all; they are listed in the chevron's drawer popup. The chevron is only
  *     visible while at least one group is in the drawer and shows the drawer count.</li>
  *     <li>{@link Mode#PANEL}: the solver never runs. Groups are laid out left to right and all
- *     items are shown (dock panel toolbars).</li>
+ *     items are shown, wrapping onto additional rows when the row is too narrow (dock panel
+ *     toolbars).</li>
  * </ul>
  */
 public class JIPipeDesktopToolBar extends JPanel {
@@ -99,7 +101,13 @@ public class JIPipeDesktopToolBar extends JPanel {
         setOpaque(false);
         setBackground(UIManager.getColor("Panel.background"));
         setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
-        rowPanel.setLayout(new BoxLayout(rowPanel, BoxLayout.X_AXIS));
+        if (mode == Mode.PANEL) {
+            // Panel mode wraps: groups flow onto additional rows instead of clipping at
+            // the dock panel's width (no silently hidden operations)
+            rowPanel.setLayout(new JIPipeDesktopWrapLayout(FlowLayout.LEFT, 4, 4));
+        } else {
+            rowPanel.setLayout(new BoxLayout(rowPanel, BoxLayout.X_AXIS));
+        }
         rowPanel.setOpaque(false);
     }
 
@@ -205,11 +213,20 @@ public class JIPipeDesktopToolBar extends JPanel {
         }
         if (mode == Mode.PANEL) {
             // Panel mode never runs the solver: every visible group is laid out expanded,
-            // left to right
+            // left to right, wrapping onto additional rows when the row is too narrow
             List<Group> visibleGroups = getVisibleGroups();
+            // The wrap layout sizes every component at its preferred size, so the
+            // separators are measured against the tallest group of the row instead of
+            // stretching like they do on the solver's BoxLayout row
+            int rowHeight = 0;
+            for (Group group : visibleGroups) {
+                rowHeight = Math.max(rowHeight, getExpandedWrapper(group).getPreferredSize().height);
+            }
             for (int i = 0; i < visibleGroups.size(); i++) {
                 if (i > 0) {
-                    rowPanel.add(createGroupSeparator());
+                    Component separator = createGroupSeparator();
+                    separator.setPreferredSize(new Dimension(GROUP_SEPARATOR_WIDTH, rowHeight));
+                    rowPanel.add(separator);
                 }
                 rowPanel.add(getExpandedWrapper(visibleGroups.get(i)));
             }
@@ -335,8 +352,19 @@ public class JIPipeDesktopToolBar extends JPanel {
     @Override
     public void doLayout() {
         super.doLayout();
-        if (mode == Mode.INLINE && !relayouting && getWidth() != lastSolvedWidth) {
-            relayout();
+        if (mode == Mode.INLINE) {
+            if (!relayouting && getWidth() != lastSolvedWidth) {
+                relayout();
+            }
+        } else {
+            // The wrap layout's preferred height is width-dependent: a width change wraps
+            // onto a different row count than the height the parent just assigned (which
+            // was measured at the previous width). Request one more pass whenever the
+            // assigned height does not match the wrapped preferred height, so no wrapped
+            // row is clipped.
+            if (getWidth() > 0 && getHeight() > 0 && getPreferredSize().height != getHeight()) {
+                revalidate();
+            }
         }
     }
 
