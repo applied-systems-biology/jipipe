@@ -46,7 +46,6 @@ import org.hkijena.jipipe.desktop.app.resultanalysis.renderers.JIPipeDesktopNode
 import org.hkijena.jipipe.desktop.app.resultanalysis.renderers.JIPipeDesktopProjectCompartmentTableCellRenderer;
 import org.hkijena.jipipe.desktop.app.running.JIPipeDesktopRunExecuteUI;
 import org.hkijena.jipipe.desktop.app.tableeditor.JIPipeDesktopTableEditor;
-import org.hkijena.jipipe.desktop.commons.components.project.JIPipeDesktopDataPreviewControlUI;
 import org.hkijena.jipipe.desktop.commons.components.renderers.JIPipeDesktopComponentCellRenderer;
 import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopLargeButtonRibbonAction;
 import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
@@ -383,11 +382,8 @@ public class JIPipeDesktopExtendedMultiDataTableUI extends JIPipeDesktopWorkbenc
         tableBand.add(new JIPipeDesktopSmallButtonRibbonAction("Compact columns", "Auto-size columns to the default size", JIPipe.RESOURCES.getIcon16("actions/zoom-fit-width.png"), () -> UIUtils.packDataTable(table)));
 
         // Preview band
-        previewBand.add(new JIPipeDesktopSmallToggleButtonRibbonAction("Enable previews", "Allows to toggle previews on and off", JIPipe.RESOURCES.getIcon16("actions/zoom.png"), JIPipeGeneralDataApplicationSettings.getInstance().isGenerateCachePreviews(), (toggle) -> {
-            JIPipeGeneralDataApplicationSettings.getInstance().setGenerateCachePreviews(toggle.isSelected());
-            reloadTable();
-        }));
-        previewBand.add(new JIPipeDesktopRibbon.Action(UIUtils.boxHorizontal(new JLabel("Size"), new JIPipeDesktopDataPreviewControlUI()), 1, new Insets(2, 2, 2, 2)));
+        previewBand.add(new JIPipeDesktopSmallToggleButtonRibbonAction("Enable previews", "Allows to toggle previews on and off", JIPipe.RESOURCES.getIcon16("actions/zoom.png"), JIPipeDesktopDataTableToolBarGroups.isGenerateCachePreviews(), (toggle) -> JIPipeDesktopDataTableToolBarGroups.setGenerateCachePreviews(toggle.isSelected(), this::reloadTable)));
+        previewBand.add(new JIPipeDesktopRibbon.Action(JIPipeDesktopDataTableToolBarGroups.createSizeControl(), 1, new Insets(2, 2, 2, 2)));
     }
 
     private void initializeExportRibbon() {
@@ -406,6 +402,38 @@ public class JIPipeDesktopExtendedMultiDataTableUI extends JIPipeDesktopWorkbenc
         // Table band
         tableBand.add(new JIPipeDesktopSmallButtonRibbonAction("As ZIP", "Exports the whole table as ZIP file", JIPipe.RESOURCES.getIcon16("actions/package.png"), this::exportAsJIPipeSlotZIP));
         tableBand.add(new JIPipeDesktopSmallButtonRibbonAction("As directory", "Exports the whole table as directory", JIPipe.RESOURCES.getIcon16("actions/folder-open.png"), this::exportAsJIPipeSlotDirectory));
+    }
+
+    /**
+     * Builds the Export bands' actions as menu items: the shared source for the export menu of
+     * the adaptive toolbar (via {@link JIPipeDesktopDataTableToolBarGroups#buildExportMenu}).
+     * The legacy ribbon keeps its Export bands. Null entries become separators. The groups are
+     * identical to the single-table UI; only the action targets differ (they merge the displayed
+     * tables).
+     *
+     * @return the export menu items
+     */
+    public List<JMenuItem> createExportMenuItems() {
+        List<JMenuItem> items = new ArrayList<>();
+
+        // Data band
+        items.add(UIUtils.createMenuItem("As files", "Exports all data as files named according to annotations",
+                JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportByMetadataExporter));
+
+        // Metadata band
+        items.add(null);
+        items.add(UIUtils.createMenuItem("To CSV/Excel", "Exports the text annotations as table",
+                JIPipe.RESOURCES.getIcon16("actions/table.png"), this::exportMetadataAsFiles));
+        items.add(UIUtils.createMenuItem("Open as table", "Opens the text annotations as table",
+                JIPipe.RESOURCES.getIcon16("actions/open-in-new-window.png"), this::exportMetadataAsTableEditor));
+
+        // Table band
+        items.add(null);
+        items.add(UIUtils.createMenuItem("As ZIP", "Exports the whole table as ZIP file",
+                JIPipe.RESOURCES.getIcon16("actions/package.png"), this::exportAsJIPipeSlotZIP));
+        items.add(UIUtils.createMenuItem("As directory", "Exports the whole table as directory",
+                JIPipe.RESOURCES.getIcon16("actions/folder-open.png"), this::exportAsJIPipeSlotDirectory));
+        return items;
     }
 
     private void openFilteredTableInNewTab() {
