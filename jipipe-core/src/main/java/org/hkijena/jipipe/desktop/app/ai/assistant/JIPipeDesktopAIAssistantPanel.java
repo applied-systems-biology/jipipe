@@ -62,7 +62,6 @@ import javax.swing.*;
 import java.awt.*;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
-import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -1969,13 +1968,11 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         dialog.setLocationRelativeTo(getDesktopProjectWorkbench().getWindow());
         UIUtils.addEscapeListener(dialog);
         // The picker is opened repeatedly (one dialog per "New session");
-        // dispose on close so hidden dialogs do not accumulate.
-        dialog.addWindowListener(new WindowAdapter() {
-            @Override
-            public void windowClosed(WindowEvent e) {
-                dialog.dispose();
-            }
-        });
+        // dispose on close so hidden dialogs do not accumulate. The dispose is
+        // deferred to the next EDT event: the window close button of a modal
+        // dialog is dispatched by its own modal pump, and disposing there
+        // corrupts the parent modal dialog's stacking (#1399).
+        UIUtils.installDeferredDisposeOnClose(dialog);
         dialog.setVisible(true);
     }
 }

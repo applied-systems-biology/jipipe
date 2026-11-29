@@ -45,6 +45,10 @@ public class OKCancelDialog extends JDialog {
         setTitle(title);
         setModal(true);
         setIconImage(UIUtils.getJIPipeIcon128());
+        // Deferred dispose on close (#1399): the JDialog default
+        // (DISPOSE_ON_CLOSE) would dispose re-entrantly from the dialog's own
+        // modal pump and corrupt the parent modal dialog's stacking.
+        UIUtils.installDeferredDisposeOnClose(this);
         UIUtils.addEscapeListener(this);
 
         getContentPane().setLayout(new BorderLayout());

@@ -96,10 +96,13 @@ public final class JIPipeDesktopListEditorDialog extends JDialog {
     public JIPipeDesktopListEditorDialog(Window owner, JIPipeListParameterEditorUI listEditor) {
         super(owner, listEditor.getParameterAccess().getName() + " - Edit", ModalityType.APPLICATION_MODAL);
         this.listEditor = listEditor;
-        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+        // Deferred dispose on close (#1399): DISPOSE_ON_CLOSE would dispose
+        // re-entrantly from the dialog's own modal pump and corrupt the parent
+        // modal dialog's stacking.
+        UIUtils.installDeferredDisposeOnClose(this);
         setSize(WIDTH, HEIGHT);
         setResizable(true);
-        getRootPane().registerKeyboardAction(e -> dispose(),
+        getRootPane().registerKeyboardAction(e -> UIUtils.hideAndDisposeDeferred(this),
                 KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JRootPane.WHEN_IN_FOCUSED_WINDOW);
 
         JPanel content = new JPanel(new BorderLayout(0, 6));
@@ -314,7 +317,7 @@ public final class JIPipeDesktopListEditorDialog extends JDialog {
         JPanel closeRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         closeRow.setOpaque(false);
         JButton closeButton = new JButton("Close");
-        closeButton.addActionListener(e -> dispose());
+        closeButton.addActionListener(e -> UIUtils.hideAndDisposeDeferred(this));
         closeRow.add(closeButton);
         return closeRow;
     }

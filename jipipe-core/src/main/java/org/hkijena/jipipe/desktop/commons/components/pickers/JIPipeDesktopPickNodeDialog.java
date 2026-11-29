@@ -73,6 +73,10 @@ public class JIPipeDesktopPickNodeDialog extends JDialog {
         dialog.pack();
         dialog.setSize(new Dimension(500, 500));
         dialog.setLocationRelativeTo(parent);
+        // Deferred dispose on close (#1399): the JDialog default
+        // (DISPOSE_ON_CLOSE) would dispose re-entrantly from the dialog's own
+        // modal pump and corrupt the parent modal dialog's stacking.
+        UIUtils.installDeferredDisposeOnClose(dialog);
         UIUtils.addEscapeListener(dialog);
         dialog.setVisible(true);
         if (!dialog.canceled)

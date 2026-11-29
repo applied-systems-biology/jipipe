@@ -1734,6 +1734,55 @@ public class UIUtils {
     }
 
     /**
+     * Installs the non-re-entrant close handling of a modal dialog (#1399).
+     * <p>
+     * The window close button of a modal dialog is dispatched by the dialog's
+     * own modal event pump (the EDT is parked inside the blocking
+     * {@code setVisible(true)}), so a {@code DISPOSE_ON_CLOSE} close operation
+     * destroys the dialog's native peer while the window manager is still
+     * resolving the modal stack. The parent modal dialog then drops to the
+     * background and, still held by its own pump, keeps re-asserting itself.
+     * <p>
+     * The close operation therefore becomes {@code HIDE_ON_CLOSE}, and the
+     * window close button routes through
+     * {@link #hideAndDisposeDeferred(JDialog)} so the disposal runs after the
+     * modal pump has unwound. Button and Escape handlers of the dialog should
+     * close through the same method instead of calling {@code dispose()}.
+     *
+     * @param dialog the modal dialog
+     */
+    public static void installDeferredDisposeOnClose(JDialog dialog) {
+        dialog.setDefaultCloseOperation(WindowConstants.HIDE_ON_CLOSE);
+        dialog.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                hideAndDisposeDeferred(dialog);
+            }
+        });
+    }
+
+    /**
+     * Closes a modal dialog without disposing re-entrantly (#1399): hides it
+     * now, which makes the modal event pump of the blocking
+     * {@code setVisible(true)} unwind once the current handler returns, and
+     * defers the disposal to the next EDT event. Disposing synchronously from
+     * inside the pump tears down the native peer while the window manager is
+     * still resolving the modal stack, which corrupts the parent modal
+     * dialog's stacking and makes it re-assert itself (the sticky "reappears
+     * on its own" defect). Idempotent: a dialog that is already hidden is left
+     * alone.
+     *
+     * @param dialog the modal dialog to close
+     */
+    public static void hideAndDisposeDeferred(JDialog dialog) {
+        if (!dialog.isVisible()) {
+            return;
+        }
+        dialog.setVisible(false);
+        SwingUtilities.invokeLater(dialog::dispose);
+    }
+
+    /**
      * Makes a label that contains a URL and opens the URL when clicked
      *
      * @param url the URL

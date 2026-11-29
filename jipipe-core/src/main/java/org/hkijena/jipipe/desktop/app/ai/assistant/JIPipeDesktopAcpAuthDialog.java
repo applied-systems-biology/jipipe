@@ -96,7 +96,10 @@ public class JIPipeDesktopAcpAuthDialog extends JDialog {
         this.connections = connections;
         this.config = config;
         this.methods = methods == null ? List.of() : methods;
-        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+        // Deferred dispose on close (#1399): DISPOSE_ON_CLOSE would dispose
+        // re-entrantly from the dialog's own modal pump and corrupt the parent
+        // modal dialog's stacking.
+        UIUtils.installDeferredDisposeOnClose(this);
 
         JPanel contentPane = (JPanel) getContentPane();
         contentPane.setLayout(new BorderLayout(0, 8));

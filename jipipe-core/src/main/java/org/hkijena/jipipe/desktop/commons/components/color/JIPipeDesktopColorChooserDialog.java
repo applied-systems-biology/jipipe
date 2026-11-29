@@ -90,6 +90,10 @@ public class JIPipeDesktopColorChooserDialog extends JDialog {
         this.withTransparency = withTransparency;
         this.currentColor = initial;
         this.setIconImage(UIUtils.getJIPipeIcon128());
+        // Deferred dispose on close (#1399): DISPOSE_ON_CLOSE would dispose
+        // re-entrantly from the dialog's own modal pump and corrupt the parent
+        // modal dialog's stacking.
+        UIUtils.installDeferredDisposeOnClose(this);
 
         savedRow = new JPanel();
         savedRow.setOpaque(false);
@@ -111,7 +115,6 @@ public class JIPipeDesktopColorChooserDialog extends JDialog {
         pack();
         setSize(new Dimension(640, 480));
         setLocationRelativeTo(owner);
-        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
 
         refresh();
     }
