@@ -51,8 +51,6 @@ import javax.swing.tree.TreePath;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
 import java.util.*;
 import java.util.List;
 
@@ -263,15 +261,10 @@ public class JIPipeDesktopNodeFinderDialogUI extends JDialog {
         UIUtils.addEscapeListener(this);
         // Release the pinned-ids binding when the dialog is finished with: the
         // dialog hides itself on selection and is never explicitly disposed by
-        // its callers, so DISPOSE_ON_CLOSE + WINDOW_CLOSED covers both the
-        // window close button and setVisible(false).
-        setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
-        addWindowListener(new WindowAdapter() {
-            @Override
-            public void windowClosed(WindowEvent e) {
-                dispose();
-            }
-        });
+        // its callers, so the deferred close covers both the window close
+        // button and setVisible(false) - and never disposes re-entrantly from
+        // the modal pump, which corrupted the parent dialog's stacking (#1399).
+        UIUtils.installDeferredDisposeOnClose(this);
     }
 
     private void initializeList() {
@@ -312,10 +305,10 @@ public class JIPipeDesktopNodeFinderDialogUI extends JDialog {
     }
 
     /**
-     * Releases the pinned-ids binding when the dialog's window is closed. The
-     * dialog is shown with {@link #setVisible(boolean)} and hidden again on
-     * selection, which fires {@code WINDOW_CLOSED}, so this runs when the user
-     * is done with the dialog whether or not it is finally {@code dispose()}d.
+     * Releases the pinned-ids binding when the dialog is disposed. The close
+     * handling installed in the constructor defers the disposal to the next
+     * EDT event (never re-entrantly from the modal pump, #1399), so this runs
+     * after the user is done with the dialog.
      */
     @Override
     public void dispose() {

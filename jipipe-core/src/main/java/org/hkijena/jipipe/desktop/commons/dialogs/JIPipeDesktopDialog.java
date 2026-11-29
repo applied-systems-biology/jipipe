@@ -76,7 +76,18 @@ class JIPipeDesktopDialog extends JDialog {
     JIPipeDesktopDialog(Window owner, String title) {
         super(owner, title, ModalityType.APPLICATION_MODAL);
         this.owner = owner;
-        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+        // The window close button (X) funnels into dismiss() so it hides and
+        // defers disposal like every other close path. DISPOSE_ON_CLOSE would
+        // dispose re-entrantly from the dialog's own modal pump (the close
+        // event is processed inside it) and corrupt the parent's stacking, the
+        // same defect the deferred dispose in closeDialog() fixes (#1399).
+        setDefaultCloseOperation(HIDE_ON_CLOSE);
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                dismiss();
+            }
+        });
         setIconImage(UIUtils.getJIPipeIcon128());
         if (owner != null) {
             setLocationRelativeTo(owner);
@@ -434,15 +445,15 @@ class JIPipeDesktopDialog extends JDialog {
     }
 
     /**
-     * Dismisses the dialog: records an empty result and hides/disposes it.
+     * Dismisses the dialog: records an empty result and closes it via
+     * {@link #closeDialog()} (hide now, dispose after the modal pump unwinds).
      * <p>
-     * Package-private: used by the Escape binding and by the implicit Cancel
-     * button, never by facade code directly.
+     * Package-private: used by the Escape binding, the window close button,
+     * and the implicit Cancel button; never by facade code directly.
      */
     void dismiss() {
         result = null;
-        setVisible(false);
-        dispose();
+        closeDialog();
     }
 
     /**
@@ -479,17 +490,37 @@ class JIPipeDesktopDialog extends JDialog {
     }
 
     /**
-     * A non-cancel action was clicked: record the button and close the
-     * dialog. Disposes symmetrically to {@link #dismiss()} - otherwise every
-     * decided dialog would keep its native window alive until GC.
+     * A non-cancel action was clicked: records the button and closes the
+     * dialog via {@link #closeDialog()} (hide now, dispose after the modal
+     * pump unwinds). Disposing synchronously here, as the first version did,
+     * tore down the top dialog's peer while the window manager was still
+     * resolving the modal stack and made the parent reappear (#1399).
      */
     private void onActionClicked(Button b) {
         if (b == Button.CANCEL) {
             dismiss();
         } else {
             result = b;
-            setVisible(false);
-            dispose();
+            closeDialog();
         }
+    }
+
+    /**
+     * Hides the dialog and defers disposal to the next event dispatch, via
+     * {@link UIUtils#hideAndDisposeDeferred(JDialog)}.
+     * <p>
+     * A button click, Escape, or the window close button is dispatched by the
+     * dialog's own modal event pump (the EDT is parked inside
+     * {@code ModalPresenter#show} → {@code setVisible(true)}). Disposing
+     * synchronously there would tear down the top dialog's peer while the
+     * window manager is still resolving the {@code transient-for} stacking of
+     * the modal stack, corrupting the parent modal dialog's stacking and
+     * focus: the parent drops to the background and, still held by its own
+     * pump, re-asserts itself (the sticky "reappears on its own" defect,
+     * #1399). Deferring the dispose to the next EDT event runs it after the
+     * pump has unwound.
+     */
+    private void closeDialog() {
+        UIUtils.hideAndDisposeDeferred(this);
     }
 }

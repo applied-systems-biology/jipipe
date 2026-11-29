@@ -83,6 +83,10 @@ public class JIPipeDesktopCapabilityInstallDialog extends JDialog {
         this.workbench = workbench;
         this.requestedId = requestedId;
         this.afterInstall = afterInstall;
+        // Deferred dispose on close (#1399): the JDialog default
+        // (DISPOSE_ON_CLOSE) would dispose re-entrantly from the dialog's own
+        // modal pump and corrupt the parent modal dialog's stacking.
+        UIUtils.installDeferredDisposeOnClose(this);
         this.rowsPanel = new JPanel();
         this.rowsPanel.setLayout(new BoxLayout(rowsPanel, BoxLayout.Y_AXIS));
         this.rowsPanel.setOpaque(false);
@@ -295,13 +299,14 @@ public class JIPipeDesktopCapabilityInstallDialog extends JDialog {
     }
 
     /**
-     * Hides the dialog and disposes it (unsubscribe from the artifact cache
-     * update events). Hiding first keeps any in-flight update callback from
-     * seeing a disposed window.
+     * Hides the dialog and defers its disposal to the next EDT event (which
+     * unsubscribes from the artifact cache update events). The dispose must
+     * not run re-entrantly from the dialog's own modal pump: it would corrupt
+     * the parent modal dialog's stacking (#1399). Hiding first still keeps any
+     * in-flight update callback from seeing a visible window.
      */
     private void closeDialog() {
-        setVisible(false);
-        dispose();
+        UIUtils.hideAndDisposeDeferred(this);
     }
 
     /**

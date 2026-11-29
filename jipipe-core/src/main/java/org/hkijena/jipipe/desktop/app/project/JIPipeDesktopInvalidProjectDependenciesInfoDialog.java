@@ -71,6 +71,10 @@ public class JIPipeDesktopInvalidProjectDependenciesInfoDialog extends JDialog i
         dialog.pack();
         dialog.setSize(1024, 768);
         dialog.setLocationRelativeTo(workbench.getWindow());
+        // Deferred dispose on close (#1399): the JDialog default
+        // (DISPOSE_ON_CLOSE) would dispose re-entrantly from the dialog's own
+        // modal pump and corrupt the parent modal dialog's stacking.
+        UIUtils.installDeferredDisposeOnClose(dialog);
         dialog.setVisible(true);
         return dialog.continueLoading;
     }

@@ -62,7 +62,10 @@ public class JIPipeDesktopRewireConnectionsToolUI extends JDialog {
         UIUtils.addEscapeListener(this);
         setIconImage(UIUtils.getJIPipeIcon128());
         setContentPane(new JPanel(new BorderLayout()));
-        setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        // Deferred dispose on close (#1399): DISPOSE_ON_CLOSE would dispose
+        // re-entrantly from the dialog's own modal pump and corrupt the parent
+        // modal dialog's stacking.
+        UIUtils.installDeferredDisposeOnClose(this);
 
         JIPipeDesktopSplitPane splitPane = new JIPipeDesktopSplitPane(JIPipeDesktopSplitPane.LEFT_RIGHT, JIPipeDesktopSplitPane.RATIO_1_TO_1);
         JIPipeDesktopFormPanel connectionsList = new JIPipeDesktopFormPanel(JIPipeDesktopFormPanel.WITH_SCROLLING);

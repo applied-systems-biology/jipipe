@@ -512,29 +512,14 @@ docker_build_push:
   rules:
     - if: $CI_COMMIT_BRANCH == "master"
 
-build_feature_branch:
-  stage: build
-  extends: .jipipe_ci
-  interruptible: true
-  retry: 1
-  script:
-    - echo "Pre-warming dependencies..."
-    - mvn -B -ntp -DskipTests dependency:go-offline
-    - echo "Building JIPipe for feature branch"
-    - mvn -B -ntp clean compile
-    - mvn -B -ntp clean package
-    - cd dist/zip
-    - ./build-no-dependencies.sh
-    - echo "Build completed. Finding generated ZIP files..."
-    - find . -name "JIPipe-*.zip" -type f | head -5
-  artifacts:
-    name: jipipe-zip-files-$CI_PIPELINE_ID
-    paths:
-      - dist/zip/JIPipe-*.zip
-    expire_in: 1 week
-  rules:
-    - if: $CI_COMMIT_BRANCH != "master"
-
+# One job for feature branches. It replaces the former pair
+# (build_feature_branch + feature_branch_package), which ran the full
+# build twice: the build job ran clean compile + clean package +
+# build-no-dependencies.sh, and the package job re-ran dependency:go-offline
+# and re-built everything inside step1-publish-snapshot-ci.sh before
+# creating the very same zips again. The step1 run is the test gate: its
+# mvn clean package compiles and runs the whole suite, so a failing test
+# fails here before any packaging happens.
 feature_branch_package:
   stage: package
   extends: .jipipe_ci
@@ -561,3 +546,4 @@ feature_branch_package:
     expire_in: 1 week
     paths:
       - jipipe-distribution-files/*-snapshot${CI_PIPELINE_IID}/JIPipe-*-Prepackaged-Linux64.tar.gz
+      - jipipe-distribution-files/*-snapshot${CI_PIPELINE_IID}/JIPipe-*.zip
