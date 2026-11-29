@@ -4,19 +4,31 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.notifications.JIPipeNotificationInbox;
 import org.hkijena.jipipe.api.data.JIPipeData;
 import org.hkijena.jipipe.api.data.JIPipeDataTable;
+import org.hkijena.jipipe.api.parameters.JIPipeManualParameterAccess;
+import org.hkijena.jipipe.api.parameters.JIPipeParameterCollection;
+import org.hkijena.jipipe.api.parameters.JIPipeParameterCollection.ParameterChangedEventEmitter;
+import org.hkijena.jipipe.api.parameters.JIPipeParameterCollection.ParameterStructureChangedEventEmitter;
+import org.hkijena.jipipe.api.parameters.JIPipeParameterCollection.ParameterUIChangedEventEmitter;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
+import org.hkijena.jipipe.desktop.app.datatable.JIPipeDesktopDataTableToolBarGroups;
 import org.hkijena.jipipe.desktop.app.datatable.JIPipeDesktopExtendedDataTableUI;
 import org.hkijena.jipipe.desktop.app.datatable.JIPipeDesktopExtendedMultiDataTableUI;
 import org.hkijena.jipipe.desktop.app.tableeditor.JIPipeDesktopTableEditor;
+import org.hkijena.jipipe.desktop.commons.components.project.JIPipeDesktopDataPreviewControlUI;
+import org.hkijena.jipipe.desktop.commons.components.search.JIPipeDesktopSearchTextField;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver;
 import org.hkijena.jipipe.desktop.commons.components.tabs.JIPipeDesktopTabPane;
 import org.hkijena.jipipe.desktop.commons.theme.JIPipeDesktopUITheme;
 import org.hkijena.jipipe.plugins.cef.JIPipeCefClientService;
+import org.hkijena.jipipe.plugins.parameters.library.table.ParameterTable;
+import org.hkijena.jipipe.plugins.parameters.library.table.ParameterTableEditorWindow;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeGeneralDataApplicationSettings;
 import org.hkijena.jipipe.plugins.tables.datatypes.ResultsTableData;
 import org.hkijena.jipipe.utils.ThemeUtils;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.utils.data.OwningStore;
 import net.imagej.patcher.LegacyInjector;
 import org.scijava.Context;
@@ -84,6 +96,7 @@ public final class UITestScreenshotDriver {
                 case "toolbar" -> runToolbarMode(outputDir);
                 case "data-table-ui" -> runDataTableUIMode(outputDir);
                 case "table-editor" -> runTableEditorMode(outputDir);
+                case "core-consumers" -> runCoreConsumersMode(outputDir);
                 default -> {
                     System.err.println("Unknown mode: " + mode);
                     exitCode = 2;
@@ -553,6 +566,203 @@ public final class UITestScreenshotDriver {
         applySizeAndSettle(frameHolder[0], 560, 500);
         capture(frameHolder[0], outputDir.resolve("table-editor-narrow.png"));
         SwingUtilities.invokeAndWait(() -> frameHolder[0].dispose());
+    }
+
+    // ==================================================================
+    // Mode: core-consumers (parameter table editor + result slot table toolbar, work item #1400)
+    // ==================================================================
+
+    /**
+     * Renders the real {@link org.hkijena.jipipe.plugins.parameters.library.table.ParameterTableEditorWindow}
+     * with a small sample table (two columns, three rows): the window is constructible with the
+     * stub workbench because it only stores the reference during construction; the parameter
+     * columns need the runtime's parameter type registry, so unlike the table-editor mode this
+     * mode boots the runtime. Captures the window content pane (the toolbar row over the table
+     * and the sidebar) wide and narrow: the window frame is decorated, and under Xvfb the peer
+     * would paint its title bar over the printAll render, so the content pane is rendered
+     * instead of the frame.
+     * <p>
+     * The real {@link org.hkijena.jipipe.desktop.app.resultanalysis.JIPipeDesktopResultDataSlotTableUI}
+     * cannot be constructed with light context: it needs a concrete {@code JIPipeDataSlot}
+     * (abstract; node plus slot info) with a real slot storage path that contains a data-table
+     * JSON, and a project workbench. Its toolbar row is therefore composed as a harness that
+     * mirrors the UI's {@code buildToolBarGroups} exactly (same group IDs, tiers, labels,
+     * tooltips, icons, and item types): the Export menu is built by the real shared helper
+     * {@link JIPipeDesktopDataTableToolBarGroups#buildExportMenu}, the Enable previews toggle
+     * reads and writes the real application setting, and the Size control is the real
+     * component. Only the runnables are stubs (they would open file choosers and dialogs), and
+     * the hosted search row below the toolbar is reproduced as-is.
+     */
+    private static void runCoreConsumersMode(Path outputDir) throws Exception {
+        // The parameter table editor reads the parameter type registry (columns and cell
+        // editors), which requires the JIPipe runtime
+        JIPipe.ensureInstance();
+        JFrame[] windowHolder = new JFrame[1];
+
+        SwingUtilities.invokeAndWait(() -> {
+            ParameterTable parameterTable = new ParameterTable();
+            ParameterTable.ParameterColumn nameColumn = new ParameterTable.ParameterColumn();
+            nameColumn.setFieldClass(String.class);
+            nameColumn.setKey("name");
+            nameColumn.setName("Name");
+            nameColumn.setDescription("A sample column");
+            parameterTable.addColumn(nameColumn, "First parameter set");
+            ParameterTable.ParameterColumn valueColumn = new ParameterTable.ParameterColumn();
+            valueColumn.setFieldClass(Double.class);
+            valueColumn.setKey("value");
+            valueColumn.setName("Value");
+            valueColumn.setDescription("A sample numeric column");
+            parameterTable.addColumn(valueColumn, 10.0);
+            parameterTable.addRow(new ArrayList<>(List.of("Parameter set 1", 1.0)));
+            parameterTable.addRow(new ArrayList<>(List.of("Parameter set 2", 2.0)));
+            parameterTable.addRow(new ArrayList<>(List.of("Parameter set 3", 3.0)));
+            JIPipeManualParameterAccess access = JIPipeManualParameterAccess.builder()
+                    .setSource(new JIPipeParameterCollection() {
+                        private final ParameterChangedEventEmitter changedEventEmitter = new ParameterChangedEventEmitter();
+                        private final ParameterStructureChangedEventEmitter structureChangedEventEmitter = new ParameterStructureChangedEventEmitter();
+                        private final ParameterUIChangedEventEmitter uiChangedEventEmitter = new ParameterUIChangedEventEmitter();
+
+                        @Override
+                        public ParameterChangedEventEmitter getParameterChangedEventEmitter() {
+                            return changedEventEmitter;
+                        }
+
+                        @Override
+                        public ParameterStructureChangedEventEmitter getParameterStructureChangedEventEmitter() {
+                            return structureChangedEventEmitter;
+                        }
+
+                        @Override
+                        public ParameterUIChangedEventEmitter getParameterUIChangedEventEmitter() {
+                            return uiChangedEventEmitter;
+                        }
+                    })
+                    .setKey("parameter-table")
+                    .setName("Parameter table")
+                    .setFieldClass(ParameterTable.class)
+                    .setGetter(() -> parameterTable)
+                    .setSetter(value -> false)
+                    .build();
+            ParameterTableEditorWindow window = ParameterTableEditorWindow.getInstance(
+                    new StubDesktopWorkbench(), null, access, parameterTable, null);
+            windowHolder[0] = window;
+        });
+        applySizeAndSettle(windowHolder[0], 1024, 768);
+        captureContentPane(windowHolder[0], outputDir.resolve("parameter-table-editor-wide.png"));
+        applySizeAndSettle(windowHolder[0], 560, 768);
+        captureContentPane(windowHolder[0], outputDir.resolve("parameter-table-editor-narrow.png"));
+        SwingUtilities.invokeAndWait(() -> windowHolder[0].dispose());
+
+        // The result slot table toolbar harness
+        JFrame[] frameHolder = new JFrame[1];
+        SwingUtilities.invokeAndWait(() -> {
+            JIPipeDesktopToolBar toolBar = buildResultSlotTableLikeToolBar();
+            JPanel menuContainerPanel = new JPanel();
+            menuContainerPanel.setLayout(new BoxLayout(menuContainerPanel, BoxLayout.Y_AXIS));
+            menuContainerPanel.add(toolBar);
+            JToolBar searchToolbar = new JToolBar();
+            searchToolbar.setFloatable(false);
+            menuContainerPanel.add(Box.createVerticalStrut(8));
+            menuContainerPanel.add(searchToolbar);
+            JIPipeDesktopSearchTextField searchTextField = new JIPipeDesktopSearchTextField();
+            searchTextField.addButton("Open expression editor",
+                    JIPipe.RESOURCES.getIcon16("actions/insert-math-expression.png"), searchField -> {
+                    });
+            searchToolbar.add(searchTextField);
+
+            JFrame frame = new JFrame("Result slot table toolbar screenshot driver");
+            // Undecorated: the X11 peer would paint its title bar over the top of the content
+            // (the frame reports no insets there), which corrupts the printAll capture
+            frame.setUndecorated(true);
+            frame.setLayout(new BorderLayout());
+            frame.add(menuContainerPanel, BorderLayout.NORTH);
+            frame.add(new JLabel("Data table of the result slot", SwingConstants.CENTER), BorderLayout.CENTER);
+            frame.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+            frame.setLocation(50, 50);
+            frame.setVisible(true);
+            frameHolder[0] = frame;
+        });
+        applySizeAndSettle(frameHolder[0], 1200, 400);
+        capture(frameHolder[0], outputDir.resolve("result-slot-table-wide.png"));
+        applySizeAndSettle(frameHolder[0], 520, 400);
+        capture(frameHolder[0], outputDir.resolve("result-slot-table-narrow.png"));
+        SwingUtilities.invokeAndWait(() -> frameHolder[0].dispose());
+    }
+
+    /**
+     * Composes the toolbar row of the result slot table UI like its
+     * {@code buildToolBarGroups} does: the Data group (Open directory), the Table group
+     * (Fit columns, Compact columns, the Enable previews toggle, the Size control), and the
+     * single Export menu built by the real shared helper. This is a harness: the runnables
+     * are stubs because the real UI needs a data slot with a real storage path.
+     */
+    private static JIPipeDesktopToolBar buildResultSlotTableLikeToolBar() {
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+
+        JIPipeDesktopToolBar.Group data = toolBar.getOrCreateGroup("data", "Data", JIPipeDesktopToolBarSolver.Tier.PRIMARY);
+        data.addAction(JIPipeDesktopToolBarAction.button("Open directory",
+                "Opens the directory that contains the displayed results",
+                JIPipe.RESOURCES.getIcon16("actions/folder-open.png"), () -> {
+                }));
+
+        JIPipeDesktopToolBar.Group table = toolBar.getOrCreateGroup("table", "Table", JIPipeDesktopToolBarSolver.Tier.TERTIARY);
+        table.addAction(JIPipeDesktopToolBarAction.button("Fit columns",
+                "Fits the table columns to their contents",
+                JIPipe.RESOURCES.getIcon16("actions/zoom-fit-width.png"), () -> {
+                }));
+        table.addAction(JIPipeDesktopToolBarAction.button("Compact columns",
+                "Auto-size columns to the default size",
+                JIPipe.RESOURCES.getIcon16("actions/zoom-fit-width.png"), () -> {
+                }));
+        table.addAction(JIPipeDesktopToolBarAction.toggle("Enable previews",
+                "Allows to toggle previews on and off",
+                JIPipe.RESOURCES.getIcon16("actions/zoom.png"),
+                JIPipeGeneralDataApplicationSettings.getInstance().isGenerateResultPreviews(),
+                toggle -> JIPipeGeneralDataApplicationSettings.getInstance().setGenerateResultPreviews(toggle.isSelected())));
+        table.add(new JIPipeDesktopToolBar.Item(UIUtils.boxHorizontal(new JLabel("Size"), new JIPipeDesktopDataPreviewControlUI())));
+
+        JIPipeDesktopDataTableToolBarGroups.buildExportMenu(toolBar, () -> {
+            List<JMenuItem> items = new ArrayList<>();
+            items.add(UIUtils.createMenuItem("As files", "Exports all data as files named according to annotations",
+                    JIPipe.RESOURCES.getIcon16("actions/document-export.png"), () -> {
+                    }));
+            items.add(null);
+            items.add(UIUtils.createMenuItem("To CSV/Excel", "Exports the text annotations as table",
+                    JIPipe.RESOURCES.getIcon16("actions/table.png"), () -> {
+                    }));
+            items.add(UIUtils.createMenuItem("Open as table", "Opens the text annotations as table",
+                    JIPipe.RESOURCES.getIcon16("actions/open-in-new-window.png"), () -> {
+                    }));
+            return items;
+        });
+
+        toolBar.rebuild();
+        return toolBar;
+    }
+
+    /**
+     * Renders the content pane of a (decorated) frame into a PNG. Runs on the EDT. Used where
+     * the captured window must keep its real decorated frame class: under Xvfb the peer paints
+     * the title bar over the top of the printAll render, so the content pane is rendered
+     * instead of the frame.
+     */
+    private static void captureContentPane(JFrame frame, Path path) throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            try {
+                invalidateTree(frame);
+                frame.validate();
+                Container contentPane = frame.getContentPane();
+                BufferedImage image = new BufferedImage(Math.max(1, contentPane.getWidth()),
+                        Math.max(1, contentPane.getHeight()), BufferedImage.TYPE_INT_RGB);
+                Graphics2D graphics = image.createGraphics();
+                contentPane.printAll(graphics);
+                graphics.dispose();
+                ImageIO.write(image, "png", path.toFile());
+                System.out.println("Captured " + path);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
     }
 
     /**

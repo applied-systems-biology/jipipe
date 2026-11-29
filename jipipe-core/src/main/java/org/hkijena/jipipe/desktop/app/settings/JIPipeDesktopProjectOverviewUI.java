@@ -60,7 +60,8 @@ import org.hkijena.jipipe.desktop.commons.components.parameters.JIPipeDesktopDyn
 import org.hkijena.jipipe.desktop.commons.components.parameters.JIPipeDesktopParameterFormPanel;
 import org.hkijena.jipipe.desktop.commons.components.project.ArtifactUpgrade;
 import org.hkijena.jipipe.desktop.commons.components.project.ArtifactUpgradeUtils;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.desktop.commons.dialogs.Button;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.parameters.api.optional.JIPipeOptionalParameter;
@@ -78,6 +79,8 @@ import java.awt.datatransfer.StringSelection;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.List;
+
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 
 import static org.hkijena.jipipe.desktop.app.grapheditor.flavors.pipeline.JIPipeDesktopPipelineGraphEditorUI.DOCK_NODE_CONTEXT_HELP;
 
@@ -112,7 +115,7 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
     private final JIPipeDesktopRunSetsListEditor runSetsEditor;
     private final JIPipeDesktopParameterFormPanel userParametersPanel;
     private final JIPipeDesktopMultiAlgorithmCacheBrowserUI resultsPanel;
-    private final JIPipeDesktopRibbon userParametersRibbon = new JIPipeDesktopRibbon(2);
+    private final JIPipeDesktopToolBar userParametersToolBar = new JIPipeDesktopToolBar();
     private final JIPipeDesktopDockPanel dockPanel = new JIPipeDesktopDockPanel();
     private JTextField licenseInfo;
     private JTextField projectName;
@@ -838,7 +841,7 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
         userParametersPanel.getScrollPane().setBorder(null);
 
         JPanel userParametersContainer = new JPanel(new BorderLayout());
-        userParametersContainer.add(userParametersRibbon, BorderLayout.NORTH);
+        userParametersContainer.add(userParametersToolBar, BorderLayout.NORTH);
         userParametersContainer.add(userParametersPanel, BorderLayout.CENTER);
 
         dockPanel.addDockPanel("PARAMETERS",
@@ -922,16 +925,19 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
     }
 
     private void initializeUserParametersPanel() {
-        JIPipeDesktopRibbon.Task parametersTask = userParametersRibbon.getOrCreateTask("Parameters");
-        JIPipeDesktopRibbon.Band modifyParametersBand = parametersTask.getOrCreateBand("Modify");
-        modifyParametersBand.addLargeButton("Global", "Add/edit custom global parameters", JIPipe.RESOURCES.getIcon32("actions/configure3.png"), this::editGlobalParameters);
-        modifyParametersBand.addLargeButton("References", "Reference parameters from the pipeline", JIPipe.RESOURCES.getIcon32("actions/edit-link.png"), this::editReferencedParameters);
-        modifyParametersBand.addLargeMenuButton("User paths", "Modify project-wide files and directories", JIPipe.RESOURCES.getIcon32("actions/document-open-folder.png"),
+        JIPipeDesktopToolBar.Group parameters = userParametersToolBar.getOrCreateGroup("parameters", "Parameters", Tier.PRIMARY);
+
+        // Modify band
+        parameters.addAction(JIPipeDesktopToolBarAction.button("Global", "Add/edit custom global parameters", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::editGlobalParameters));
+        parameters.addAction(JIPipeDesktopToolBarAction.button("References", "Reference parameters from the pipeline", JIPipe.RESOURCES.getIcon16("actions/edit-link.png"), this::editReferencedParameters));
+        parameters.addAction(JIPipeDesktopToolBarAction.menuButton("User paths", "Modify project-wide files and directories", JIPipe.RESOURCES.getIcon16("actions/document-open-folder.png"),
                 UIUtils.createMenuItem("Add new file/directory ...", "Adds an existing path/directory as new entry into the directory list", JIPipe.RESOURCES.getIcon16("actions/add.png"), this::addDirectoryParameter),
-                UIUtils.createMenuItem("Configure ...", "Opens the relevant page in the project settings", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::editDirectoryParameters));
-        JIPipeDesktopRibbon.Band viewBand = parametersTask.getOrCreateBand("View");
-        viewBand.addLargeButton("Refresh", "Refreshes the parameters", JIPipe.RESOURCES.getIcon32("actions/stock_refresh.png"), this::refreshAll);
-        userParametersRibbon.rebuildRibbon();
+                UIUtils.createMenuItem("Configure ...", "Opens the relevant page in the project settings", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::editDirectoryParameters)));
+
+        // View band
+        JIPipeDesktopToolBar.Group parametersView = userParametersToolBar.getOrCreateGroup("parameters-view", "View", Tier.SECONDARY);
+        parametersView.addAction(JIPipeDesktopToolBarAction.button("Refresh", "Refreshes the parameters", JIPipe.RESOURCES.getIcon16("actions/stock_refresh.png"), this::refreshAll));
+        userParametersToolBar.rebuild();
     }
 
     private void addDirectoryParameter() {

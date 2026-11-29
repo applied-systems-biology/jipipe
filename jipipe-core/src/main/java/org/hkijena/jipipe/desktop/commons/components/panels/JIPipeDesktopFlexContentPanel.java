@@ -15,7 +15,6 @@ package org.hkijena.jipipe.desktop.commons.components.panels;
 
 import org.apache.commons.lang3.ArrayUtils;
 import org.hkijena.jipipe.JIPipe;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
 import org.hkijena.jipipe.desktop.commons.components.tabs.JIPipeDesktopTabPane;
 import org.hkijena.jipipe.utils.JIPipeDesktopSplitPane;
 import org.hkijena.jipipe.utils.UIUtils;
@@ -24,20 +23,18 @@ import javax.swing.*;
 import java.awt.*;
 
 /**
- * A panel that holds a toolbar, ribbon, and sidebar.
+ * A panel that holds a toolbar and sidebar.
  * Automatically creates the components when they are used
  */
 public class JIPipeDesktopFlexContentPanel extends JPanel {
 
     public static final int NONE = 0;
-    public static final int WITH_RIBBON = 1;
     public static final int WITH_TOOLBAR = 2;
 
     public static final int WITH_PIN_TOOLBAR = 4;
     public static final int WITH_SIDEBAR = 8;
     private final JToggleButton sideBarToggle = new JToggleButton(JIPipe.RESOURCES.getIcon16("actions/sidebar.png"));
     private final JPanel contentPanel = new JPanel(new BorderLayout());
-    private JIPipeDesktopRibbon ribbon;
     private JToolBar toolBar;
     private JToolBar pinToolBar;
     private JIPipeDesktopTabPane sideBar;
@@ -48,9 +45,6 @@ public class JIPipeDesktopFlexContentPanel extends JPanel {
     }
 
     public JIPipeDesktopFlexContentPanel(int flags) {
-        if ((flags & WITH_RIBBON) == WITH_RIBBON) {
-            ribbon = new JIPipeDesktopRibbon();
-        }
         if ((flags & WITH_TOOLBAR) == WITH_TOOLBAR) {
             toolBar = new JToolBar();
             toolBar.setFloatable(false);
@@ -74,14 +68,6 @@ public class JIPipeDesktopFlexContentPanel extends JPanel {
         sideBarToggle.setSelected(sideBarVisible);
     }
 
-    public JIPipeDesktopRibbon getRibbon() {
-        if (ribbon == null) {
-            ribbon = new JIPipeDesktopRibbon();
-            rebuildLayout();
-        }
-        return ribbon;
-    }
-
     public void rebuildLayout() {
         removeAll();
         setLayout(new BorderLayout());
@@ -91,13 +77,10 @@ public class JIPipeDesktopFlexContentPanel extends JPanel {
         if (pinToolBar != null) {
             ensureToolBar();
         }
-        JPanel toolBarPanel = null;
         if (toolBar != null) {
             toolBar.setMaximumSize(new Dimension(Short.MAX_VALUE, 100));
-            toolBarPanel = UIUtils.boxHorizontal(toolBar, pinToolBar);
+            add(UIUtils.boxHorizontal(toolBar, pinToolBar), BorderLayout.NORTH);
         }
-        JPanel topPanel = UIUtils.boxVertical(toolBarPanel, ribbon);
-        add(topPanel, BorderLayout.NORTH);
         if (sideBar != null) {
             if (!ArrayUtils.contains(pinToolBar.getComponents(), sideBarToggle)) {
                 pinToolBar.add(sideBarToggle);
