@@ -171,7 +171,7 @@ public class JIPipeDesktopAlgorithmCacheBrowserUI extends JIPipeDesktopProjectWo
         if (getDesktopWorkbench() instanceof JIPipeDesktopProjectWorkbench) {
             resultsBand.add(new JIPipeDesktopSmallButtonRibbonAction("Attach to AI chat",
                     "Attaches a summary of the displayed result(s) to the AI chat",
-                    JIPipe.RESOURCES.getIcon16("actions/attach-path.png"), this::attachResultsToAIChat));
+                    JIPipe.RESOURCES.getIcon16("actions/mail-attachment.png"), this::attachResultsToAIChat));
         }
 
         JIPipeDesktopRibbon.Band cacheUpdateBand = cacheTask.addBand("Update");

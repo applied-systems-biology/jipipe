@@ -96,7 +96,7 @@ public class JIPipeDesktopWorkbenchNotificationUI extends JIPipeDesktopWorkbench
                 // rides along with the next prompt, so the agent knows what
                 // the user is looking at.
                 if (getDesktopWorkbench() instanceof JIPipeDesktopProjectWorkbench projectWorkbench) {
-                    JButton attachButton = new JButton(JIPipe.RESOURCES.getIcon16("actions/attach-path.png"));
+                    JButton attachButton = new JButton(JIPipe.RESOURCES.getIcon16("actions/mail-attachment.png"));
                     UIUtils.makeButtonFlat25x25(attachButton);
                     attachButton.setToolTipText("Attach this notification to the AI chat");
                     attachButton.addActionListener(e -> projectWorkbench.attachToAIChat(
