@@ -79,6 +79,11 @@ public class JIPipeDesktopToolBar extends JPanel {
     private List<Group> drawerGroups = List.of();
     private int lastSolvedWidth = -1;
     private boolean relayouting;
+    /**
+     * The drawer or collapsed-menu popup that is currently open, if any. Tracked so a relayout
+     * can close it before it would reparent a component the popup is showing.
+     */
+    private JPopupMenu openPopupMenu;
 
     public JIPipeDesktopToolBar(Mode mode) {
         this.mode = mode;
@@ -174,6 +179,7 @@ public class JIPipeDesktopToolBar extends JPanel {
      * adding groups and a {@link #rebuild()}.
      */
     public void clear() {
+        closeOpenPopup();
         groupsById.clear();
         expandedWrappers.clear();
         drawerGroups = List.of();
@@ -192,6 +198,7 @@ public class JIPipeDesktopToolBar extends JPanel {
         if (!SwingUtilities.isEventDispatchThread()) {
             throw new IllegalStateException("The toolbar must be rebuilt on the EDT");
         }
+        closeOpenPopup();
         rowPanel.removeAll();
         if (rowPanel.getParent() != this) {
             add(rowPanel, BorderLayout.CENTER);
@@ -227,6 +234,14 @@ public class JIPipeDesktopToolBar extends JPanel {
         }
         relayouting = true;
         try {
+            if (getWidth() <= 0) {
+                // Not laid out yet: skip the degenerate solve at zero width; the first real
+                // layout pass solves at the actual width
+                return;
+            }
+            // A relayout must not reparent a component that a popup is currently showing
+            closeOpenPopup();
+
             List<Group> visibleGroups = getVisibleGroups();
 
             // Measure both presentations of every visible group. The separator in front of
@@ -285,7 +300,14 @@ public class JIPipeDesktopToolBar extends JPanel {
                     }
                 }
             }
-            getChevronButton().setVisible(!drawerGroups.isEmpty());
+            // Attach the chevron to the row when at least one group is in the drawer. The
+            // 2 px gap in front of it is part of the button's border, so the measured width
+            // covers the whole footprint.
+            boolean showChevron = !drawerGroups.isEmpty();
+            if (showChevron) {
+                rowPanel.add(getChevronButton());
+            }
+            getChevronButton().setVisible(showChevron);
 
             lastSolvedWidth = getWidth();
             revalidate();
@@ -363,29 +385,16 @@ public class JIPipeDesktopToolBar extends JPanel {
     /**
      * Returns a collapsed-menu button for a group: the collapsed presentation of the group on
      * the row (the group label plus a caret) with its popup wired. The popup content is
-     * rebuilt from the group's current items whenever it is shown. A fresh button is built on
-     * every layout pass; the reusable measurement button is the one cached in the group.
+     * rebuilt from the group's current items whenever it is shown, so it always mirrors the
+     * live items. A fresh button is built on every layout pass; the reusable measurement
+     * button is the one cached in the group.
      */
     private JButton getCollapsedButton(Group group) {
         JButton button = group.createCollapsedMenuButton();
         JPopupMenu popupMenu = new JPopupMenu();
-        popupMenu.addPopupMenuListener(new PopupMenuListener() {
-            @Override
-            public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
-            }
-
-            @Override
-            public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
-                restoreExpandedWrappers();
-            }
-
-            @Override
-            public void popupMenuCanceled(PopupMenuEvent e) {
-                restoreExpandedWrappers();
-            }
-        });
-        UIUtils.addReloadablePopupMenuToButton(button, popupMenu,
-                () -> JIPipeDesktopToolBarMenus.fillCollapsedMenu(popupMenu, group));
+        popupMenu.addPopupMenuListener(createPopupListener(popupMenu,
+                () -> JIPipeDesktopToolBarMenus.fillCollapsedMenu(popupMenu, group)));
+        UIUtils.addPopupMenuToButton(button, popupMenu);
         return button;
     }
 
@@ -405,25 +414,59 @@ public class JIPipeDesktopToolBar extends JPanel {
             }
             chevronButton.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 2));
             JPopupMenu popupMenu = new JPopupMenu();
-            popupMenu.addPopupMenuListener(new PopupMenuListener() {
-                @Override
-                public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
-                }
-
-                @Override
-                public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
-                    restoreExpandedWrappers();
-                }
-
-                @Override
-                public void popupMenuCanceled(PopupMenuEvent e) {
-                    restoreExpandedWrappers();
-                }
-            });
-            UIUtils.addReloadablePopupMenuToButton(chevronButton, popupMenu,
-                    () -> JIPipeDesktopToolBarMenus.fillDrawer(popupMenu, drawerGroups));
+            popupMenu.addPopupMenuListener(createPopupListener(popupMenu,
+                    () -> JIPipeDesktopToolBarMenus.fillDrawer(popupMenu, drawerGroups)));
+            UIUtils.addPopupMenuToButton(chevronButton, popupMenu);
         }
         return chevronButton;
+    }
+
+    /**
+     * Returns the popup listener shared by all toolbar popups. On show it tracks the open
+     * popup (so a relayout can close it) and rebuilds the content: the listener runs before
+     * the popup is realized, so the fresh content defines the popup size. On close it returns
+     * the components a popup borrowed for rendering to their expanded wrappers.
+     *
+     * @param popupMenu the popup the listener is attached to
+     * @param refill    rebuilds the popup content from the live items
+     * @return the listener
+     */
+    private PopupMenuListener createPopupListener(JPopupMenu popupMenu, Runnable refill) {
+        return new PopupMenuListener() {
+            @Override
+            public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
+                openPopupMenu = popupMenu;
+                refill.run();
+            }
+
+            @Override
+            public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
+                if (openPopupMenu == popupMenu) {
+                    openPopupMenu = null;
+                }
+                restoreExpandedWrappers();
+            }
+
+            @Override
+            public void popupMenuCanceled(PopupMenuEvent e) {
+                if (openPopupMenu == popupMenu) {
+                    openPopupMenu = null;
+                }
+                restoreExpandedWrappers();
+            }
+        };
+    }
+
+    /**
+     * Closes the drawer or collapsed-menu popup if one is open. Called before a rebuild or
+     * relayout so the row recomposition cannot reparent a component that a visible popup is
+     * currently showing.
+     */
+    private void closeOpenPopup() {
+        if (openPopupMenu != null) {
+            openPopupMenu.setVisible(false);
+            openPopupMenu = null;
+        }
     }
 
     private void setChevronCount(int count) {
