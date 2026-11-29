@@ -3,6 +3,13 @@
 Investigation of every ribbon consumer, in preparation of the dynamic toolbar design.
 Written 2026-11-29. Companion mockups live in `docs/superpowers/mockups/2026-11-29-dynamic-toolbar/`.
 
+**Migration completed 2026-11-29:** every consumer of this inventory is migrated to the
+toolbar API and the ribbon package is deleted (work item #1400, plan
+`docs/superpowers/plans/2026-11-29-dynamic-toolbar-completion.md`). The "Proposed
+destination" notes below describe the intent at investigation time; where the final
+placement differs, the binding record is the spec's "Eye-verification rulings (2026-11-29)"
+section in `docs/superpowers/specs/2026-11-29-dynamic-toolbar-design.md`.
+
 Sources: code (all files importing `components.ribbon`), plus screenshots of the ImageJ image
 data viewer taken 2026-11-29 (all five tabs).
 

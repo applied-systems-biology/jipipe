@@ -32,7 +32,6 @@ import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRun;
 import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRunSettings;
 import org.hkijena.jipipe.desktop.app.running.JIPipeDesktopRunExecuteUI;
 import org.hkijena.jipipe.desktop.app.running.queue.JIPipeDesktopCompactRunnableQueueButton;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallToggleButtonRibbonAction;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver;
@@ -97,7 +96,7 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
     private final JToolBar dynamicStatusBar = new JToolBar();
     private final JButton dataTypeInfoButton = new JButton();
     private final JToggleButton toggleFocusView = new JToggleButton(JIPipe.RESOURCES.getIcon16("actions/view-fullscreen.png"));
-    private final JIPipeDesktopSmallToggleButtonRibbonAction toggleAutoRefreshFromCache;
+    private final JIPipeDesktopToolBarAction toggleAutoRefreshFromCache;
     private final StaticDebouncer refreshFromCacheDebouncer;
     private final JIPipeCefClientService cefClientService;
     /**
@@ -142,7 +141,7 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
     public JIPipeDesktopDataViewerWindow(JIPipeDesktopWorkbench workbench) {
         this.workbench = workbench;
         this.cefClientService = new JIPipeCefClientService(this);
-        this.toggleAutoRefreshFromCache = new JIPipeDesktopSmallToggleButtonRibbonAction("Auto-refresh", "If enabled, automatically update the displayed data when the cache changes", JIPipe.RESOURCES.getIcon16("actions/view-refresh.png"), true, (button) -> {
+        this.toggleAutoRefreshFromCache = JIPipeDesktopToolBarAction.toggle("Auto-refresh", "If enabled, automatically update the displayed data when the cache changes", JIPipe.RESOURCES.getIcon16("actions/view-refresh.png"), true, (button) -> {
             if (button.isSelected()) {
                 refreshFromLocalCache();
             }
@@ -427,7 +426,7 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
                     "Shows all predecessors of this data if available. Requires an unbroken chain of data (i.e. use Cache intermediate results)",
                     JIPipe.RESOURCES.getIcon16("actions/footsteps.png"),
                     this::traceData));
-            cache.addAction(new JIPipeDesktopToolBarAction(toggleAutoRefreshFromCache.getComponents()));
+            cache.addAction(toggleAutoRefreshFromCache);
             cache.addAction(JIPipeDesktopToolBarAction.button("Refresh",
                     "Updates the current data with the newest in cache if possible",
                     JIPipe.RESOURCES.getIcon16("actions/view-refresh.png"),
@@ -809,9 +808,17 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
 
     @Override
     public void onCacheModified(JIPipeCache.ModifiedEvent event) {
-        if (isDisplayingLocallyCachedData() && toggleAutoRefreshFromCache.isSelected()) {
+        if (isDisplayingLocallyCachedData() && autoRefreshFromCacheSelected()) {
             refreshFromCacheDebouncer.debounce();
         }
+    }
+
+    /**
+     * @return Whether the Auto-refresh cache toggle of the Cache group is selected
+     */
+    private boolean autoRefreshFromCacheSelected() {
+        Object button = toggleAutoRefreshFromCache.getFirstComponent();
+        return button instanceof JToggleButton && ((JToggleButton) button).isSelected();
     }
 
     private boolean isDisplayingLocallyCachedData() {

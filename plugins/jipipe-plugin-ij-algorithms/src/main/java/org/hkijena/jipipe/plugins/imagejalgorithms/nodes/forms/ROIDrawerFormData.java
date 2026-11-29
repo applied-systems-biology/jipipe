@@ -96,9 +96,10 @@ public class ROIDrawerFormData extends FormData {
             lazyLoadedROIs = null;
         }
 
-        // The ROI operations live in the panel toolbar of the plugin's dock panel (work item
-        // #1400): display the panel so the drawer dialog keeps its operation set reachable
-        imageViewerPanel.getViewerPanel2D().activatePluginPanel(roiManagerPlugin.getPanelName());
+        // The mask drawing tools and the To ROI conversion live in the panel toolbar of the
+        // mask drawer plugin's dock panel (work item #1400): display the panel so the drawer
+        // dialog keeps its operation set reachable
+        imageViewerPanel.getViewerPanel2D().activatePluginPanel(maskDrawerPlugin.getPanelName());
 
         toolBar.rebuild();
     }
@@ -179,9 +180,9 @@ public class ROIDrawerFormData extends FormData {
         if (imageViewerPanel != null) {
             imageViewerPanel.setImagePlus(referenceImage);
             roiManagerPlugin.setRois(rois, false);
-            // The ROI operations live in the panel toolbar of the plugin's dock panel (work item
-            // #1400)
-            imageViewerPanel.getViewerPanel2D().activatePluginPanel(roiManagerPlugin.getPanelName());
+            // The mask drawing tools and the To ROI conversion live in the panel toolbar of the
+            // mask drawer plugin's dock panel (work item #1400)
+            imageViewerPanel.getViewerPanel2D().activatePluginPanel(maskDrawerPlugin.getPanelName());
         } else {
             lazyLoadedImage = referenceImage;
             lazyLoadedROIs = rois;
