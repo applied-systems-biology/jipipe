@@ -32,7 +32,12 @@ import java.util.UUID;
 
 public class JIPipeNodeDatabaseBuilderRun extends DefaultJIPipeRunnable {
 
-    private static List<JIPipeNodeDatabaseEntry> CACHED_GLOBAL_ENTRIES;
+    /**
+     * The cached global entries. Published atomically by {@link #run()}:
+     * readers see either {@code null} (build it) or a complete list, never
+     * a half-populated one.
+     */
+    private static volatile List<JIPipeNodeDatabaseEntry> CACHED_GLOBAL_ENTRIES;
     private final JIPipeNodeDatabase database;
 
     public JIPipeNodeDatabaseBuilderRun(JIPipeNodeDatabase database) {
@@ -49,37 +54,44 @@ public class JIPipeNodeDatabaseBuilderRun extends DefaultJIPipeRunnable {
         JIPipeNodesServiceComponent nodeRegistry = JIPipe.getNodes();
         List<JIPipeNodeDatabaseEntry> newEntries = new ArrayList<>();
 
-        if (CACHED_GLOBAL_ENTRIES == null) {
-            CACHED_GLOBAL_ENTRIES = new ArrayList<>();
-            // Add creation of nodes by info
-            for (Map.Entry<String, JIPipeNodeInfo> entry : nodeRegistry.getRegisteredNodeInfos().entrySet()) {
-                JIPipeNodeInfo nodeInfo = entry.getValue();
-                if (nodeInfo.isHidden() || TaxonomyView.isUnderFunction(nodeInfo, GraphFunction.class)) {
-                    continue;
+        // Builder runs can execute concurrently: the database constructor
+        // enqueues a builder run on the background queue while a caller can
+        // run another builder on its own thread. The cache is therefore
+        // published atomically: build into a local list and assign the
+        // field exactly once under the class lock, so a concurrent reader
+        // sees either no cache (and builds it) or a complete list. Reading
+        // a half-populated cache silently dropped tail entries of the
+        // registry scan and flaked TemplateRelationSourceTest on CI
+        // (pipeline 2694, job 11453).
+        synchronized (JIPipeNodeDatabaseBuilderRun.class) {
+            if (CACHED_GLOBAL_ENTRIES == null) {
+                List<JIPipeNodeDatabaseEntry> cached = new ArrayList<>();
+                // Add creation of nodes by info
+                for (Map.Entry<String, JIPipeNodeInfo> entry : nodeRegistry.getRegisteredNodeInfos().entrySet()) {
+                    JIPipeNodeInfo nodeInfo = entry.getValue();
+                    if (nodeInfo.isHidden() || TaxonomyView.isUnderFunction(nodeInfo, GraphFunction.class)) {
+                        continue;
+                    }
+                    {
+                        CreateNewNodeByInfoDatabaseEntry newEntry = new CreateNewNodeByInfoDatabaseEntry("create-node-by-info:" + entry.getKey(), nodeInfo);
+                        cached.add(newEntry);
+                    }
+                    // Add node example creation
+                    ArrayList<JIPipeNodeExample> examples = new ArrayList<>(nodeRegistry.getNodeExamples(entry.getKey()));
+                    for (int i = 0; i < examples.size(); i++) {
+                        JIPipeNodeExample example = examples.get(i);
+                        CreateNewNodeByExampleDatabaseEntry newEntry = new CreateNewNodeByExampleDatabaseEntry("create-node-by-example:" + entry.getKey() + ":[" + i + "]", example);
+                        cached.add(newEntry);
+                    }
                 }
+
+                // Create compartments
                 {
-                    CreateNewNodeByInfoDatabaseEntry newEntry = new CreateNewNodeByInfoDatabaseEntry("create-node-by-info:" + entry.getKey(), nodeInfo);
-                    newEntries.add(newEntry);
-                    CACHED_GLOBAL_ENTRIES.add(newEntry);
+                    CreateNewCompartmentNodeDatabaseEntry entry = new CreateNewCompartmentNodeDatabaseEntry();
+                    cached.add(entry);
                 }
-                // Add node example creation
-                ArrayList<JIPipeNodeExample> examples = new ArrayList<>(nodeRegistry.getNodeExamples(entry.getKey()));
-                for (int i = 0; i < examples.size(); i++) {
-                    JIPipeNodeExample example = examples.get(i);
-                    CreateNewNodeByExampleDatabaseEntry newEntry = new CreateNewNodeByExampleDatabaseEntry("create-node-by-example:" + entry.getKey() + ":[" + i + "]", example);
-                    newEntries.add(newEntry);
-                    CACHED_GLOBAL_ENTRIES.add(newEntry);
-                }
+                CACHED_GLOBAL_ENTRIES = cached;
             }
-
-            // Create compartments
-            {
-                CreateNewCompartmentNodeDatabaseEntry entry = new CreateNewCompartmentNodeDatabaseEntry();
-                CACHED_GLOBAL_ENTRIES.add(entry);
-                newEntries.add(entry);
-            }
-
-        } else {
             newEntries.addAll(CACHED_GLOBAL_ENTRIES);
         }
 
