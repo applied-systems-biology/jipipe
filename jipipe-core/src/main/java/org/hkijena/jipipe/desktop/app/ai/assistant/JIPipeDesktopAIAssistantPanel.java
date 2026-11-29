@@ -467,6 +467,48 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     }
 
     /**
+     * Deletes a session (the session list's context menu): after a
+     * confirmation, the record is removed from the project, a live runtime
+     * handle is closed (the session may be open in another document tab,
+     * which then shows its closed state), and when the deleted record is
+     * this panel's active one, the active state is reset. The next save
+     * prunes the session's storage file.
+     * <p>
+     * Must be called on the EDT.
+     *
+     * @param record the record to delete
+     */
+    private void deleteSession(AcpSessionRecord record) {
+        String name = record.getTitle() != null && !record.getTitle().isBlank()
+                ? record.getTitle() : record.getId();
+        if (!JIPipeDesktopDialogs.confirm(this, "Delete session",
+                "Do you really want to delete the AI session '" + name + "'?\n" +
+                        "The transcript cannot be recovered.")) {
+            return;
+        }
+        // Close a live handle BEFORE the record leaves the project: the
+        // handle's close path may still want to look at it.
+        AcpAgentRuntime runtime = workbench.peekAcpAgentRuntime();
+        if (runtime != null) {
+            AcpSessionManager.AcpSession handle = runtime.getSessions().peekSession(record.getId());
+            if (handle != null) {
+                handle.close();
+            }
+        }
+        List<AcpSessionRecord> sessions = new ArrayList<>(getProject().getAiSessions());
+        sessions.removeIf(session -> session.getId().equals(record.getId()));
+        getProject().setAiSessions(sessions);
+        if (record.equals(activeRecord)) {
+            // The deleted session is this panel's active one: forget it (the
+            // list card is showing; opening another session re-seeds the state).
+            activeHandle.set(null);
+            activeRecord = null;
+        }
+        getDesktopProjectWorkbench().setProjectModified(true);
+        sessionListPanel.refresh();
+    }
+
+    /**
      * Opens the agent chooser dialog unconditionally (the public entry point
      * for an explicit agent choice): the picker is modal, so the current view
      * (session list or an open chat) stays put and is left unchanged when the
@@ -502,20 +544,21 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     }
 
     /**
-     * Renders and saves the active session's transcript in the given format:
-     * the content is rendered first (a render failure shows the error without
+     * Exports a session record's transcript to a user-chosen file: the
+     * content is rendered first (a render failure shows the error without
      * opening a dialog), then the save dialog asks for the target
      * (JIPipeDesktop's save wrapper: chooser settings, fallback,
      * last-directory memory), then the file is written as UTF-8. A write
-     * failure shows an error dialog. No active record returns silently (the
-     * menu item that triggers this is disabled on the session list card).
+     * failure shows an error dialog. The record does not need to be the
+     * active one: the session list's context menu exports any row's
+     * transcript through this method.
      * <p>
      * Must be called on the EDT.
      *
+     * @param record the session record to export (null returns silently)
      * @param format the document type to export (JSON or Markdown)
      */
-    public void exportTranscript(AcpTranscriptExportFormat format) {
-        AcpSessionRecord record = activeRecord;
+    public void exportTranscript(AcpSessionRecord record, AcpTranscriptExportFormat format) {
         if (record == null) {
             return;
         }
@@ -529,7 +572,7 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         Path target = JIPipeDesktop.saveFile(this, getWorkbench(),
                 JIPipeFileChooserApplicationSettings.LastDirectoryKey.Data,
                 "Export transcript",
-                new HTMLText("Exports the transcript of the session shown in the chat."),
+                new HTMLText("Exports the transcript of the AI session."),
                 AcpTranscriptExport.suggestFileName(record, format.extension().substring(1)),
                 format.asJson() ? PathUtils.EXTENSION_FILTER_JSON : PathUtils.EXTENSION_FILTER_MD);
         if (target == null) {
@@ -540,6 +583,19 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         } catch (IOException e) {
             UIUtils.showErrorDialog(getDesktopWorkbench(), this, e);
         }
+    }
+
+    /**
+     * Exports the transcript of the session shown in the chat. No active
+     * record returns silently (the menu item that triggers this is disabled
+     * on the session list card).
+     * <p>
+     * Must be called on the EDT.
+     *
+     * @param format the document type to export (JSON or Markdown)
+     */
+    public void exportTranscript(AcpTranscriptExportFormat format) {
+        exportTranscript(activeRecord, format);
     }
 
     /**
@@ -1462,6 +1518,8 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
 
         // Session list card
         sessionListPanel.setSessionSelectedCallback(this::openSession);
+        sessionListPanel.setExportHandler(this::exportTranscript);
+        sessionListPanel.setDeleteHandler(this::deleteSession);
         cardPanel.add(sessionListPanel, CARD_LIST);
 
         // Chat card (the header row above is shared; no second chat header)

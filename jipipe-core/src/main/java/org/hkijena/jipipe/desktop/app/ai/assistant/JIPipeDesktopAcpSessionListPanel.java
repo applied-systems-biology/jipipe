@@ -21,24 +21,33 @@ import org.hkijena.jipipe.api.acp.AcpDebugAgent;
 import org.hkijena.jipipe.api.acp.AcpSessionRecord;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
+import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Optional;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
  * The session list card of the AI assistant panel: one row per
- * {@link AcpSessionRecord} of the project, newest first. A row click
- * delivers the record to the {@link #setSessionSelectedCallback consumer};
- * the "New session" button fires the {@link #setNewSessionCallback} callback
- * (the panel then opens the agent picker).
+ * {@link AcpSessionRecord} of the project, newest first. A row is opened by
+ * a double-click, the Enter key, or the context menu's Continue (the row
+ * is then delivered to the {@link #setSessionSelectedCallback consumer});
+ * a single click only selects. Right-click opens the row's context menu
+ * (Continue, Rename, Export transcript, Delete - the export and delete
+ * actions are handed to the owning panel through
+ * {@link #setExportHandler} / {@link #setDeleteHandler}). The "New session"
+ * button fires the {@link #setNewSessionCallback} callback (the panel then
+ * opens the agent picker).
  * <p>
  * <b>Threading:</b> every public entry point of this panel must be called on
  * the EDT (it mutates Swing directly).
@@ -57,6 +66,10 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
     private static final String CARD_LIST = "list";
 
     private Consumer<AcpSessionRecord> sessionSelectedCallback;
+    /** Exports one row's transcript (owned by the assistant panel). */
+    private BiConsumer<AcpSessionRecord, AcpTranscriptExportFormat> exportHandler;
+    /** Deletes one row's session (owned by the assistant panel). */
+    private Consumer<AcpSessionRecord> deleteHandler;
     /** The agent display names of the last refresh, by record identity. */
     private final java.util.Map<AcpSessionRecord, String> agentNames = new java.util.IdentityHashMap<>();
     /**
@@ -128,6 +141,29 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
      */
     public void setSessionSelectedCallback(Consumer<AcpSessionRecord> callback) {
         this.sessionSelectedCallback = callback;
+    }
+
+    /**
+     * Sets the export handler: one row's transcript in the given format
+     * (the assistant panel's file-chooser-backed export).
+     *
+     * @param handler the handler, may be null (the menu hides the export
+     *                entries)
+     */
+    public void setExportHandler(BiConsumer<AcpSessionRecord, AcpTranscriptExportFormat> handler) {
+        this.exportHandler = handler;
+    }
+
+    /**
+     * Sets the delete handler: confirms and removes one row's session (the
+     * assistant panel owns the session lifecycle: the live runtime handle,
+     * the active-record reset, the project modification).
+     *
+     * @param handler the handler, may be null (the menu hides the delete
+     *                entry)
+     */
+    public void setDeleteHandler(Consumer<AcpSessionRecord> handler) {
+        this.deleteHandler = handler;
     }
 
     /**
@@ -233,8 +269,31 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
                 if (bounds == null || !bounds.contains(e.getPoint())) {
                     return;
                 }
-                if (sessionSelectedCallback != null) {
+                if (SwingUtilities.isRightMouseButton(e)) {
+                    // Right-click selects the row under the cursor and opens
+                    // its context menu (standard desktop list behavior).
+                    sessionList.setSelectedIndex(index);
+                    sessionList.ensureIndexIsVisible(index);
+                    showSessionMenu(e, sessionList.getModel().getElementAt(index));
+                    return;
+                }
+                // A single left click only selects (the JList does that); a
+                // double click opens.
+                if (SwingUtilities.isLeftMouseButton(e) && e.getClickCount() == 2
+                        && sessionSelectedCallback != null) {
                     sessionSelectedCallback.accept(sessionList.getModel().getElementAt(index));
+                }
+            }
+        });
+        // Enter opens the selected session.
+        sessionList.getInputMap(JComponent.WHEN_FOCUSED)
+                .put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "open-session");
+        sessionList.getActionMap().put("open-session", new AbstractAction() {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                AcpSessionRecord record = sessionList.getSelectedValue();
+                if (record != null && sessionSelectedCallback != null) {
+                    sessionSelectedCallback.accept(record);
                 }
             }
         });
@@ -244,6 +303,66 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
         cardPanel.add(listCard, CARD_LIST);
 
         add(cardPanel, BorderLayout.CENTER);
+    }
+
+    /**
+     * The row's context menu: Continue (opens the session, the same callback
+     * a double-click and Enter use), Rename..., Export transcript (JSON or
+     * Markdown, handed to the owning panel's export handler), and Delete
+     * (handed to the owning panel's delete handler). Export and Delete are
+     * absent when their handler is not set.
+     * <p>
+     * Must be called on the EDT.
+     *
+     * @param e      the triggering mouse event (the menu's anchor)
+     * @param record the row's record
+     */
+    private void showSessionMenu(MouseEvent e, AcpSessionRecord record) {
+        JPopupMenu menu = new JPopupMenu();
+        menu.add(UIUtils.createMenuItem("Continue", "Opens the session",
+                JIPipe.RESOURCES.getIcon16("actions/media-playback-start.png"), () -> {
+                    if (sessionSelectedCallback != null) {
+                        sessionSelectedCallback.accept(record);
+                    }
+                }));
+        menu.add(UIUtils.createMenuItem("Rename...", "Renames the session",
+                JIPipe.RESOURCES.getIcon16("actions/accessories-text-editor.png"),
+                () -> renameSession(record)));
+        if (exportHandler != null) {
+            JMenu exportMenu = new JMenu("Export transcript");
+            exportMenu.setIcon(JIPipe.RESOURCES.getIcon16("actions/document-export.png"));
+            exportMenu.add(UIUtils.createMenuItem("JSON", "Exports the transcript as a JSON document",
+                    JIPipe.RESOURCES.getIcon16("actions/document-export.png"),
+                    () -> exportHandler.accept(record, AcpTranscriptExportFormat.JSON)));
+            exportMenu.add(UIUtils.createMenuItem("Markdown", "Exports the transcript as a Markdown document",
+                    JIPipe.RESOURCES.getIcon16("actions/document-export.png"),
+                    () -> exportHandler.accept(record, AcpTranscriptExportFormat.MARKDOWN)));
+            menu.add(exportMenu);
+        }
+        if (deleteHandler != null) {
+            menu.add(UIUtils.createMenuItem("Delete", "Deletes the session and its transcript",
+                    JIPipe.RESOURCES.getIcon16("actions/delete.png"), () -> deleteHandler.accept(record)));
+        }
+        menu.show(sessionList, e.getX(), e.getY());
+    }
+
+    /**
+     * Renames the session: asks for a new title seeded with the current one
+     * (the same dialog the chat card's rename uses); a blank (counted as
+     * dismiss by the dialog), unchanged, or cancelled input changes nothing.
+     * Must be called on the EDT.
+     *
+     * @param record the row's record
+     */
+    private void renameSession(AcpSessionRecord record) {
+        Optional<String> input = JIPipeDesktopDialogs.inputText(this, "Rename session",
+                "Enter the new title of the session", record.getTitle());
+        if (input.isEmpty() || input.get().equals(record.getTitle())) {
+            return;
+        }
+        record.setTitle(input.get());
+        getDesktopProjectWorkbench().setProjectModified(true);
+        refresh();
     }
 
     /**
@@ -286,20 +405,48 @@ public class JIPipeDesktopAcpSessionListPanel extends JIPipeDesktopProjectWorkbe
                 title.setText("");
                 meta.setText("");
                 indicator.setColor(null);
+                setToolTipText(null);
             } else {
                 indicator.setColor(agentIndicatorColor(value.getLaunchConfigId()));
                 String titleText = value.getTitle() != null && !value.getTitle().isBlank()
                         ? value.getTitle()
                         : value.getId();
-                if (titleText.length() > 40) {
-                    titleText = titleText.substring(0, 37) + "...";
-                }
-                title.setText(titleText);
+                title.setText(elideToFit(list, titleText));
+                // The full title is the row tooltip: the ellipsis hides text.
+                setToolTipText(titleText);
                 // The agent is secondary info; the internal id is not shown.
                 String agent = agentNames.getOrDefault(value, "");
                 meta.setText(agent + (agent.isEmpty() ? "" : "  |  ") + timeOf(value));
             }
             return this;
+        }
+
+        /**
+         * Elides the title to the row's MEASURED available width (the list
+         * width minus the list insets, the row border, the indicator bar,
+         * and the layout gap): no character limit is assumed. Until the
+         * list is laid out (width 0), the text renders unmeasured.
+         *
+         * @param list      the rendering list (its width is the row budget)
+         * @param titleText the full title text
+         * @return the text, ellipsized when it overflows the measured width
+         */
+        private String elideToFit(JList<?> list, String titleText) {
+            Insets listInsets = list.getInsets();
+            Insets rowInsets = getInsets();
+            int available = list.getWidth()
+                    - listInsets.left - listInsets.right
+                    - rowInsets.left - rowInsets.right
+                    - indicator.getPreferredSize().width
+                    - ((BorderLayout) getLayout()).getHgap();
+            if (available <= 0) {
+                return titleText;
+            }
+            java.awt.FontMetrics metrics = title.getFontMetrics(title.getFont());
+            Rectangle iconR = new Rectangle();
+            Rectangle textR = new Rectangle();
+            return SwingUtilities.layoutCompoundLabel(metrics, titleText, null, 0, 0, 0, 0,
+                    new Rectangle(0, 0, available, metrics.getHeight()), iconR, textR, 0);
         }
 
         private static String timeOf(AcpSessionRecord record) {
