@@ -47,8 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class AcpAgentContextShipSetTest {
 
-    private static final String SKILL_RESOURCE_PREFIX =
-            "/org/hkijena/jipipe/api/acp/context/skills/";
+    private static final String SKILL_RESOURCE_PREFIX = AcpAgentContextProvisioner.SKILL_RESOURCE_PREFIX;
 
     /**
      * The pinned ship set. The provisioner's SKILL_IDS must match this exactly.

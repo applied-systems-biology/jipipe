@@ -63,9 +63,15 @@ public record AcpAgentConventions(String instructionFile, String skillRoot, Stri
     /** The skill root Windsurf discovers natively. */
     public static final String WINDSURF_SKILLS = ".windsurf/skills";
 
-    /** Every convention root in provisioning order. */
+    /**
+     * Every convention root in provisioning order. This list is ALSO the
+     * MCP skill catalog's read-back set: the skills' discovery notes name
+     * the {@code list_skills} fallback route, so a root the provisioner
+     * writes must be readable by the catalog (pinned by
+     * {@code AcpAgentSkillCatalogTest.everyConventionRootIsReadableByTheMcpCatalog}).
+     */
     public static final List<String> ALL_SKILL_ROOTS =
-            List.of(OPENCODE_SKILLS, CLAUDE_SKILLS, AGENTS_SKILLS);
+            List.of(OPENCODE_SKILLS, CLAUDE_SKILLS, AGENTS_SKILLS, KIRO_SKILLS, WINDSURF_SKILLS);
 
     /** The opencode registry id. */
     public static final String OPENCODE_ID = "opencode";
@@ -77,6 +83,8 @@ public record AcpAgentConventions(String instructionFile, String skillRoot, Stri
     public static final String CLAUDE_REPO_ID = "claude-agent-acp";
     /** The Kiro CLI registry id. */
     public static final String KIRO_ID = "kiro";
+    /** The registry's legacy OpenCode id. */
+    public static final String OPENCODE_V2_ID = "opencode-v2";
 
     /** opencode: reads AGENTS.md, discovers skills in .opencode/skills. */
     public static final AcpAgentConventions OPENCODE = new AcpAgentConventions(AGENTS_MD, OPENCODE_SKILLS,
@@ -87,9 +95,14 @@ public record AcpAgentConventions(String instructionFile, String skillRoot, Stri
     /** Gemini: reads AGENTS.md, discovers skills in .agents/skills. */
     public static final AcpAgentConventions GEMINI = new AcpAgentConventions(AGENTS_MD, AGENTS_SKILLS,
             "Your client discovers skills in " + AGENTS_SKILLS + "/; if it does not, use the MCP list_skills tool.");
-    /** Kiro CLI: reads AGENTS.md, discovers skills in .kiro/skills. */
+    /**
+     * Kiro CLI: reads AGENTS.md, discovers skills in .kiro/skills. Custom
+     * Kiro agents do not load skills by default, so the note leans on the
+     * MCP route in that case.
+     */
     public static final AcpAgentConventions KIRO = new AcpAgentConventions(AGENTS_MD, KIRO_SKILLS,
-            "Your client discovers skills in " + KIRO_SKILLS + "/; if it does not, use the MCP list_skills tool.");
+            "Your client discovers skills in " + KIRO_SKILLS + "/; custom agents may not load them by default,"
+                    + " in that case use the MCP list_skills tool.");
     /** Windsurf: reads AGENTS.md, discovers skills in .windsurf/skills. */
     public static final AcpAgentConventions WINDSURF = new AcpAgentConventions(AGENTS_MD, WINDSURF_SKILLS,
             "Your client discovers skills in " + WINDSURF_SKILLS + "/; if it does not, use the MCP list_skills tool.");
@@ -129,7 +142,7 @@ public record AcpAgentConventions(String instructionFile, String skillRoot, Stri
                     : id;
             switch (registryId) {
                 case OPENCODE_ID:
-                case "opencode-v2":
+                case OPENCODE_V2_ID:
                     return OPENCODE;
                 case CLAUDE_ID:
                 case CLAUDE_REPO_ID:

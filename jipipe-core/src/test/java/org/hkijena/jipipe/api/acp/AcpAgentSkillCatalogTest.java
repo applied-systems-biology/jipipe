@@ -46,6 +46,29 @@ class AcpAgentSkillCatalogTest {
         assertTrue(AcpAgentSkillCatalog.body(dir, "jipipe-app").orElseThrow().contains("Drive the app"));
     }
 
+    /**
+     * Every convention root the provisioner writes must also be a root the
+     * MCP catalog reads back: the skills' discovery note names
+     * {@code list_skills} as the fallback route, so a root the catalog does
+     * not read would leave that agent with an empty catalog exactly when
+     * native discovery fails (the Kiro/Windsurf regression).
+     */
+    @Test
+    void everyConventionRootIsReadableByTheMcpCatalog(@TempDir Path dir) throws IOException {
+        List<AcpAgentConventions> conventions = List.of(AcpAgentConventions.OPENCODE, AcpAgentConventions.CLAUDE,
+                AcpAgentConventions.GEMINI, AcpAgentConventions.KIRO, AcpAgentConventions.WINDSURF,
+                AcpAgentConventions.GENERIC);
+        for (AcpAgentConventions convention : conventions) {
+            // One isolated context dir per convention: a shared dir would let
+            // an earlier iteration's roots satisfy the later assertions.
+            Path context = dir.resolve("ctx-" + convention.skillRoot().replace('/', '-'));
+            AcpAgentContextProvisioner.provision(context, convention);
+            List<String> listed = AcpAgentSkillCatalog.list(context).stream().map(AcpAgentSkill::id).toList();
+            assertEquals(AcpAgentContextProvisioner.SKILL_IDS.stream().sorted().toList(), listed,
+                    "the MCP catalog must read back the root of the " + convention.skillRoot() + " convention");
+        }
+    }
+
     @Test
     void unknownIdAndMissingDirectoryFailClosed(@TempDir Path dir) {
         assertTrue(AcpAgentSkillCatalog.list(dir).isEmpty());

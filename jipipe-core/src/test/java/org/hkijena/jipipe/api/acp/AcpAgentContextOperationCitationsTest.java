@@ -42,8 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class AcpAgentContextOperationCitationsTest {
 
-    private static final String SKILL_RESOURCE_PREFIX =
-            "/org/hkijena/jipipe/api/acp/context/skills/";
+    private static final String SKILL_RESOURCE_PREFIX = AcpAgentContextProvisioner.SKILL_RESOURCE_PREFIX;
 
     /**
      * A lowercase snake_case token: the shape every operation id has.
