@@ -33,7 +33,7 @@ other:
 - **Parameter table editor window**: its own third domain (parameter sets over JXTable). It
   shares nothing with either family.
 
-Concrete consequences: the bottom toolbar (task B) exists only in the extended data table UIs
+Concrete consequences: the bottom toolbar (task 2) exists only in the extended data table UIs
 (the only family with previews and an info label). The result slot tables keep their preview
 controls in their own toolbar groups (their SOUTH area hosts the selected-row form). The table
 editor's file actions are never merged into the data viewer window's shared Export menu
@@ -46,20 +46,20 @@ helper taking a supplier of menu items) and may be reused.
 
 | Task | Scope | Depends on |
 |---|---|---|
-| A | Combo disassembly in popups; cache browser slimming | - |
-| B | Bottom toolbar under data tables (previews + size leave the row) | - |
-| C | Table editor migration (+ results-table/table-column viewer shims removed) | B |
-| D | Remaining core consumers: result slot tables, project overview, parameter table editor, flex panel flag | B |
-| E | Dock panel toolbar rendering (PANEL mode toolbars become visible) | - |
-| F | Legacy image viewer port (panel 2D groups, ImagePlus viewer, mask/ROI form datas) | E |
-| G | Plugin managers into dock panel toolbars (ROI 2D/3D, Mask, Measurement, Filaments, Spots, Tracks) | E, F |
-| H | Stage 5: delete the ribbon package and all references | A-G |
+| 1 | Combo disassembly in popups; cache browser slimming | - |
+| 2 | Bottom toolbar under data tables (previews + size leave the row) | - |
+| 3 | Table editor migration (+ results-table/table-column viewer shims removed) | B |
+| 4 | Remaining core consumers: result slot tables, project overview, parameter table editor, flex panel flag | B |
+| 5 | Dock panel toolbar rendering (PANEL mode toolbars become visible) | - |
+| 6 | Legacy image viewer port (panel 2D groups, ImagePlus viewer, mask/ROI form datas) | E |
+| 7 | Plugin managers into dock panel toolbars (ROI 2D/3D, Mask, Measurement, Filaments, Spots, Tracks) | E, F |
+| 8 | Stage 5: delete the ribbon package and all references | A-G |
 
-Tasks A, B, E are independent and can run in parallel; C/D need B; F needs E; G needs E+F; H is last.
+Tasks 1, 2, 5 are independent and can run in parallel; 3/4 need 2; 6 needs 5; 7 needs 5+6; 8 is last.
 
 ---
 
-### Task A: Combo disassembly and cache browser slimming
+### Task 1: Combo disassembly and cache browser slimming
 
 **Files:**
 - Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/desktop/commons/components/toolbar/JIPipeDesktopToolBarMenus.java`
@@ -72,7 +72,7 @@ Tasks A, B, E are independent and can run in parallel; C/D need B; F needs E; G 
 
 - [ ] **Step 2: Run it** (`mvn -q -pl jipipe-core -o test -Dtest=JIPipeDesktopToolBarMenusTest`): must fail (combo currently renders as-is).
 
-- [ ] **Step 3: Implement disassembly** in `JIPipeDesktopToolBarMenus.addMirroredRow`: before the generic as-is branch, handle `JComboBox` (`component instanceof JComboBox<?> combo && !(combo instanceof JCheckBox)`): create a `JMenu` titled from the combo's tooltip (or "Selection" if none, and if the combo has an accessible name use it), with one `JRadioButtonMenuItem` per combo element (renderer display text via `combo.getSelectedItem()`-style `toString()` through the combo's renderer if it is a `JLabel`-producing renderer: simplest contract: use `String.valueOf(element)`, or if the element is null use the combo's tooltip; selecting a row calls `combo.setSelectedItem(element)` on the EDT, which fires the combo's action listeners; keep the rows in a `ButtonGroup`-like exclusivity by checking selection state at build time). Elements that are `null` (the cache browser's "All outputs" slot) render as a row labelled from the combo's `getToolTipText()` fallback "All". Document the contract on the class Javadoc. Non-combo component items keep today's as-is rendering (drawer rows). Never add the live combo itself to a popup.
+- [ ] **Step 3: Implement disassembly** in `JIPipeDesktopToolBarMenus.addMirroredRow`: before the generic as-is branch, handle `JComboBox`: create a `JMenu` titled from the combo's tooltip (or "Selection" if none, and if the combo has an accessible name use it), with one `JRadioButtonMenuItem` per combo element (display text: `String.valueOf(element)`, or if the element is null use the combo's tooltip; selecting a row calls `combo.setSelectedItem(element)` on the EDT, which fires the combo's action listeners; keep the rows in a `ButtonGroup`-like exclusivity by checking selection state at build time). Elements that are `null` (the cache browser's "All outputs" slot) render as a row labelled from the combo's `getToolTipText()` fallback "All". Document the contract on the class Javadoc. Non-combo component items keep today's as-is rendering (drawer rows). Never add the live combo itself to a popup.
 
 - [ ] **Step 4: Cache browser slimming** in `JIPipeDesktopAlgorithmCacheBrowserUI.initializeDataTableAdditionalToolBar`: (1) remove the `JLabel("Data slot")` and the strut - the item is the combo alone (keep the combo, its model, renderer, and listener exactly as they are); (2) rename the flat buttons to "Import cache" ("Imports the whole cache from a directory") and "Export cache" ("Exports the whole cache into a directory"); (3) move "Clear all" and "Clear outdated" into a new group `cache-manage` (label "Manage", `Tier.TERTIARY`); the `cache` group keeps the combo, Attach to AI chat, and Update cache.
 
@@ -80,7 +80,7 @@ Tasks A, B, E are independent and can run in parallel; C/D need B; F needs E; G 
 
 ---
 
-### Task B: Bottom toolbar under data tables
+### Task 2: Bottom toolbar under data tables
 
 **Files:**
 - Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/desktop/app/datatable/JIPipeDesktopExtendedDataTableUI.java`
@@ -90,7 +90,7 @@ Tasks A, B, E are independent and can run in parallel; C/D need B; F needs E; G 
 
 **Requirements:**
 
-- [ ] **Step 1: Bottom toolbar** in `JIPipeDesktopExtendedDataTableUI` (data table family only): the SOUTH area (today the bare `infoLabel`) becomes a bottom toolbar: a single-row panel (`BorderLayout`: info label WEST, the state controls EAST, or a horizontal box info label + glue + controls - pick what matches existing status-bar patterns in the codebase, e.g. `JIPipeDesktopDataViewerWindow`'s status bar). Controls: the "Enable previews" toggle and the "Size" control (`JIPipeDesktopDataPreviewControlUI`), moved from the toolbar row. Both keep their exact current behavior (same setting reads/writes, same listeners). The bottom toolbar is always visible with the table (no collapse logic; it is a status bar, not an adaptive row). Same change in `JIPipeDesktopExtendedMultiDataTableUI` for its preview band items. The Excel-like family (table editor) and the result slot tables get NO bottom toolbar: the editor has no previews, and the result slot tables' SOUTH area hosts their selected-row form (they keep their preview controls in their own toolbar groups, task D).
+- [ ] **Step 1: Bottom toolbar** in `JIPipeDesktopExtendedDataTableUI` (data table family only): the SOUTH area (today the bare `infoLabel`) becomes a bottom toolbar: a single-row panel (`BorderLayout`: info label WEST, the state controls EAST, or a horizontal box info label + glue + controls - pick what matches existing status-bar patterns in the codebase, e.g. `JIPipeDesktopDataViewerWindow`'s status bar). Controls: the "Enable previews" toggle and the "Size" control (`JIPipeDesktopDataPreviewControlUI`), moved from the toolbar row. Both keep their exact current behavior (same setting reads/writes, same listeners). The bottom toolbar is always visible with the table (no collapse logic; it is a status bar, not an adaptive row). Same change in `JIPipeDesktopExtendedMultiDataTableUI` for its preview band items. The Excel-like family (table editor) and the result slot tables get NO bottom toolbar: the editor has no previews, and the result slot tables' SOUTH area hosts their selected-row form (they keep their preview controls in their own toolbar groups, task 4).
 
 - [ ] **Step 2: Slim the Table group**: `installToolBarGroups` loses the `togglePreviews` parameter and no longer adds the Previews toggle or the Size row; it keeps Open as tab, Filter, Fit columns, Compact columns. Update the Javadoc and both callers.
 
@@ -98,7 +98,7 @@ Tasks A, B, E are independent and can run in parallel; C/D need B; F needs E; G 
 
 ---
 
-### Task C: Table editor migration
+### Task 3: Table editor migration
 
 **Files:**
 - Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/desktop/app/tableeditor/JIPipeDesktopTableEditor.java`
@@ -122,7 +122,7 @@ Tasks A, B, E are independent and can run in parallel; C/D need B; F needs E; G 
 
 ---
 
-### Task D: Remaining core consumers
+### Task 4: Remaining core consumers
 
 **Files:**
 - `jipipe-core/src/main/java/org/hkijena/jipipe/desktop/app/resultanalysis/JIPipeDesktopResultDataSlotTableUI.java`
@@ -136,12 +136,12 @@ Tasks A, B, E are independent and can run in parallel; C/D need B; F needs E; G 
 - [ ] **Step 1: Result slot tables (plain + merged)**: these are their own component family in the data table world (they display the `JIPipeDataTableInfo` of a `JIPipeDataSlot` with their own renderers); they build their OWN groups from their own actions - do NOT reuse `JIPipeDesktopDataTableToolBarGroups.installToolBarGroups` (it is bound to the extended data table UI's callbacks). Reusable: the family-agnostic `buildExportMenu` helper for the single-Export convention (their export bands merge into one Export menu: As files, To CSV/Excel, Open as table). Their Table group (Fit columns, Compact columns, Enable previews, Size) and data group (Open directory) are built directly; the preview controls STAY in the toolbar group (their SOUTH area hosts the selected-row form - no bottom toolbar here). Both UIs keep their toolbar-in-`menuContainerPanel` hosting and their search toolbar.
 - [ ] **Step 2: Project overview**: `userParametersRibbon` -> a `JIPipeDesktopToolBar` hosted where the ribbon was (NORTH of the user parameters container); groups `parameters` (PRIMARY: Modify band items) and `parameters-view` (SECONDARY: View band items), rebuilt in the same method that rebuilds today.
 - [ ] **Step 3: Parameter table editor**: its own domain (parameter sets over JXTable; shares nothing with the two table families). `contentPanel.getRibbon()` goes away with the flex panel's ribbon (step 4): the window owns a `JIPipeDesktopToolBar` hosted NORTH of the content panel's content (flex-row pattern); groups `parameter-columns` (PRIMARY: Add custom, Add from node menu, Delete selected columns) and `parameter-rows` (PRIMARY: Add parameter set, Generate rows menu, Replace selected menu, Delete selected rows) and `parameter-select` (SECONDARY: Whole row, Whole column). The ribbon tab preselection (`setSelectedIndex(1)`) is deleted with the tabs: no replacement needed.
-- [ ] **Step 4: FlexContentPanel**: remove the `ribbon` field, `WITH_RIBBON`, `getRibbon()`, and the ribbon arm of `rebuildLayout` (`topPanel` becomes just the tool bar panel). Verify no remaining callers (`grep -rn "WITH_RIBBON\|getRibbon()" --include=*.java` over all main trees returns nothing outside the ribbon package after this task and task C).
+- [ ] **Step 4: FlexContentPanel**: remove the `ribbon` field, `WITH_RIBBON`, `getRibbon()`, and the ribbon arm of `rebuildLayout` (`topPanel` becomes just the tool bar panel). Verify no remaining callers (`grep -rn "WITH_RIBBON\|getRibbon()" --include=*.java` over all main trees returns nothing outside the ribbon package after this task and task 3).
 - [ ] **Step 5: Verify**: reactor compile + core suite. Commit: `feat(#1400): remaining core windows migrate to the toolbar`.
 
 ---
 
-### Task E: Dock panel toolbar rendering
+### Task 5: Dock panel toolbar rendering
 
 **Files:**
 - Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/utils/ui/JIPipeDesktopDockPanel.java`
@@ -153,7 +153,7 @@ Tasks A, B, E are independent and can run in parallel; C/D need B; F needs E; G 
 
 ---
 
-### Task F: Legacy image viewer port
+### Task 6: Legacy image viewer port
 
 **Files:**
 - `plugins/jipipe-plugin-ij/src/main/java/org/hkijena/jipipe/plugins/imageviewer/legacy/JIPipeDesktopLegacyImageViewer.java`
@@ -165,7 +165,7 @@ Tasks A, B, E are independent and can run in parallel; C/D need B; F needs E; G 
 
 **Requirements:**
 
-- [ ] **Step 1: Hook rename** on `JIPipeDesktopLegacyImageViewerPlugin(2D)`: `buildRibbon(JIPipeDesktopRibbon)` -> `buildToolBar(JIPipeDesktopToolBar)`. In this task the base panel 2D ports its own bands; the plugins' operation bodies move in task G (their `buildToolBar` bodies may temporarily add their groups to the main toolbar in this task, and task G moves them to panel toolbars - implementer's choice, but the END state after G is: plugin operation sets live in panel toolbars, not the main row).
+- [ ] **Step 1: Hook rename** on `JIPipeDesktopLegacyImageViewerPlugin(2D)`: `buildRibbon(JIPipeDesktopRibbon)` -> `buildToolBar(JIPipeDesktopToolBar)`. In this task the base panel 2D ports its own bands; the plugins' operation bodies move in task 7 (their `buildToolBar` bodies may temporarily add their groups to the main toolbar in this task, and task 7 moves them to panel toolbars - implementer's choice, but the END state after G is: plugin operation sets live in panel toolbars, not the main row).
 - [ ] **Step 2: Panel 2D groups**: View band -> group `view` (PRIMARY: Fit, Center, Zoom in, zoom status menu button, Zoom out); Export bands (Image, Snapshot) + Animation band -> items merged into the shared `export` group as one menu (ImageJ raw/rendered, 3D viewer raw/rendered, Napari raw/rendered, Save TIFF raw/rendered, clipboard, PNG current/all, To movie + FPS control as a component row, "Export as displayed" checkbox) - component rows (FPS spinner, checkbox) render per the popup contract (non-combo components as-is in popups; the FPS spinner is acceptable as a row). Tier: SECONDARY.
 - [ ] **Step 3: ImagePlusDataViewer**: interim ribbon deleted; `rebuildToolBar(toolBar)` delegates to `legacyImageViewer.buildToolBar(toolBar)` (which clears, fills view + export + plugin contributions, rebuilds); `rebuildDock` unchanged (buildDock).
 - [ ] **Step 4: Form datas**: `MaskDrawerFormData`/`ROIDrawerFormData` replace their standalone `JIPipeDesktopRibbon` with a `JIPipeDesktopToolBar` (INLINE) hosted where the ribbon was (NORTH); `ribbon.selectTask("Mask")` is deleted (no tabs, no preselection); `imageViewerPanel.buildRibbon(ribbon)` becomes the toolbar equivalent.
@@ -173,19 +173,19 @@ Tasks A, B, E are independent and can run in parallel; C/D need B; F needs E; G 
 
 ---
 
-### Task G: Plugin managers into dock panel toolbars
+### Task 7: Plugin managers into dock panel toolbars
 
 **Files:** `ROIManagerPlugin2D`, `MaskDrawerPlugin2D`, `MeasurementDrawerPlugin2D` (in `plugins/jipipe-plugin-ij`), `ROIManagerPlugin3D` (`plugins/jipipe-plugin-ij-3d`), `FilamentsManagerPlugin2D` (`plugins/jipipe-plugin-ij-filaments`), `SpotsManagerPlugin2D`, `TracksManagerPlugin2D` (`plugins/jipipe-plugin-ij-trackmate`).
 
 **Requirements:**
 
-- [ ] **Step 1: Per plugin**: the operation set that `buildRibbon` added to the main ribbon becomes a PANEL-mode toolbar on the plugin's own dock panel: in `buildDock` (or the panel setup path), create `JIPipeDesktopToolBar(Mode.PANEL)`, add the plugin's groups (keep the band grouping as group labels: Select, Modify, Measure, List, View, Import/Export, Tools - tiers: all PRIMARY unless the plugin has more than ~3 groups, in which case Select/View groups are SECONDARY), and register via `dockPanel.setPanelToolBar(panel, toolBar)`. The plugin's `buildToolBar` main-toolbar contribution from task F is emptied (plugins no longer add to the main row). List-panel actions (selection, measurement over listed items) stay with the panel; canvas-view actions (zoom, fit, overlay rendering) would stay in the main row's View group - per the spec's list-vs-canvas rule, but only where such actions exist.
+- [ ] **Step 1: Per plugin**: the operation set that `buildRibbon` added to the main ribbon becomes a PANEL-mode toolbar on the plugin's own dock panel: in `buildDock` (or the panel setup path), create `JIPipeDesktopToolBar(Mode.PANEL)`, add the plugin's groups (keep the band grouping as group labels: Select, Modify, Measure, List, View, Import/Export, Tools - tiers: all PRIMARY unless the plugin has more than ~3 groups, in which case Select/View groups are SECONDARY), and register via `dockPanel.setPanelToolBar(panel, toolBar)`. The plugin's `buildToolBar` main-toolbar contribution from task 6 is emptied (plugins no longer add to the main row). List-panel actions (selection, measurement over listed items) stay with the panel; canvas-view actions (zoom, fit, overlay rendering) would stay in the main row's View group - per the spec's list-vs-canvas rule, but only where such actions exist.
 - [ ] **Step 2: Placeholder items** (bare `new JPanel()` spacers in ribbon bands) are dropped; popup-bearing buttons keep their popups (per-show rebuild where they reload).
 - [ ] **Step 3: Verify**: `mvn -q -pl plugins/jipipe-plugin-ij,plugins/jipipe-plugin-ij-3d,plugins/jipipe-plugin-ij-filaments,plugins/jipipe-plugin-ij-trackmate -am -o compile -DskipTests` + core suite. Commit: `feat(#1400): plugin manager operation sets move into dock panel toolbars`.
 
 ---
 
-### Task H: Delete the ribbon
+### Task 8: Delete the ribbon
 
 **Files:** the 7 classes in `jipipe-core/src/main/java/org/hkijena/jipipe/desktop/commons/components/ribbon/`; any remaining import.
 
@@ -199,7 +199,7 @@ Tasks A, B, E are independent and can run in parallel; C/D need B; F needs E; G 
 
 ## Self-Review
 
-- **Spec coverage:** eye-verification rulings 1 (task A), 2 (task A), 3 (task B), 4 (task C), 5 (tasks D-H). Stage 3 remaining windows: C + D. Stage 4: F + G (+ C's viewers). Stage 5: H. Dock panel toolbar rendering (stage-3 leftover): E.
-- **Sequencing:** E before F/G (rendering must exist before plugins register toolbars); B before C/D (bottom toolbar pattern established); H strictly last.
+- **Spec coverage:** eye-verification rulings 1 (task 1), 2 (task 1), 3 (task 2), 4 (task 3), 5 (tasks 4-8). Stage 3 remaining windows: tasks 3 + 4. Stage 4: tasks 6 + 7 (+ task 3 viewers). Stage 5: task 8. Dock panel toolbar rendering (stage-3 leftover): task 5.
+- **Sequencing:** 5 before 6/7 (rendering must exist before plugins register toolbars); 2 before 3/4 (bottom toolbar pattern established); 8 strictly last.
 - **Parity:** every migrated operation keeps action, tooltip, icon, and visibility condition; icons drop 32->16 per the established convention.
 - **Known non-goals:** WI #1401 row navigation redesign; the new image viewer system; user-configurable priorities.
