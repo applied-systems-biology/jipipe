@@ -180,6 +180,14 @@ public final class UITestScreenshotDriver {
         model.addElement("Output: ROI list");
         slotSelection.setModel(model);
         slotSelection.setSelectedItem("Output: Table");
+        // A renderer like the cache browser's: the popup rows must mirror what the expanded
+        // combo shows (renderer text and icon), not the elements' toString()
+        Icon slotIcon = JIPipe.RESOURCES.getIcon16("actions/table.png");
+        slotSelection.setRenderer((list, value, index, isSelected, cellHasFocus) -> {
+            JLabel label = new JLabel(value == null ? "All outputs" : value + " slot");
+            label.setIcon(value == null ? null : slotIcon);
+            return label;
+        });
         cache.add(new JIPipeDesktopToolBar.Item(slotSelection));
         cache.addAction(JIPipeDesktopToolBarAction.button("Attach to AI chat",
                 "Attaches a summary of the displayed result(s) to the AI chat",
@@ -313,12 +321,26 @@ public final class UITestScreenshotDriver {
     }
 
     /**
-     * Lets the EDT finish pending work (layout and popup realization) before the capture.
+     * Lets the EDT finish pending work (layout, popup realization, and paints) before the next
+     * step or capture: two EDT sync points, then a robot idle wait and a short fixed delay, so
+     * a capture always reflects settled paints.
      */
     private static void settle() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
         });
+        SwingUtilities.invokeAndWait(() -> {
+        });
+        if (robot == null) {
+            robot = new Robot();
+        }
+        robot.waitForIdle();
+        Thread.sleep(200);
     }
+
+    /**
+     * The robot of the driver (created lazily; headful only).
+     */
+    private static Robot robot;
 
     /**
      * Renders the frame (theme, layout, and open popups included) into a PNG. Runs on the EDT.
@@ -360,11 +382,13 @@ public final class UITestScreenshotDriver {
                 int minY = 0;
                 int maxX = frameImage.getWidth();
                 int maxY = frameImage.getHeight();
-                for (Point offset : popupOffsets) {
+                for (int i = 0; i < popupOffsets.size(); i++) {
+                    Point offset = popupOffsets.get(i);
+                    BufferedImage popupImage = popupImages.get(i);
                     minX = Math.min(minX, offset.x);
                     minY = Math.min(minY, offset.y);
-                    maxX = Math.max(maxX, offset.x + popupImages.get(popupOffsets.indexOf(offset)).getWidth());
-                    maxY = Math.max(maxY, offset.y + popupImages.get(popupOffsets.indexOf(offset)).getHeight());
+                    maxX = Math.max(maxX, offset.x + popupImage.getWidth());
+                    maxY = Math.max(maxY, offset.y + popupImage.getHeight());
                 }
                 BufferedImage image = new BufferedImage(maxX - minX, maxY - minY, BufferedImage.TYPE_INT_RGB);
                 Graphics2D combined = image.createGraphics();

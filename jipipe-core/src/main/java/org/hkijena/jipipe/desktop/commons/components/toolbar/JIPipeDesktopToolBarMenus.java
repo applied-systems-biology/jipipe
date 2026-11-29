@@ -26,7 +26,8 @@ import java.util.function.Consumer;
  * Rows are built fresh on every show so they mirror the live components: plain buttons become
  * rows that click the live button, toggles become check or radio rows that flip the live toggle,
  * items with a popup become submenus with copied rows (nested submenus preserved), combo boxes
- * disassemble into submenus of selectable rows (one radio row per combo element; selecting a
+ * disassemble into submenus of selectable rows (one radio row per combo element, labelled and
+ * iconized by the combo's own renderer so the popup mirrors the expanded combo; selecting a
  * row applies it to the live combo), and every other component item is added to the popup
  * as-is. The toolbar returns the as-is components to their expanded wrappers when the popup
  * closes. The live combo itself is never a child of a popup: its dropdown would float
@@ -112,14 +113,16 @@ final class JIPipeDesktopToolBarMenus {
     /**
      * Disassembles a combo box into a submenu of selectable rows: the popup shows one radio
      * row per combo element instead of the live combo (a combo's dropdown would float detached
-     * from the popup, so a combo is never added to a popup). The submenu is titled by the
-     * combo's accessible name, its tooltip, or "Selection". The rows are exclusive like a
-     * button group: at build time, the row of the currently selected element is the selected
-     * row, and the popup is rebuilt on every show. Selecting a row applies the element to the
-     * live combo via {@code setSelectedItem} (menu clicks run on the EDT), which fires the
-     * combo's action listeners.
+     * from the popup, so a combo is never added to a popup). Each row's text and icon come from
+     * the combo's own renderer, so the popup mirrors exactly what the expanded combo shows; a
+     * renderer that yields no label or no text falls back to the element's string form, and a
+     * null element to "All". The submenu is titled by the combo's accessible name, its tooltip,
+     * or "Selection". The rows are exclusive like a button group: at build time, the row of the
+     * currently selected element is the selected row, and the popup is rebuilt on every show.
+     * Selecting a row applies the element to the live combo via {@code setSelectedItem} (menu
+     * clicks run on the EDT), which fires the combo's action listeners.
      */
-    private static JMenu createComboBoxSubmenu(JComboBox<?> comboBox) {
+    private static <E> JMenu createComboBoxSubmenu(JComboBox<E> comboBox) {
         String title = comboBox.getAccessibleContext().getAccessibleName();
         if (title == null || title.isEmpty()) {
             title = comboBox.getToolTipText();
@@ -129,24 +132,30 @@ final class JIPipeDesktopToolBarMenus {
         }
         JMenu subMenu = new JMenu(title);
         subMenu.setToolTipText(comboBox.getToolTipText());
+        JList<E> dummyList = new JList<>();
+        ListCellRenderer<? super E> renderer = comboBox.getRenderer();
         Object selectedItem = comboBox.getSelectedItem();
         for (int i = 0; i < comboBox.getItemCount(); i++) {
-            Object element = comboBox.getItemAt(i);
-            String text = element != null ? String.valueOf(element) : nullRowText(comboBox);
-            JRadioButtonMenuItem row = new JRadioButtonMenuItem(text, Objects.equals(element, selectedItem));
+            E element = comboBox.getItemAt(i);
+            boolean selected = Objects.equals(element, selectedItem);
+            String text = null;
+            Icon icon = null;
+            if (renderer != null) {
+                Component rendered = renderer.getListCellRendererComponent(dummyList, element, i, selected, false);
+                if (rendered instanceof JLabel label) {
+                    text = label.getText();
+                    icon = label.getIcon();
+                }
+            }
+            if (text == null || text.isEmpty()) {
+                text = element != null ? String.valueOf(element) : "All";
+            }
+            JRadioButtonMenuItem row = new JRadioButtonMenuItem(text, icon, selected);
             row.setEnabled(comboBox.isEnabled());
             row.addActionListener(e -> comboBox.setSelectedItem(element));
             subMenu.add(row);
         }
         return subMenu;
-    }
-
-    /**
-     * @return the row label of a null combo element: the combo's tooltip, or "All"
-     */
-    private static String nullRowText(JComboBox<?> comboBox) {
-        String tooltip = comboBox.getToolTipText();
-        return tooltip != null ? tooltip : "All";
     }
 
     /**

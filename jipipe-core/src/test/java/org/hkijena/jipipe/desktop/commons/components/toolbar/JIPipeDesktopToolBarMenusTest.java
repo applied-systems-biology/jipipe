@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import javax.swing.AbstractButton;
 import javax.swing.DefaultComboBoxModel;
+import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JMenu;
@@ -12,6 +13,7 @@ import javax.swing.JLabel;
 import javax.swing.JPopupMenu;
 import javax.swing.JRadioButtonMenuItem;
 import java.awt.Component;
+import java.awt.Graphics;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -68,6 +70,60 @@ class JIPipeDesktopToolBarMenusTest {
         rows.get(2).doClick();
         assertEquals("Slot C", combo.getSelectedItem());
         assertEquals(1, selections.get());
+    }
+
+    @Test
+    void collapsedMenuRowsMirrorTheComboRenderer() {
+        Icon rendererIcon = new Icon() {
+            @Override
+            public void paintIcon(Component c, Graphics g, int x, int y) {
+            }
+
+            @Override
+            public int getIconWidth() {
+                return 8;
+            }
+
+            @Override
+            public int getIconHeight() {
+                return 8;
+            }
+        };
+        JComboBox<String> combo = new JComboBox<>(new String[] {null, "Slot A", "Slot B"});
+        combo.setSelectedItem("Slot A");
+        combo.setRenderer((list, value, index, isSelected, cellHasFocus) -> {
+            JLabel label = new JLabel(value == null ? "All outputs" : "Row " + value);
+            label.setIcon(rendererIcon);
+            return label;
+        });
+
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+        JIPipeDesktopToolBar.Group group = toolBar.getOrCreateGroup("cache", "Cache", Tier.PRIMARY);
+        group.add(new JIPipeDesktopToolBar.Item(combo));
+
+        JPopupMenu menu = new JPopupMenu();
+        JIPipeDesktopToolBarMenus.fillCollapsedMenu(menu, group);
+
+        JMenu subMenu = (JMenu) menu.getComponent(0);
+        List<JRadioButtonMenuItem> rows = rowsOf(subMenu);
+
+        // The rows show the renderer's text (what the expanded combo shows), not the
+        // elements' toString()
+        assertEquals(List.of("All outputs", "Row Slot A", "Row Slot B"),
+                rows.stream().map(AbstractButton::getText).toList());
+
+        // The rows carry the renderer's icon
+        for (JRadioButtonMenuItem row : rows) {
+            assertSame(rendererIcon, row.getIcon());
+        }
+
+        // The row of the selected element is the selected row, and selecting a row applies
+        // the element to the live combo
+        assertTrue(rows.get(1).isSelected());
+        assertFalse(rows.get(0).isSelected());
+        assertFalse(rows.get(2).isSelected());
+        rows.get(2).doClick();
+        assertEquals("Slot B", combo.getSelectedItem());
     }
 
     @Test
