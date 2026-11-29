@@ -45,11 +45,6 @@ public class CompositeManagerPlugin2D extends GeneralImageViewerPanelPlugin2D {
     }
 
     @Override
-    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
-
-    }
-
-    @Override
     public void buildDock(JIPipeDesktopDockPanel dockPanel) {
 
     }

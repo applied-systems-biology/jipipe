@@ -99,10 +99,10 @@ public class FilamentsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlug
     }
 
     @Override
-    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
-        JIPipeDesktopToolBar.Group generalGroup = toolBar.getOrCreateGroup("filaments.general", "General", Tier.TERTIARY, 0);
-        JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("filaments.modify", "Modify", Tier.TERTIARY, 1);
-        JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("filaments.measure", "Measure", Tier.TERTIARY, 2);
+    public void buildPanelToolBar(JIPipeDesktopToolBar toolBar) {
+        JIPipeDesktopToolBar.Group generalGroup = toolBar.getOrCreateGroup("filaments.general", "General", Tier.PRIMARY, 0);
+        JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("filaments.modify", "Modify", Tier.PRIMARY, 1);
+        JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("filaments.measure", "Measure", Tier.PRIMARY, 2);
 
         generalGroup.addAction(JIPipeDesktopToolBarAction.button("Select all", "Selects all filaments", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
         generalGroup.addAction(JIPipeDesktopToolBarAction.button("Clear selection", "Deselects all filaments", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
@@ -112,14 +112,14 @@ public class FilamentsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlug
 
         measureGroup.addAction(JIPipeDesktopToolBarAction.button("Measure", "Measures the filaments and displays the results as table", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureSelectedFilaments));
 
-        JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("filaments.view", "View", Tier.TERTIARY, 3);
+        JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("filaments.view", "View", Tier.PRIMARY, 3);
 
         viewGroup.add(new JIPipeDesktopToolBar.Item(displayFilamentsViewMenuItem));
 
         viewGroup.addAction(JIPipeDesktopToolBarAction.button("More settings ...", "Opens a dialog where all available visualization settings can be changed", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openDrawingSettings));
         viewGroup.addAction(JIPipeDesktopToolBarAction.button("Save settings", "Saves the current settings as default", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveDefaults));
 
-        JIPipeDesktopToolBar.Group fileGroup = toolBar.getOrCreateGroup("filaments.import-export", "Import/Export", Tier.TERTIARY, 4);
+        JIPipeDesktopToolBar.Group fileGroup = toolBar.getOrCreateGroup("filaments.import-export", "Import/Export", Tier.PRIMARY, 4);
         fileGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports filaments from a file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importFilamentsFromFile));
         fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports filaments to a file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportFilamentsToFile));
     }

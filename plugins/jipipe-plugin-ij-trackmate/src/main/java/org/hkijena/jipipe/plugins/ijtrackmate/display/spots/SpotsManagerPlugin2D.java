@@ -105,10 +105,10 @@ public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D
     }
 
     @Override
-    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
-        JIPipeDesktopToolBar.Group generalGroup = toolBar.getOrCreateGroup("spots.general", "General", Tier.TERTIARY, 0);
-        JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("spots.modify", "Modify", Tier.TERTIARY, 1);
-        JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("spots.measure", "Measure", Tier.TERTIARY, 2);
+    public void buildPanelToolBar(JIPipeDesktopToolBar toolBar) {
+        JIPipeDesktopToolBar.Group generalGroup = toolBar.getOrCreateGroup("spots.general", "General", Tier.PRIMARY, 0);
+        JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("spots.modify", "Modify", Tier.PRIMARY, 1);
+        JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("spots.measure", "Measure", Tier.PRIMARY, 2);
 
         generalGroup.addAction(JIPipeDesktopToolBarAction.button("Select all", "Selects all spots", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
         generalGroup.addAction(JIPipeDesktopToolBarAction.button("Clear selection", "Deselects all spots", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
@@ -118,7 +118,7 @@ public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D
 
         measureGroup.addAction(JIPipeDesktopToolBarAction.button("Measure", "Measures the spots and displays the results as table", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureSelectedSpots));
 
-        JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("spots.view", "View", Tier.TERTIARY, 3);
+        JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("spots.view", "View", Tier.PRIMARY, 3);
 
         viewGroup.add(new JIPipeDesktopToolBar.Item(displaySpotsViewMenuItem));
         viewGroup.add(new JIPipeDesktopToolBar.Item(displayLabelsViewMenuItem));
@@ -173,7 +173,7 @@ public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D
         viewGroup.addAction(JIPipeDesktopToolBarAction.button("More settings ...", "Opens a dialog where all available visualization settings can be changed", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openDrawingSettings));
         viewGroup.addAction(JIPipeDesktopToolBarAction.button("Save settings", "Saves the current settings as default", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveDefaults));
 
-        JIPipeDesktopToolBar.Group fileGroup = toolBar.getOrCreateGroup("spots.import-export", "Import/Export", Tier.TERTIARY, 4);
+        JIPipeDesktopToolBar.Group fileGroup = toolBar.getOrCreateGroup("spots.import-export", "Import/Export", Tier.PRIMARY, 4);
 
         fileGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports spots from a file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importSpotsFromFile));
         fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportSpotsToFile));

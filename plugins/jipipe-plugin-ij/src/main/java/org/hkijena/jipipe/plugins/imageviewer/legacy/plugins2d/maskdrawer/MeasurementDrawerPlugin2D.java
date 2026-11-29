@@ -101,10 +101,10 @@ public class MeasurementDrawerPlugin2D extends MaskDrawerPlugin2D implements Mas
     }
 
     @Override
-    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
-        super.buildToolBar(toolBar);
+    public void buildPanelToolBar(JIPipeDesktopToolBar toolBar) {
+        super.buildPanelToolBar(toolBar);
 
-        JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("mask.measure", "Measure", Tier.TERTIARY, 20);
+        JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("mask.measure", "Measure", Tier.PRIMARY, 20);
         measureGroup.addAction(JIPipeDesktopToolBarAction.button("Measure", "Measures the image/mask now", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureCurrentMask));
         measureGroup.addAction(JIPipeDesktopToolBarAction.button("Settings ...", "Opens the settings for the measurement tool", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::showSettings));
         measureGroup.add(new JIPipeDesktopToolBar.Item(autoMeasureToggle));

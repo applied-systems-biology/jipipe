@@ -89,6 +89,10 @@ public class MaskDrawerFormData extends FormData {
             lazyLoadedMask = null;
         }
 
+        // The mask tools live in the panel toolbar of the plugin's dock panel (work item #1400):
+        // display the panel so the drawer dialog keeps its operation set reachable
+        imageViewerPanel.getViewerPanel2D().activatePluginPanel(maskDrawerPlugin.getPanelName());
+
         toolBar.rebuild();
     }
 
@@ -178,6 +182,8 @@ public class MaskDrawerFormData extends FormData {
         if (imageViewerPanel != null) {
             imageViewerPanel.setImagePlus(referenceImage);
             maskDrawerPlugin.setMask(maskImage);
+            // The mask tools live in the panel toolbar of the plugin's dock panel (work item #1400)
+            imageViewerPanel.getViewerPanel2D().activatePluginPanel(maskDrawerPlugin.getPanelName());
         } else {
             lazyLoadedImage = referenceImage;
             lazyLoadedMask = maskImage;

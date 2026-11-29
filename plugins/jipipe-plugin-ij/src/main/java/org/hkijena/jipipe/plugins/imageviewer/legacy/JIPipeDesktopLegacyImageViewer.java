@@ -163,8 +163,9 @@ public class JIPipeDesktopLegacyImageViewer extends JPanel implements JIPipeDesk
     }
 
     /**
-     * Adds the groups of the viewer (view, export) and of all plugins to the toolbar. Follows
-     * the toolbar lifecycle: callers clear the toolbar, call this method, then rebuild it.
+     * Adds the groups of the viewer (view, export) to the toolbar. Plugins contribute to the panel
+     * toolbars of their dock panels instead (work item #1400). Follows the toolbar lifecycle:
+     * callers clear the toolbar, call this method, then rebuild it.
      *
      * @param toolBar the toolbar
      */

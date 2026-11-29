@@ -196,10 +196,10 @@ public class ROIManagerPlugin3D extends JIPipeDesktopLegacyImageViewerPlugin2D {
     }
 
     @Override
-    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
+    public void buildPanelToolBar(JIPipeDesktopToolBar toolBar) {
 
         // Rendering group (former View menu for general display)
-        JIPipeDesktopToolBar.Group renderingGroup = toolBar.getOrCreateGroup("roi3d.rendering", "Rendering", Tier.TERTIARY, 0);
+        JIPipeDesktopToolBar.Group renderingGroup = toolBar.getOrCreateGroup("roi3d.rendering", "Rendering", Tier.PRIMARY, 0);
 
         renderingGroup.add(new JIPipeDesktopToolBar.Item(displayROIViewMenuItem));
 
@@ -207,16 +207,16 @@ public class ROIManagerPlugin3D extends JIPipeDesktopLegacyImageViewerPlugin2D {
         renderingGroup.addAction(JIPipeDesktopToolBarAction.button("Save settings", "Saves the current settings as default", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveDefaults));
 
         // List group
-        JIPipeDesktopToolBar.Group listGroup = toolBar.getOrCreateGroup("roi3d.list", "List", Tier.TERTIARY, 1);
+        JIPipeDesktopToolBar.Group listGroup = toolBar.getOrCreateGroup("roi3d.list", "List", Tier.PRIMARY, 1);
         listGroup.addAction(JIPipeDesktopToolBarAction.toggle("Only selection", "Show only ROI that are selected", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), filterListOnlySelected, (toggle) -> {
             filterListOnlySelected = toggle.isSelected();
             updateListModel();
         }));
 
         // Selection, modify, and measure groups
-        JIPipeDesktopToolBar.Group selectionGroup = toolBar.getOrCreateGroup("roi3d.selection", "Selection", Tier.TERTIARY, 2);
-        JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("roi3d.modify", "Modify", Tier.TERTIARY, 3);
-        JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("roi3d.measure", "Measure", Tier.TERTIARY, 4);
+        JIPipeDesktopToolBar.Group selectionGroup = toolBar.getOrCreateGroup("roi3d.selection", "Selection", Tier.PRIMARY, 2);
+        JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("roi3d.modify", "Modify", Tier.PRIMARY, 3);
+        JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("roi3d.measure", "Measure", Tier.PRIMARY, 4);
 
         selectionGroup.addAction(JIPipeDesktopToolBarAction.button("Select all", "Selects all ROI", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
         selectionGroup.addAction(JIPipeDesktopToolBarAction.button("Clear selection", "Deselects all ROI", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
@@ -236,7 +236,7 @@ public class ROIManagerPlugin3D extends JIPipeDesktopLegacyImageViewerPlugin2D {
 
         // Import/Export group
         {
-            JIPipeDesktopToolBar.Group importExportGroup = toolBar.getOrCreateGroup("roi3d.import-export", "Import/Export", Tier.TERTIARY, 5);
+            JIPipeDesktopToolBar.Group importExportGroup = toolBar.getOrCreateGroup("roi3d.import-export", "Import/Export", Tier.PRIMARY, 5);
 
             importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports ROI from a *.roi or *.zip file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importROIsFromFile));
             importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a *.zip file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportROIsToFile));

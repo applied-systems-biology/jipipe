@@ -36,11 +36,6 @@ public class PixelInfoPlugin2D extends GeneralImageViewerPanelPlugin2D implement
     }
 
     @Override
-    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
-
-    }
-
-    @Override
     public void buildDock(JIPipeDesktopDockPanel dockPanel) {
 
     }

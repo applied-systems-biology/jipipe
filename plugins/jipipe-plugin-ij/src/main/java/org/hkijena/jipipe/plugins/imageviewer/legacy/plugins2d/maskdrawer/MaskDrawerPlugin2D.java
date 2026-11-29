@@ -625,9 +625,9 @@ public class MaskDrawerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D i
     }
 
     @Override
-    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
+    public void buildPanelToolBar(JIPipeDesktopToolBar toolBar) {
         // Tools
-        JIPipeDesktopToolBar.Group toolsGroup = toolBar.getOrCreateGroup("mask.tools", "Tools", Tier.TERTIARY, 10);
+        JIPipeDesktopToolBar.Group toolsGroup = toolBar.getOrCreateGroup("mask.tools", "Tools", Tier.PRIMARY, 10);
 
         // Add tools into the toolbar
         for (MaskDrawer2DTool tool : registeredTools) {
@@ -641,8 +641,8 @@ public class MaskDrawerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D i
         }
 
         // Additional functions
-        JIPipeDesktopToolBar.Group colorsGroup = toolBar.getOrCreateGroup("mask.colors", "Colors", Tier.TERTIARY, 11);
-        JIPipeDesktopToolBar.Group tweaksGroup = toolBar.getOrCreateGroup("mask.tweaks", "Tweaks", Tier.TERTIARY, 12);
+        JIPipeDesktopToolBar.Group colorsGroup = toolBar.getOrCreateGroup("mask.colors", "Colors", Tier.PRIMARY, 11);
+        JIPipeDesktopToolBar.Group tweaksGroup = toolBar.getOrCreateGroup("mask.tweaks", "Tweaks", Tier.PRIMARY, 12);
 
         maskColorButton.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
         highlightColorButton.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
@@ -652,7 +652,7 @@ public class MaskDrawerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D i
         tweaksGroup.add(new JIPipeDesktopToolBar.Item(showGuidesToggle));
 
         // Modify menu
-        JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("mask.modify", "Modify", Tier.TERTIARY, 13);
+        JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("mask.modify", "Modify", Tier.PRIMARY, 13);
         modifyGroup.addAction(JIPipeDesktopToolBarAction.menuButton("Process ...", "Apply a morphological operation", JIPipe.RESOURCES.getIcon16("actions/configure.png"),
                 UIUtils.createMenuItem("Invert", "Inverts the mask", JIPipe.RESOURCES.getIcon16("actions/object-inverse.png"), this::applyInvert),
                 null,
@@ -666,7 +666,7 @@ public class MaskDrawerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D i
         modifyGroup.addAction(JIPipeDesktopToolBarAction.button("Clear", "Sets the whole mask to zero", JIPipe.RESOURCES.getIcon16("actions/tool_color_eraser.png"), this::clearCurrentMask));
 
         // Import/Export menu
-        JIPipeDesktopToolBar.Group importExportGroup = toolBar.getOrCreateGroup("mask.import-export", "Import/Export", Tier.TERTIARY, 14);
+        JIPipeDesktopToolBar.Group importExportGroup = toolBar.getOrCreateGroup("mask.import-export", "Import/Export", Tier.PRIMARY, 14);
         importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Import mask", "Imports the mask slice from a *.tif file", JIPipe.RESOURCES.getIcon16("actions/document-import.png"), this::importMask));
         importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Export mask", "Exports the mask slice to a *.tif file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportMask));
         importExportGroup.addAction(JIPipeDesktopToolBarAction.button("To ROI", "Exports the mask to the ROI manager", JIPipe.RESOURCES.getIcon16("data-types/roi.png"), this::addToROIManager));

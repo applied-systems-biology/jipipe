@@ -91,11 +91,6 @@ public abstract class MaskDrawer2DTool extends JIPipeDesktopLegacyImageViewerPlu
     }
 
     @Override
-    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
-
-    }
-
-    @Override
     public Icon getPanelIcon() {
         return JIPipe.RESOURCES.getIcon24("actions/configure3.png");
     }

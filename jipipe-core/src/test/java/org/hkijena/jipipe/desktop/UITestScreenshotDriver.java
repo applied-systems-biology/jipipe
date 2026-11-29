@@ -106,6 +106,7 @@ public final class UITestScreenshotDriver {
                 case "core-consumers" -> runCoreConsumersMode(outputDir);
                 case "dock-toolbar" -> runDockToolBarMode(outputDir);
                 case "image-viewer" -> runImageViewerMode(outputDir);
+                case "panel-toolbars" -> runPanelToolBarsMode(outputDir);
                 default -> {
                     System.err.println("Unknown mode: " + mode);
                     exitCode = 2;
@@ -1069,6 +1070,119 @@ public final class UITestScreenshotDriver {
         capture(frameHolder[0], outputDir.resolve("image-viewer-export-menu.png"));
 
         SwingUtilities.invokeAndWait(() -> frameHolder[0].dispose());
+    }
+
+    // ==================================================================
+    // Mode: panel-toolbars (the plugin dock panel toolbars, work item #1400)
+    // ==================================================================
+
+    /**
+     * Renders the real {@code JIPipeDesktopLegacyImageViewer} (same reflection setup as the
+     * image-viewer mode) with the default plugin set plus the Mask drawer, hosted exactly like the
+     * real assemblies: the viewer's toolbar row at NORTH, the viewer inside a
+     * {@link JIPipeDesktopDockPanel} at CENTER, and a status bar at SOUTH. The dock assembly runs
+     * first, then the image (refreshFormPanel registers the plugin panels and hands each panel its
+     * PANEL-mode panel toolbar), then the plugin panels are displayed one after another: the
+     * activation mounts the panel toolbar directly above the panel content, and the main row keeps
+     * only the view and export groups (the plugin groups moved into the panel toolbars). Captures
+     * the ROI panel and the Mask panel, both wide (a wide right dock area, since the panel
+     * toolbars never collapse). The mode boots the JIPipe runtime (settings
+     * singletons, dock shortcut scope) and draws through ImageJ1 (armed by the static initializer).
+     */
+    private static void runPanelToolBarsMode(Path outputDir) throws Exception {
+        JIPipe.ensureInstance();
+        JFrame[] frameHolder = new JFrame[1];
+        JIPipeDesktopDockPanel[] dockHolder = new JIPipeDesktopDockPanel[1];
+
+        SwingUtilities.invokeAndWait(() -> {
+            try {
+                // The viewer and its plugins live in plugins/jipipe-plugin-ij: reflection keeps
+                // this core test tree compile-independent of the plugin module
+                Class<?> viewerClass = Class.forName("org.hkijena.jipipe.plugins.imageviewer.legacy.JIPipeDesktopLegacyImageViewer");
+                List<Class<?>> pluginTypes = new ArrayList<>();
+                for (String pluginClassName : List.of(
+                        "org.hkijena.jipipe.plugins.imageviewer.legacy.plugins2d.CalibrationPlugin2D",
+                        "org.hkijena.jipipe.plugins.imageviewer.legacy.plugins2d.PixelInfoPlugin2D",
+                        "org.hkijena.jipipe.plugins.imageviewer.legacy.plugins2d.LUTManagerPlugin2D",
+                        "org.hkijena.jipipe.plugins.imageviewer.legacy.plugins2d.CompositeManagerPlugin2D",
+                        "org.hkijena.jipipe.plugins.imageviewer.legacy.plugins2d.roimanager.ROIManagerPlugin2D",
+                        "org.hkijena.jipipe.plugins.imageviewer.legacy.plugins2d.maskdrawer.MaskDrawerPlugin2D")) {
+                    pluginTypes.add(Class.forName(pluginClassName));
+                }
+                Object viewer = viewerClass.getConstructor(JIPipeDesktopWorkbench.class, List.class, JIPipeDesktopDataViewer.class, Map.class)
+                        .newInstance(new JIPipeDesktopDummyWorkbench(), pluginTypes, null, new HashMap<>());
+
+                // A small deterministic test image (diagonal gradient)
+                ByteProcessor processor = new ByteProcessor(64, 64);
+                for (int y = 0; y < 64; y++) {
+                    for (int x = 0; x < 64; x++) {
+                        processor.putPixelValue(x, y, (x * 4 + y) % 256);
+                    }
+                }
+                ImagePlus imagePlus = new ImagePlus("Dummy", processor);
+
+                // The real assembly flow: dock and status bar first, then the toolbar, then the
+                // image (refreshFormPanel needs the dock panel and registers the plugin panels
+                // with their panel toolbars)
+                JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+                JIPipeDesktopDockPanel dockPanel = new JIPipeDesktopDockPanel();
+                JToolBar statusBar = new JToolBar();
+                statusBar.setFloatable(false);
+                viewerClass.getMethod("buildDock", JIPipeDesktopDockPanel.class).invoke(viewer, dockPanel);
+                viewerClass.getMethod("buildStatusBar", JToolBar.class).invoke(viewer, statusBar);
+                viewerClass.getMethod("buildToolBar", JIPipeDesktopToolBar.class).invoke(viewer, toolBar);
+                viewerClass.getMethod("setImagePlus", ImagePlus.class).invoke(viewer, imagePlus);
+                toolBar.rebuild();
+                dockPanel.setMainComponent((JComponent) viewer);
+
+                JFrame frame = new JFrame("Panel toolbars screenshot driver");
+                // Undecorated: the X11 peer would paint its title bar over the top of the content
+                // (the frame reports no insets there), which corrupts the printAll capture
+                frame.setUndecorated(true);
+                frame.setLayout(new BorderLayout());
+                frame.add(toolBar, BorderLayout.NORTH);
+                frame.add(dockPanel, BorderLayout.CENTER);
+                frame.add(statusBar, BorderLayout.SOUTH);
+                frame.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+                frame.setLocation(50, 50);
+                frame.setVisible(true);
+                frameHolder[0] = frame;
+                dockHolder[0] = dockPanel;
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        applySizeAndSettle(frameHolder[0], 1750, 700);
+
+        // A wider right dock area: the panel toolbars never collapse (PANEL mode), so the
+        // captures should show as many of the plugin groups as a realistically sized dock fits
+        SwingUtilities.invokeAndWait(() -> dockHolder[0].setRightPanelWidth(900));
+
+        // Display the plugin panels one after another: each activation mounts the panel's panel
+        // toolbar above the panel content (wrapWithPanelToolBar)
+        activateDockPanelByName(dockHolder[0], "2D ROI");
+        applySizeAndSettle(frameHolder[0], 1750, 700);
+        capture(frameHolder[0], outputDir.resolve("panel-toolbars-roi-panel.png"));
+
+        activateDockPanelByName(dockHolder[0], "Settings");
+        applySizeAndSettle(frameHolder[0], 1750, 700);
+        capture(frameHolder[0], outputDir.resolve("panel-toolbars-mask-panel.png"));
+
+        SwingUtilities.invokeAndWait(() -> frameHolder[0].dispose());
+    }
+
+    /**
+     * Activates the dock panel with the given display name (the panels are registered under
+     * implementation IDs; the display name is what the plugin declares).
+     */
+    private static void activateDockPanelByName(JIPipeDesktopDockPanel dockPanel, String name) {
+        for (JIPipeDesktopDockPanel.Panel panel : dockPanel.getPanels().values()) {
+            if (name.equals(panel.getName())) {
+                dockPanel.activatePanel(panel.getId(), true);
+                return;
+            }
+        }
+        throw new IllegalStateException("No dock panel named " + name);
     }
 
     // ==================================================================

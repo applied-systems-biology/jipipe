@@ -320,11 +320,11 @@ public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2
     }
 
     @Override
-    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
+    public void buildPanelToolBar(JIPipeDesktopToolBar toolBar) {
 
-        JIPipeDesktopToolBar.Group selectGroup = toolBar.getOrCreateGroup("tracks.select", "Select", Tier.TERTIARY, 0);
-        JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("tracks.modify", "Modify", Tier.TERTIARY, 1);
-        JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("tracks.measure", "Measure", Tier.TERTIARY, 2);
+        JIPipeDesktopToolBar.Group selectGroup = toolBar.getOrCreateGroup("tracks.select", "Select", Tier.PRIMARY, 0);
+        JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("tracks.modify", "Modify", Tier.PRIMARY, 1);
+        JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("tracks.measure", "Measure", Tier.PRIMARY, 2);
 
         selectGroup.addAction(JIPipeDesktopToolBarAction.button("Select all", "Selects all tracks", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
         selectGroup.addAction(JIPipeDesktopToolBarAction.button("Clear selection", "Deselects all tracks", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
@@ -335,7 +335,7 @@ public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2
         measureGroup.addAction(JIPipeDesktopToolBarAction.button("Measure edges", "Measures the tracks and displays the results as table", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureSelectedEdges));
         measureGroup.addAction(JIPipeDesktopToolBarAction.button("Measure tracks", "Measures the tracks and displays the results as table", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureSelectedTracks));
 
-        JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("tracks.view", "View", Tier.TERTIARY, 3);
+        JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("tracks.view", "View", Tier.PRIMARY, 3);
 
         viewGroup.add(new JIPipeDesktopToolBar.Item(displayTracksViewMenuItem));
 
@@ -391,12 +391,12 @@ public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2
         viewGroup.addAction(JIPipeDesktopToolBarAction.button("More settings ...", "Opens a dialog where all available visualization settings can be changed", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openDrawingSettings));
         viewGroup.addAction(JIPipeDesktopToolBarAction.button("Save settings", "Saves the current settings as default", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveDefaults));
 
-        JIPipeDesktopToolBar.Group fileGroup = toolBar.getOrCreateGroup("tracks.import-export", "Import/Export", Tier.TERTIARY, 4);
+        JIPipeDesktopToolBar.Group fileGroup = toolBar.getOrCreateGroup("tracks.import-export", "Import/Export", Tier.PRIMARY, 4);
 
         fileGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports tracks from a file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importTracksFromFile));
         fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportTracksToFile));
 
-        JIPipeDesktopToolBar.Group toolsGroup = toolBar.getOrCreateGroup("tracks.tools", "Tools", Tier.TERTIARY, 5);
+        JIPipeDesktopToolBar.Group toolsGroup = toolBar.getOrCreateGroup("tracks.tools", "Tools", Tier.PRIMARY, 5);
         toolsGroup.addAction(JIPipeDesktopToolBarAction.button("Track scheme", "Displays the track scheme", TrackMatePlugin.RESOURCES.getIcon16("trackscheme.png"), this::openTrackScheme));
     }
 

@@ -395,10 +395,8 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
         buildViewToolBarGroup(toolBar);
         buildExportToolBarGroup(toolBar);
 
-        // Build plugin toolbars
-        for (JIPipeDesktopLegacyImageViewerPlugin2D plugin : imageViewer.getPlugins2D()) {
-            plugin.buildToolBar(toolBar);
-        }
+        // Plugins no longer contribute groups to the main row (work item #1400): their
+        // operation sets live in the panel toolbars of their dock panels (refreshFormPanel)
     }
 
     private void buildViewToolBarGroup(JIPipeDesktopToolBar toolBar) {
@@ -814,24 +812,28 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
         for (int i = 0; i < plugins2D.size(); i++) {
             JIPipeDesktopLegacyImageViewerPlugin2D plugin = plugins2D.get(i);
             if (plugin.isBuildingCustomPanel()) {
-                currentDockPanel.addDockPanel("CUSTOM__" + DOCK_PANEL_PREFIX + plugin.getPanelName(),
+                String panelId = "CUSTOM__" + DOCK_PANEL_PREFIX + plugin.getPanelName();
+                currentDockPanel.addDockPanel(panelId,
                         plugin.getPanelName(),
                         plugin.getPanelIcon(),
                         plugin.getPanelLocation(),
                         false,
                         i,
                         plugin.buildCustomPanel());
+                registerPanelToolBar(plugin, panelId);
             } else {
-                JIPipeDesktopFormPanel formPanel = currentDockPanel.getPanelComponent(DOCK_PANEL_PREFIX + plugin.getPanelName(), JIPipeDesktopFormPanel.class);
+                String panelId = DOCK_PANEL_PREFIX + plugin.getPanelName();
+                JIPipeDesktopFormPanel formPanel = currentDockPanel.getPanelComponent(panelId, JIPipeDesktopFormPanel.class);
                 if (formPanel == null) {
                     formPanel = new JIPipeDesktopFormPanel(null, JIPipeDesktopFormPanel.WITH_SCROLLING);
-                    currentDockPanel.addDockPanel(DOCK_PANEL_PREFIX + plugin.getPanelName(),
+                    currentDockPanel.addDockPanel(panelId,
                             plugin.getPanelName(),
                             plugin.getPanelIcon(),
                             plugin.getPanelLocation(),
                             false,
                             i,
                             formPanel);
+                    registerPanelToolBar(plugin, panelId);
                 }
                 plugin.buildPanel(formPanel);
             }
@@ -847,6 +849,48 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
                 });
             }
         }
+    }
+
+    /**
+     * Registers the panel toolbar of a plugin on its dock panel (work item #1400): the toolbar is
+     * built once by the plugin ({@link JIPipeDesktopLegacyImageViewerPlugin2D#getPanelToolBar()})
+     * and stored on the panel, so the next display assembly renders it directly above the panel
+     * component. Callers of this method register the panel first (addDockPanel); the registration
+     * runs on every refreshFormPanel, but the toolbar instance is stable, so its groups and toggle
+     * states survive. Plugins without groups (no operation set) stay without a panel toolbar, so
+     * their panels render exactly as before.
+     *
+     * @param plugin  the plugin
+     * @param panelId the ID the plugin's panel was registered under
+     */
+    private void registerPanelToolBar(JIPipeDesktopLegacyImageViewerPlugin2D plugin, String panelId) {
+        JIPipeDesktopToolBar panelToolBar = plugin.getPanelToolBar();
+        if (panelToolBar.getGroups().isEmpty()) {
+            return;
+        }
+        JIPipeDesktopDockPanel.Panel panel = currentDockPanel.getPanels().get(panelId);
+        if (panel != null) {
+            currentDockPanel.setPanelToolBar(panel, panelToolBar);
+        }
+    }
+
+    /**
+     * Displays the dock panel of the plugin with the given panel name (work item #1400): the
+     * plugin's operation groups live in the panel toolbar of its own dock panel, so hosts that
+     * show a plugin-centric dialog (the mask and ROI drawer forms) display the panel to keep the
+     * operations reachable. Plugin panels are registered hidden by {@link #refreshFormPanel()};
+     * activating an unregistered panel name is a no-op, so callers can invoke this method before
+     * the first image was set (the panel then stays hidden until it is registered and activated
+     * again).
+     *
+     * @param panelName the panel name of the plugin ({@code getPanelName()})
+     */
+    public void activatePluginPanel(String panelName) {
+        if (currentDockPanel == null) {
+            return;
+        }
+        currentDockPanel.activatePanel("CUSTOM__" + DOCK_PANEL_PREFIX + panelName, false);
+        currentDockPanel.activatePanel(DOCK_PANEL_PREFIX + panelName, false);
     }
 
     public JSpinner getAnimationFPSControl() {

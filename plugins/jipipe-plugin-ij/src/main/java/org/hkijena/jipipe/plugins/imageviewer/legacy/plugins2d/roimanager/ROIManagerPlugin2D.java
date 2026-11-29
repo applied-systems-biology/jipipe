@@ -393,11 +393,11 @@ public class ROIManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D {
     }
 
     @Override
-    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
+    public void buildPanelToolBar(JIPipeDesktopToolBar toolBar) {
         // Select group
-        JIPipeDesktopToolBar.Group selectGroup = toolBar.getOrCreateGroup("roi2d.select", "Select", Tier.TERTIARY, 0);
-        JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("roi2d.modify", "Modify", Tier.TERTIARY, 1);
-        JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("roi2d.measure", "Measure", Tier.TERTIARY, 2);
+        JIPipeDesktopToolBar.Group selectGroup = toolBar.getOrCreateGroup("roi2d.select", "Select", Tier.PRIMARY, 0);
+        JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("roi2d.modify", "Modify", Tier.PRIMARY, 1);
+        JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("roi2d.measure", "Measure", Tier.PRIMARY, 2);
         {
             ROIPicker2DTool pickerTool = new ROIPicker2DTool(this);
             JIPipeDesktopToolBarAction pickerToggle = JIPipeDesktopToolBarAction.toggle("Pick", "Allows to select ROI via the mouse", JIPipe.RESOURCES.getIcon16("actions/followmouse.png"), false, button -> {
@@ -426,8 +426,8 @@ public class ROIManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D {
         }
 
         // List and view groups
-        JIPipeDesktopToolBar.Group listGroup = toolBar.getOrCreateGroup("roi2d.list", "List", Tier.TERTIARY, 3);
-        JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("roi2d.view", "View", Tier.TERTIARY, 4);
+        JIPipeDesktopToolBar.Group listGroup = toolBar.getOrCreateGroup("roi2d.list", "List", Tier.PRIMARY, 3);
+        JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("roi2d.view", "View", Tier.PRIMARY, 4);
         {
             // List group
             listGroup.addAction(JIPipeDesktopToolBarAction.toggle("Hide invisible", "Show only visible ROI in list", JIPipe.RESOURCES.getIcon16("actions/eye-slash.png"), filterListHideInvisible, (toggle) -> {
@@ -462,7 +462,7 @@ public class ROIManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D {
 
         // Import/Export group
         {
-            JIPipeDesktopToolBar.Group importExportGroup = toolBar.getOrCreateGroup("roi2d.import-export", "Import/Export", Tier.TERTIARY, 5);
+            JIPipeDesktopToolBar.Group importExportGroup = toolBar.getOrCreateGroup("roi2d.import-export", "Import/Export", Tier.PRIMARY, 5);
 
             importExportGroup.addAction(JIPipeDesktopToolBarAction.button("To ROI Manager", "Exports the ROI into the ImageJ ROI manager", JIPipe.RESOURCES.getIcon16("apps/imagej2.png"), this::exportROIsToManager));
 

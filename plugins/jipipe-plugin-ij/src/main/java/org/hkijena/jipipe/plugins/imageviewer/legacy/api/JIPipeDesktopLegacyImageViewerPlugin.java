@@ -29,6 +29,7 @@ import javax.swing.*;
 
 public abstract class JIPipeDesktopLegacyImageViewerPlugin implements JIPipeDesktopWorkbenchAccess, Disposable {
     private final JIPipeDesktopLegacyImageViewer viewerPanel;
+    private JIPipeDesktopToolBar panelToolBar;
 
     public JIPipeDesktopLegacyImageViewerPlugin(JIPipeDesktopLegacyImageViewer viewerPanel) {
         this.viewerPanel = viewerPanel;
@@ -112,11 +113,15 @@ public abstract class JIPipeDesktopLegacyImageViewerPlugin implements JIPipeDesk
     }
 
     /**
-     * Adds the groups of this plugin to the toolbar of the image viewer
+     * Adds the groups of this plugin to the main toolbar of the image viewer. Plugins no longer
+     * contribute operation groups to the main row (work item #1400): their operation sets live in
+     * the panel toolbar of their dock panel ({@link #buildPanelToolBar(JIPipeDesktopToolBar)}).
      *
      * @param toolBar the toolbar
      */
-    public abstract void buildToolBar(JIPipeDesktopToolBar toolBar);
+    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
+
+    }
 
     public abstract void buildDock(JIPipeDesktopDockPanel dockPanel);
 
@@ -136,5 +141,35 @@ public abstract class JIPipeDesktopLegacyImageViewerPlugin implements JIPipeDesk
 
     public boolean isBuildingCustomPanel() {
         return false;
+    }
+
+    /**
+     * Adds the groups of this plugin to its panel toolbar (work item #1400): a PANEL-mode toolbar
+     * that the dock renders directly above the plugin's dock panel. Called once when the toolbar
+     * is first requested, so the implementation must not rely on being repeated. Groups follow the
+     * former ribbon bands (labels keep the band names).
+     *
+     * @param toolBar the panel toolbar
+     */
+    public void buildPanelToolBar(JIPipeDesktopToolBar toolBar) {
+
+    }
+
+    /**
+     * Returns the panel toolbar of this plugin, building it once via
+     * {@link #buildPanelToolBar(JIPipeDesktopToolBar)}. The dock picks the toolbar up when the
+     * plugin's panel is registered (via the dock panel's setPanelToolBar) and renders it above the
+     * panel component; the toolbar itself is stable, so toggle states and the registrations of
+     * canvas tools survive panel re-registrations.
+     *
+     * @return the panel toolbar
+     */
+    public JIPipeDesktopToolBar getPanelToolBar() {
+        if (panelToolBar == null) {
+            panelToolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.PANEL);
+            buildPanelToolBar(panelToolBar);
+            panelToolBar.rebuild();
+        }
+        return panelToolBar;
     }
 }
