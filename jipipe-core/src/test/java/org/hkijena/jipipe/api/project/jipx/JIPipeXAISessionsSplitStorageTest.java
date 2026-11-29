@@ -97,10 +97,64 @@ class JIPipeXAISessionsSplitStorageTest {
                 parts.get(JIPipeAISessionsPart.sessionPartPath("s1")));
         assertEquals(JIPipeAISessionsPart.sessionPartKey("s2"),
                 parts.get(JIPipeAISessionsPart.sessionPartPath("s2")));
+        // The manifest preserves the record list order (s1 before s2, both
+        // at the ai-sessions position): filter by the part-key VALUE (the
+        // parts table maps path to key).
+        List<String> sessionKeyOrder = parts.entrySet().stream()
+                .filter(e -> e.getValue().startsWith(JIPipeAISessionsPart.SESSION_KEY_PREFIX))
+                .map(Map.Entry::getKey)
+                .toList();
+        assertEquals(List.of(JIPipeAISessionsPart.sessionPartPath("s1"),
+                JIPipeAISessionsPart.sessionPartPath("s2")), sessionKeyOrder);
         assertFalse(parts.containsKey(JIPipeAISessionsPart.PART_KEY),
                 "the legacy single-file key must not be written");
         assertFalse(dir.resolve("project/ai-sessions.json").toFile().exists(),
                 "the legacy single-file part must not be written");
+    }
+
+    /**
+     * Two records whose ids sanitize to the same file name (ids differing
+     * only in unsafe characters) cannot coexist: one would silently
+     * overwrite the other. The writer refuses loudly instead (this is a
+     * model bug, not container corruption).
+     */
+    @Test
+    void refusesRecordsWhoseIdsCollideAfterSanitization(@TempDir Path dir) {
+        JIPipeProject project = new JIPipeProject();
+        project.setAiSessions(List.of(record("a/b", "first"), record("a\\b", "second")));
+
+        JIPipeLocalProjectWorkspace workspace = new JIPipeLocalProjectWorkspace(dir, project);
+        assertThrows(IllegalStateException.class,
+                () -> workspace.materializeFromModel(JIPipeProgressInfo.SILENT),
+                "colliding sanitized ids must fail the save, never overwrite a session file");
+    }
+
+    /**
+     * The legacy-file migration deletes exactly the JIPipe-written legacy
+     * part (a manifest-classified file). A foreign file that merely sits at
+     * the same path is unknown content: it is preserved verbatim (the
+     * container's preservation contract).
+     */
+    @Test
+    void preservesForeignFileAtTheLegacyPath(@TempDir Path dir) throws IOException {
+        // Plant a foreign file at the legacy path whose manifest does NOT
+        // classify it as the ai-sessions part (unknown entry instead).
+        Files.createDirectories(dir.resolve("project"));
+        byte[] foreign = "not a session array".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        Files.write(dir.resolve("project/ai-sessions.json"), foreign);
+        StringBuilder manifest = new StringBuilder();
+        manifest.append("{\n  \"format-version\": 1,\n  \"jipipe-version\": \"test\",\n");
+        manifest.append("  \"main-graph\": \"project/graph.json\",\n  \"parts\": {},\n");
+        manifest.append("  \"unknown\": { \"project/ai-sessions.json\": \"unknown\" }\n}");
+        Files.writeString(dir.resolve(JIPipeXManifest.MANIFEST_FILE_NAME), manifest.toString());
+
+        JIPipeProject project = new JIPipeProject();
+        project.setAiSessions(List.of());
+        JIPipeLocalProjectWorkspace workspace = new JIPipeLocalProjectWorkspace(dir, project);
+        workspace.materializeFromModel(JIPipeProgressInfo.SILENT);
+
+        assertArrayEquals(foreign, Files.readAllBytes(dir.resolve("project/ai-sessions.json")),
+                "a foreign file at the legacy path must be preserved, not deleted");
     }
 
     @Test

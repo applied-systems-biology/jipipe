@@ -478,4 +478,77 @@ class JIPipeXProjectReaderTest {
         assertTrue(explanation.contains("ai-sessions"),
                 "the corruption error must name the offending part, got: " + explanation);
     }
+
+    /**
+     * A session file holding the JSON null literal reads as a null record
+     * (Jackson's treeToValue maps null to null): accepting it would put a
+     * null element into the session list and make the next save throw an
+     * NPE. Corruption, not tolerance.
+     */
+    @Test
+    void rejectsNullSessionRecord() throws IOException, URISyntaxException {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        files.put(JIPipeAISessionsPart.sessionPartPath("s1"), "null".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Map<String, String> manifestEntries = new LinkedHashMap<>();
+        manifestEntries.put(JIPipeAISessionsPart.sessionPartPath("s1"),
+                JIPipeAISessionsPart.sessionPartKey("s1"));
+        Path jipx = buildJipxWithExtras(tmp.resolve("sessions-null.jipx"), files, manifestEntries);
+
+        RuntimeException e = assertThrows(RuntimeException.class,
+                () -> new JIPipeXProjectReader().read(jipx,
+                        new UnspecifiedValidationReportContext(), new JIPipeValidationReport(),
+                        new JIPipeNotificationInbox(), JIPipeProgressInfo.SILENT));
+        assertTrue(e instanceof JIPipeValidationRuntimeException,
+                "a null session record must be rejected as corruption");
+    }
+
+    /**
+     * A session record without an id (or with a blank one) has no identity:
+     * the writer would fold every such record into the same "session" file.
+     * Corruption, not tolerance.
+     */
+    @Test
+    void rejectsSessionRecordWithoutId() throws IOException, URISyntaxException {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        files.put(JIPipeAISessionsPart.sessionPartPath("s1"),
+                "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Map<String, String> manifestEntries = new LinkedHashMap<>();
+        manifestEntries.put(JIPipeAISessionsPart.sessionPartPath("s1"),
+                JIPipeAISessionsPart.sessionPartKey("s1"));
+        Path jipx = buildJipxWithExtras(tmp.resolve("sessions-no-id.jipx"), files, manifestEntries);
+
+        RuntimeException e = assertThrows(RuntimeException.class,
+                () -> new JIPipeXProjectReader().read(jipx,
+                        new UnspecifiedValidationReportContext(), new JIPipeValidationReport(),
+                        new JIPipeNotificationInbox(), JIPipeProgressInfo.SILENT));
+        assertTrue(e instanceof JIPipeValidationRuntimeException,
+                "a session record without an id must be rejected as corruption");
+    }
+
+    /**
+     * A legacy array record and a per-session record whose ids sanitize to
+     * the same file name (ids differing only in unsafe characters) cannot
+     * coexist: one would silently overwrite the other on the next save.
+     * Corruption, not tolerance.
+     */
+    @Test
+    void rejectsSessionRecordsWhoseIdsCollide() throws IOException, URISyntaxException {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        files.put("project/ai-sessions.json",
+                JIPipeAISessionsPart.write(List.of(sessionRecord("a/b", "first"))));
+        files.put(JIPipeAISessionsPart.sessionPartPath("a_b"),
+                JIPipeAISessionsPart.writeRecord(sessionRecord("a_b", "second")));
+        Map<String, String> manifestEntries = new LinkedHashMap<>();
+        manifestEntries.put("project/ai-sessions.json", JIPipeAISessionsPart.PART_KEY);
+        manifestEntries.put(JIPipeAISessionsPart.sessionPartPath("a_b"),
+                JIPipeAISessionsPart.sessionPartKey("a_b"));
+        Path jipx = buildJipxWithExtras(tmp.resolve("sessions-collide.jipx"), files, manifestEntries);
+
+        RuntimeException e = assertThrows(RuntimeException.class,
+                () -> new JIPipeXProjectReader().read(jipx,
+                        new UnspecifiedValidationReportContext(), new JIPipeValidationReport(),
+                        new JIPipeNotificationInbox(), JIPipeProgressInfo.SILENT));
+        assertTrue(e instanceof JIPipeValidationRuntimeException,
+                "colliding session ids must be rejected as corruption");
+    }
 }

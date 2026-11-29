@@ -145,16 +145,29 @@ public class JIPipeXProjectReader implements JIPipeProjectReader {
         // corruption errors.
         try {
             List<AcpSessionRecord> aiSessions = new java.util.ArrayList<>();
+            java.util.Set<String> seenSessionIds = new java.util.HashSet<>();
             JsonNode legacyPart = parts.get(JIPipeAISessionsPart.PART_KEY);
             if (legacyPart != null) {
-                aiSessions.addAll(JIPipeAISessionsPart.readFromNode(legacyPart));
+                try {
+                    for (AcpSessionRecord record : JIPipeAISessionsPart.readFromNode(legacyPart)) {
+                        validatedSession(aiSessions, seenSessionIds, record);
+                    }
+                } catch (UncheckedIOException | IllegalArgumentException e) {
+                    throw new JIPipeValidationRuntimeException(e,
+                            "Invalid JIPipe project crate",
+                            "The legacy '" + JIPipeAISessionsPart.PART_KEY + "' part (project/ai-sessions.json) of '"
+                                    + path + "' could not be read: " + e.getMessage(),
+                            "The container may be corrupt or was written by an incompatible tool. " +
+                                    "Please check the file or re-save the project.");
+                }
             }
             for (Map.Entry<String, JsonNode> entry : parts.entrySet()) {
                 if (JIPipeAISessionsPart.recordIdFromSessionKey(entry.getKey()) == null) {
                     continue;
                 }
                 try {
-                    aiSessions.add(JIPipeAISessionsPart.readRecordFromNode(entry.getValue()));
+                    AcpSessionRecord record = JIPipeAISessionsPart.readRecordFromNode(entry.getValue());
+                    validatedSession(aiSessions, seenSessionIds, record);
                 } catch (UncheckedIOException | IllegalArgumentException e) {
                     throw new JIPipeValidationRuntimeException(e,
                             "Invalid JIPipe project crate",
@@ -167,7 +180,8 @@ public class JIPipeXProjectReader implements JIPipeProjectReader {
         } catch (UncheckedIOException | IllegalArgumentException e) {
             throw new JIPipeValidationRuntimeException(e,
                     "Invalid JIPipe project crate",
-                    "The '" + JIPipeAISessionsPart.PART_KEY + "' part of '" + path + "' could not be read: " + e.getMessage(),
+                    "The legacy '" + JIPipeAISessionsPart.PART_KEY + "' part (project/ai-sessions.json) of '"
+                            + path + "' could not be read: " + e.getMessage(),
                     "The container may be corrupt or was written by an incompatible tool. " +
                             "Please check the file or re-save the project.");
         }
@@ -186,5 +200,33 @@ public class JIPipeXProjectReader implements JIPipeProjectReader {
         }
         project.setProjectFile(path);
         return project;
+    }
+
+    /**
+     * Validates one parsed session record and adds it to the target list: a
+     * null record (the JSON null literal) or a record without an id has no
+     * identity, and two records whose ids sanitize to the same file name
+     * (ids differing only in unsafe characters) cannot coexist - the writer
+     * would fold every such record into the same file, so accepting any of
+     * these here makes the next save impossible (or silently loses
+     * sessions). Corruption, not tolerance.
+     *
+     * @param target          the list to add the validated record to
+     * @param seenSessionIds  the sanitized ids collected so far (shared
+     *                        across the container's session parts)
+     * @param record          the parsed record
+     * @throws IllegalArgumentException when the record is null, carries no
+     *                                  usable id, or its id collides with a
+     *                                  previously seen one
+     */
+    private static void validatedSession(List<AcpSessionRecord> target, java.util.Set<String> seenSessionIds,
+                                         AcpSessionRecord record) {
+        if (record == null || record.getId() == null || record.getId().isBlank()) {
+            throw new IllegalArgumentException("the session record is null or carries no usable id");
+        }
+        if (!seenSessionIds.add(JIPipeAISessionsPart.sanitizedId(record.getId()))) {
+            throw new IllegalArgumentException("duplicate session id '" + record.getId() + "'");
+        }
+        target.add(record);
     }
 }

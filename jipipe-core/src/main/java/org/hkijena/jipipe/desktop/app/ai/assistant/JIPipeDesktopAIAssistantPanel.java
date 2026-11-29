@@ -468,11 +468,15 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
 
     /**
      * Deletes a session (the session list's context menu): after a
-     * confirmation, the record is removed from the project, a live runtime
-     * handle is closed (the session may be open in another document tab,
-     * which then shows its closed state), and when the deleted record is
-     * this panel's active one, the active state is reset. The next save
-     * prunes the session's storage file.
+     * confirmation, the record is removed from the project, the session's
+     * runtime handle is closed (the session may be open in another document
+     * tab, which then shows its closed state), and when the deleted record
+     * is this panel's active one, the panel falls back to the session list
+     * card (a full reset, not a ghost chat of a session that no longer
+     * exists). An in-flight turn of the deleted session is cancelled first:
+     * closing the handle alone does not stop the turn, which would keep
+     * streaming into the discarded record. The next save prunes the
+     * session's storage file.
      * <p>
      * Must be called on the EDT.
      *
@@ -486,26 +490,31 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                         "The transcript cannot be recovered.")) {
             return;
         }
-        // Close a live handle BEFORE the record leaves the project: the
-        // handle's close path may still want to look at it.
+        // Close the handle AFTER cancelling its in-flight turn, and BEFORE
+        // the record leaves the project (the close path may still want to
+        // look at it).
         AcpAgentRuntime runtime = workbench.peekAcpAgentRuntime();
         if (runtime != null) {
             AcpSessionManager.AcpSession handle = runtime.getSessions().peekSession(record.getId());
             if (handle != null) {
+                if (handle.isTurnInFlight()) {
+                    handle.cancel();
+                }
                 handle.close();
             }
         }
         List<AcpSessionRecord> sessions = new ArrayList<>(getProject().getAiSessions());
         sessions.removeIf(session -> session.getId().equals(record.getId()));
         getProject().setAiSessions(sessions);
-        if (record.equals(activeRecord)) {
-            // The deleted session is this panel's active one: forget it (the
-            // list card is showing; opening another session re-seeds the state).
-            activeHandle.set(null);
-            activeRecord = null;
-        }
         getDesktopProjectWorkbench().setProjectModified(true);
-        sessionListPanel.refresh();
+        if (record.equals(activeRecord)) {
+            // The deleted session is this panel's active one: fall back to
+            // the session list (the full reset: the header, the ask and
+            // elicitation cards, the busy state).
+            showSessionList();
+        } else {
+            sessionListPanel.refresh();
+        }
     }
 
     /**

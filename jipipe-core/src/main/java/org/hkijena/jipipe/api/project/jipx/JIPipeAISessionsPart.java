@@ -56,10 +56,11 @@ public final class JIPipeAISessionsPart {
     public static final String PART_KEY = "ai-sessions";
 
     /**
-     * The prefix of a per-session part key: {@link #PART_KEY} + a colon +
-     * the session's sanitized record id.
+     * The prefix of a per-session part key. A frozen string literal (the
+     * key is persisted in manifests): do not derive it from other
+     * constants, or a rename would silently change every saved container.
      */
-    public static final String SESSION_KEY_PREFIX = PART_KEY + ":";
+    public static final String SESSION_KEY_PREFIX = "ai-sessions:";
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 

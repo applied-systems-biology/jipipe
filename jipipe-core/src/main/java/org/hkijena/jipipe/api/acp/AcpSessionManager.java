@@ -998,6 +998,10 @@ public class AcpSessionManager {
             connection.getClient().setSessionMode(new AcpSchema.SetSessionModeRequest(sessionId, modeId));
             record.setModeId(modeId);
             modes = withCurrentMode(modes, modeId);
+            // The mode is record metadata: fan it out (the session list
+            // panels re-render their rows from it), like every other
+            // metadata change does.
+            fanOutMetadata(record.getId());
         }
 
         /**
@@ -1017,6 +1021,9 @@ public class AcpSessionManager {
             AcpSchema.SetSessionConfigOptionResponse response = connection.getClient().setSessionConfigOption(
                     AcpSchema.SetSessionConfigOptionRequest.select(sessionId, configId, value));
             configOptions = applyConfigOptions(configOptions, response.configOptions());
+            // The config options are record metadata: fan them out (the
+            // session list panels re-render their rows from it).
+            fanOutMetadata(record.getId());
         }
 
         /**

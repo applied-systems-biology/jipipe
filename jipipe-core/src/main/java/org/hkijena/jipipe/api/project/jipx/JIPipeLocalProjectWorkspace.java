@@ -113,10 +113,23 @@ public class JIPipeLocalProjectWorkspace implements JIPipeProjectWorkspace {
         List<AcpSessionRecord> aiSessions = project.getAiSessions() != null
                 ? project.getAiSessions() : List.of();
         boolean hasAiSessions = !aiSessions.isEmpty();
+        // Two records whose ids sanitize to the same file name (ids differing
+        // only in unsafe characters) cannot coexist: the second write would
+        // silently overwrite the first. This is a model bug, not container
+        // corruption: fail loudly instead.
+        java.util.Set<String> sessionFileNames = new java.util.HashSet<>();
+        for (AcpSessionRecord aiSession : aiSessions) {
+            if (!sessionFileNames.add(JIPipeAISessionsPart.sanitizedId(aiSession.getId()))) {
+                throw new IllegalStateException("Two AI sessions sanitize to the same storage name: '"
+                        + aiSession.getId() + "' (project/ai-sessions/"
+                        + JIPipeAISessionsPart.sanitizedId(aiSession.getId()) + ".json). "
+                        + "The session ids must differ.");
+            }
+        }
         JIPipeXManifest newManifest = JIPipeXManifest.defaultManifest(JIPipe.getJIPipeVersion());
         // Rebuild the parts table in PART_KEYS write order, keeping only the
         // parts that are actually present (the monolith slices plus the
-        // conditional per-session ai-sentries parts).
+        // conditional per-session ai-sessions parts).
         newManifest.getParts().clear();
         for (String partKey : JIPipeProjectParts.PART_KEYS) {
             if (partKey.equals(JIPipeAISessionsPart.PART_KEY)) {
@@ -134,8 +147,15 @@ public class JIPipeLocalProjectWorkspace implements JIPipeProjectWorkspace {
         // carries data/ or custom entries that the current JIPipe does
         // not know. The parts table is the current slice; the unknown map
         // is the union with the existing unknown entries preserved.
+        boolean legacyAiSessionsPartClassified = false;
         try {
             JIPipeXManifest existingManifest = getManifest();
+            // The legacy single-file part is migrated away on save, but only
+            // when the existing manifest classifies the file as OUR part: a
+            // foreign file that merely sits at the same path is unknown
+            // content and is preserved verbatim.
+            legacyAiSessionsPartClassified = JIPipeAISessionsPart.PART_KEY.equals(
+                    existingManifest.getParts().get(defaultPartPath(JIPipeAISessionsPart.PART_KEY)));
             for (Map.Entry<String, String> unknownEntry : existingManifest.getUnknown().entrySet()) {
                 if (!newManifest.getParts().containsKey(unknownEntry.getKey())) {
                     newManifest.getUnknown().put(unknownEntry.getKey(), unknownEntry.getValue());
@@ -165,7 +185,9 @@ public class JIPipeLocalProjectWorkspace implements JIPipeProjectWorkspace {
             Files.write(aiSessionsFile, JIPipeAISessionsPart.writeRecord(aiSession));
             currentSessionFiles.add(aiSessionsFile.getFileName().toString());
         }
-        Files.deleteIfExists(baseDirectory.resolve(defaultPartPath(JIPipeAISessionsPart.PART_KEY)));
+        if (legacyAiSessionsPartClassified) {
+            Files.deleteIfExists(baseDirectory.resolve(defaultPartPath(JIPipeAISessionsPart.PART_KEY)));
+        }
         if (Files.isDirectory(aiSessionsDir)) {
             try (Stream<Path> orphans = Files.list(aiSessionsDir)) {
                 for (Path orphan : orphans

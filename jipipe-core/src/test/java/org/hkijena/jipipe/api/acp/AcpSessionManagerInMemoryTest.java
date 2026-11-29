@@ -213,6 +213,40 @@ class AcpSessionManagerInMemoryTest {
         handle.close();
     }
 
+    /**
+     * A mode or config-option change is record metadata: like every other
+     * metadata change, it must fan out to the metadata consumers (the
+     * session list panels re-render their rows from it).
+     */
+    @Test
+    void modeAndConfigChangesFanOutMetadata(@TempDir Path cwd) {
+        InMemoryTransportPair pair = InMemoryTransportPair.create();
+        AcpSyncAgent agent = AcpAgent.sync(pair.agentTransport())
+                .newSessionHandler(request -> new AcpSchema.NewSessionResponse("mock-session"))
+                .promptHandler((request, ctx) -> AcpSchema.PromptResponse.endTurn())
+                .setSessionModeHandler(request -> new AcpSchema.SetSessionModeResponse())
+                .setSessionConfigOptionHandler(request -> new AcpSchema.SetSessionConfigOptionResponse(List.of()))
+                .build();
+        agent.start();
+        AcpConnection connection = buildConnection(pair);
+        AcpSessionManager mgr = manager(connection, cwd);
+        AcpSessionRecord r = record(cwd, false);
+        AcpSessionManager.AcpSession handle = mgr.open(r);
+
+        List<String> fanOut = new java.util.concurrent.CopyOnWriteArrayList<>();
+        mgr.onMetadataChange(fanOut::add);
+
+        handle.setMode("build");
+        assertTrue(fanOut.contains(r.getId()),
+                "a mode change must fan out metadata, got: " + fanOut);
+
+        handle.setConfigOption("model", "gpt-6.2-astra");
+        assertEquals(2, fanOut.size(),
+                "a config-option change must fan out metadata as well, got: " + fanOut);
+
+        handle.close();
+    }
+
     @Test
     void opensPromptsAndClosesOnTheManager(@TempDir Path cwd) {
         InMemoryTransportPair pair = InMemoryTransportPair.create();
