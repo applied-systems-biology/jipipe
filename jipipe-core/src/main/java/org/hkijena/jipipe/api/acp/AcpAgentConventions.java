@@ -58,6 +58,10 @@ public record AcpAgentConventions(String instructionFile, String skillRoot, Stri
     public static final String CLAUDE_SKILLS = ".claude/skills";
     /** The interop skill root (agentskills.io; Gemini discovers it natively). */
     public static final String AGENTS_SKILLS = ".agents/skills";
+    /** The skill root Kiro CLI discovers natively. */
+    public static final String KIRO_SKILLS = ".kiro/skills";
+    /** The skill root Windsurf discovers natively. */
+    public static final String WINDSURF_SKILLS = ".windsurf/skills";
 
     /** Every convention root in provisioning order. */
     public static final List<String> ALL_SKILL_ROOTS =
@@ -71,6 +75,8 @@ public record AcpAgentConventions(String instructionFile, String skillRoot, Stri
     public static final String GEMINI_ID = "gemini";
     /** The Claude Code (ACP) id the launch registry uses for the bundled distribution. */
     public static final String CLAUDE_REPO_ID = "claude-agent-acp";
+    /** The Kiro CLI registry id. */
+    public static final String KIRO_ID = "kiro";
 
     /** opencode: reads AGENTS.md, discovers skills in .opencode/skills. */
     public static final AcpAgentConventions OPENCODE = new AcpAgentConventions(AGENTS_MD, OPENCODE_SKILLS,
@@ -81,6 +87,12 @@ public record AcpAgentConventions(String instructionFile, String skillRoot, Stri
     /** Gemini: reads AGENTS.md, discovers skills in .agents/skills. */
     public static final AcpAgentConventions GEMINI = new AcpAgentConventions(AGENTS_MD, AGENTS_SKILLS,
             "Your client discovers skills in " + AGENTS_SKILLS + "/; if it does not, use the MCP list_skills tool.");
+    /** Kiro CLI: reads AGENTS.md, discovers skills in .kiro/skills. */
+    public static final AcpAgentConventions KIRO = new AcpAgentConventions(AGENTS_MD, KIRO_SKILLS,
+            "Your client discovers skills in " + KIRO_SKILLS + "/; if it does not, use the MCP list_skills tool.");
+    /** Windsurf: reads AGENTS.md, discovers skills in .windsurf/skills. */
+    public static final AcpAgentConventions WINDSURF = new AcpAgentConventions(AGENTS_MD, WINDSURF_SKILLS,
+            "Your client discovers skills in " + WINDSURF_SKILLS + "/; if it does not, use the MCP list_skills tool.");
     /**
      * The generic fallback for every other agent (including the debug agent
      * and unknown ids): AGENTS.md plus the interop root, with the MCP route as
@@ -117,12 +129,24 @@ public record AcpAgentConventions(String instructionFile, String skillRoot, Stri
                     : id;
             switch (registryId) {
                 case OPENCODE_ID:
+                case "opencode-v2":
                     return OPENCODE;
                 case CLAUDE_ID:
                 case CLAUDE_REPO_ID:
                     return CLAUDE;
                 case GEMINI_ID:
                     return GEMINI;
+                case KIRO_ID:
+                    return KIRO;
+                case "codex-acp":
+                case "cursor":
+                case "github-copilot-cli":
+                case "goose":
+                case "amp-acp":
+                    // These agents read AGENTS.md and discover skills in the
+                    // interop root natively (the agent-skills survey): the
+                    // generic convention IS their convention.
+                    return GENERIC;
                 default:
                     // No registry match (custom or JIPipe-internal id like the
                     // debug agent): fall back to the command basename below.
@@ -140,6 +164,17 @@ public record AcpAgentConventions(String instructionFile, String skillRoot, Stri
                     return CLAUDE;
                 case GEMINI_ID:
                     return GEMINI;
+                case KIRO_ID:
+                case "kiro-cli":
+                    return KIRO;
+                case "windsurf":
+                    return WINDSURF;
+                case "codex":
+                case "cursor":
+                case "goose":
+                case "copilot":
+                case "amp":
+                    return GENERIC;
                 default:
                     break;
             }

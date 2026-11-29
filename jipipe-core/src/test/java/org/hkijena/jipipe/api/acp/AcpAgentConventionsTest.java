@@ -91,9 +91,45 @@ class AcpAgentConventionsTest {
     @Test
     void everyConventionNamesItsDiscoveryRoute() {
         for (AcpAgentConventions c : List.of(AcpAgentConventions.OPENCODE, AcpAgentConventions.CLAUDE,
-                AcpAgentConventions.GEMINI, AcpAgentConventions.GENERIC)) {
+                AcpAgentConventions.GEMINI, AcpAgentConventions.KIRO, AcpAgentConventions.WINDSURF,
+                AcpAgentConventions.GENERIC)) {
             assertFalse(c.discoveryNote().isBlank());
             assertTrue(c.discoveryNote().contains("list_skills"), "the MCP fallback is always named: " + c);
         }
+    }
+
+    @Test
+    void codexCursorCopilotGooseAndAmpGetTheInteropConvention() {
+        for (String id : new String[]{"codex-acp", "cursor", "github-copilot-cli", "goose", "amp-acp"}) {
+            AcpAgentConventions c = AcpAgentConventions.forLaunchConfig(config(id, "/usr/bin/" + id));
+            assertEquals(AcpAgentConventions.GENERIC, c, id);
+        }
+    }
+
+    @Test
+    void interopAgentsResolveByBasenameWhenTheIdIsCustom() {
+        for (String base : new String[]{"codex", "cursor", "goose", "copilot", "amp"}) {
+            AcpAgentConventions c = AcpAgentConventions.forLaunchConfig(config("my-agent", "/opt/" + base));
+            assertEquals(AcpAgentConventions.GENERIC, c, base);
+        }
+    }
+
+    @Test
+    void kiroGetsItsOwnSkillRoot() {
+        assertEquals("AGENTS.md", AcpAgentConventions.forLaunchConfig(config("kiro", "/usr/bin/kiro")).instructionFile());
+        assertEquals(".kiro/skills", AcpAgentConventions.forLaunchConfig(config("kiro", "/usr/bin/kiro")).skillRoot());
+        assertEquals(".kiro/skills", AcpAgentConventions.forLaunchConfig(config("my-kiro", "/opt/kiro-cli")).skillRoot());
+    }
+
+    @Test
+    void windsurfGetsItsOwnSkillRoot() {
+        assertEquals(".windsurf/skills",
+                AcpAgentConventions.forLaunchConfig(config("my-windsurf", "/opt/windsurf")).skillRoot());
+    }
+
+    @Test
+    void legacyOpencodeRegistryIdResolvesToTheOpencodeConvention() {
+        assertEquals(".opencode/skills",
+                AcpAgentConventions.forLaunchConfig(config("opencode-v2", "/usr/bin/opencode")).skillRoot());
     }
 }
