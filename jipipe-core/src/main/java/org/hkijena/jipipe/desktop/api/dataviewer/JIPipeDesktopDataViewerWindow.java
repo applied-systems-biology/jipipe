@@ -25,15 +25,17 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchAccess;
 import org.hkijena.jipipe.desktop.app.commandbar.JIPipeDesktopCommandBar;
+import org.hkijena.jipipe.desktop.app.datatable.JIPipeDesktopDataTableRowJumper;
 import org.hkijena.jipipe.desktop.app.datatracer.JIPipeDesktopDataTracerUI;
 import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRun;
 import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRunSettings;
 import org.hkijena.jipipe.desktop.app.running.JIPipeDesktopRunExecuteUI;
 import org.hkijena.jipipe.desktop.app.running.queue.JIPipeDesktopCompactRunnableQueueButton;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopLargeButtonRibbonAction;
 import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallButtonRibbonAction;
 import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallToggleButtonRibbonAction;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver;
 import org.hkijena.jipipe.desktop.commons.components.window.JIPipeDesktopAlwaysOnTopToggle;
 import org.hkijena.jipipe.plugins.cef.JIPipeCefClientService;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
@@ -78,7 +80,23 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
     private final JIPipeQueuedRunnableExecutor downloaderQueue = new JIPipeQueuedRunnableExecutor("Data download");
 
     private final JIPipeDesktopWorkbench workbench;
+    /**
+     * The ribbon hook (work item #1400): not part of the window layout anymore, but kept
+     * constructed so viewers continue to implement {@code rebuildRibbon(JIPipeDesktopRibbon)}
+     * until task 6 renames the hook. Accessible via {@link #getRibbon()}.
+     */
     private final JIPipeDesktopRibbon ribbon = new JIPipeDesktopRibbon();
+    /**
+     * The adaptive toolbar (work item #1400): the single row of groups where the ribbon was,
+     * rebuilt in {@link #rebuildUI()}.
+     */
+    private final JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar();
+    private final JPanel flexContent = new JPanel(new BorderLayout());
+    /**
+     * The component attached to the content pane's NORTH: the toolbar stacked above the flex
+     * content. The focus view toggle hides this whole wrapper.
+     */
+    private final JPanel topContent = UIUtils.boxVertical(toolBar, flexContent);
     private final JIPipeDesktopDockPanel dockPanel = new JIPipeDesktopDockPanel();
     private final JPanel contentPane = new JPanel(new BorderLayout());
     private final JToolBar staticStatusBar = new JToolBar();
@@ -104,23 +122,28 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
     private int currentDataAnnotationColumn = -1;
     private JIPipeDesktopDataViewer currentDataViewer;
     /**
+     * The Row button of the Data group: a plain position indicator that hosts the row jump
+     * menu of {@link JIPipeDesktopDataTableRowJumper}. Null when the window does not display
+     * a data table. Recreated on every toolbar rebuild.
+     */
+    private JButton rowButton;
+    /**
      * Stable per-window identity used by the automation operations to target a
      * specific viewer window (the viewer_id in their parameters and results).
      */
     private final String id = UUID.randomUUID().toString();
     /**
      * Whether connected AI agents may navigate and close this window. Default off;
-     * the user toggles it via {@link #toggleAgentControl} in the ribbon, and the
+     * the user toggles it via {@link #toggleAgentControl} in the status bar, and the
      * open_data_viewer automation operation turns it on for windows it opens. Plain
      * window state, never persisted.
      */
     private boolean agentControlled;
     /**
-     * The ribbon toggle of {@link #agentControlled}. One instance per window that is
-     * re-added to the Data band on every ribbon rebuild (same pattern as
-     * {@link #toggleAutoRefreshFromCache}).
+     * The status bar toggle of {@link #agentControlled} (icon-only). One instance per window;
+     * added to the static status bar in {@link #initializeStatusBar()}.
      */
-    private final JIPipeDesktopSmallToggleButtonRibbonAction toggleAgentControl;
+    private final JIPipeDesktopToolBarAction toggleAgentControl;
 
     public JIPipeDesktopDataViewerWindow(JIPipeDesktopWorkbench workbench) {
         this.workbench = workbench;
@@ -130,8 +153,7 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
                 refreshFromLocalCache();
             }
         });
-        this.toggleAgentControl = new JIPipeDesktopSmallToggleButtonRibbonAction("Agent control",
-                "Agent control: allow connected AI agents to navigate and close this window",
+        this.toggleAgentControl = JIPipeDesktopToolBarAction.iconToggle("Agent control: allow connected AI agents to navigate and close this window",
                 JIPipe.RESOURCES.getIcon16("actions/ai.png"), agentControlled,
                 (button) -> this.agentControlled = button.isSelected());
         this.refreshFromCacheDebouncer = new StaticDebouncer(1500, this::refreshFromLocalCache);
@@ -188,9 +210,9 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
         setIconImage(UIUtils.getJIPipeIcon128());
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         setContentPane(contentPane);
-        contentPane.add(ribbon, BorderLayout.NORTH);
         dockPanel.setRightPanelWidth(350);
-        contentPane.add(dockPanel, BorderLayout.CENTER);
+        flexContent.add(dockPanel, BorderLayout.CENTER);
+        contentPane.add(topContent, BorderLayout.NORTH);
 
         JPanel statusBar = new JPanel(new BorderLayout());
         statusBar.setOpaque(true);
@@ -226,20 +248,21 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
         staticStatusBar.add(new JIPipeDesktopCompactRunnableQueueButton(getDesktopWorkbench(), downloaderQueue, "actions/view-web-browser-dom-tree.png"));
         staticStatusBar.add(new JIPipeDesktopCompactRunnableQueueButton(getDesktopWorkbench(), "actions/run-build.png"));
         staticStatusBar.addSeparator();
+        staticStatusBar.add(toggleAgentControl.getFirstComponent());
         staticStatusBar.add(toggleFocusView);
         staticStatusBar.add(new JIPipeDesktopAlwaysOnTopToggle(this));
 
-        toggleFocusView.setToolTipText("Hide dock panels and ribbon");
+        toggleFocusView.setToolTipText("Hide dock panels and toolbar");
         toggleFocusView.addActionListener(e -> updateFocusView());
     }
 
     private void updateFocusView() {
         if (toggleFocusView.isSelected()) {
             dockPanel.setHideToolbars(true);
-            ribbon.setVisible(false);
+            topContent.setVisible(false);
         } else {
             dockPanel.setHideToolbars(false);
-            ribbon.setVisible(true);
+            topContent.setVisible(true);
         }
         revalidate();
         repaint(50);
@@ -282,7 +305,7 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
     }
 
     /**
-     * Rebuilds the dock, ribbon, and status bar of the current data viewer
+     * Rebuilds the dock, toolbar, and status bar of the current data viewer
      */
     public void rebuildUI() {
 
@@ -294,10 +317,15 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
         currentDataViewer.preOnDataChanged();
         currentDataViewer.rebuildDock(dockPanel);
 
-        // Update the ribbon
-        rebuildRibbon();
+        // Update the ribbon hook: the ribbon is no longer part of the window layout, but
+        // viewers still populate it via rebuildRibbon(JIPipeDesktopRibbon) until task 6 of
+        // work item #1400 renames the hook
+        ribbon.clear();
         currentDataViewer.rebuildRibbon(ribbon);
         ribbon.rebuildRibbon();
+
+        // Update the toolbar
+        rebuildToolBar();
 
         // Update the status bar
         dynamicStatusBar.removeAll();
@@ -370,47 +398,66 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
         }
     }
 
-    private void rebuildRibbon() {
-        ribbon.clear();
-        JIPipeDesktopRibbon.Task generalTask = ribbon.addTask("General");
+    private void rebuildToolBar() {
+        toolBar.clear();
         if (dataTableBrowser != null) {
-            JIPipeDesktopRibbon.Band dataBand = generalTask.addBand("Data");
+            JIPipeDesktopToolBar.Group data = toolBar.getOrCreateGroup("data", "Data", JIPipeDesktopToolBarSolver.Tier.ANCHOR);
 
             // Browsing through rows
-            dataBand.add(new JIPipeDesktopSmallButtonRibbonAction("Previous",
+            data.addAction(JIPipeDesktopToolBarAction.button("Previous",
                     "Go to the previous data item",
                     JIPipe.RESOURCES.getIcon16("actions/caret-up.png"),
                     this::goToPreviousData));
-            dataBand.add(new JIPipeDesktopSmallButtonRibbonAction(String.format("Row %d/%d", currentDataRow + 1, dataTableInfo.getRowCount()),
-                    "More options",
-                    JIPipe.RESOURCES.getIcon16("actions/object-rows.png")));
-            dataBand.add(new JIPipeDesktopSmallButtonRibbonAction("Next",
+            rowButton = new JButton(String.format("Row %d/%d", currentDataRow + 1, dataTableInfo.getRowCount()));
+            rowButton.setOpaque(false);
+            rowButton.setToolTipText("More options");
+            rowButton.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+            data.add(new JIPipeDesktopToolBar.Item(rowButton));
+            data.addAction(JIPipeDesktopToolBarAction.button("Next",
                     "Go to the next data item",
                     JIPipe.RESOURCES.getIcon16("actions/caret-down.png"),
                     this::goToNextData));
-            dataBand.add(toggleAgentControl);
+        } else {
+            rowButton = null;
         }
         if (isDisplayingLocallyCachedData()) {
-            JIPipeDesktopRibbon.Band cacheBand = generalTask.addBand("Cache");
-            cacheBand.addLargeMenuButton("Update cache", "Updates the cache of the node that generated the data", JIPipe.RESOURCES.getIcon32("actions/database.png"),
+            JIPipeDesktopToolBar.Group cache = toolBar.getOrCreateGroup("cache", "Cache", JIPipeDesktopToolBarSolver.Tier.PRIMARY, 1);
+            cache.addAction(JIPipeDesktopToolBarAction.menuButton("Update cache",
+                    "Updates the cache of the node that generated the data",
+                    JIPipe.RESOURCES.getIcon16("actions/database.png"),
                     UIUtils.createMenuItem("Update cache", "Runs the pipeline up until this algorithm and caches the results. Nothing is written to disk.", JIPipe.RESOURCES.getIcon16("actions/database.png"), this::doLocalUpdateCache),
-                    UIUtils.createMenuItem("Cache intermediate results", "Runs the pipeline up until this algorithm and caches the results (including intermediate results). Nothing is written to disk.", JIPipe.RESOURCES.getIcon16("actions/cache-intermediate-results.png"), this::doLocalUpdateCacheIntermediateResults));
-            cacheBand.addLargeButton("Trace", "Shows all predecessors of this data if available. Requires an unbroken chain of data (i.e. use Cache intermediate results)", JIPipe.RESOURCES.getIcon32("actions/footsteps.png"), this::traceData);
-            cacheBand.add(toggleAutoRefreshFromCache);
-            cacheBand.addSmallButton("Refresh", "Updates the current data with the newest in cache if possible", JIPipe.RESOURCES.getIcon16("actions/view-refresh.png"), this::refreshFromLocalCache);
-
+                    UIUtils.createMenuItem("Cache intermediate results", "Runs the pipeline up until this algorithm and caches the results (including intermediate results). Nothing is written to disk.", JIPipe.RESOURCES.getIcon16("actions/cache-intermediate-results.png"), this::doLocalUpdateCacheIntermediateResults)));
+            cache.addAction(JIPipeDesktopToolBarAction.button("Trace",
+                    "Shows all predecessors of this data if available. Requires an unbroken chain of data (i.e. use Cache intermediate results)",
+                    JIPipe.RESOURCES.getIcon16("actions/footsteps.png"),
+                    this::traceData));
+            cache.addAction(new JIPipeDesktopToolBarAction(toggleAutoRefreshFromCache.getComponents()));
+            cache.addAction(JIPipeDesktopToolBarAction.button("Refresh",
+                    "Updates the current data with the newest in cache if possible",
+                    JIPipe.RESOURCES.getIcon16("actions/view-refresh.png"),
+                    this::refreshFromLocalCache));
         }
         if (dataBrowser != null) {
-            JIPipeDesktopRibbon.Task exportTask = ribbon.addTask("Export");
-            JIPipeDesktopRibbon.Band dataBand = exportTask.addBand("Data");
-            dataBand.add(new JIPipeDesktopLargeButtonRibbonAction("As files", "Exports the data as file(s) according to a custom-set name", JIPipe.RESOURCES.getIcon32("actions/document-export.png"), this::exportAsFilesCustom));
-            dataBand.add(new JIPipeDesktopLargeButtonRibbonAction("Into directory", "Exports the data as file(s) into a directory using JIPipe's standard naming", JIPipe.RESOURCES.getIcon32("actions/folder-new.png"), this::exportAsFilesIntoDirectory));
+            List<Component> exportItems = new ArrayList<>();
+            exportItems.add(UIUtils.createMenuItem("As files", "Exports the data as file(s) according to a custom-set name", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportAsFilesCustom));
+            exportItems.add(UIUtils.createMenuItem("Into directory", "Exports the data as file(s) into a directory using JIPipe's standard naming", JIPipe.RESOURCES.getIcon16("actions/folder-new.png"), this::exportAsFilesIntoDirectory));
             if (dataTableBrowser != null) {
-                JIPipeDesktopRibbon.Band tableBand = exportTask.addBand("Data table (" + StringUtils.formatPluralS(dataTableInfo.getRowCount(), "row") + ")");
-                tableBand.add(new JIPipeDesktopLargeButtonRibbonAction("As *.zip", "Exports the data table into a *.zip file", JIPipe.RESOURCES.getIcon32("actions/document-export.png"), this::exportDataTableToZip));
-                tableBand.add(new JIPipeDesktopLargeButtonRibbonAction("Into directory", "Exports the data as file(s) into a directory using JIPipe's standard naming", JIPipe.RESOURCES.getIcon32("actions/folder-new.png"), this::exportDataTableToFolder));
+                exportItems.add(null);
+                exportItems.add(UIUtils.createMenuItem("As *.zip", "Exports the data table into a *.zip file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportDataTableToZip));
+                exportItems.add(UIUtils.createMenuItem("Into directory", "Exports the data as file(s) into a directory using JIPipe's standard naming", JIPipe.RESOURCES.getIcon16("actions/folder-new.png"), this::exportDataTableToFolder));
             }
+            toolBar.getOrCreateGroup("export", "Export", JIPipeDesktopToolBarSolver.Tier.SECONDARY, 2)
+                    .addAction(JIPipeDesktopToolBarAction.menuButton("Export",
+                            "Exports the displayed data",
+                            JIPipe.RESOURCES.getIcon16("actions/document-export.png"),
+                            exportItems.toArray(new Component[0])));
         }
+
+        // The viewer hook contributes no toolbar items yet: viewers still implement
+        // rebuildRibbon (task 6 renames the hook), so this pilot shows the window-level
+        // groups only
+        toolBar.rebuild();
+        new JIPipeDesktopDataTableRowJumper().install(this);
     }
 
     private void traceData() {
@@ -582,6 +629,31 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
         return dockPanel;
     }
 
+    /**
+     * @return The adaptive toolbar of this window (work item #1400)
+     */
+    public JIPipeDesktopToolBar getToolBar() {
+        return toolBar;
+    }
+
+    /**
+     * @return The Row button of the Data group: a plain position indicator that hosts the row
+     * jump menu, or null when the window does not display a data table
+     */
+    public JButton getRowButton() {
+        return rowButton;
+    }
+
+    /**
+     * Navigates this window to a zero-based data table row. Delegates to the 1-based
+     * {@link #navigateToRow(int)}.
+     *
+     * @param zeroBasedIndex the zero-based row index
+     */
+    public void goToDataRow(int zeroBasedIndex) {
+        navigateToRow(zeroBasedIndex + 1);
+    }
+
     private void goToNextData() {
         if (dataTableInfo != null) {
             goToRow((currentDataRow + 1) % dataTableInfo.getRowCount(), currentDataAnnotationColumn, false);
@@ -636,11 +708,14 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
 
     /**
      * Sets whether connected AI agents may navigate and close this window. Keeps the
-     * ribbon toggle in sync (the toggle is shown once the window displays a data table).
+     * status bar toggle in sync.
      */
     public void setAgentControlled(boolean agentControlled) {
         this.agentControlled = agentControlled;
-        toggleAgentControl.getButton().setSelected(agentControlled);
+        Object button = toggleAgentControl.getFirstComponent();
+        if (button instanceof JToggleButton) {
+            ((JToggleButton) button).setSelected(agentControlled);
+        }
     }
 
     /**

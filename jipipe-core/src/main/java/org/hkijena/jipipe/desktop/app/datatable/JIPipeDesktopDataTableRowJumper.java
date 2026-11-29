@@ -122,15 +122,18 @@ public class JIPipeDesktopDataTableRowJumper {
     }
 
     /**
-     * Installs the row jump menu on the window's Row button. The window does not expose its Row
-     * button yet (work item #1400, task 5 adds {@code getRowButton()} and hosts the jumper at the
-     * end of its toolbar rebuild), so this method currently finds no button and does nothing.
+     * Installs the row jump menu on the window's Row button. The window hosts the jumper at
+     * the end of its toolbar rebuild. When the window displays no data table, it has no Row
+     * button and this method does nothing.
      *
      * @param window the data viewer window
      */
     public void install(JIPipeDesktopDataViewerWindow window) {
-        // Task 5 provides JIPipeDesktopDataViewerWindow.getRowButton(); until then there is no
-        // button to attach to. Task 5 calls install(window, rowButton) directly.
+        this.window = window;
+        JButton rowButton = window.getRowButton();
+        if (rowButton != null) {
+            install(window, rowButton);
+        }
     }
 
     /**
@@ -290,10 +293,11 @@ public class JIPipeDesktopDataTableRowJumper {
     }
 
     /**
-     * Returns whether the displayed table may be jumped to. An output slot must still belong to
-     * its node's output slots. Tables that are no output slot carry no slot reference; the window
-     * cannot reach their node from its public surface, so they are listed unguarded (task 5 wires
-     * the full slot guard when it hosts the jumper).
+     * Returns whether the displayed table may be jumped to. Only output slots that still
+     * belong to their node's output slots are jumpable. Tables without a slot identity (plain
+     * tables) carry no liveness the window could verify, so they are not jumpable: the menu
+     * shows the single disabled "No rows" item (the spec: when the slot no longer belongs to
+     * the node/graph, the menu shows No rows and clicking a row is a no-op).
      *
      * @param table the data table
      * @return true when the table is jumpable
@@ -303,16 +307,16 @@ public class JIPipeDesktopDataTableRowJumper {
             JIPipeOutputDataSlot slot = (JIPipeOutputDataSlot) table;
             return findOutputSlotIndex(slot.getNode(), slot) >= 0;
         }
-        return true;
+        return false;
     }
 
     /**
-     * Jumps to the zero-based row. The window's public navigation entry point is 1-based; task 5
-     * adds {@code goToDataRow(int)} and hosts the jumper, which then replaces this delegation.
+     * Jumps to the zero-based row via the window's zero-based navigation entry point
+     * {@link JIPipeDesktopDataViewerWindow#goToDataRow(int)}.
      *
      * @param row the zero-based row index
      */
     private void jumpToRow(int row) {
-        window.navigateToRow(row + 1);
+        window.goToDataRow(row);
     }
 }
