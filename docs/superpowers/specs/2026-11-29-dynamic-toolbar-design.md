@@ -244,6 +244,35 @@ collapse first.
 - The cache browser's "Attach to AI chat" stays in the Results panel toolbar (icon already
   fixed to `mail-attachment.png`).
 
+### Eye-verification rulings (2026-11-29, binding amendments)
+
+The first by-eye pass on the pilot produced these rulings; they amend everything above:
+
+1. **Selection components disassemble in popups.** A `JComboBox` item never renders as-is
+   inside a collapsed-menu popup or the drawer (the combo's own dropdown floats detached and
+   is unusable). It renders as a submenu headed by its accessible purpose, with one
+   selectable row per combo element mirroring the current selection; picking a row sets the
+   combo's selected item and fires its listeners. This applies everywhere popups mirror live
+   components.
+2. **Cache browser slimming.** The "Data slot" label before the slot combo is removed (the
+   combo and its functionality stay). The flat cache import/export buttons are named
+   "Import cache" and "Export cache" so they cannot be mistaken for a second "Export" of the
+   shared menu. "Clear all" and "Clear outdated" move into their own low-tier group so the
+   slot combo survives narrowing longer.
+3. **Bottom toolbar under data tables.** The extended data table UI's bottom info row (the
+   "N rows" label) becomes a bottom toolbar: the info label plus the preview state controls
+   ("Enable previews" toggle, "Size" control) and other table-state controls. These leave the
+   main row's Table group, which keeps the actions (Open as tab, Filter, Fit columns,
+   Compact columns).
+4. **The table editor migrates in this change** (pulled forward from stage 3): its ribbon
+   tasks become toolbar groups, the data viewer window hosts them on the main row, the
+   standalone editor window hosts its own toolbar, and the interim visible ribbons of the
+   results-table and table-column viewers are removed.
+5. **Stages 3, 4, and 5 land in this same change.** No intermediate state ships: the ribbon
+   package is deleted, the remaining core windows and plugin viewers migrate, and plugin
+   domain operation sets move into dock panel toolbars before this branch is considered for
+   merge.
+
 ### Migration order (staged; every stage compiles and runs)
 
 1. New component, pure layout solver, solver unit tests. No consumer changes yet.
