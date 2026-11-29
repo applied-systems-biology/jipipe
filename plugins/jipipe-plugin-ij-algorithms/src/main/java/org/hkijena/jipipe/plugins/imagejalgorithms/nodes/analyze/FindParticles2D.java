@@ -376,7 +376,11 @@ public class FindParticles2D extends JIPipeSimpleIteratingAlgorithm {
 
     }
 
-    @SetJIPipeDocumentation(name = "Black background", description = "If enabled, the background is assumed to be black. If disabled, black pixels are extracted as ROI.")
+    @SetJIPipeDocumentation(name = "Black background", description = "Defines the particle polarity of the input mask. " +
+            "If enabled, particles are WHITE pixels on a black background (extract the bright regions). " +
+            "If disabled, particles are BLACK pixels on a bright background (extract the dark regions). " +
+            "Set this to match the output of the preceding threshold node: for example, Auto threshold with " +
+            "'dark background' disabled produces a mask with black particles, so disable this option as well.")
     @JIPipeParameter("black-background")
     public boolean isBlackBackground() {
         return blackBackground;

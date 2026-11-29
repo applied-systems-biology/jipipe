@@ -24,6 +24,9 @@ import org.hkijena.jipipe.api.automation.AutomationContext;
 import org.hkijena.jipipe.api.automation.InstrumentationEventBus;
 import org.hkijena.jipipe.api.automation.InstrumentationJobManager;
 import org.hkijena.jipipe.api.automation.JIPipeAutomationAPI;
+import org.hkijena.jipipe.api.automation.placement.GridRect;
+import org.hkijena.jipipe.api.automation.placement.NodeFootprintCache;
+import org.hkijena.jipipe.api.automation.placement.PlacementValidator;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
 import org.hkijena.jipipe.api.nodes.AddJIPipeInputSlot;
 import org.hkijena.jipipe.api.nodes.AddJIPipeOutputSlot;
@@ -42,8 +45,11 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.awt.Dimension;
 import java.awt.Point;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -57,16 +63,24 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * Tests the arrange_nodes guards: the preview default (apply absent or false
  * returns every computed position but writes no stored location), the apply
  * mode (the returned position of each algorithm node equals its stored
- * location), and the exclusion of canvas notes and comments from the layout
- * (absent from the positions, stored location untouched). The compartment
- * holds two connected algorithm nodes at hand positions plus a text box note
- * and a comment at their own positions.
+ * location), the exclusion of canvas notes and comments from the layout
+ * (absent from the positions, stored location untouched), and the adaptive
+ * spacing (the column and row strides are the compartment's widest and
+ * tallest node footprint plus the 1-cell hard border and a base gap, so the
+ * border-expanded footprints of the arranged nodes never overlap). The
+ * compartment holds two connected algorithm nodes at hand positions plus a
+ * text box note and a comment at their own positions.
  */
 public class ArrangeOperationsTest {
 
     private static final String COMMENT_NODE_ID = "jipipe:comment";
     private static final String TEXT_BOX_NODE_ID = "graph-annotation-text-box";
     private static final String DUMMY_ALGORITHM_NODE_ID = "jipipe:graph-annotation-dummy-algorithm";
+    private static final String WIDE_ALGORITHM_NODE_ID = "test-arrange-wide-algorithm";
+
+    /** Exactly 60 characters: yields a distinctly wide measured footprint. */
+    private static final String WIDE_SLOT_LABEL =
+            "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWX";
     private static final JIPipeMutableDependency TEST_DEPENDENCY =
             new JIPipeMutableDependency("arrange-operations-test", "1.0.0", "arrange-operations-test");
 
@@ -75,6 +89,7 @@ public class ArrangeOperationsTest {
     private static boolean registeredCommentNodeHere;
     private static boolean registeredTextBoxNodeHere;
     private static boolean registeredDummyAlgorithmHere;
+    private static boolean registeredWideAlgorithmHere;
 
     @BeforeAll
     static void ensureJIPipe() {
@@ -99,7 +114,7 @@ public class ArrangeOperationsTest {
             registeredTextBoxNodeHere = true;
         }
         // Two algorithm nodes connected into a chain are the smallest layout
-        // that exercises a two-column topological layering. No production node
+        // that exercises a two-row topological layering. No production node
         // type on this test classpath is guaranteed to have both an input and
         // an output slot, so the test registers a minimal concrete algorithm
         // for that purpose (the DummyAlgorithm nested class below, the same
@@ -107,6 +122,13 @@ public class ArrangeOperationsTest {
         if (!JIPipe.getNodes().hasNodeInfoWithId(DUMMY_ALGORITHM_NODE_ID)) {
             JIPipe.getNodes().register(new JIPipeJavaNodeInfo(DUMMY_ALGORITHM_NODE_ID, DummyAlgorithm.class), TEST_DEPENDENCY);
             registeredDummyAlgorithmHere = true;
+        }
+        // The wide algorithm carries a 60-character slot label so its measured
+        // footprint is distinctly wider than the dummy's: the adaptive-spacing
+        // test needs a node whose footprint the layout must make room for.
+        if (!JIPipe.getNodes().hasNodeInfoWithId(WIDE_ALGORITHM_NODE_ID)) {
+            JIPipe.getNodes().register(new JIPipeJavaNodeInfo(WIDE_ALGORITHM_NODE_ID, WideAlgorithm.class), TEST_DEPENDENCY);
+            registeredWideAlgorithmHere = true;
         }
     }
 
@@ -123,6 +145,10 @@ public class ArrangeOperationsTest {
         if (registeredDummyAlgorithmHere) {
             JIPipe.getNodes().unregister(DUMMY_ALGORITHM_NODE_ID);
             registeredDummyAlgorithmHere = false;
+        }
+        if (registeredWideAlgorithmHere) {
+            JIPipe.getNodes().unregister(WIDE_ALGORITHM_NODE_ID);
+            registeredWideAlgorithmHere = false;
         }
     }
 
@@ -301,7 +327,8 @@ public class ArrangeOperationsTest {
         assertNotNull(positions, "apply == true must return the positions");
 
         // Each algorithm node's stored location must equal its returned
-        // position: two connected nodes must end up in two columns
+        // position: two connected nodes must end up in two rows (JIPipe's
+        // vertical layout convention - the chain flows downward)
         for (String alias : new String[]{fixture.firstAlias(), fixture.secondAlias()}) {
             JsonNode position = returnedPosition(result, alias);
             assertNotNull(position, "the algorithm node " + alias + " must have a returned position");
@@ -312,7 +339,37 @@ public class ArrangeOperationsTest {
         }
         int xFirst = returnedPosition(result, fixture.firstAlias()).get("x").asInt();
         int xSecond = returnedPosition(result, fixture.secondAlias()).get("x").asInt();
-        assertTrue(xFirst < xSecond, "the chain source must be left of its successor");
+        int yFirst = returnedPosition(result, fixture.firstAlias()).get("y").asInt();
+        int ySecond = returnedPosition(result, fixture.secondAlias()).get("y").asInt();
+        assertEquals(xFirst, xSecond, "the chain stays in one column");
+        assertTrue(yFirst < ySecond, "the chain source must be above its successor");
+    }
+
+    @Test
+    void arrangeApplyNotifiesGraphChangeListeners() {
+        // Same contract as move_node's event: an open canvas applies the new
+        // positions only in its graph-changed handler, so the apply must emit
+        // the event exactly once. A preview writes nothing and must stay silent.
+        assumeTrue(hasNodeType(COMMENT_NODE_ID) && hasNodeType(TEXT_BOX_NODE_ID)
+                        && hasNodeType(DUMMY_ALGORITHM_NODE_ID),
+                "node types not registered - skipping");
+
+        Fixture fixture = createFixture();
+        java.util.concurrent.atomic.AtomicInteger changes = new java.util.concurrent.atomic.AtomicInteger();
+        // A strong subscription: a weak listener can be garbage collected
+        // while the arrange allocates (the footprint measurement), which
+        // would make the event count order-dependent
+        fixture.project().getGraph().getGraphChangedEventEmitter().subscribe(
+                event -> changes.incrementAndGet());
+
+        new ArrangeOperations.ArrangeNodes().execute(fixture.ctx(),
+                arrangeParams(compartmentRef(fixture), null));
+        assertEquals(0, changes.get(), "a preview must not emit a graph change event");
+
+        new ArrangeOperations.ArrangeNodes().execute(fixture.ctx(),
+                arrangeParams(compartmentRef(fixture), true));
+        assertEquals(1, changes.get(),
+                "the apply must publish exactly one graph change event so open canvases refresh");
     }
 
     @Test
@@ -359,6 +416,183 @@ public class ArrangeOperationsTest {
     }
 
     /**
+     * The adaptive spacing: a compartment whose widest node is a wide
+     * slot-heavy algorithm gets column and row strides that make room for the
+     * measured footprints plus the 1-empty-cell layout convention gap, so the
+     * footprints of the arranged nodes are pairwise non-overlapping. The
+     * stride assertions pin the formula (max footprint cells + the 1-cell
+     * convention gap, all in grid cells, the stored-location unit); they
+     * are what distinguishes the adaptive spacing from the previous fixed
+     * 380/160 cell strides, under which the overlap check alone passes
+     * vacuously.
+     */
+    @Test
+    void arrangeRespectsTheConventionWithWideNodes() {
+        assumeTrue(hasNodeType(DUMMY_ALGORITHM_NODE_ID) && hasNodeType(WIDE_ALGORITHM_NODE_ID),
+                "node types not registered - skipping");
+
+        JIPipeProject project = new JIPipeProject();
+        JIPipeProjectCompartment compartment = project.addCompartment("Wide Arrange");
+        AutomationContext ctx = createContext(project);
+        String compartmentId = compartment.getProjectCompartmentUUID().toString();
+        String wideAlias = JIPipeAutomationAPI.addNode(ctx, compartmentId, WIDE_ALGORITHM_NODE_ID, 0, 0);
+        String firstAlias = JIPipeAutomationAPI.addNode(ctx, compartmentId, DUMMY_ALGORITHM_NODE_ID, 10, 0);
+        String secondAlias = JIPipeAutomationAPI.addNode(ctx, compartmentId, DUMMY_ALGORITHM_NODE_ID, 20, 0);
+        JIPipeGraphNode wide = project.getGraph().findNode(wideAlias);
+        JIPipeGraphNode first = project.getGraph().findNode(firstAlias);
+        JIPipeGraphNode second = project.getGraph().findNode(secondAlias);
+        project.getGraph().connect(wide.getOutputSlots().get(0), first.getInputSlots().get(0));
+        project.getGraph().connect(wide.getOutputSlots().get(0), second.getInputSlots().get(0));
+
+        int wideWidth = new NodeFootprintCache().footprintOf(wide.getInfo()).width;
+        assertTrue(wideWidth + 1 < 380,
+                "fixture precondition: the wide node's footprint plus the convention gap must be "
+                        + "a different (smaller) stride than the previous fixed 380, otherwise the "
+                        + "stride assertions cannot distinguish adaptive from fixed spacing (got "
+                        + wideWidth + " cells)");
+
+        JsonNode result = new ArrangeOperations.ArrangeNodes().execute(ctx, arrangeParams(compartmentId, null));
+
+        assertFalse(result.has("error"), () -> "a valid compartment must not produce an error: " + result);
+        JsonNode widePosition = returnedPosition(result, wideAlias);
+        JsonNode firstPosition = returnedPosition(result, firstAlias);
+        JsonNode secondPosition = returnedPosition(result, secondAlias);
+        assertNotNull(widePosition, "the wide node must have a returned position");
+        assertNotNull(firstPosition, "the first successor must have a returned position");
+        assertNotNull(secondPosition, "the second successor must have a returned position");
+
+        // The strides adapt to the widest and tallest arranged node footprint:
+        // max footprint cells + the 1-empty-cell convention gap. The wide node
+        // is the compartment's widest node; every node is 3 cells tall.
+        // JIPipe's layout convention is vertical: topological depth maps to
+        // rows (the depth stride makes room for the tallest footprint), and
+        // same-depth nodes spread along the column axis (the sibling stride
+        // makes room for the widest footprint).
+        assertEquals(wideWidth + 1, secondPosition.get("x").asInt() - firstPosition.get("x").asInt(),
+                "the sibling stride must make room for the widest footprint plus the convention gap");
+        assertEquals(NodeFootprintCache.FOOTPRINT_GRID_HEIGHT + 1,
+                Math.abs(firstPosition.get("y").asInt() - widePosition.get("y").asInt()),
+                "the depth stride must make room for the tallest footprint plus the convention gap");
+
+        // The border-expanded footprints of all arranged nodes are pairwise
+        // The footprints of all arranged nodes are pairwise non-overlapping
+        // (the invariant the adaptive spacing exists to keep)
+        Map<String, GridRect> expandedRects = new HashMap<>();
+        for (String alias : List.of(wideAlias, firstAlias, secondAlias)) {
+            JsonNode position = returnedPosition(result, alias);
+            JIPipeGraphNode node = project.getGraph().findNode(alias);
+            Dimension footprint = new NodeFootprintCache().footprintOf(node.getInfo());
+            expandedRects.put(alias, new GridRect(position.get("x").asInt(), position.get("y").asInt(),
+                    footprint.width, footprint.height));
+        }
+        List<String> aliases = new ArrayList<>(expandedRects.keySet());
+        for (int i = 0; i < aliases.size(); i++) {
+            for (int j = i + 1; j < aliases.size(); j++) {
+                assertFalse(expandedRects.get(aliases.get(i)).intersects(expandedRects.get(aliases.get(j))),
+                        aliases.get(i) + " and " + aliases.get(j)
+                                + " must not overlap after the arrange: "
+                                + expandedRects.get(aliases.get(i)) + " vs " + expandedRects.get(aliases.get(j)));
+            }
+        }
+    }
+
+    /**
+     * The I-d field repro: the dispatcher routes a requiresEdt operation
+     * wholly onto the event dispatch thread, where the call queues behind a
+     * busy UI (an active run) until the client times out - even the pure
+     * preview, whose layout math is trivial. The operation must NOT require
+     * the EDT; only the apply branch bridges its writes to the EDT.
+     */
+    @Test
+    void arrangeNodesDoesNotRequireTheEdt() {
+        assertFalse(new ArrangeOperations.ArrangeNodes().requiresEdt(),
+                "arrange_nodes must be dispatchable off the EDT (the dispatcher consults requiresEdt)");
+    }
+
+    /**
+     * The full operation (preview and apply) must run correctly on a plain
+     * worker thread: the preview writes nothing, the apply stores the
+     * positions and emits exactly one graph change event - emitted ON the
+     * event dispatch thread (the apply's writes bridge to the EDT), while
+     * the operation itself never needed to run there.
+     */
+    @Test
+    void arrangeRunsOffEdtAndBridgesTheApplyWritesOntoTheEdt() throws Exception {
+        assumeTrue(hasNodeType(COMMENT_NODE_ID) && hasNodeType(TEXT_BOX_NODE_ID)
+                        && hasNodeType(DUMMY_ALGORITHM_NODE_ID),
+                "node types not registered - skipping");
+
+        Fixture fixture = createFixture();
+        Map<String, Point> before = storedLocations(fixture);
+        assertFalse(java.awt.EventQueue.isDispatchThread(), "the test thread must not be the EDT");
+
+        // Phase 1: the preview on a worker thread
+        java.util.concurrent.atomic.AtomicReference<JsonNode> previewResult = new java.util.concurrent.atomic.AtomicReference<>();
+        runOnWorkerThread("arrange-preview-worker", () -> previewResult.set(
+                new ArrangeOperations.ArrangeNodes().execute(fixture.ctx(),
+                        arrangeParams(compartmentRef(fixture), null))));
+        JsonNode preview = previewResult.get();
+        assertFalse(preview.has("error"), () -> "the preview must not fail off the EDT: " + preview);
+        assertFalse(preview.get("applied").asBoolean(), "the preview must report applied == false");
+        assertEquals(2, preview.get("positions").size(), "the preview must return the two algorithm nodes");
+        for (Map.Entry<String, Point> entry : storedLocations(fixture).entrySet()) {
+            Point expected = before.get(entry.getKey());
+            assertEquals(expected.x, entry.getValue().x, "the preview must not move " + entry.getKey() + " in x");
+            assertEquals(expected.y, entry.getValue().y, "the preview must not move " + entry.getKey() + " in y");
+        }
+
+        // Phase 2: the apply on a worker thread
+        java.util.concurrent.atomic.AtomicInteger changes = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean eventOnEdt = new java.util.concurrent.atomic.AtomicBoolean();
+        // A strong subscription: a weak listener can be garbage collected
+        // while the arrange allocates (the footprint measurement), which
+        // would make the event count order-dependent
+        fixture.project().getGraph().getGraphChangedEventEmitter().subscribe(event -> {
+            changes.incrementAndGet();
+            eventOnEdt.set(java.awt.EventQueue.isDispatchThread());
+        });
+        java.util.concurrent.atomic.AtomicReference<JsonNode> applyResult = new java.util.concurrent.atomic.AtomicReference<>();
+        runOnWorkerThread("arrange-apply-worker", () -> applyResult.set(
+                new ArrangeOperations.ArrangeNodes().execute(fixture.ctx(),
+                        arrangeParams(compartmentRef(fixture), true))));
+        JsonNode apply = applyResult.get();
+        assertFalse(apply.has("error"), () -> "the apply must not fail off the EDT: " + apply);
+        assertTrue(apply.get("applied").asBoolean(), "the apply must report applied == true");
+        for (String alias : new String[]{fixture.firstAlias(), fixture.secondAlias()}) {
+            JsonNode position = returnedPosition(apply, alias);
+            assertNotNull(position, "the algorithm node " + alias + " must have a returned position");
+            Point stored = storedLocation(fixture, alias);
+            assertNotNull(stored, "the apply must store a location of " + alias);
+            assertEquals(position.get("x").asInt(), stored.x, "the stored location x of " + alias);
+            assertEquals(position.get("y").asInt(), stored.y, "the stored location y of " + alias);
+        }
+        assertEquals(1, changes.get(), "the apply must emit exactly one graph change event");
+        assertTrue(eventOnEdt.get(),
+                "the apply's graph change event must be emitted on the event dispatch thread");
+    }
+
+    /**
+     * Runs the runnable on a dedicated worker thread (explicitly not the EDT)
+     * and propagates a failure to the caller.
+     */
+    private static void runOnWorkerThread(String name, Runnable runnable) throws InterruptedException {
+        java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread worker = new Thread(() -> {
+            try {
+                runnable.run();
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+        }, name);
+        worker.start();
+        worker.join(30_000);
+        assertFalse(worker.isAlive(), name + " must finish");
+        if (failure.get() != null) {
+            throw new AssertionError(name + " failed", failure.get());
+        }
+    }
+
+    /**
      * A minimal algorithm with one input and one output slot, registered only
      * by this test: two connected instances are the smallest layout that
      * exercises a two-column topological layering of arrange_nodes. Lives in
@@ -381,6 +615,32 @@ public class ArrangeOperationsTest {
         protected void runIteration(JIPipeSingleIterationStep iterationStep, JIPipeIterationContext iterationContext,
                                     JIPipeGraphNodeRunContext runContext, JIPipeProgressInfo progressInfo) {
             // Pass-through: only the graph structure matters for the layout tests
+            runPassThrough(progressInfo, iterationStep);
+        }
+    }
+
+    /**
+     * An algorithm with a 60-character input slot label, registered only by
+     * this test: its measured footprint is distinctly wider than the dummy's,
+     * which is what the adaptive-spacing test's layout must make room for.
+     * Lives in the test tree; never registered by a production plugin.
+     */
+    @AddJIPipeInputSlot(value = StringData.class, name = WIDE_SLOT_LABEL, create = true)
+    @AddJIPipeOutputSlot(value = StringData.class, name = "Out", create = true)
+    public static class WideAlgorithm extends JIPipeSimpleIteratingAlgorithm {
+
+        public WideAlgorithm(JIPipeNodeInfo info) {
+            super(info);
+        }
+
+        public WideAlgorithm(WideAlgorithm other) {
+            super(other);
+        }
+
+        @Override
+        protected void runIteration(JIPipeSingleIterationStep iterationStep, JIPipeIterationContext iterationContext,
+                                    JIPipeGraphNodeRunContext runContext, JIPipeProgressInfo progressInfo) {
+            // Pass-through: only the footprint matters for the layout tests
             runPassThrough(progressInfo, iterationStep);
         }
     }

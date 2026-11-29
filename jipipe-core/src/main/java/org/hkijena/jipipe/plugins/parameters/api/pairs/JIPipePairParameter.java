@@ -20,6 +20,7 @@ import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.deser.ContextualDeserializer;
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.parameters.JIPipeCustomTextDescriptionParameter;
 import org.hkijena.jipipe.api.validation.JIPipeValidatable;
@@ -37,6 +38,11 @@ import java.util.Objects;
  * Parameter equivalent of a map entry.
  * We suggest to use {@link JIPipeParameterCollectionList} if applicable, due to its greater flexibility.
  */
+@AddJIPipeDocumentationDescription(description = "This parameter is a key/value pair. The value written by agents " +
+        "is a JSON object <code>{\"key\": ..., \"value\": ...}</code> (the form query_node reports), where the " +
+        "accepted keys depend on the pair type - for a column source the key selects the mode (for example " +
+        "\"ExistingColumn\") and the value is the expression. A bare value without the object is also accepted: " +
+        "it is stored as the pair's value with the pair's current key.")
 @JsonSerialize(using = JIPipePairParameter.Serializer.class)
 @JsonDeserialize(using = JIPipePairParameter.Deserializer.class)
 public abstract class JIPipePairParameter<K, V> implements JIPipeValidatable, Map.Entry<K, V>, JIPipeCustomTextDescriptionParameter {

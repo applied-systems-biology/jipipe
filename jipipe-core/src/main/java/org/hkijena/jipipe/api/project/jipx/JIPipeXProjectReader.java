@@ -15,6 +15,7 @@ package org.hkijena.jipipe.api.project.jipx;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
+import org.hkijena.jipipe.api.acp.AcpSessionRecord;
 import org.hkijena.jipipe.api.notifications.JIPipeNotificationInbox;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.project.io.JIPipeProjectReader;
@@ -26,6 +27,7 @@ import org.hkijena.jipipe.utils.ArchiveUtils;
 import org.hkijena.jipipe.utils.PathUtils;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -131,6 +133,58 @@ public class JIPipeXProjectReader implements JIPipeProjectReader {
         // machinery applies).
         project.fromJson(JIPipeProjectParts.assembleParts(parts, manifest.getJipipeVersion()),
                 context, report, notifications, progressInfo);
+        // (e1) The container-level ai-sessions parts are not in the monolith
+        // reassembly: read them straight from the parts map. Two layouts
+        // exist: the split layout (one part per session, keys
+        // "ai-sessions:<id>", one record object per file) and the legacy
+        // pre-split layout (the exact key "ai-sessions", one JSON array
+        // file). v1 containers (and any container without the parts) have
+        // neither, so a missing part is tolerance for an empty list, never
+        // an error. A part that is present but malformed is corruption, not
+        // tolerance: it gets the same user-facing context as the other
+        // corruption errors.
+        try {
+            List<AcpSessionRecord> aiSessions = new java.util.ArrayList<>();
+            java.util.Set<String> seenSessionIds = new java.util.HashSet<>();
+            JsonNode legacyPart = parts.get(JIPipeAISessionsPart.PART_KEY);
+            if (legacyPart != null) {
+                try {
+                    for (AcpSessionRecord record : JIPipeAISessionsPart.readFromNode(legacyPart)) {
+                        validatedSession(aiSessions, seenSessionIds, record);
+                    }
+                } catch (UncheckedIOException | IllegalArgumentException e) {
+                    throw new JIPipeValidationRuntimeException(e,
+                            "Invalid JIPipe project crate",
+                            "The legacy '" + JIPipeAISessionsPart.PART_KEY + "' part (project/ai-sessions.json) of '"
+                                    + path + "' could not be read: " + e.getMessage(),
+                            "The container may be corrupt or was written by an incompatible tool. " +
+                                    "Please check the file or re-save the project.");
+                }
+            }
+            for (Map.Entry<String, JsonNode> entry : parts.entrySet()) {
+                if (JIPipeAISessionsPart.recordIdFromSessionKey(entry.getKey()) == null) {
+                    continue;
+                }
+                try {
+                    AcpSessionRecord record = JIPipeAISessionsPart.readRecordFromNode(entry.getValue());
+                    validatedSession(aiSessions, seenSessionIds, record);
+                } catch (UncheckedIOException | IllegalArgumentException e) {
+                    throw new JIPipeValidationRuntimeException(e,
+                            "Invalid JIPipe project crate",
+                            "The '" + entry.getKey() + "' part of '" + path + "' could not be read: " + e.getMessage(),
+                            "The container may be corrupt or was written by an incompatible tool. " +
+                                    "Please check the file or re-save the project.");
+                }
+            }
+            project.setAiSessions(aiSessions);
+        } catch (UncheckedIOException | IllegalArgumentException e) {
+            throw new JIPipeValidationRuntimeException(e,
+                    "Invalid JIPipe project crate",
+                    "The legacy '" + JIPipeAISessionsPart.PART_KEY + "' part (project/ai-sessions.json) of '"
+                            + path + "' could not be read: " + e.getMessage(),
+                    "The container may be corrupt or was written by an incompatible tool. " +
+                            "Please check the file or re-save the project.");
+        }
         // (e2) Propagate the work directory into the nodes loaded by
         // fromJson. The setWorkDirectory call in (a) ran while the graph
         // was still empty, so without this call the loaded nodes keep
@@ -146,5 +200,33 @@ public class JIPipeXProjectReader implements JIPipeProjectReader {
         }
         project.setProjectFile(path);
         return project;
+    }
+
+    /**
+     * Validates one parsed session record and adds it to the target list: a
+     * null record (the JSON null literal) or a record without an id has no
+     * identity, and two records whose ids sanitize to the same file name
+     * (ids differing only in unsafe characters) cannot coexist - the writer
+     * would fold every such record into the same file, so accepting any of
+     * these here makes the next save impossible (or silently loses
+     * sessions). Corruption, not tolerance.
+     *
+     * @param target          the list to add the validated record to
+     * @param seenSessionIds  the sanitized ids collected so far (shared
+     *                        across the container's session parts)
+     * @param record          the parsed record
+     * @throws IllegalArgumentException when the record is null, carries no
+     *                                  usable id, or its id collides with a
+     *                                  previously seen one
+     */
+    private static void validatedSession(List<AcpSessionRecord> target, java.util.Set<String> seenSessionIds,
+                                         AcpSessionRecord record) {
+        if (record == null || record.getId() == null || record.getId().isBlank()) {
+            throw new IllegalArgumentException("the session record is null or carries no usable id");
+        }
+        if (!seenSessionIds.add(JIPipeAISessionsPart.sanitizedId(record.getId()))) {
+            throw new IllegalArgumentException("duplicate session id '" + record.getId() + "'");
+        }
+        target.add(record);
     }
 }

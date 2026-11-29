@@ -234,6 +234,10 @@ if [ ! -e "./dependencies/LICENSE_OrientationJ.txt" ]; then
 	mkdir -p "./dependencies"
 	wget -O ./dependencies/LICENSE_OrientationJ.txt https://raw.githubusercontent.com/Biomedical-Imaging-Group/OrientationJ/master/LICENSE || exit 1
 fi
+if [ ! -e "./dependencies/LICENSE_ACP.txt" ]; then
+	mkdir -p "./dependencies"
+	wget -O ./dependencies/LICENSE_ACP.txt https://raw.githubusercontent.com/agentclientprotocol/java-sdk/main/LICENSE || exit 1
+fi
 if [ ! -e "./dependencies/mcp-2.2.0.jar" ]; then
 	mkdir -p "./dependencies"
 	wget -O ./dependencies/mcp-2.2.0.jar https://repo1.maven.org/maven2/io/modelcontextprotocol/sdk/mcp/2.2.0/mcp-2.2.0.jar || exit 1
@@ -301,6 +305,22 @@ fi
 if [ ! -e "./dependencies/jackson-annotations-2.21.jar" ]; then
 	mkdir -p "./dependencies"
 	wget -O ./dependencies/jackson-annotations-2.21.jar https://repo1.maven.org/maven2/com/fasterxml/jackson/core/jackson-annotations/2.21/jackson-annotations-2.21.jar || exit 1
+fi
+if [ ! -e "./dependencies/acp-annotations-0.81.0.jar" ]; then
+	mkdir -p "./dependencies"
+	wget -O ./dependencies/acp-annotations-0.81.0.jar https://repo1.maven.org/maven2/com/agentclientprotocol/acp-annotations/0.81.0/acp-annotations-0.81.0.jar || exit 1
+fi
+if [ ! -e "./dependencies/acp-core-0.81.0.jar" ]; then
+	mkdir -p "./dependencies"
+	wget -O ./dependencies/acp-core-0.81.0.jar https://repo1.maven.org/maven2/com/agentclientprotocol/acp-core/0.81.0/acp-core-0.81.0.jar || exit 1
+fi
+if [ ! -e "./dependencies/acp-json-jackson3-0.81.0.jar" ]; then
+	mkdir -p "./dependencies"
+	wget -O ./dependencies/acp-json-jackson3-0.81.0.jar https://repo1.maven.org/maven2/com/agentclientprotocol/acp-json-jackson3/0.81.0/acp-json-jackson3-0.81.0.jar || exit 1
+fi
+if [ ! -e "./dependencies/jsvg-2.2.0.jar" ]; then
+	mkdir -p "./dependencies"
+	wget -O ./dependencies/jsvg-2.2.0.jar https://repo1.maven.org/maven2/com/github/weisj/jsvg/2.2.0/jsvg-2.2.0.jar || exit 1
 fi
 
 rm -r package

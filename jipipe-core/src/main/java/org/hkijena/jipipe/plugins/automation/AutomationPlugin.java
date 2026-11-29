@@ -3,6 +3,7 @@ package org.hkijena.jipipe.plugins.automation;
 import org.hkijena.jipipe.JIPipeJavaPlugin;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.automation.operations.*;
+import org.hkijena.jipipe.api.automation.permissions.AutomationPermissionState;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityProvider;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityStatus;
 import org.hkijena.jipipe.api.capabilities.JIPipeInstallHint;
@@ -11,6 +12,7 @@ import org.hkijena.jipipe.api.parameters.JIPipeParameterArchetype;
 import org.hkijena.jipipe.desktop.app.automation.JIPipeDesktopMCPPermissionsEditorUI;
 import org.hkijena.jipipe.plugins.automation.settings.MCPApplicationSettings;
 import org.hkijena.jipipe.plugins.automation.settings.MCPPermissionStates;
+import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.api.service.JIPipeService;
 import org.hkijena.jipipe.plugins.JIPipePrepackagedDefaultJavaPlugin;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
@@ -89,6 +91,14 @@ public class AutomationPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerAutomationOperation("run_compartment", new ExecutionOperations.RunCompartment());
         registerAutomationOperation("run_pipeline", new ExecutionOperations.RunPipeline());
         registerAutomationOperation("update_cache", new CacheOperations.UpdateCache());
+        // clear_cache carries its own permission default for the same reason as
+        // graph.remove_compartment: cached data may represent expensive, long-running
+        // computations a user does not want the agent to discard. It forms its own
+        // permission set (the Cache category, shared only with update_cache), so
+        // denying or asking on cache clearing never affects modification or run grants.
+        registerAutomationOperation("clear_cache", new CacheOperations.ClearCache());
+        getService().getAutomation().getPermissionService()
+                .setDefaultState("clear_cache", AutomationPermissionState.Ask);
         registerAutomationOperation("get_job_status", new ExecutionOperations.GetJobStatus());
         registerAutomationOperation("cancel_job", new ExecutionOperations.CancelJob());
         registerAutomationOperation("arrange_nodes", new ArrangeOperations.ArrangeNodes());
@@ -104,6 +114,23 @@ public class AutomationPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerAutomationOperation("set_project_metadata", new ModificationOperations.SetProjectMetadata());
         registerAutomationOperation("add_compartment", new ModificationOperations.AddCompartment());
         registerAutomationOperation("rename_compartment", new ModificationOperations.RenameCompartment());
+        // graph.remove_compartment carries its own permission default: removing a whole
+        // compartment is not covered by grants of other graph edit operations. Ask is
+        // already the generic fallback; the pin keeps the default explicit against a
+        // future change of the generic rule.
+        registerAutomationOperation("graph.remove_compartment", new CompartmentOperations.RemoveCompartment());
+        getService().getAutomation().getPermissionService()
+                .setDefaultState("graph.remove_compartment", AutomationPermissionState.Ask);
+        // graph.disconnect_compartment carries its own permission default for the same
+        // reason: severing a compartment connection cascades into other compartments
+        // (visibility recompute, forced disconnects, IO interface transfer).
+        registerAutomationOperation("graph.disconnect_compartment", new CompartmentOperations.DisconnectCompartment());
+        getService().getAutomation().getPermissionService()
+                .setDefaultState("graph.disconnect_compartment", AutomationPermissionState.Ask);
+
+        // Canvas-space operations (the placement protocol's canvas space)
+        registerAutomationOperation("expand_canvas", new CanvasOperations.ExpandCanvas());
+        registerAutomationOperation("crop_canvas", new CanvasOperations.CropCanvas());
 
         // Slot operations
         registerAutomationOperation("add_slot", new SlotOperations.AddSlot());
@@ -131,6 +158,11 @@ public class AutomationPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerAutomationOperation("search_knowledge", new KnowledgeOperations.SearchKnowledge());
         registerAutomationOperation("get_knowledge_entry", new KnowledgeOperations.GetKnowledgeEntry());
         registerAutomationOperation("list_knowledge_domains", new KnowledgeOperations.ListKnowledgeDomains());
+
+        // Skill discovery operations (read-back of the skills provisioned into
+        // the project work directory)
+        registerAutomationOperation("list_skills", new SkillOperations.ListSkills());
+        registerAutomationOperation("load_skill", new SkillOperations.LoadSkill());
 
         // Data operations
         registerAutomationOperation("describe_data", new DataOperations.DescribeData());
@@ -193,6 +225,15 @@ public class AutomationPlugin extends JIPipePrepackagedDefaultJavaPlugin {
                 .provides("ai:acp-client")
                 .installHint(JIPipeInstallHint.none())
                 .build());
+        // acp:agent: at least one launchable agent (catalog-installed or
+        // package distribution whose CLI is on the PATH). The probe is
+        // cache-only and offline (task 15): it reads the agent catalog's
+        // cache file and checks disk/PATH, never the network.
+        registerCapabilityProvider(JIPipeCapabilityProvider.builder(AcpAgentCapabilityProvider.probe())
+                .kind(JIPipeProviderKind.EXECUTABLE)
+                .provides("acp:agent")
+                .installHint(JIPipeInstallHint.none())
+                .build());
     }
 
     /**
@@ -209,14 +250,19 @@ public class AutomationPlugin extends JIPipePrepackagedDefaultJavaPlugin {
     }
 
     /**
-     * Presence probe for the {@code ai:acp-client} capability. The ACP client
-     * layer is not implemented yet, so the probe is a constant-unavailable
-     * placeholder; the ACP client plan (#1376, companion plan
-     * 2026-11-21-acp-client-panel) flips it to a real availability check when
-     * the client lands.
+     * Presence probe for the {@code ai:acp-client} capability: the ACP client
+     * layer (JIPipe acting as an ACP client) is available when the AI feature
+     * is enabled, mirroring the {@code ai:mcp} probe. Whether at least one
+     * external agent is actually launchable is the separate {@code acp:agent}
+     * capability (its probe is wired in the ACP client plan, Task 15).
      */
     private static Supplier<JIPipeCapabilityStatus.State> acpClientServiceProbe() {
-        return () -> JIPipeCapabilityStatus.State.UNAVAILABLE;
+        return () -> {
+            AIApplicationSettings settings = AIApplicationSettings.getInstance();
+            return settings != null && settings.isEnableAI()
+                    ? JIPipeCapabilityStatus.State.AVAILABLE
+                    : JIPipeCapabilityStatus.State.UNAVAILABLE;
+        };
     }
 
     @Override

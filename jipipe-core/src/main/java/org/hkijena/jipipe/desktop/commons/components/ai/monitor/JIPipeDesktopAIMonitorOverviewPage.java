@@ -18,11 +18,12 @@ import org.hkijena.jipipe.api.microservice.MicroserviceState;
 import org.hkijena.jipipe.api.service.components.JIPipeAIServiceComponent;
 import org.hkijena.jipipe.api.settings.SettingsScope;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
-import org.hkijena.jipipe.desktop.commons.components.ai.JIPipeDesktopAISetupDialog;
 import org.hkijena.jipipe.desktop.commons.components.ai.statusbar.JIPipeDesktopAIStatusGraph;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
+import org.hkijena.jipipe.plugins.ai.EmbeddingApplicationSettings;
 import org.hkijena.jipipe.plugins.ai.environments.EmbeddingModelEnvironment;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopAIStoreApplicationSettings;
 import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
@@ -97,6 +98,12 @@ public class JIPipeDesktopAIMonitorOverviewPage extends JIPipeDesktopAIMonitorPa
         activityGraph.setPreferredSize(new Dimension(400, 200));
         activityGraph.setBorder(UIUtils.createControlBorder());
         activityGraph.startRepaintTimer();
+        // ACP data only exists for a project workbench (the monitor can also
+        // host other workbenches): no supplier, no ACP badge and no ACP
+        // status entries there.
+        if (getDesktopWorkbench() instanceof JIPipeDesktopProjectWorkbench projectWorkbench) {
+            activityGraph.setAcpActivitySupplier(projectWorkbench::getAcpActivitySnapshot);
+        }
         formPanel.addWideToForm(activityGraph);
 
         // Embedding model section
@@ -119,7 +126,11 @@ public class JIPipeDesktopAIMonitorOverviewPage extends JIPipeDesktopAIMonitorPa
 
     private void openAIConfig() {
         if (getDesktopWorkbench() instanceof JIPipeDesktopProjectWorkbench projectWorkbench) {
-            projectWorkbench.openSettingsSection(SettingsScope.APPLICATION, "org.hkijena.jipipe:ai");
+            // The AI Setup page (the capability cards). The org.hkijena.jipipe:ai
+            // sheet is absorbed: deep links to it fall back to the default
+            // selection with only a log warning.
+            projectWorkbench.openSettingsSection(SettingsScope.APPLICATION,
+                    JIPipeDesktopAIStoreApplicationSettings.ID);
         }
     }
 
@@ -137,7 +148,7 @@ public class JIPipeDesktopAIMonitorOverviewPage extends JIPipeDesktopAIMonitorPa
             embeddingSection.statusLabel.setText(renderStatus(status, detail));
 
             // Update model type
-            AIApplicationSettings settings = AIApplicationSettings.getInstance();
+            EmbeddingApplicationSettings settings = EmbeddingApplicationSettings.getInstance();
             EmbeddingModelEnvironment environment = settings.getEmbeddingModelEnvironment();
             embeddingSection.modelTypeLabel.setText(environment.getInfo());
 
@@ -217,7 +228,12 @@ public class JIPipeDesktopAIMonitorOverviewPage extends JIPipeDesktopAIMonitorPa
         }
 
         private void onStartModel() {
-            if (!JIPipeDesktopAISetupDialog.checkFirstTimeSetup(getDesktopWorkbench())) {
+            JIPipeAIServiceComponent aiService = JIPipe.getInstance().getAiService();
+            if (!aiService.hasConfiguredAndReadyEmbeddingModel()) {
+                if (getDesktopWorkbench() instanceof JIPipeDesktopProjectWorkbench projectWorkbench) {
+                    projectWorkbench.openSettingsSection(SettingsScope.APPLICATION,
+                            JIPipeDesktopAIStoreApplicationSettings.ID);
+                }
                 return;
             }
             JIPipe.getInstance().getAiService().tryStartEmbeddingModel();

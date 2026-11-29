@@ -720,7 +720,7 @@ public class MCPBrokerClient {
      * {@code \\} is one backslash and {@code \"} is one quote). Space-free, quote-free entries
      * are returned unchanged, so their bytes are identical to the previous verbatim writing.
      */
-    static String argFileToken(String token) {
+    public static String argFileToken(String token) {
         boolean needsQuotes = token.chars().anyMatch(c -> Character.isWhitespace(c) || c == '"');
         if (!needsQuotes) {
             return token;

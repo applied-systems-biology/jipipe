@@ -13,6 +13,7 @@
 
 package org.hkijena.jipipe.plugins.settings;
 
+import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.JIPipeJavaPlugin;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapability;
@@ -22,7 +23,17 @@ import org.hkijena.jipipe.api.service.JIPipeService;
 import org.hkijena.jipipe.api.shortcuts.JIPipeShortcutActions;
 import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopAppearanceSection;
 import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopRawSettingsSection;
+import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopSettingsTab;
+import org.hkijena.jipipe.desktop.app.settings.ai.JIPipeDesktopAISettingsStorePage;
+import org.hkijena.jipipe.api.environments.JIPipeEnvironmentArchetype;
 import org.hkijena.jipipe.plugins.JIPipePrepackagedDefaultJavaPlugin;
+import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
+import org.hkijena.jipipe.plugins.ai.EmbeddingApplicationSettings;
+import org.hkijena.jipipe.plugins.nodejs.NodeJsEnvironment;
+import org.hkijena.jipipe.plugins.nodejs.NodeJsEnvironmentList;
+import org.hkijena.jipipe.plugins.nodejs.OptionalNodeJsEnvironment;
+import org.hkijena.jipipe.plugins.nodejs.setup.NodeJsEnvironmentFromSystemSetupTool;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopExternalSoftwareApplicationSettings;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 import org.hkijena.jipipe.plugins.parameters.library.primitives.list.StringList;
 import org.hkijena.jipipe.plugins.settings.application.*;
@@ -84,6 +95,16 @@ public class StandardSettingsPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerApplicationSettingsSheet(new JIPipeDownloadsApplicationSettings());
         registerApplicationSettingsSheet(new JIPipeRuntimeApplicationSettings());
         registerApplicationSettingsSheet(new JIPipeProjectDefaultsApplicationSettings());
+        registerApplicationSettingsSheet(new JIPipeDesktopExternalSoftwareApplicationSettings());
+        registerEnvironment(NodeJsEnvironment.ENVIRONMENT_ID,
+                JIPipeEnvironmentArchetype.Base,
+                NodeJsEnvironment.class,
+                OptionalNodeJsEnvironment.class,
+                NodeJsEnvironmentList.class,
+                "Node.js",
+                "The Node.js runtime (the npx launcher next to it is used for ACP package agents)",
+                JIPipe.RESOURCES.getIcon16("apps/utilities-terminal.png"),
+                new NodeJsEnvironmentFromSystemSetupTool());
         registerApplicationSettingsSheet(new JIPipeBackupApplicationSettings());
         registerApplicationSettingsSheet(new JIPipeHistoryJournalApplicationSettings());
         registerApplicationSettingsSheet(new JIPipeExtensionApplicationSettings());
@@ -122,6 +143,23 @@ public class StandardSettingsPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerApplicationSettingsSheet(new JIPipeDesktopRawSettingsApplicationSettings());
         JIPipeDesktopRawSettingsSection.registerRawSection();
 
+        // AI (ACP client panel plan, Task 9): the AI store page gets its own
+        // category. The store is a seed-exempt placeholder sheet whose form is
+        // replaced by the merged store page; the AI feature sheet
+        // (org.hkijena.jipipe:ai) and the MCP server sheet
+        // (org.hkijena.jipipe:mcp) keep their own sections under the same
+        // category (their getCategory() was moved), so every existing MCP
+        // setting stays reachable and their deep links keep working. The
+        // store page does not own the MCP sheet's knobs, so it is NOT
+        // absorbed (absorption would remove its tree entry). The AI feature
+        // sheet IS absorbed: its enable-AI knob renders on the Setup page
+        // and the embedding override moved to the dedicated Embedding sheet.
+        registerApplicationSettingsSheet(new JIPipeDesktopAIStoreApplicationSettings());
+        JIPipeDesktopSettingsTab.registerMergedPage(JIPipeDesktopAIStoreApplicationSettings.ID, JIPipeDesktopAISettingsStorePage.PAGE_AI_STORE);
+        registerApplicationSettingsSheet(new AIApplicationSettings());
+        JIPipeDesktopSettingsTab.registerAbsorbedSheet(AIApplicationSettings.ID);
+        registerApplicationSettingsSheet(new EmbeddingApplicationSettings());
+
         // Data
         registerApplicationSettingsSheet(new JIPipeDefaultResultImporterApplicationSettings());
         registerApplicationSettingsSheet(new JIPipeDefaultCacheDisplayApplicationSettings());
@@ -150,14 +188,16 @@ public class StandardSettingsPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerCapabilityDomain(new JIPipeCapabilityDomain("ai", "AI", "AI capabilities and helper services", "actions/ai.png"));
         registerCapabilityDomain(new JIPipeCapabilityDomain("acp", "Agents", "External AI agents connected through ACP", "actions/ai.png"));
 
+        // Distinct, existing 32 px icons per capability (the shared
+        // actions/ai.png has no 32 px variant and read as a "?" placeholder).
         registerCapability(new JIPipeCapability("ai:embedding", "ai", "Embedding",
-                "Embedding model for semantic search", "actions/ai.png", List.of()));
+                "Embedding model for semantic search", "actions/ai-embedding.png", List.of()));
         registerCapability(new JIPipeCapability("ai:mcp", "ai", "MCP",
-                "MCP service exposing JIPipe operations to agents", "actions/ai.png", List.of("ai:embedding")));
+                "MCP service exposing JIPipe operations to agents", "actions/ai-mcp.png", List.of("ai:embedding")));
         registerCapability(new JIPipeCapability("ai:acp-client", "ai", "ACP client",
-                "JIPipe acting as an ACP client for external agents", "actions/ai.png", List.of("ai:mcp")));
+                "JIPipe acting as an ACP client for external agents", "actions/ai-chat.png", List.of("ai:mcp")));
         registerCapability(new JIPipeCapability("acp:agent", "acp", "Agent",
-                "An external AI agent connected through ACP", "actions/ai.png", List.of()));
+                "An external AI agent connected through ACP", "actions/ai-chat.png", List.of()));
     }
 
     @Override

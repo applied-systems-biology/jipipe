@@ -26,6 +26,7 @@ import org.hkijena.jipipe.api.parameters.JIPipeDynamicParameterCollection;
 import org.hkijena.jipipe.api.parameters.JIPipeMutableParameterAccess;
 import org.hkijena.jipipe.api.parameters.JIPipeParameter;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterAccess;
+import org.hkijena.jipipe.api.validation.JIPipeValidationRuntimeException;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReport;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReportContext;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReportSettings;
@@ -111,7 +112,21 @@ public class PlotTables2Algorithm extends JIPipeMergingAlgorithm {
             // Generate series
             for (Map.Entry<String, JIPipeParameterAccess> entry : inputColumns.getParameters().entrySet()) {
                 TableColumnSourceExpressionParameter parameter = entry.getValue().get(TableColumnSourceExpressionParameter.class);
-                seriesTable.setColumn(entry.getKey(), parameter.pickOrGenerateColumn(inputData, new JIPipeExpressionVariablesMap(iterationStep)), plotColumns.get(entry.getKey()).isNumeric());
+                try {
+                    seriesTable.setColumn(entry.getKey(), parameter.pickOrGenerateColumn(inputData, new JIPipeExpressionVariablesMap(iterationStep)), plotColumns.get(entry.getKey()).isNumeric());
+                } catch (JIPipeValidationRuntimeException e) {
+                    // Name the node and the column: the bare "Could not find
+                    // column!" left the agent session guessing which parameter
+                    // to fix (an unconfigured column like Group fails exactly
+                    // like a typo)
+                    throw new JIPipeValidationRuntimeException(e,
+                            "Plot column '" + entry.getKey() + "' could not be resolved",
+                            "The plot node '" + getDisplayName() + "' could not resolve its input column '"
+                                    + entry.getKey() + "'.",
+                            "Open the node's input columns and set every column, including optional ones like 'Group'. "
+                                    + "Select an existing column by entering its name in double quotes, for example \""
+                                    + entry.getKey() + "\", or generate one with an expression evaluated per row.");
+                }
             }
 
             JFreeChartPlotDataSeries series = new JFreeChartPlotDataSeries(seriesTable.getTable());
@@ -163,7 +178,10 @@ public class PlotTables2Algorithm extends JIPipeMergingAlgorithm {
     }
 
     @SetJIPipeDocumentation(name = "Input columns", description = "Please define which input table columns are copied into the plot. " +
-            "To find out which columns are available, run the quick run on input data. You can also generate missing columns.<br/><strong>If you want to select existing columns, we recommend to put the names into double quotes, e.g., <code>\"Sepal.Length\"</code>.</strong>")
+            "To find out which columns are available, run the quick run on input data. You can also generate missing columns. " +
+            "Every listed column must be set: a column with an empty expression cannot be resolved and fails the run. " +
+            "If you want to select existing columns, put the names into double quotes, e.g., <code>\"Sepal.Length\"</code>; " +
+            "to generate a column, write an expression that is evaluated for each row (the other column values are available as variables).")
     @JIPipeParameter(value = "input-columns")
     public JIPipeDynamicParameterCollection getInputColumns() {
         return inputColumns;

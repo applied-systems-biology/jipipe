@@ -107,7 +107,8 @@ public class AutomationInstanceEndpoint {
      * marshal to the EDT themselves.
      */
     public interface OperationCallListener {
-        void onCall(String operationId, String projectKey, String outcome, long durationMs);
+        void onCall(String operationId, String projectKey, String outcome, long durationMs,
+                    String requestSummary);
     }
 
     /**
@@ -142,6 +143,13 @@ public class AutomationInstanceEndpoint {
 
     private static final String SECRET_HEADER = "X-JIPipe-Endpoint-Secret";
     private static final String OP_PREFIX = "/op/";
+
+    /**
+     * The maximum length of the call listener's request summary (the params
+     * JSON plus the ellipsis): long enough to identify an add_node's node
+     * type and position, short enough for a transcript row.
+     */
+    private static final int REQUEST_SUMMARY_MAX_LENGTH = 120;
 
     private final AutomationOperationRegistry registry;
     private final AutomationPermissionService permissions;
@@ -218,20 +226,21 @@ public class AutomationInstanceEndpoint {
             // The secret check runs before any request body byte is read or parsed: an
             // unauthorized request is rejected without buffering its payload, so the
             // listener reports no project key. Closing the exchange discards the unread body.
-            complete(exchange, startNanos, operationId, null,
+            complete(exchange, startNanos, operationId, null, null,
                     DispatchResult.of("unauthorized", "Missing or invalid endpoint secret"));
             return;
         }
         byte[] request = exchange.getRequestBody().readAllBytes();
         JsonNode lenientBody = tryParse(request);
         String projectKey = extractProjectKey(lenientBody);
+        String requestSummary = summarizeParams(lenientBody == null ? null : lenientBody.get("params"));
         DispatchOutcome outcome;
         try {
             outcome = dispatch(operationId, lenientBody, projectKey);
         } catch (Exception e) {
             outcome = new DispatchOutcome(DispatchResult.of("failed", describe(e)), projectKey);
         }
-        complete(exchange, startNanos, operationId, outcome.projectKey(), outcome.result());
+        complete(exchange, startNanos, operationId, outcome.projectKey(), requestSummary, outcome.result());
     }
 
     private DispatchOutcome dispatch(String operationId, JsonNode body, String projectKey) throws Exception {
@@ -293,15 +302,35 @@ public class AutomationInstanceEndpoint {
     }
 
     private void complete(HttpExchange exchange, long startNanos, String operationId,
-                          String projectKey, DispatchResult result) throws IOException {
+                          String projectKey, String requestSummary, DispatchResult result) throws IOException {
         if (callListener != null) {
             try {
-                callListener.onCall(operationId, projectKey, result.code(), (System.nanoTime() - startNanos) / 1_000_000);
+                callListener.onCall(operationId, projectKey, result.code(), (System.nanoTime() - startNanos) / 1_000_000,
+                        requestSummary);
             } catch (Exception e) {
                 // A misbehaving listener must never prevent the HTTP response.
             }
         }
         respondJson(exchange, 200, result.body());
+    }
+
+    /**
+     * The compact one-line request summary the call listener receives: the
+     * params JSON with whitespace collapsed, truncated so a transcript row
+     * stays readable. Null when the request carries no params object (the
+     * row keeps its bare outcome). The summary is informational: it records
+     * what the agent called with, it is not a log of the payload (no
+     * truncation marker beyond the ellipsis, no escaping changes).
+     */
+    private static String summarizeParams(JsonNode params) {
+        if (params == null || params.isNull()) {
+            return null;
+        }
+        String json = params.toString();
+        if (json.length() > REQUEST_SUMMARY_MAX_LENGTH) {
+            json = json.substring(0, REQUEST_SUMMARY_MAX_LENGTH) + "...";
+        }
+        return json;
     }
 
     private static void respondJson(HttpExchange exchange, int status, JsonNode body) throws IOException {

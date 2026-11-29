@@ -15,6 +15,7 @@ package org.hkijena.jipipe.desktop.app.automation;
 
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.automation.AutomationOperation;
+import org.hkijena.jipipe.api.automation.AutomationOperationCategory;
 import org.hkijena.jipipe.api.automation.permissions.AutomationPermissionService;
 import org.hkijena.jipipe.api.automation.permissions.AutomationPermissionState;
 import org.hkijena.jipipe.desktop.api.JIPipeDesktopParameterEditorUI;
@@ -27,7 +28,11 @@ import javax.swing.table.TableColumn;
 import java.awt.*;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * The per-tool permission table of the MCP settings sheet: one row per operation id from
@@ -49,13 +54,22 @@ public class JIPipeDesktopMCPPermissionsEditorUI extends JIPipeDesktopParameterE
     private final DefaultTableModel model = new DefaultTableModel(new Object[]{"Operation", "Permission"}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
-            return column == 1;
+            return column == 1 && !isSectionRow(row);
         }
     };
     /**
      * Guards the change listener against the editor's own rebuilds.
      */
     private boolean reloading;
+    /**
+     * The rows that carry a category heading (the permission sets): their
+     * cells are not editable and not written back.
+     */
+    private final Set<Integer> sectionRows = new HashSet<>();
+
+    private boolean isSectionRow(int row) {
+        return sectionRows.contains(row);
+    }
 
     public JIPipeDesktopMCPPermissionsEditorUI(InitializationParameters initializationParameters) {
         super(MCPPermissionStates.class, initializationParameters);
@@ -100,12 +114,41 @@ public class JIPipeDesktopMCPPermissionsEditorUI extends JIPipeDesktopParameterE
         reloading = true;
         try {
             MCPPermissionStates states = getParameter();
-            List<String> ids = new ArrayList<>(JIPipe.getAutomation().getOperationRegistry().getIds());
-            Collections.sort(ids);
+            // The operations are grouped by their functional category (the
+            // permission sets): a user can deny or ask on one set - for example
+            // the cache operations, whose clearing may discard expensive
+            // computations - without scanning the flat list
+            Map<AutomationOperationCategory, List<String>> byCategory = new EnumMap<>(AutomationOperationCategory.class);
+            for (String id : JIPipe.getAutomation().getOperationRegistry().getIds()) {
+                AutomationOperation operation = JIPipe.getAutomation().getOperationRegistry().get(id);
+                AutomationOperationCategory category = operation != null ? operation.getCategory() : null;
+                byCategory.computeIfAbsent(category, key -> new ArrayList<>()).add(id);
+            }
             model.setRowCount(0);
-            for (String id : ids) {
-                String stored = states.get(id);
-                model.addRow(new Object[]{id, stored != null ? stored : DEFAULT_LABEL});
+            sectionRows.clear();
+            for (AutomationOperationCategory category : AutomationOperationCategory.values()) {
+                List<String> ids = byCategory.getOrDefault(category, Collections.emptyList());
+                if (ids.isEmpty()) {
+                    continue;
+                }
+                sectionRows.add(model.getRowCount());
+                model.addRow(new Object[]{category.name(), ""});
+                Collections.sort(ids);
+                for (String id : ids) {
+                    String stored = states.get(id);
+                    model.addRow(new Object[]{id, stored != null ? stored : DEFAULT_LABEL});
+                }
+            }
+            // Operations without a registered category (plugins of an older build)
+            List<String> uncategorized = byCategory.getOrDefault(null, Collections.emptyList());
+            if (!uncategorized.isEmpty()) {
+                sectionRows.add(model.getRowCount());
+                model.addRow(new Object[]{"Other", ""});
+                Collections.sort(uncategorized);
+                for (String id : uncategorized) {
+                    String stored = states.get(id);
+                    model.addRow(new Object[]{id, stored != null ? stored : DEFAULT_LABEL});
+                }
             }
         } finally {
             reloading = false;
@@ -123,6 +166,9 @@ public class JIPipeDesktopMCPPermissionsEditorUI extends JIPipeDesktopParameterE
         MCPPermissionStates updated = new MCPPermissionStates(getParameter());
         AutomationPermissionService service = JIPipe.getAutomation().getPermissionService();
         for (int row = 0; row < model.getRowCount(); row++) {
+            if (isSectionRow(row)) {
+                continue;
+            }
             String operationId = String.valueOf(model.getValueAt(row, 0));
             String value = String.valueOf(model.getValueAt(row, 1));
             if (DEFAULT_LABEL.equals(value)) {

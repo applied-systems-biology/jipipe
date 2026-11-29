@@ -22,6 +22,7 @@ import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.deser.ContextualDeserializer;
 import com.google.common.collect.ImmutableList;
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.compat.JIPipeProjectUpgradable;
 import org.hkijena.jipipe.api.parameters.JIPipeCustomTextDescriptionParameter;
@@ -40,6 +41,12 @@ import java.util.stream.Collectors;
 /**
  * A parameter that is a collection of another parameter type
  */
+@AddJIPipeDocumentationDescription(description = "This parameter is a list. The value written by agents is a JSON " +
+        "array of items, for example <code>[\"item one\",\"item two\"]</code>; a single item without brackets is " +
+        "accepted and wrapped into a one-element list. The item encoding depends on the list content: text items " +
+        "are JSON strings, numbers are JSON numbers, enum items are the constant names, and structured items (for " +
+        "example pairs) are JSON objects, for a pair <code>{\"key\": ..., \"value\": ...}</code>. query_node " +
+        "reports the current value in exactly the shape set_parameter accepts.")
 @JsonSerialize(using = JIPipeListParameter.Serializer.class)
 @JsonDeserialize(using = JIPipeListParameter.Deserializer.class)
 public abstract class JIPipeListParameter<T> extends ArrayList<T> implements JIPipeValidatable, JIPipeCustomTextDescriptionParameter, JIPipeProjectUpgradable {

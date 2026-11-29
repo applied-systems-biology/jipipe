@@ -2138,6 +2138,34 @@ public class UIUtils {
         return BorderFactory.createEmptyBorder(i, i, i, i);
     }
 
+    /**
+     * Styles a button as an action's primary (filled) button: the dialog
+     * footers' look (the #1341 UX review), shared with in-content action
+     * footers so a default action reads the same everywhere.
+     *
+     * @param button the button to style
+     */
+    public static void styleAsPrimaryButton(JButton button) {
+        Color fill = ThemeUtils.getCurrentStyle().getParameterActionHighlightedBackground();
+        button.setOpaque(true);
+        button.setContentAreaFilled(false);
+        button.setBackground(fill);
+        button.setForeground(isLightColor(fill) ? Color.BLACK : Color.WHITE);
+        button.setUI(new JIPipeDesktopRoundedButtonUI(5, fill, fill.darker()));
+        button.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createEmptyBorder(1, 1, 1, 1),
+                BorderFactory.createCompoundBorder(
+                        new RoundedLineBorder(fill, 1, 5),
+                        BorderFactory.createEmptyBorder(1, 12, 1, 12))));
+    }
+
+    /**
+     * @return whether the color is light enough to carry dark text
+     */
+    private static boolean isLightColor(Color color) {
+        return (0.299 * color.getRed() + 0.587 * color.getGreen() + 0.114 * color.getBlue()) / 255.0 > 0.6;
+    }
+
     public static void repaintLater(Component component) {
         SwingUtilities.invokeLater(() -> component.repaint(50));
     }
@@ -2508,6 +2536,21 @@ public class UIUtils {
 
     public static Color selectColor(Component parent, String title, Color defaultValue, boolean withTransparency) {
         return JIPipeDesktopDialogs.chooseColor(parent, title, defaultValue, withTransparency).orElse(null);
+    }
+
+    public static Component setMinSize(Component component, int width, int height) {
+        component.setMinimumSize(new Dimension(width, height));
+        return component;
+    }
+
+    public static Component setMaxSize(Component component, int width, int height) {
+        component.setMaximumSize(new Dimension(width, height));
+        return component;
+    }
+
+    public static Component setPreferredSize(Component component, int width, int height) {
+        component.setPreferredSize(new Dimension(width, height));
+        return component;
     }
 
     public static class DragThroughMouseListener implements MouseListener, MouseMotionListener {

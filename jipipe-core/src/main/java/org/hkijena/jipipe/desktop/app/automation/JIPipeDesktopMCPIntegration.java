@@ -31,11 +31,22 @@ import org.hkijena.jipipe.api.automation.endpoint.ProjectSource;
 import org.hkijena.jipipe.api.automation.operations.ScreenshotOperations;
 import org.hkijena.jipipe.api.automation.permissions.AutomationPermissionService;
 import org.hkijena.jipipe.api.automation.permissions.AutomationPermissionState;
+import org.hkijena.jipipe.api.automation.placement.GridPos;
+import org.hkijena.jipipe.api.automation.placement.GridRect;
+import org.hkijena.jipipe.api.automation.placement.PlacementCapture;
+import org.hkijena.jipipe.api.automation.placement.PlacementLedgers;
+import org.hkijena.jipipe.api.automation.placement.PlacementOutline;
+import org.hkijena.jipipe.api.automation.placement.PlacementOutlinePainter;
+import org.hkijena.jipipe.api.automation.placement.PlacementRender;
+import org.hkijena.jipipe.api.automation.placement.PlacementViewAccess;
+import org.hkijena.jipipe.api.automation.placement.PlacementViews;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
 import org.hkijena.jipipe.api.service.components.JIPipeAIServiceComponent;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWindow;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphCanvasUI;
+import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI;
+import org.hkijena.jipipe.desktop.app.grapheditor.commons.canvas.events.JIPipeDesktopGraphCanvasUIUpdatedEventListener;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.nodeui.JIPipeDesktopGraphNodeUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.flavors.compartments.JIPipeDesktopCompartmentsGraphEditorUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.flavors.pipeline.JIPipeDesktopPipelineGraphEditorUI;
@@ -44,6 +55,7 @@ import org.hkijena.jipipe.desktop.commons.components.tabs.JIPipeDesktopTabPane;
 import org.hkijena.jipipe.desktop.utils.FakeTitlebarPainter;
 import org.hkijena.jipipe.plugins.automation.settings.MCPApplicationSettings;
 import org.hkijena.jipipe.plugins.parameters.library.markup.MarkdownText;
+import org.hkijena.jipipe.utils.StringUtils;
 import org.hkijena.jipipe.utils.json.JsonUtils;
 import org.hkijena.jipipe.utils.ui.ScreenImage;
 import org.hkijena.jipipe.utils.ui.ScreenImageSVG;
@@ -66,11 +78,14 @@ import java.awt.Window;
 import java.awt.image.BufferedImage;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.CountDownLatch;
@@ -90,7 +105,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * whose asks are presented by the pluggable {@link MCPAskPresenter} (the default presents
  * them as the status bar ask balloon; see {@link #setAskPresenter}), the
  * {@link AutomationInstanceEndpoint.OperationCallListener}
- * feeding the operation log and the status controls, and the production {@link ScreenshotSource}.
+ * feeding the operation log and the status controls, the production {@link ScreenshotSource},
+ * and the production {@link PlacementViewAccess} of the agent placement protocol (registered
+ * via {@link PlacementViews} next to the screenshot source; see
+ * {@link PlacementViewAccessImpl}).
  * <p>
  * <b>Ownership seam:</b> the endpoint and the broker client are created and shut down by the
  * GUI launcher (GuiCommand, jipipe-launcher) on its MCP lifecycle executor. This class never
@@ -124,11 +142,22 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
         AutomationInstanceEndpoint.OperationCallListener,
         ScreenshotSource {
 
+    private static final org.slf4j.Logger logger =
+            org.slf4j.LoggerFactory.getLogger(JIPipeDesktopMCPIntegration.class);
+
     /**
      * Fired on every state change the status controls display. Static so subscriptions
      * survive install and uninstall cycles (pause/resume does not uninstall).
      */
     public static final MCPStatusEventEmitter STATUS_EVENTS = new MCPStatusEventEmitter();
+
+    /**
+     * Fired for every MCP operation dispatch attempt, with its full payload
+     * (operation id, project key, outcome, duration): the transcript's ground
+     * truth for what the MCP layer actually executed. Emitted from the
+     * endpoint's HTTP executor thread; listeners marshal themselves.
+     */
+    public static final MCPCallEventEmitter CALL_EVENTS = new MCPCallEventEmitter();
 
     /**
      * Core-side hook for the MCP lifecycle: starts and stops the whole layer (broker
@@ -252,6 +281,16 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
     private final InstrumentationEventBus eventBus = new InstrumentationEventBus();
     private final InstrumentationJobManager jobManager = new InstrumentationJobManager(eventBus, null);
     private final AutomationProgressHandles progressHandles = new AutomationProgressHandles();
+    /**
+     * The canvas-update listeners of the drag invalidation (see
+     * {@link #attachCanvasInvalidationListeners()}): one per already-subscribed open
+     * pipeline editor canvas, keyed weakly so a closed and disposed canvas disappears
+     * from the tracking without an unsubscribe round trip. The listeners hold no canvas
+     * reference (only the captured project and compartment key strings), so a value
+     * never keeps its key alive. Guarded by its own (synchronized) wrapper.
+     */
+    private final Map<JIPipeDesktopGraphCanvasUI, JIPipeDesktopGraphCanvasUIUpdatedEventListener> canvasInvalidationListeners =
+            Collections.synchronizedMap(new WeakHashMap<>());
     private final ExecutorService lifecycleExecutor = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "JIPipe-MCP-UI-Lifecycle");
         thread.setDaemon(true);
@@ -335,8 +374,8 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
 
     /**
      * Stores the endpoint and client (created by the launcher) and activates the screenshot
-     * source and the status display. Called once per startup, after the endpoint is built
-     * and before the broker connection.
+     * source, the placement view access, and the status display. Called once per startup,
+     * after the endpoint is built and before the broker connection.
      */
     public static void install(AutomationInstanceEndpoint endpoint, MCPBrokerClient client) {
         JIPipeDesktopMCPIntegration integration = getOrCreate();
@@ -345,11 +384,13 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
         integration.paused = false;
         starting = false;
         ScreenshotOperations.setSource(integration);
+        PlacementViews.set(new PlacementViewAccessImpl(integration));
         emit();
     }
 
     /**
-     * Deactivates the integration: the screenshot source is removed, pending Ask requests
+     * Deactivates the integration: the screenshot source and the placement view access are
+     * removed, the drag invalidation listeners are unsubscribed, pending Ask requests
      * are denied (their waiting endpoint threads must never block on a dead layer), and the
      * status falls back to off. Idempotent.
      */
@@ -358,7 +399,9 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
         active = null;
         starting = false;
         ScreenshotOperations.clearSource();
+        PlacementViews.clear();
         if (integration != null) {
+            integration.detachCanvasInvalidationListeners();
             integration.denyAllPending();
             integration.endpoint = null;
             integration.client = null;
@@ -524,14 +567,59 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
             AutomationContext context = new AutomationContext(window != null ? window.getProject() : null,
                     contextKey, progressHandles.create(contextKey), eventBus, jobManager);
             AutomationOperation operation = JIPipe.getAutomation().getOperationRegistry().get(operationId);
+            JsonNode result;
             if (operation != null && operation.requiresEdt()) {
-                return callOnEdt(() -> JIPipe.getAutomation().getOperationRegistry()
+                result = callOnEdt(() -> JIPipe.getAutomation().getOperationRegistry()
                         .execute(operationId, context, params));
+            } else {
+                result = JIPipe.getAutomation().getOperationRegistry().execute(operationId, context, params);
             }
-            return JIPipe.getAutomation().getOperationRegistry().execute(operationId, context, params);
+            if (window != null && RUN_PANEL_OPERATION_IDS.contains(operationId)) {
+                popOutRunPanel(window);
+            }
+            return result;
         } finally {
             recordToolCallEnd();
             emit();
+        }
+    }
+
+    /**
+     * The operation ids whose dispatch starts (or queues) a pipeline run: their
+     * dispatch pops out the graph editor's log panel when the MCP setting
+     * {@code pop-out-run-log} is on. The runs always show in the Tasks
+     * indicator and in an already-open log panel (they are enqueued on the
+     * shared run queue, whose events drive those); the setting only controls
+     * the automatic panel activation, mirroring what a user's Update cache /
+     * Run action does through the desktop run manager.
+     */
+    private static final Set<String> RUN_PANEL_OPERATION_IDS = Set.of(
+            "run_node", "run_compartment", "run_pipeline", "update_cache");
+
+    /**
+     * Activates the log dock of the active graph editor tab of the project
+     * window (deferred to the EDT; a non-graph-editor tab is a no-op). The
+     * same activation a desktop run performs through the run manager's
+     * auto-show-progress.
+     */
+    private void popOutRunPanel(JIPipeDesktopProjectWindow window) {
+        try {
+            if (!MCPApplicationSettings.getInstance().isPopOutRunLog()) {
+                return;
+            }
+            SwingUtilities.invokeLater(() -> {
+                try {
+                    JIPipeDesktopTabPane.DocumentTab selectedTab =
+                            window.getProjectWorkbench().getDocumentTabPane().getSelectedTab();
+                    if (selectedTab != null && selectedTab.getContent() instanceof JIPipeDesktopGraphEditorUI editorUI) {
+                        editorUI.getDockPanel().activatePanel(JIPipeDesktopGraphEditorUI.DOCK_LOG, false);
+                    }
+                } catch (Throwable ignored) {
+                    // The pop-out is cosmetic: it must never fail the dispatch.
+                }
+            });
+        } catch (Throwable ignored) {
+            // Same: cosmetic.
         }
     }
 
@@ -791,12 +879,40 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
     /**
      * Answers one Ask request. The first answer wins; later answers (from another window's
      * bubble) are no-ops. Safe on the EDT.
+     * <p>
+     * An "Allow always (this project)" answer resolves EVERY pending ask of the same
+     * operation and project, not only the one whose balloon the user clicked: parallel
+     * tool calls queue one ask each, and answering them one balloon at a time leaves the
+     * agent's blocked calls hanging (the field repro of 2026-11-27: one Allow-always
+     * click left nine sibling set_parameter asks waiting, so the agent sat at "Running"
+     * while the same balloon re-appeared). The grant is recorded first, so the sweep and
+     * every later dispatch consult the same state. An answer aimed at an already-spent
+     * ask (a stale balloon) is logged instead of silently dropped.
      */
     public void answerAsk(PendingAsk ask, boolean allow, boolean grantAlways) {
         if (ask == null) {
             return;
         }
-        ask.answer(allow, grantAlways);
+        if (!ask.answer(allow, grantAlways)) {
+            logger.warn("An ask balloon was answered after its request had already been resolved " +
+                    "(stale bubble for operation '{}', project '{}'); the answer was discarded",
+                    ask.getOperationId(), ask.getProjectKey());
+            askPresenter.askAnswered(ask);
+            return;
+        }
+        if (allow && grantAlways) {
+            // Record the grant BEFORE the sweep: the sibling asks resolved below and every
+            // future dispatch must consult the same permission state.
+            JIPipe.getAutomation().getPermissionService().grantAlways(ask.getOperationId(), ask.getProjectKey());
+            for (PendingAsk sibling : askPresenter.getPendingAsks()) {
+                if (sibling != ask
+                        && Objects.equals(sibling.getOperationId(), ask.getOperationId())
+                        && Objects.equals(sibling.getProjectKey(), ask.getProjectKey())) {
+                    sibling.answer(true, false);
+                    askPresenter.askAnswered(sibling);
+                }
+            }
+        }
         askPresenter.askAnswered(ask);
     }
 
@@ -927,16 +1043,23 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
     // ── OperationCallListener ──
 
     @Override
-    public void onCall(String operationId, String projectKey, String outcome, long durationMs) {
+    public void onCall(String operationId, String projectKey, String outcome, long durationMs,
+                       String requestSummary) {
         // execute() incremented for calls that reached dispatch; the clamp keeps the
         // counter non-negative for outcomes that never dispatch (unauthorized, unknown).
         inFlight.updateAndGet(value -> Math.max(0, value - 1));
+        long timestamp = System.currentTimeMillis();
         operationLog.add(new MCPOperationLog.Entry(operationId, projectKey, outcome, durationMs,
-                System.currentTimeMillis()));
+                timestamp));
         if (!"unauthorized".equals(outcome)) {
             lastOperationId = operationId;
         }
         emit();
+        // Every outcome fires: the call event is the transcript's ground truth.
+        // The timestamp is the log entry's, so a log row and its transcript
+        // line carry the same instant.
+        CALL_EVENTS.emit(new MCPCallEvent(this, operationId, projectKey, outcome, durationMs,
+                timestamp, requestSummary));
     }
 
     /**
@@ -1213,22 +1336,14 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
      * project. Must run on the EDT.
      */
     private static AutoOpenedCanvas findOrOpenCanvas(String compartmentKey) {
-        UUID compartmentUUID;
-        try {
-            compartmentUUID = UUID.fromString(compartmentKey);
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
         // Already open: render from the live editor and keep it open.
-        for (JIPipeDesktopProjectWindow window : JIPipeDesktopProjectWindow.getOpenWindows()) {
-            JIPipeDesktopProjectWorkbench workbench = window.getProjectWorkbench();
-            if (workbench == null) {
-                continue;
-            }
-            List<JIPipeDesktopPipelineGraphEditorUI> editors = workbench.findOpenPipelineEditorTabs(compartmentUUID);
-            if (!editors.isEmpty()) {
-                return new AutoOpenedCanvas(editors.getFirst().getCanvasUI(), null);
-            }
+        JIPipeDesktopGraphCanvasUI open = findOpenCanvas(compartmentKey);
+        if (open != null) {
+            return new AutoOpenedCanvas(open, null);
+        }
+        UUID compartmentUUID = parseCompartmentKey(compartmentKey);
+        if (compartmentUUID == null) {
+            return null;
         }
         // Not open: open the editor without switching tabs (the user's current view stays),
         // render from the now-live editor, and close the tab afterwards.
@@ -1246,6 +1361,41 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
                 return null;
             }
             return new AutoOpenedCanvas(editor.getCanvasUI(), tab);
+        }
+        return null;
+    }
+
+    /**
+     * Parses a compartment key into its UUID, or null when the key is not a compartment
+     * UUID (the no-compartment key, the empty string, is the common case).
+     */
+    private static UUID parseCompartmentKey(String compartmentKey) {
+        try {
+            return UUID.fromString(compartmentKey);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /**
+     * The canvas of an ALREADY OPEN pipeline editor tab for the compartment, without
+     * opening anything (the read-only lookup the placement zoom gate's view query uses).
+     * Returns null when no editor tab is open for the compartment. Must run on the EDT.
+     */
+    private static JIPipeDesktopGraphCanvasUI findOpenCanvas(String compartmentKey) {
+        UUID compartmentUUID = parseCompartmentKey(compartmentKey);
+        if (compartmentUUID == null) {
+            return null;
+        }
+        for (JIPipeDesktopProjectWindow window : JIPipeDesktopProjectWindow.getOpenWindows()) {
+            JIPipeDesktopProjectWorkbench workbench = window.getProjectWorkbench();
+            if (workbench == null) {
+                continue;
+            }
+            List<JIPipeDesktopPipelineGraphEditorUI> editors = workbench.findOpenPipelineEditorTabs(compartmentUUID);
+            if (!editors.isEmpty()) {
+                return editors.getFirst().getCanvasUI();
+            }
         }
         return null;
     }
@@ -1294,6 +1444,210 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
         if (canvas.getWidth() > 0 && canvas.getHeight() > 0) {
             canvas.paintImmediately(0, 0, canvas.getWidth(), canvas.getHeight());
             Toolkit.getDefaultToolkit().sync();
+        }
+    }
+
+    // ── PlacementViewAccess (the agent placement protocol) ──
+
+    /**
+     * The production {@link PlacementViewAccess} (registered via {@link PlacementViews}
+     * in {@link #install}, removed in {@link #uninstall}): the zoom gate's view query,
+     * the placement capture's region renders, and the commit paths' project-modified
+     * mark. All view state is read and written on the EDT (the same marshalling the
+     * screenshot source uses); the capture render never disturbs the live canvas (a
+     * print-based off-screen render, no robot grab, no selection change; a zoom change
+     * for the render is restored afterwards). The zoom and render methods also attach
+     * the drag invalidation listeners (see {@link #attachCanvasInvalidationListeners()}): every
+     * placement operation runs the zoom gate first, so the listeners are in place before
+     * any ledger entry can exist.
+     */
+    private static final class PlacementViewAccessImpl implements PlacementViewAccess {
+
+        private final JIPipeDesktopMCPIntegration integration;
+
+        private PlacementViewAccessImpl(JIPipeDesktopMCPIntegration integration) {
+            this.integration = integration;
+        }
+
+        @Override
+        public Double compartmentZoom(String compartmentKey) {
+            return callOnEdt(() -> {
+                integration.attachCanvasInvalidationListeners();
+                JIPipeDesktopGraphCanvasUI canvas = findOpenCanvas(compartmentKey);
+                return canvas != null ? canvas.getZoom() : null;
+            });
+        }
+
+        @Override
+        public PlacementRender renderPlacementRegion(String compartmentKey, GridRect region,
+                                                     List<PlacementOutline> outlines) {
+            return callOnEdt(() -> {
+                integration.attachCanvasInvalidationListeners();
+                AutoOpenedCanvas opened = findOrOpenCanvas(compartmentKey);
+                if (opened == null) {
+                    // The one null case: no canvas can be provided at all (the compartment
+                    // does not exist in any open project). A compartment whose editor is
+                    // merely not open is NOT this case: the editor is opened on demand and
+                    // closed afterwards, and the render stays model-space at scale 1.0.
+                    return null;
+                }
+                try {
+                    JIPipeDesktopGraphCanvasUI canvas = opened.canvas();
+                    double oldZoom = canvas.getZoom();
+                    if (oldZoom != 1.0) {
+                        canvas.setZoom(1.0);
+                    }
+                    try {
+                        if (opened.tab() != null) {
+                            // Auto-opened tab: run the pending layout and paint cycle now, or
+                            // the capture below renders a blank image (same hazard as renderCanvas).
+                            forceLayoutAndPaintCycle(canvas);
+                        }
+                        // The full-canvas render at zoom 1.0: the canvas' top-left pixel is grid
+                        // cell (0, 0) (a real location is grid x 25 at zoom 1.0), so the rendered
+                        // image covers the grid cells [0, width / 25) x [0, height / 25).
+                        BufferedImage full = renderComponentScaled(canvas, 1.0);
+                        return cropPlacementRegion(full, canvas.getBackground(), region, outlines);
+                    } finally {
+                        if (oldZoom != 1.0) {
+                            canvas.setZoom(oldZoom);
+                        }
+                    }
+                } finally {
+                    closeAutoOpenedCanvas(opened);
+                }
+            });
+        }
+
+        @Override
+        public void markProjectModified(String compartmentKey) {
+            callOnEdt(() -> {
+                markProjectModifiedOnEdt(compartmentKey);
+                return null;
+            });
+        }
+    }
+
+    /**
+     * Marks the project that owns the compartment as modified (the same mark the
+     * interactive edit paths perform). The no-compartment key (a non-UUID key, the empty
+     * string in practice) has no compartment to locate: the focused project window, else
+     * the first open one, is marked (the same fallback the UI surfaces use). A compartment
+     * key no open project owns marks nothing. Must run on the EDT.
+     */
+    private static void markProjectModifiedOnEdt(String compartmentKey) {
+        UUID compartmentUUID = parseCompartmentKey(compartmentKey);
+        if (compartmentUUID != null) {
+            for (JIPipeDesktopProjectWindow window : JIPipeDesktopProjectWindow.getOpenWindows()) {
+                JIPipeDesktopProjectWorkbench workbench = window.getProjectWorkbench();
+                if (workbench != null && window.getProject() != null
+                        && window.getProject().getCompartments().get(compartmentUUID) != null) {
+                    workbench.setProjectModified(true);
+                    return;
+                }
+            }
+            return;
+        }
+        JIPipeDesktopProjectWorkbench workbench = currentWorkbench();
+        if (workbench != null) {
+            workbench.setProjectModified(true);
+        }
+    }
+
+    /**
+     * Crops the full-canvas render to the requested grid region: the returned image is
+     * exactly the region (its top-left pixel is the region's top-left grid cell, the
+     * origin receipt), the full render is pasted at the region's pixel offset, and the
+     * outlines are painted over it ({@link PlacementOutlinePainter}). Areas the full
+     * render does not cover (negative grid space, or a region extending beyond the
+     * canvas size) stay at the given background color. Runs at scale 1.0 (model-space).
+     */
+    private static PlacementRender cropPlacementRegion(BufferedImage full, Color background, GridRect region,
+                                                       List<PlacementOutline> outlines) {
+        int widthPx = region.width() * PlacementCapture.CELL_PX;
+        int heightPx = region.height() * PlacementCapture.CELL_PX;
+        BufferedImage cropped = new BufferedImage(widthPx, heightPx, BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = cropped.createGraphics();
+        try {
+            graphics.setColor(background);
+            graphics.fillRect(0, 0, widthPx, heightPx);
+            graphics.drawImage(full, -region.x() * PlacementCapture.CELL_PX, -region.y() * PlacementCapture.CELL_PX, null);
+        } finally {
+            graphics.dispose();
+        }
+        PlacementOutlinePainter.paint(cropped, new GridPos(region.x(), region.y()), 1.0, outlines);
+        return new PlacementRender(cropped, new GridPos(region.x(), region.y()), 1.0);
+    }
+
+    /**
+     * Subscribes the canvas-update listener of every open pipeline editor canvas that does
+     * not have one yet: the drag invalidation of the placement protocol. A canvas drag
+     * emits only the canvas-level update event ({@code JIPipeDesktopGraphCanvasUIUpdatedEvent}),
+     * never a graph-level {@code GraphChangedEvent}, so the placement ledger stales the
+     * dragged compartment's tested spots on every canvas update
+     * ({@code PlacementLedgers.forProject(projectKey, eventBus).invalidateCompartment}).
+     * <p>
+     * Called lazily on the EDT whenever the placement view access touches the live app:
+     * every placement operation runs the zoom gate first (which goes through
+     * {@link PlacementViewAccessImpl#compartmentZoom}), so the listeners are in place
+     * before any ledger entry can exist. Canvases are tracked weakly (see the
+     * {@code canvasInvalidationListeners} field). Must run on the EDT.
+     */
+    private void attachCanvasInvalidationListeners() {
+        for (JIPipeDesktopProjectWindow window : JIPipeDesktopProjectWindow.getOpenWindows()) {
+            JIPipeDesktopProjectWorkbench workbench = window.getProjectWorkbench();
+            if (workbench == null || window.getProject() == null) {
+                continue;
+            }
+            String projectKey = window.getSessionId().toString();
+            InstrumentationEventBus bus = this.eventBus;
+            for (JIPipeDesktopTabPane.DocumentTab tab : workbench.getDocumentTabPane().getTabs()) {
+                if (!(tab.getContent() instanceof JIPipeDesktopPipelineGraphEditorUI editor)) {
+                    continue;
+                }
+                JIPipeDesktopGraphCanvasUI canvas = editor.getCanvasUI();
+                if (canvas == null || canvasInvalidationListeners.containsKey(canvas)) {
+                    continue;
+                }
+                // Captured as strings: the listener never references the canvas, so a value
+                // cannot keep its weakly-keyed canvas alive
+                String compartmentKey = StringUtils.nullToEmpty(canvas.getCompartmentUUID());
+                JIPipeDesktopGraphCanvasUIUpdatedEventListener listener = event ->
+                        PlacementLedgers.forProject(projectKey, bus).invalidateCompartment(compartmentKey);
+                canvas.getGraphCanvasUpdatedEventEmitter().subscribe(listener);
+                canvasInvalidationListeners.put(canvas, listener);
+            }
+        }
+    }
+
+    /**
+     * Unsubscribes every canvas-update listener the drag invalidation attached (the
+     * uninstall path, mirroring the screenshot source lifecycle). The emitters are
+     * EDT-confined UI state, so the unsubscribe is marshalled onto the EDT (the same
+     * helper the view access uses; uninstall runs on the launcher's lifecycle executor).
+     */
+    private void detachCanvasInvalidationListeners() {
+        callOnEdt(() -> {
+            detachCanvasInvalidationListenersOnEdt();
+            return null;
+        });
+    }
+
+    /**
+     * The EDT-side unsubscribe of {@link #detachCanvasInvalidationListeners()}. Must run
+     * on the EDT.
+     */
+    private void detachCanvasInvalidationListenersOnEdt() {
+        List<Map.Entry<JIPipeDesktopGraphCanvasUI, JIPipeDesktopGraphCanvasUIUpdatedEventListener>> entries;
+        synchronized (canvasInvalidationListeners) {
+            if (canvasInvalidationListeners.isEmpty()) {
+                return;
+            }
+            entries = new ArrayList<>(canvasInvalidationListeners.entrySet());
+            canvasInvalidationListeners.clear();
+        }
+        for (Map.Entry<JIPipeDesktopGraphCanvasUI, JIPipeDesktopGraphCanvasUIUpdatedEventListener> entry : entries) {
+            entry.getKey().getGraphCanvasUpdatedEventEmitter().unsubscribe(entry.getValue());
         }
     }
 

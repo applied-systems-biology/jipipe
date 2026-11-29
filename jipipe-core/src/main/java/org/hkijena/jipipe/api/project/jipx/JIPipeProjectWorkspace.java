@@ -25,6 +25,17 @@ import java.util.Map;
  * project's parts plus its {@code workspace.json} state (origin
  * information and save/dirty flags, spec §5.5 recovery hooks).
  * <p>
+ * <b>This is internal JIPipe data, not the project folder.</b> The workspace
+ * lives inside the project's temporary directory (at
+ * {@code <temp base>/jipx-workspace}), is never shown to the user, and holds
+ * no user files: the user's project folder is
+ * {@link org.hkijena.jipipe.api.project.JIPipeProject#getWorkDirectory()
+ * JIPipeProject#getWorkDirectory()}. Never use the workspace base directory
+ * as a user-facing location or as the working directory, sandbox root, or
+ * provisioning target of an AI agent session - an agent rooted there cannot
+ * see any of the user's files. The ONE definition of the directories an ACP
+ * agent session is rooted in is {@link org.hkijena.jipipe.api.acp.AcpAgentContextDirectories}.
+ * <p>
  * This is the seam for remote workspaces: future implementations (e.g.
  * container- or server-backed) implement the same interface. The
  * directory-based v1 implementation is

@@ -318,8 +318,8 @@ public class ParameterIntrospectionOperationsTest {
         JsonNode result = new QueryOperations.QueryNode().execute(ctx,
                 queryNodeParams(project.getGraph().getAliasIdOf(node), true));
 
-        JsonNode entry = result.get("parameters").get("my-undocumented-parameter");
-        assertNotNull(entry, "the dynamic parameter entry is missing: " + result);
+        JsonNode entry = result.get("parameters").get("extracted-parameters/my-undocumented-parameter");
+        assertNotNull(entry, "the dynamic parameter entry is missing (query_node reports storage paths): " + result);
         assertEquals("my-undocumented-parameter", entry.get("name").asText(),
                 "without a documentation annotation, the name is the key-derived access name");
         assertTrue(entry.has("description"), "description must stay present, never be omitted: " + entry);

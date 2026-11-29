@@ -30,6 +30,7 @@ import org.hkijena.jipipe.api.nodes.taxonomy.frameworks.JFreeChartFramework;
 import org.hkijena.jipipe.api.nodes.taxonomy.functions.images.MeasurementsFunction;
 import org.hkijena.jipipe.api.nodes.taxonomy.functions.plotting.PlotMiscFunction;
 import org.hkijena.jipipe.api.parameters.*;
+import org.hkijena.jipipe.api.validation.JIPipeValidationRuntimeException;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReport;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReportContext;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReportSettings;
@@ -120,7 +121,18 @@ public class PlotTablesAlgorithm extends JIPipeMergingAlgorithm {
             // Generate series
             for (Map.Entry<String, JIPipeParameterAccess> entry : inputColumns.getParameters().entrySet()) {
                 TableColumnSourceExpressionParameter parameter = entry.getValue().get(TableColumnSourceExpressionParameter.class);
-                seriesTable.setColumn(entry.getKey(), parameter.pickOrGenerateColumn(inputData, new JIPipeExpressionVariablesMap(iterationStep)), plotColumns.get(entry.getKey()).isNumeric());
+                try {
+                    seriesTable.setColumn(entry.getKey(), parameter.pickOrGenerateColumn(inputData, new JIPipeExpressionVariablesMap(iterationStep)), plotColumns.get(entry.getKey()).isNumeric());
+                } catch (JIPipeValidationRuntimeException e) {
+                    // Name the node and the column, same as PlotTables2Algorithm
+                    throw new JIPipeValidationRuntimeException(e,
+                            "Plot column '" + entry.getKey() + "' could not be resolved",
+                            "The plot node '" + getDisplayName() + "' could not resolve its input column '"
+                                    + entry.getKey() + "'.",
+                            "Open the node's input columns and set every column, including optional ones like 'Group'. "
+                                    + "Select an existing column by entering its name in double quotes, or generate one "
+                                    + "with an expression evaluated per row.");
+                }
             }
 
             JFreeChartPlotDataSeries series = new JFreeChartPlotDataSeries(seriesTable.getTable());
@@ -219,7 +231,10 @@ public class PlotTablesAlgorithm extends JIPipeMergingAlgorithm {
     }
 
     @SetJIPipeDocumentation(name = "Input columns", description = "Please define which input table columns are copied into the plot. " +
-            "To find out which columns are available, run the quick run on input data. You can also generate missing columns.")
+            "To find out which columns are available, run the quick run on input data. You can also generate missing columns. " +
+            "Every listed column must be set: a column with an empty expression cannot be resolved and fails the run. " +
+            "If you want to select existing columns, put the names into double quotes, e.g., <code>\"Sepal.Length\"</code>; " +
+            "to generate a column, write an expression that is evaluated for each row (the other column values are available as variables).")
     @JIPipeParameter(value = "input-columns", persistence = JIPipeParameterSerializationMode.Object)
     public JIPipeDynamicParameterCollection getInputColumns() {
         return inputColumns;

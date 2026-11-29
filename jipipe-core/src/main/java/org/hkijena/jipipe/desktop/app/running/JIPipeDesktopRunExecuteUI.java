@@ -86,7 +86,7 @@ public class JIPipeDesktopRunExecuteUI extends JIPipeDesktopWorkbenchPanel imple
         dialog.pack();
         dialog.revalidate();
         dialog.repaint();
-        dialog.setSize(800, 600);
+        dialog.setSize(1024, 768);
         dialog.setLocationRelativeTo(parent);
         dialog.setModal(true);
         queue.getFinishedEventEmitter().subscribeLambdaOnce((emitter, event) -> {

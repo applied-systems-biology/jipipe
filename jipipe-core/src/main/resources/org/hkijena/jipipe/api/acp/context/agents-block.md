@@ -1,0 +1,32 @@
+## JIPipe project context
+
+JIPipe is a graphical batch-processing language for image analysis: a pipeline of algorithm nodes that runs over folders of images, tables, and other data. Your working directory is the project directory of the JIPipe project the user has open, and the pipeline is stored next to you as a .jip file (plain JSON) or a .jipx archive (a ZIP that contains project/graph.json).
+
+The JIPipe MCP operations are the supported way to read and change the project; never unzip the project file and never edit it by hand. Start from query_compartments and query_graph to read the pipeline, edit with add_node, set_parameter, and add_connection, and run with run_node, run_compartment, or run_pipeline. Call list_operations for the full catalog.
+
+### Which skill to load
+
+| Your request touches | Load this skill |
+| --- | --- |
+| Building, editing, or explaining the graph, compartments, parameters, annotations | jipipe-pipelines |
+| Measurement tables, expression columns, merging and filtering results | jipipe-data-tables |
+| Images: import, preprocessing, segmentation, object measurement, colocalization | jipipe-image-analysis |
+| Cellpose and other deep learning models: inference, training, denoising | jipipe-machine-learning |
+| Expressions, Python, Groovy, custom code inside the pipeline | jipipe-scripting |
+| Plots, overlays, LUTs, viewers, exports of results | jipipe-visualization |
+| The app around the pipeline: UI, settings, jobs, errors, viewers | jipipe-app |
+
+Before you plan changes, load the 2-3 skills your request touches. opencode discovers them in .opencode/skills, Claude Code in .claude/skills, and Gemini and agents without a native skills directory in .agents/skills; any client that reads none of these calls list_skills and load_skill over MCP.
+
+### Rules
+
+- Read before you edit: inspect the affected nodes with query_graph and query_node; find_nodes locates nodes and get_node_docs explains a node type.
+- Layout convention: JIPipe workflows flow VERTICALLY, top to bottom. When you build a chain, place each successive node below the previous one (y grows, x stays, 1 empty grid cell between the nodes), or follow the position suggestion the placement operations return. arrange_nodes re-lays a whole compartment into vertical layers. A left-to-right layout is wrong in JIPipe.
+- Data management: JIPipe data are TABLES (one row per item) and text annotations are the columns that identify each row. Annotations propagate through the pipeline: annotate at the source (path-to-annotation-simple "Annotate with file/directory name" between the file listing and the import, or the import node's title-annotation) so every item carries the file name before any branch splits or rejoins.
+- Reading tables: query_data rows are data ITEMS - "rowCount: 1, itemTypes: {ImageJ table: 1}" means ONE table item that itself contains a table with its own rows and columns, not a collapsed result. Read itemTypes before diagnosing a count problem; describe_data and the table operations see the inner table.
+- Batch processing runs on #-prefixed annotations: slot matching (one image + its ROI) and merge grouping pair and group rows by shared annotation values. Missing annotations cause fan-out (4 images + 4 ROI lists = 16 overlays) or collapse (per-image tables merged into 1 row). Fix the annotations at the source; never set a merge's annotation matching to a custom expression like TRUE (that merges everything into one batch and destroys per-image grouping).
+- Cache: update_cache re-runs and caches; clear_cache discards cached results (it asks for its own permission - users may not want expensive computations wiped). Re-run after clear_cache when results should be recomputed.
+- Verify counts after a run: N input images must give N overlays and N count rows (query_data on each stage). Plot series names are expressions over annotation variables (#Name) and need the annotation to exist.
+- Plot column parameters (input-columns/Value, input-columns/Category, ...) are expressions that name a table column: write the column name in double quotes, e.g. "Counted ROI". EVERY declared column must be set (including Group) - an empty column expression fails the run with "Plot column ... could not be resolved"; query_data on the feeding node shows the real column names.
+- Your skills name the knowledge-base domains to search; call search_knowledge before answering a non-trivial question about JIPipe.
+- Validation: prefer pipelines whose intermediate and final results are visible: plots, overlays, exports. Numbers without a view are not validation; add the plot before you declare done.

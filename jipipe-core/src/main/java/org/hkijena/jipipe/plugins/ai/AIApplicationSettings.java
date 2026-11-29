@@ -5,17 +5,23 @@ import org.hkijena.jipipe.api.SetJIPipeDocumentation;
 import org.hkijena.jipipe.api.parameters.JIPipeParameter;
 import org.hkijena.jipipe.api.settings.JIPipeDefaultApplicationSettingsSheetCategory;
 import org.hkijena.jipipe.api.settings.JIPipeDefaultApplicationsSettingsSheet;
-import org.hkijena.jipipe.plugins.ai.environments.EmbeddingModelEnvironment;
-import org.hkijena.jipipe.plugins.ai.environments.OptionalEmbeddingModelEnvironment;
-import org.hkijena.jipipe.plugins.parameters.library.jipipe.JIPipeArtifactQueryParameter;
 
 import javax.swing.*;
 
+/**
+ * The persistence holder of the AI feature switches: whether AI functionality
+ * is enabled, and which ACP agent a new session defaults to. The sheet has no
+ * tree entry of its own (it is absorbed by the AI "Setup" page, which renders
+ * the enable-AI toggle); the embedding model override lives in the dedicated
+ * "Embedding" sheet ({@link EmbeddingApplicationSettings}).
+ */
 public class AIApplicationSettings extends JIPipeDefaultApplicationsSettingsSheet {
 
     public static final String ID = "org.hkijena.jipipe:ai";
     private boolean enableAI = true;
-    private OptionalEmbeddingModelEnvironment overrideEmbeddingModelEnvironment = new OptionalEmbeddingModelEnvironment();
+    private String lastAcpAgent = "";
+    private boolean agentTermsAccepted = false;
+    private boolean showAiDockForActiveSession = true;
 
     public AIApplicationSettings() {
     }
@@ -35,31 +41,58 @@ public class AIApplicationSettings extends JIPipeDefaultApplicationsSettingsShee
         this.enableAI = enableAI;
     }
 
-    @SetJIPipeDocumentation(name = "Override embedding model", description = "Allows to overwrite the embedding model (semantic search etc.)")
-    @JIPipeParameter("embedding-model")
-    public OptionalEmbeddingModelEnvironment getOverrideEmbeddingModelEnvironment() {
-        return overrideEmbeddingModelEnvironment;
+    @SetJIPipeDocumentation(name = "Last ACP agent", description = "The launch config id of the agent last used for a new "
+            + "AI session. New sessions reuse it when possible.")
+    @JIPipeParameter("last-acp-agent")
+    public String getLastAcpAgent() {
+        return lastAcpAgent;
     }
 
-    @JIPipeParameter("embedding-model")
-    public void setOverrideEmbeddingModelEnvironment(OptionalEmbeddingModelEnvironment overrideEmbeddingModelEnvironment) {
-        this.overrideEmbeddingModelEnvironment = overrideEmbeddingModelEnvironment;
+    @JIPipeParameter("last-acp-agent")
+    public void setLastAcpAgent(String lastAcpAgent) {
+        this.lastAcpAgent = lastAcpAgent;
     }
 
-    public EmbeddingModelEnvironment getEmbeddingModelEnvironment() {
-        if (overrideEmbeddingModelEnvironment.isEnabled() && overrideEmbeddingModelEnvironment.getContent().isValid()) {
-            return new EmbeddingModelEnvironment(overrideEmbeddingModelEnvironment.getContent());
-        } else {
-            EmbeddingModelEnvironment environment = new EmbeddingModelEnvironment();
-            environment.setLoadFromArtifact(true);
-            environment.setArtifactQuery(new JIPipeArtifactQueryParameter(AIPlugin.DEFAULT_EMBEDDING_ARTIFACT));
-            return environment;
-        }
+    @SetJIPipeDocumentation(name = "Agent terms accepted",
+            description = "Whether the agent and automation usage terms were accepted (set by the terms dialog)")
+    @JIPipeParameter("agent-terms-accepted")
+    public boolean isAgentTermsAccepted() {
+        return agentTermsAccepted;
+    }
+
+    @JIPipeParameter("agent-terms-accepted")
+    public void setAgentTermsAccepted(boolean agentTermsAccepted) {
+        this.agentTermsAccepted = agentTermsAccepted;
+    }
+
+    @SetJIPipeDocumentation(name = "Show AI dock for active session",
+            description = "Whether bringing an editor tab to the front reveals its AI dock when a "
+            + "session is active project-wide")
+    @JIPipeParameter("show-ai-dock-for-active-session")
+    public boolean isShowAiDockForActiveSession() {
+        return showAiDockForActiveSession;
+    }
+
+    @JIPipeParameter("show-ai-dock-for-active-session")
+    public void setShowAiDockForActiveSession(boolean showAiDockForActiveSession) {
+        this.showAiDockForActiveSession = showAiDockForActiveSession;
     }
 
     @Override
     public JIPipeDefaultApplicationSettingsSheetCategory getDefaultCategory() {
         return JIPipeDefaultApplicationSettingsSheetCategory.General;
+    }
+
+    @Override
+    public String getCategory() {
+        // The AI category of the settings tree (ACP client panel plan, Task 9):
+        // the AI feature settings sit under the AI store page, not in General.
+        return org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopAIStoreApplicationSettings.CATEGORY;
+    }
+
+    @Override
+    public Icon getCategoryIcon() {
+        return JIPipe.RESOURCES.getIcon16("actions/ai.png");
     }
 
     @Override

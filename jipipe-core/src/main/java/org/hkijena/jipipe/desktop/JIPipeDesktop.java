@@ -201,12 +201,54 @@ public class JIPipeDesktop {
      * @return selected file or null if dialog was cancelled
      */
     public static Path saveFile(Component parent, JIPipeWorkbench workbench, JIPipeFileChooserApplicationSettings.LastDirectoryKey key, String title, HTMLText description, JIPipeFileChooserApplicationSettings.FileChooserType fileChooserType, FileNameExtensionFilter... extensionFilters) {
+        return saveFile(parent, workbench, key, title, description, fileChooserType, null, extensionFilters);
+    }
+
+    /**
+     * Lets the user choose a file, suggesting a file name
+     *
+     * @param parent            parent component
+     * @param workbench         the workbench
+     * @param key               location where the dialog is opened
+     * @param title             dialog title
+     * @param description       optional description (only supported by specific file chooser types)
+     * @param suggestedFileName the file name the dialog starts with (a bare name, relative to the dialog's directory; include the extension), or null/empty for no suggestion. The chooser variants without a suggestion API ignore it.
+     * @param extensionFilters  extension filters. the first one is chosen automatically
+     * @return selected file or null if dialog was cancelled
+     */
+    public static Path saveFile(Component parent, JIPipeWorkbench workbench, JIPipeFileChooserApplicationSettings.LastDirectoryKey key, String title, HTMLText description, String suggestedFileName, FileNameExtensionFilter... extensionFilters) {
+        JIPipeFileChooserApplicationSettings instance = JIPipeFileChooserApplicationSettings.getInstance();
+        final JIPipeFileChooserApplicationSettings.FileChooserType fileChooserType = instance.getFileChooserType();
+        return saveFile(parent, workbench, key, title, description, fileChooserType, suggestedFileName, extensionFilters);
+    }
+
+    /**
+     * The richest save-file dialog: every chooser type, with an optional
+     * suggested file name. The name is pre-set where the variant's API
+     * supports one (the native {@link java.awt.FileDialog}, the standard
+     * {@link javax.swing.JFileChooser}, and the modern native chooser); the
+     * remaining variants start empty as before.
+     *
+     * @param parent            parent component
+     * @param workbench         the workbench
+     * @param key               location where the dialog is opened
+     * @param title             dialog title
+     * @param description       optional description (only supported by specific file chooser types)
+     * @param fileChooserType   the file chooser type to use
+     * @param suggestedFileName the suggested file name (a bare name relative to the dialog's directory), or null/empty
+     * @param extensionFilters  extension filters. the first one is chosen automatically
+     * @return selected file or null if dialog was cancelled
+     */
+    private static Path saveFile(Component parent, JIPipeWorkbench workbench, JIPipeFileChooserApplicationSettings.LastDirectoryKey key, String title, HTMLText description, JIPipeFileChooserApplicationSettings.FileChooserType fileChooserType, String suggestedFileName, FileNameExtensionFilter... extensionFilters) {
         JIPipeFileChooserApplicationSettings instance = JIPipeFileChooserApplicationSettings.getInstance();
         Path currentPath = instance.getLastDirectoryBy(workbench, key);
         if (fileChooserType == JIPipeFileChooserApplicationSettings.FileChooserType.Native) {
             FileDialog dialog = createFileDialog(parent, title, FileDialog.SAVE);
             dialog.setTitle(title);
             dialog.setDirectory(currentPath.toString());
+            if (notBlank(suggestedFileName)) {
+                dialog.setFile(suggestedFileName);
+            }
             dialog.setMultipleMode(false);
             dialog.setVisible(true);
             String fileName = dialog.getFile();
@@ -222,6 +264,9 @@ public class JIPipeDesktop {
             JFileChooser fileChooser = new JFileChooser(currentPath.toFile());
             fileChooser.setDialogTitle(title);
             fileChooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
+            if (notBlank(suggestedFileName)) {
+                fileChooser.setSelectedFile(new File(suggestedFileName));
+            }
             if (extensionFilters.length > 0) {
                 for (FileNameExtensionFilter extensionFilter : extensionFilters) {
                     fileChooser.addChoosableFileFilter(extensionFilter);
@@ -262,6 +307,9 @@ public class JIPipeDesktop {
             ModernNativeFileChooser fileChooser = new ModernNativeFileChooser(currentPath.toFile());
             fileChooser.setTitle(title);
             fileChooser.setMode(PathType.FilesOnly);
+            if (notBlank(suggestedFileName)) {
+                fileChooser.setDefaultFileName(suggestedFileName);
+            }
             for (FileNameExtensionFilter extensionFilter : extensionFilters) {
                 fileChooser.addFilter(extensionFilter);
             }
@@ -277,7 +325,7 @@ public class JIPipeDesktop {
                 }
                 case Cancelled -> null;
                 case Error ->
-                        saveFile(parent, workbench, key, title, description, instance.getSafeFallbackFileChooserType(), extensionFilters);
+                        saveFile(parent, workbench, key, title, description, instance.getSafeFallbackFileChooserType(), suggestedFileName, extensionFilters);
             };
         } else {
             Path path = JIPipeDesktopFileChooserNext.showDialogSingle(parent,
@@ -293,6 +341,13 @@ public class JIPipeDesktop {
             }
             return path;
         }
+    }
+
+    /**
+     * @return whether the string is neither null nor blank
+     */
+    private static boolean notBlank(String s) {
+        return s != null && !s.isBlank();
     }
 
     private static Path addExtensionIfNeeded(FileNameExtensionFilter[] extensionFilters, Path path) {

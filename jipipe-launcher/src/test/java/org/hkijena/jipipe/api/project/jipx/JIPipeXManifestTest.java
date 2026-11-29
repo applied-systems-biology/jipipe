@@ -65,7 +65,8 @@ class JIPipeXManifestTest {
         // (1) Fields
         assertEquals(JIPipeXManifest.FORMAT_VERSION, manifest.getFormatVersion(),
                 "Default manifest must use format version " + JIPipeXManifest.FORMAT_VERSION);
-        assertEquals(1, JIPipeXManifest.FORMAT_VERSION, "FORMAT_VERSION must be 1");
+        assertEquals(2, JIPipeXManifest.FORMAT_VERSION,
+                "FORMAT_VERSION must be 2 (format 2 added the container-level ai-sessions part)");
         assertEquals("test-version", manifest.getJipipeVersion());
         assertEquals(JIPipeXManifest.MAIN_GRAPH, manifest.getMainGraph(),
                 "Default manifest must use the main-graph constant");
@@ -132,10 +133,10 @@ class JIPipeXManifestTest {
         assertTrue(Files.exists(workspace.getBaseDirectory()), "getWorkspace() must create the base directory");
 
         // First materialization: jipx.json + every listed part file exist.
-        // The manifest lists exactly the parts present in the project's
-        // slice - a bare project without optional parts (this fixture has
-        // no additional metadata) materializes fewer files than the full
-        // 9-part default.
+        // The manifest lists exactly the parts in the project's slice. The
+        // slice is read straight AFTER the materialization above, so it
+        // includes the container-level ai-sessions part (format 2); a bare
+        // .jip fixture therefore yields 2 entries, not the 9-part default.
         workspace.materializeFromModel(JIPipeProgressInfo.SILENT);
         JIPipeXManifest manifest = workspace.getManifest();
         assertEquals(JIPipeXManifest.FORMAT_VERSION, manifest.getFormatVersion());

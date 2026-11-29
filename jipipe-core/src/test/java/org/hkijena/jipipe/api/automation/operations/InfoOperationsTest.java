@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.automation.AutomationContext;
 import org.hkijena.jipipe.api.automation.AutomationOperationRegistry;
@@ -30,7 +31,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -110,6 +113,124 @@ public class InfoOperationsTest {
         JsonNode result = new InfoOperations.GetNodeDocs().execute(createContext(null), params);
 
         assertTrue(result.has("error"), "an unknown node id must return an error field");
+    }
+
+    /**
+     * The transcript-7 plot failure: the parameter GROUPS (e.g. a plot node's
+     * "Input columns" collection) carry the documentation that explains their
+     * leaf parameters (select an existing column by name, generate one per
+     * row). get_node_docs listed only the leaves, so the group contract never
+     * reached the agent. Documented groups must appear as parameter entries
+     * with their own key, name, and description.
+     */
+    @Test
+    void getNodeDocsListsDocumentedParameterGroups() {
+        String typeId = findNodeTypeIdWithDocumentedGroup();
+        assumeTrue(typeId != null, "no node type with a documented parameter group found in this environment");
+
+        ObjectNode params = mapper.createObjectNode();
+        params.put("node-id", typeId);
+        JsonNode result = new InfoOperations.GetNodeDocs().execute(createContext(null), params);
+
+        boolean found = false;
+        for (JsonNode entry : result.get("parameters")) {
+            if ("jipipe:data-batch-generation".equals(entry.get("key").asText())) {
+                found = true;
+                assertTrue(entry.get("description").asText().contains("iteration"),
+                        "the group entry carries the group's documentation: " + entry);
+            }
+        }
+        assertTrue(found, "a documented parameter group must appear in the parameters: " + result.get("parameters"));
+    }
+
+    /**
+     * The transcript-7 enum guessing: the agent tried "Custom" for the merge
+     * node's annotation matching method, but the accepted constant name is
+     * "CustomExpression". Enum parameters must list their accepted values:
+     * the constant name (what set_parameter matches case-insensitively) and
+     * the UI label (toString). JIPipeTextAnnotationMatchingMethod carries no
+     * item info, so no description keys appear.
+     */
+    @Test
+    void getNodeDocsEnumValuesFallBackToNames() {
+        ObjectNode params = mapper.createObjectNode();
+        params.put("node-id", "parameters-merge");
+        JsonNode result = new InfoOperations.GetNodeDocs().execute(createContext(null), params);
+        assumeTrue(!result.has("error"), "parameters-merge must be registered in this environment");
+
+        JsonNode entry = findParameterEntry(result, "jipipe:data-batch-generation/annotation-matching-method");
+        assertNotNull(entry, "the enum parameter must be documented: " + result.get("parameters"));
+        JsonNode values = entry.get("values");
+        assertNotNull(values, "an enum parameter must list its values: " + entry);
+
+        JsonNode customExpression = findValue(values, "CustomExpression");
+        assertNotNull(customExpression, "CustomExpression must be listed: " + values);
+        assertEquals("Use custom expression", customExpression.get("label").asText());
+        assertFalse(customExpression.has("description"), "no item info: no description key: " + customExpression);
+
+        JsonNode exactMatch = findValue(values, "ExactMatch");
+        assertNotNull(exactMatch, "ExactMatch must be listed: " + values);
+        assertEquals("Match values exactly", exactMatch.get("label").asText());
+    }
+
+    private static JsonNode findParameterEntry(JsonNode docs, String key) {
+        for (JsonNode entry : docs.get("parameters")) {
+            if (key.equals(entry.get("key").asText())) {
+                return entry;
+            }
+        }
+        return null;
+    }
+
+    private static JsonNode findValue(JsonNode values, String name) {
+        for (JsonNode value : values) {
+            if (name.equals(value.get("name").asText())) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Parameter field classes frequently extend a documented base (for
+     * example an expression subclass over JIPipeExpressionParameter): the
+     * type-doc resolution walks the superclass chain to the nearest
+     * contract.
+     */
+    @Test
+    void typeDocsResolveThroughTheSuperclassChain() {
+        @AddJIPipeDocumentationDescription(description = "The base contract.")
+        class DocumentedBase {
+        }
+        class UndocumentedSub extends DocumentedBase {
+        }
+
+        assertEquals("The base contract.", InfoOperations.findParameterTypeDocs(UndocumentedSub.class),
+                "the subclass inherits the nearest ancestor's contract");
+        assertEquals("The base contract.", InfoOperations.findParameterTypeDocs(DocumentedBase.class),
+                "the documented class carries its own contract");
+        assertNull(InfoOperations.findParameterTypeDocs(Object.class),
+                "no contract anywhere in the chain: null");
+    }
+
+    /**
+     * A node whose parameter tree contains a documented sub-collection under
+     * the key {@code jipipe:data-batch-generation} (the iteration step
+     * generation settings, documented on every iterating algorithm).
+     */
+    private static String findNodeTypeIdWithDocumentedGroup() {
+        for (JIPipeNodeInfo info : JIPipe.getNodes().getRegisteredNodeInfos().values()) {
+            try {
+                JIPipeGraphNode node = info.newInstance();
+                if (JIPipeParameterTree.getParameters(node).keySet().stream()
+                        .anyMatch(key -> key.startsWith("jipipe:data-batch-generation"))) {
+                    return info.getId();
+                }
+            } catch (Exception ignored) {
+                // Uninstantiable node types are skipped
+            }
+        }
+        return null;
     }
 
     @Test

@@ -1,0 +1,274 @@
+/*
+ * Copyright by Zoltán Cseresnyés, Ruman Gerst
+ *
+ * Research Group Applied Systems Biology - Head: Prof. Dr. Marc Thilo Figge
+ * https://www.leibniz-hki.de/en/applied-systems-biology.html
+ * HKI-Center for Systems Biology of Infection
+ * Leibniz Institute for Natural Product Research and Infection Biology - Hans Knöll Institute (HKI)
+ * Adolf-Reichwein-Straße 23, 07745 Jena, Germany
+ *
+ * The project code is licensed under MIT.
+ * See the LICENSE file provided with the code for the full license.
+ */
+
+package org.hkijena.jipipe.api.automation.placement;
+
+import org.hkijena.jipipe.api.nodes.JIPipeGraph;
+import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
+import org.hkijena.jipipe.utils.StringUtils;
+
+import java.awt.Dimension;
+import java.awt.Point;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * The agent placement protocol's answer to "where should the node go": a
+ * fixed deterministic walk from a reference node that returns the first FREE
+ * spot (validator-confirmed) plus a human-readable reason.
+ * <p>
+ * The walk from the reference node (the <code>near</code> node of the
+ * add/move operations): if the reference is fed by a predecessor, the spot
+ * goes right of that predecessor (into the gap toward the reference, so the
+ * agent can wire predecessor to the new node); else if the reference feeds a
+ * successor, the spot goes left of that successor; else the spot goes below
+ * the reference, stepping one row down past any occupied row (the walk never
+ * gives up). Every spot leaves 1 empty grid cell between the new node and
+ * its anchor (the layout convention; the UI's own "add next step" flow
+ * places the cursor 1 cell below the output). A preferred side ("left",
+ * "right", "above", "below", the operations' <code>{near, side}</code>
+ * parameter) takes the first candidate,
+ * anchored at the reference itself; the rest of the order continues when that
+ * candidate is occupied. Without a usable reference (none given, unknown id,
+ * or no stored location) the spot goes to the compartment content's free
+ * edge: the first free row below the content bounds, left aligned with the
+ * content start; (1, 1) when the content is empty.
+ * <p>
+ * The suggester suggests for ALGORITHM nodes: the tested rect is the given
+ * footprint and only algorithm nodes can block it (a note may sit under an
+ * algorithm node by convention). All spots are confirmed free by the validator
+ * or by construction. The class is stateless apart
+ * from the footprint cache and needs no EDT.
+ */
+public class PlacementSuggester {
+
+    private final NodeFootprintCache footprintCache;
+    private final PlacementValidator validator;
+
+    /**
+     * Creates a suggester with its own footprint cache and validator.
+     */
+    public PlacementSuggester() {
+        this(new NodeFootprintCache());
+    }
+
+    /**
+     * Creates a suggester backed by the given footprint cache. The internal
+     * validator shares the cache, so callers can keep one cache per project
+     * for both validation and suggestion.
+     *
+     * @param footprintCache the cache providing node footprints
+     */
+    public PlacementSuggester(NodeFootprintCache footprintCache) {
+        this.footprintCache = footprintCache;
+        this.validator = new PlacementValidator(footprintCache);
+    }
+
+    /**
+     * Suggests the next free spot for a node with the given footprint.
+     *
+     * @param graph           the graph containing the compartment
+     * @param compartmentUUID the compartment to suggest within
+     * @param footprint       the footprint of the node to place in grid cells
+     *                        (only the size is used)
+     * @param nearNodeId      the reference node (alias id or UUID string), or
+     *                        null for the content edge fallback
+     * @param preferredSide   one of "left", "right", "above", "below", or
+     *                        null for the default walk order
+     * @return the free spot and a reason naming the anchor
+     */
+    public Suggestion suggest(JIPipeGraph graph, UUID compartmentUUID, GridRect footprint, String nearNodeId,
+                              String preferredSide) {
+        JIPipeGraphNode reference = resolveReference(graph, compartmentUUID, nearNodeId);
+        if (reference != null) {
+            Suggestion suggestion = walkFromReference(graph, compartmentUUID, footprint, reference, preferredSide);
+            if (suggestion != null) {
+                return suggestion;
+            }
+        }
+        return suggestFromContentEdge(graph, compartmentUUID);
+    }
+
+    /**
+     * Walks the fixed candidate order from the reference node and returns the
+     * first free spot, or null if the reference cannot anchor a walk (no
+     * stored location).
+     */
+    private Suggestion walkFromReference(JIPipeGraph graph, UUID compartmentUUID, GridRect footprint,
+                                         JIPipeGraphNode reference, String preferredSide) {
+        String compartmentKey = StringUtils.nullToEmpty(compartmentUUID);
+        Point referenceLocation = reference.getNodeUILocationWithin(compartmentKey);
+        if (referenceLocation == null) {
+            // An unplaced reference has no rect to anchor to
+            return null;
+        }
+        String referenceId = PlacementValidator.nodeIdOf(graph, reference);
+
+        // The preferred side takes the first candidate, anchored at the
+        // reference itself; an unknown side value is ignored.
+        if (preferredSide != null) {
+            GridPos pos = displace(reference, referenceLocation, preferredSide, footprint);
+            if (pos != null && isFree(graph, compartmentUUID, pos, footprint)) {
+                return new Suggestion(pos, sidePhrase(preferredSide) + " " + referenceId + " (requested side)");
+            }
+        }
+
+        Set<JIPipeGraphNode> compartmentNodes = graph.getNodesWithinCompartment(compartmentUUID);
+
+        // Below the reference, stepping one row down past every occupied row:
+        // JIPipe's layout convention is vertical (the UI's own "add next
+        // step" flow drops below the output, and the auto-layout arranges
+        // layers as rows), so the default walk continues the chain downward
+        // regardless of connected neighbors. The gap is 1 empty grid cell
+        // (the layout convention). The compartment holds finitely
+        // many nodes, so a free row always exists.
+        int y = referenceLocation.y + footprintCache.footprintOf(reference.getInfo()).height + 1;
+        boolean skipped = false;
+        while (true) {
+            GridPos pos = new GridPos(referenceLocation.x, y);
+            if (isFree(graph, compartmentUUID, pos, footprint)) {
+                return new Suggestion(pos, skipped ? "below " + referenceId + ", first free row"
+                        : "below " + referenceId);
+            }
+            skipped = true;
+            y++;
+        }
+    }
+
+    /**
+     * Suggests the compartment content's free edge: the first free row below
+     * the content bounds (all algorithm nodes' occupied rects), left aligned
+     * with the content, 1 empty grid cell below the deepest node (the layout
+     * convention); (1, 1) when no placed algorithm node exists. The spot is
+     * free by construction: every occupied rect ends at
+     * or before the bounds' bottom edge, so nothing can reach the candidate.
+     */
+    private Suggestion suggestFromContentEdge(JIPipeGraph graph, UUID compartmentUUID) {
+        GridRect bounds = contentBounds(graph, compartmentUUID);
+        if (bounds == null) {
+            return new Suggestion(new GridPos(1, 1), "content edge of the compartment: no placed nodes yet");
+        }
+        // The first free row BELOW the placed nodes, left-aligned with the
+        // content: JIPipe's layout convention is vertical (the UI's own
+        // auto-layout arranges layers as rows).
+        GridPos pos = new GridPos(bounds.x(),
+                bounds.y() + bounds.height() + 1);
+        return new Suggestion(pos, "content edge of the compartment: first free row below the placed nodes");
+    }
+
+    /**
+     * Returns the union rect of all algorithm nodes' occupied rects (cached
+     * footprint) within the compartment, or null if no placed algorithm node
+     * exists. Notes never bound the content: the
+     * suggester places algorithm nodes, and notes may sit under them.
+     */
+    private GridRect contentBounds(JIPipeGraph graph, UUID compartmentUUID) {
+        String compartmentKey = StringUtils.nullToEmpty(compartmentUUID);
+        boolean any = false;
+        int left = 0;
+        int top = 0;
+        int right = 0;
+        int bottom = 0;
+        for (JIPipeGraphNode node : graph.getNodesWithinCompartment(compartmentUUID)) {
+            if (PlacementValidator.isNote(node)) {
+                continue;
+            }
+            Point location = node.getNodeUILocationWithin(compartmentKey);
+            if (location == null) {
+                continue;
+            }
+            Dimension footprint = footprintCache.footprintOf(node.getInfo());
+            GridRect rect = new GridRect(location.x, location.y, footprint.width, footprint.height);
+            if (!any) {
+                left = rect.x();
+                top = rect.y();
+                right = rect.x() + rect.width();
+                bottom = rect.y() + rect.height();
+                any = true;
+            } else {
+                left = Math.min(left, rect.x());
+                top = Math.min(top, rect.y());
+                right = Math.max(right, rect.x() + rect.width());
+                bottom = Math.max(bottom, rect.y() + rect.height());
+            }
+        }
+        return any ? new GridRect(left, top, right - left, bottom - top) : null;
+    }
+
+    /**
+     * Resolves the reference node: the node with the given alias id or UUID
+     * string, provided it sits within the target compartment. Any other
+     * input resolves to null (the content edge fallback).
+     */
+    private JIPipeGraphNode resolveReference(JIPipeGraph graph, UUID compartmentUUID, String nearNodeId) {
+        JIPipeGraphNode node = graph.findNode(nearNodeId);
+        if (node == null) {
+            return null;
+        }
+        if (!graph.getNodesWithinCompartment(compartmentUUID).contains(node)) {
+            return null;
+        }
+        return node;
+    }
+
+    /**
+     * Returns the candidate spot for one of the four sides of the anchor
+     * node, or null for an unknown side. Every offset leaves 1 empty grid
+     * cell between the anchor and the new node (the layout convention):
+     * "right" and "below" offset by the anchor's extent plus one cell;
+     * "left" and "above" offset by the new node's extent plus one cell.
+     */
+    private GridPos displace(JIPipeGraphNode anchor, Point anchorLocation, String side, GridRect footprint) {
+        Dimension anchorFootprint = footprintCache.footprintOf(anchor.getInfo());
+        return switch (side) {
+            case "right" -> new GridPos(anchorLocation.x + anchorFootprint.width + 1, anchorLocation.y);
+            case "left" -> new GridPos(anchorLocation.x - (footprint.width() + 1), anchorLocation.y);
+            case "below" -> new GridPos(anchorLocation.x, anchorLocation.y + anchorFootprint.height + 1);
+            case "above" -> new GridPos(anchorLocation.x, anchorLocation.y - (footprint.height() + 1));
+            default -> null;
+        };
+    }
+
+    /**
+     * Returns the human-readable phrase for a side (only the four known
+     * sides reach this method).
+     */
+    private static String sidePhrase(String side) {
+        return switch (side) {
+            case "left" -> "left of";
+            case "right" -> "right of";
+            case "above" -> "above";
+            case "below" -> "below";
+            default -> side;
+        };
+    }
+
+    /**
+     * Validates the candidate rect at the given spot for an algorithm node.
+     */
+    private boolean isFree(JIPipeGraph graph, UUID compartmentUUID, GridPos pos, GridRect footprint) {
+        return validator.validate(graph, compartmentUUID,
+                new GridRect(pos.x(), pos.y(), footprint.width(), footprint.height()), false).free();
+    }
+
+    /**
+     * A placement suggestion: the free spot and a reason that names the
+     * anchor ("right of cellpose-4x, which feeds node-12", "content edge of
+     * the compartment: ...").
+     *
+     * @param pos    the top left grid cell for the node
+     * @param reason why this spot was chosen
+     */
+    public record Suggestion(GridPos pos, String reason) {
+    }
+}

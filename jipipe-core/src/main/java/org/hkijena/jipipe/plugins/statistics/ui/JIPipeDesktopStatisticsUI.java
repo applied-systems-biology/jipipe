@@ -5,17 +5,15 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.service.components.JIPipeStatisticsServiceComponent;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
-import org.hkijena.jipipe.desktop.commons.components.cards.JIPipeDesktopCard;
-import org.hkijena.jipipe.desktop.commons.components.layouts.JIPipeDesktopBreakpoint;
-import org.hkijena.jipipe.desktop.commons.components.layouts.JIPipeDesktopColumnConstraints;
-import org.hkijena.jipipe.desktop.commons.components.layouts.JIPipeDesktopRow;
+import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCard;
+import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCardGrid;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
 import org.hkijena.jipipe.plugins.statistics.JIPipeStatisticsItem;
 import org.hkijena.jipipe.plugins.statistics.settings.JIPipeStatisticsApplicationSettings;
 import org.hkijena.jipipe.utils.StringUtils;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
-import org.hkijena.jipipe.utils.ui.RoundedLineBorder;
+
 import org.jfree.chart.ChartFactory;
 import org.jfree.chart.ChartPanel;
 import org.jfree.chart.JFreeChart;
@@ -34,7 +32,8 @@ import java.util.Map;
 public class JIPipeDesktopStatisticsUI extends JIPipeDesktopProjectWorkbenchPanel {
     private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private JPanel headerPanel;
-    private JIPipeDesktopRow cardsRow;
+    private JIPipeDesktopCardGrid valueGrid;
+    private JIPipeDesktopFormPanel cardsPanel;
     private JTextField machineIdField;
 
     public JIPipeDesktopStatisticsUI(JIPipeDesktopProjectWorkbench workbench) {
@@ -141,27 +140,21 @@ public class JIPipeDesktopStatisticsUI extends JIPipeDesktopProjectWorkbenchPane
     }
 
     private JComponent createCenterPanel() {
-        cardsRow = new JIPipeDesktopRow(16);
-        cardsRow.setBackground(UIManager.getColor("Panel.background"));
-        cardsRow.setAlignmentX(0.5f);
+        // The value cards live on the card grid (uniform rows, responsive
+        // columns); the chart cards go full-width below it (a chart squeezed
+        // into a 260px column is unreadable). The FormPanel is the page's
+        // scroll owner: its content panel tracks the viewport width, so the
+        // whole page reflows when the window narrows.
+        valueGrid = new JIPipeDesktopCardGrid();
+        valueGrid.setMinCardWidth(260);
 
-        JPanel centeringWrapper = new JPanel();
-        centeringWrapper.setLayout(new BoxLayout(centeringWrapper, BoxLayout.Y_AXIS));
-        centeringWrapper.setOpaque(false);
-        centeringWrapper.add(cardsRow);
-        centeringWrapper.add(Box.createVerticalGlue());
-
-        JScrollPane scrollPane = new JScrollPane(centeringWrapper);
-        scrollPane.setOpaque(false);
-        scrollPane.setMinimumSize(new Dimension(300, 300));
-        scrollPane.setBorder(BorderFactory.createEmptyBorder());
-        scrollPane.getVerticalScrollBar().setUnitIncrement(16);
-        scrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        cardsPanel = new JIPipeDesktopFormPanel(JIPipeDesktopFormPanel.WITH_SCROLLING);
+        cardsPanel.addWideToForm(valueGrid);
 
         JPanel wrapper = new JPanel(new BorderLayout());
         wrapper.setBackground(ThemeUtils.getCurrentStyle().getWindowBackground());
         wrapper.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
-        wrapper.add(UIUtils.wrapInIslandPanelIfNeeded(scrollPane), BorderLayout.CENTER);
+        wrapper.add(UIUtils.wrapInIslandPanelIfNeeded(cardsPanel), BorderLayout.CENTER);
 
         return wrapper;
     }
@@ -170,44 +163,34 @@ public class JIPipeDesktopStatisticsUI extends JIPipeDesktopProjectWorkbenchPane
         remove(headerPanel);
         initializeHeaderPanel();
 
-        cardsRow.removeAll();
+        cardsPanel.clear();
+        cardsPanel.addWideToForm(valueGrid);
+        valueGrid.removeAllCards();
 
         JIPipeStatisticsServiceComponent service = JIPipe.getInstance().getStatistics();
         for (JIPipeStatisticsItem item : service.getRegistry().getItems()) {
-            JComponent card;
-            int span = item.getDefaultColumnSpan();
-
             if (item.isTimeTracked()) {
-                card = createProminentCard(item, service);
+                cardsPanel.addWideToForm(createProminentCard(item, service));
             } else {
-                card = createInfoCard(item);
-                span = 3;
+                valueGrid.addCard(createInfoCard(item));
             }
-
-            JIPipeDesktopColumnConstraints constraints = new JIPipeDesktopColumnConstraints(span)
-                    .withSpan(JIPipeDesktopBreakpoint.MD, Math.min(span * 2, 12))
-                    .withSpan(JIPipeDesktopBreakpoint.SM, 12);
-            cardsRow.add(card, constraints);
         }
+        // The glue row absorbs the extra vertical space (weighty 1): without
+        // it GridBagLayout centers the content block in the taller viewport,
+        // which read as a large whitespace above the cards until the next
+        // layout pass (a window resize) removed it.
+        cardsPanel.addVerticalGlue();
 
-        cardsRow.revalidate();
-        cardsRow.repaint();
+        cardsPanel.revalidate();
+        cardsPanel.repaint();
         revalidate();
         repaint();
     }
 
-    private JComponent createInfoCard(JIPipeStatisticsItem item) {
-        JPanel card = new JPanel(new BorderLayout(8, 0));
-        card.setOpaque(true);
-        card.setBackground(UIManager.getColor("Panel.background"));
-        card.setBorder(new RoundedLineBorder(UIUtils.getControlBorderColor(), 1, 6));
-
-        JLabel iconLabel = new JLabel(JIPipe.RESOURCES.getIcon32(item.getIcon32()));
-        iconLabel.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 0));
-
-        JLabel titleLabel = new JLabel(item.getName());
-        titleLabel.setFont(titleLabel.getFont().deriveFont(Font.BOLD, ThemeUtils.getCurrentStyle().getFontSizeNormal()));
-        titleLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
+    private JIPipeDesktopCard createInfoCard(JIPipeStatisticsItem item) {
+        JIPipeDesktopCard card = new JIPipeDesktopCard();
+        card.setHeader(JIPipe.RESOURCES.getIcon32(item.getIcon32()), item.getName());
+        card.setVariant(item.getCardVariant());
 
         JsonNode serialized = item.serialize();
         String valueStr = formatValue(serialized);
@@ -217,23 +200,13 @@ public class JIPipeDesktopStatisticsUI extends JIPipeDesktopProjectWorkbenchPane
         JLabel valueLabel = new JLabel(valueStr);
         valueLabel.setFont(valueLabel.getFont().deriveFont(Font.BOLD, ThemeUtils.getCurrentStyle().getFontSizeLarge()));
 
-        JPanel textPanel = new JPanel();
-        textPanel.setLayout(new BoxLayout(textPanel, BoxLayout.Y_AXIS));
-        textPanel.setOpaque(false);
-        textPanel.setBorder(BorderFactory.createEmptyBorder(8, 0, 8, 8));
-        textPanel.add(titleLabel);
-        textPanel.add(Box.createVerticalStrut(2));
-        textPanel.add(valueLabel);
-
-        card.add(iconLabel, BorderLayout.WEST);
-        card.add(textPanel, BorderLayout.CENTER);
-
+        card.setBody(valueLabel);
         return card;
     }
 
     private JComponent createProminentCard(JIPipeStatisticsItem item, JIPipeStatisticsServiceComponent service) {
-        JIPipeDesktopCard card = new JIPipeDesktopCard(item.getName(),
-                JIPipe.RESOURCES.getIcon32(item.getIcon32()));
+        JIPipeDesktopCard card = new JIPipeDesktopCard();
+        card.setHeader(JIPipe.RESOURCES.getIcon32(item.getIcon32()), item.getName());
         card.setVariant(item.getCardVariant());
 
         JsonNode serialized = item.serialize();
@@ -244,7 +217,6 @@ public class JIPipeDesktopStatisticsUI extends JIPipeDesktopProjectWorkbenchPane
 
         JLabel valueLabel = new JLabel(valueStr);
         valueLabel.setFont(valueLabel.getFont().deriveFont(Font.BOLD, ThemeUtils.getCurrentStyle().getFontSizeLarge()));
-        valueLabel.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
 
         JPanel bodyPanel = new JPanel(new BorderLayout());
         bodyPanel.setOpaque(false);
@@ -252,13 +224,11 @@ public class JIPipeDesktopStatisticsUI extends JIPipeDesktopProjectWorkbenchPane
 
         ChartPanel chartPanel = createHistoryChart(item, service);
         if (chartPanel != null) {
-            chartPanel.setBorder(BorderFactory.createEmptyBorder(0, 8, 8, 8));
             bodyPanel.add(chartPanel, BorderLayout.CENTER);
         } else {
             JLabel placeholder = new JLabel("No history data yet");
             placeholder.setFont(placeholder.getFont().deriveFont(Font.ITALIC, ThemeUtils.getCurrentStyle().getFontSizeSmall()));
             placeholder.setForeground(UIManager.getColor("Label.disabledForeground"));
-            placeholder.setBorder(BorderFactory.createEmptyBorder(0, 8, 8, 8));
             bodyPanel.add(placeholder, BorderLayout.CENTER);
         }
 

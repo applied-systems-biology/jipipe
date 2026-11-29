@@ -6,6 +6,7 @@ import org.hkijena.jipipe.api.automation.permissions.AutomationPermissionState;
 import org.hkijena.jipipe.api.parameters.JIPipeParameter;
 import org.hkijena.jipipe.api.settings.JIPipeDefaultApplicationSettingsSheetCategory;
 import org.hkijena.jipipe.api.settings.JIPipeDefaultApplicationsSettingsSheet;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopAIStoreApplicationSettings;
 
 import javax.swing.*;
 
@@ -43,6 +44,7 @@ public class MCPApplicationSettings extends JIPipeDefaultApplicationsSettingsShe
     private int port = 8781;
     private boolean autoStart = false;
     private boolean requireToken = false;
+    private boolean popOutRunLog = true;
     private MCPPermissionStates permissions = new MCPPermissionStates();
 
     public static MCPApplicationSettings getInstance() {
@@ -93,6 +95,17 @@ public class MCPApplicationSettings extends JIPipeDefaultApplicationsSettingsShe
         this.requireToken = requireToken;
     }
 
+    @SetJIPipeDocumentation(name = "Pop out the log for agent runs", description = "Activate the graph editor's log panel when an agent-triggered run starts (run_node, run_compartment, run_pipeline, update_cache). Agent runs always show in the Tasks indicator and in an already-open log panel, regardless of this setting; it only controls whether the log panel opens by itself.")
+    @JIPipeParameter("pop-out-run-log")
+    public boolean isPopOutRunLog() {
+        return popOutRunLog;
+    }
+
+    @JIPipeParameter("pop-out-run-log")
+    public void setPopOutRunLog(boolean popOutRunLog) {
+        this.popOutRunLog = popOutRunLog;
+    }
+
     /**
      * Persisted permission states per operation id. Edited by the dedicated permission
      * table editor (registered for {@link MCPPermissionStates}); an edit writes a copy
@@ -140,6 +153,18 @@ public class MCPApplicationSettings extends JIPipeDefaultApplicationsSettingsShe
     }
 
     @Override
+    public String getCategory() {
+        // The AI category of the settings tree (ACP client panel plan, Task 9):
+        // the MCP server is a section of the AI store, not a top-level category.
+        return JIPipeDesktopAIStoreApplicationSettings.CATEGORY;
+    }
+
+    @Override
+    public Icon getCategoryIcon() {
+        return JIPipe.RESOURCES.getIcon16("actions/ai.png");
+    }
+
+    @Override
     public String getId() {
         return ID;
     }
@@ -151,7 +176,7 @@ public class MCPApplicationSettings extends JIPipeDefaultApplicationsSettingsShe
 
     @Override
     public String getName() {
-        return "MCP server";
+        return "MCP";
     }
 
     @Override

@@ -47,7 +47,7 @@ public class RecentProjectsCountStatisticsItem implements JIPipeStatisticsItem {
     }
 
     @Override
-    public org.hkijena.jipipe.desktop.commons.components.cards.JIPipeDesktopCardVariant getCardVariant() {
-        return org.hkijena.jipipe.desktop.commons.components.cards.JIPipeDesktopCardVariant.Secondary;
+    public org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCardVariant getCardVariant() {
+        return org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCardVariant.Secondary;
     }
 }

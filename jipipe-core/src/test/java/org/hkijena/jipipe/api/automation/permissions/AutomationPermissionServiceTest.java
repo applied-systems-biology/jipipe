@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.hkijena.jipipe.api.automation.AutomationContext;
 import org.hkijena.jipipe.api.automation.AutomationOperation;
 import org.hkijena.jipipe.api.automation.AutomationSchemaUtils;
+import org.hkijena.jipipe.api.automation.operations.CompartmentOperations;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -25,7 +26,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Tests the resolution order of {@link AutomationPermissionService}:
- * grant, then CLI override, then user state, then category default.
+ * grant, then CLI override, then user state, then the pinned default
+ * ({@link AutomationPermissionService#setDefaultState}), then the category default.
+ * Also pins that compartment removal resolves Ask even when another operation
+ * holds a grant in the same project.
  */
 public class AutomationPermissionServiceTest {
 
@@ -116,5 +120,43 @@ public class AutomationPermissionServiceTest {
         service.setUserState("query-graph", AutomationPermissionState.Hide);
         assertEquals(AutomationPermissionState.Hide,
                 service.resolve(stubOperation("query-graph", true), "p1"));
+    }
+
+    @Test
+    void removeCompartmentAsksEvenWithBroadModifyGrant() {
+        AutomationPermissionService service = new AutomationPermissionService();
+        service.grantAlways("add_node", "project-a");          // a broad Modify grant
+        AutomationOperation op = new CompartmentOperations.RemoveCompartment();
+        assertEquals(AutomationPermissionState.Ask, service.resolve(op, "project-a"),
+                "compartment removal has its own default and is not covered by another operation's grant");
+    }
+
+    @Test
+    void explicitUserAllowWins() {
+        AutomationPermissionService service = new AutomationPermissionService();
+        service.setUserState("graph.remove_compartment", AutomationPermissionState.Allow);
+        assertEquals(AutomationPermissionState.Allow,
+                service.resolve(new CompartmentOperations.RemoveCompartment(), "project-a"));
+    }
+
+    @Test
+    void defaultStateBeatsTheCategoryFallback() {
+        // The discriminating case for the pinned defaults: the category fallback of a
+        // read-only operation is Allow, so only a consulted default state can turn it into Deny
+        AutomationPermissionService service = new AutomationPermissionService();
+        service.setDefaultState("query-graph", AutomationPermissionState.Deny);
+        assertEquals(AutomationPermissionState.Deny,
+                service.resolve(stubOperation("query-graph", true), "p1"),
+                "the pinned default must win over the category fallback");
+    }
+
+    @Test
+    void userStateWinsOverTheDefaultState() {
+        AutomationPermissionService service = new AutomationPermissionService();
+        service.setDefaultState("run-pipeline", AutomationPermissionState.Deny);
+        service.setUserState("run-pipeline", AutomationPermissionState.Allow);
+        assertEquals(AutomationPermissionState.Allow,
+                service.resolve(stubOperation("run-pipeline", false), "p1"),
+                "the user state must be consulted before the pinned default");
     }
 }

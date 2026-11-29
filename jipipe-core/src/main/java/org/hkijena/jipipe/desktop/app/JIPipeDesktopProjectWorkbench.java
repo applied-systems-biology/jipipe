@@ -34,6 +34,13 @@ import org.hkijena.jipipe.api.parameters.JIPipeParameterCollection;
 import org.hkijena.jipipe.api.project.JIPipeArchiveProjectToDirectoryRun;
 import org.hkijena.jipipe.api.project.JIPipeArchiveProjectToZIPRun;
 import org.hkijena.jipipe.api.project.JIPipeProject;
+import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
+import org.hkijena.jipipe.api.acp.AcpAgentContextDirectories;
+import org.hkijena.jipipe.api.acp.AcpLaunchConfig;
+import org.hkijena.jipipe.api.acp.AcpSessionActivity;
+import org.hkijena.jipipe.api.acp.AcpSessionRecord;
+import org.hkijena.jipipe.api.acp.AcpTranscriptEntry;
+import org.hkijena.jipipe.api.acp.AcpTranscriptEntryType;
 import org.hkijena.jipipe.api.project.jipx.JIPipeProjectFairCheck;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
 import org.hkijena.jipipe.api.service.events.JIPipePluginRegisteredEvent;
@@ -56,6 +63,14 @@ import org.hkijena.jipipe.desktop.app.customizer.JIPipeDesktopThemeManager;
 import org.hkijena.jipipe.desktop.app.documentation.JIPipeDataTypeCompendiumUI;
 import org.hkijena.jipipe.desktop.app.documentation.JIPipeDesktopAlgorithmCompendiumUI;
 import org.hkijena.jipipe.desktop.app.documentation.JIPipeDesktopWelcomePanel;
+import org.hkijena.jipipe.api.acp.AcpAttachment;
+import org.hkijena.jipipe.desktop.app.automation.JIPipeDesktopMCPIntegration;
+import org.hkijena.jipipe.desktop.app.automation.MCPCallEvent;
+import org.hkijena.jipipe.desktop.app.automation.MCPCallEventListener;
+import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAIAssistantPanel;
+import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAcpElicitationPresenter;
+import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAcpPermissionPresenter;
+import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.flavors.compartments.JIPipeDesktopCompartmentsGraphEditorUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.flavors.pipeline.JIPipeDesktopPipelineGraphEditorUI;
 import org.hkijena.jipipe.desktop.app.plugins.JIPipeDesktopPluginValidityCheckerPanel;
@@ -79,6 +94,7 @@ import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopProjectOverviewUI;
 import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopRawSettingsSection;
 import org.hkijena.jipipe.desktop.app.settings.JIPipeDesktopSettingsTab;
 import org.hkijena.jipipe.desktop.commons.components.SplitButton;
+import org.hkijena.jipipe.desktop.commons.components.ai.JIPipeDesktopAgentTermsDialog;
 import org.hkijena.jipipe.desktop.commons.components.ai.statusbar.JIPipeDesktopAIManager;
 import org.hkijena.jipipe.desktop.commons.components.markup.JIPipeDesktopMarkdownReader;
 import org.hkijena.jipipe.desktop.commons.components.project.JIPipeDesktopAccelerationOptionsControl;
@@ -102,6 +118,7 @@ import org.hkijena.jipipe.plugins.statistics.settings.JIPipeStatisticsApplicatio
 import org.hkijena.jipipe.plugins.statistics.ui.JIPipeDesktopStatisticsButton;
 import org.hkijena.jipipe.plugins.statistics.ui.JIPipeDesktopStatisticsUI;
 import org.hkijena.jipipe.utils.*;
+import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.scijava.Disposable;
@@ -198,6 +215,66 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
      * anchor keeps the item order stable across live add/remove cycles.
      */
     private JIPipeDesktopMemoryManager aiStatusBarItemAnchor;
+    /**
+     * The ACP agent runtime of this workbench (one shared {@code AcpConnectionManager}
+     * + {@code AcpSessionManager} per project window, so every AI panel of the
+     * workbench - pipeline editor, compartments editor, project overview - opens
+     * sessions on the SAME shared connections and the transcript is not appended
+     * twice). Created lazily on first use (the EDT, from an AI panel) and
+     * shut down in {@link #dispose()}.
+     */
+    private AcpAgentRuntime acpAgentRuntime;
+    /**
+     * The id of the project's current agent session record, or null. Published
+     * by any AI panel's open (a session opening in one tab makes it current for
+     * the whole project) and adopted by panels on creation and front-tab
+     * activation. "Back to session list" is a view action and does not clear
+     * it. Cleared in {@link #dispose()} with the ACP runtime.
+     */
+    private volatile String currentAcpSessionId;
+
+    /**
+     * This workbench's MCP call sink on the integration's call events, held
+     * as a stable object so the add ({@link #initialize}) and the remove
+     * ({@link #dispose()}) use the SAME reference. ONE sink per window: every
+     * AI panel of this window shows the same current session, so a per-panel
+     * subscription would append one transcript entry per live panel per
+     * dispatch (persisted duplicates). The sink records into the project's
+     * current session record - the authoritative pointer
+     * {@link #getCurrentAcpSessionRecord} resolves.
+     */
+    private final MCPCallEventListener mcpCallSink = this::onMCPCall;
+
+    /**
+     * The desktop permission presenter of this workbench (task 13): the UI that
+     * shows the agent's permission requests. Created together with the ACP
+     * runtime (lazily, on the EDT) and wired into the runtime's connection
+     * manager; disposed in {@link #dispose()} with the runtime.
+     */
+    private JIPipeDesktopAcpPermissionPresenter acpPermissionPresenter;
+
+    /**
+     * The desktop elicitation presenter (the agent's {@code elicitation/create}
+     * questions): created with the permission presenter, wired into the
+     * runtime's connection manager the same way; disposed in
+     * {@link #dispose()} with the runtime.
+     */
+    private JIPipeDesktopAcpElicitationPresenter acpElicitationPresenter;
+    /**
+     * The short-lived daemon thread running this workbench's ACP runtime
+     * shutdown (set by {@link #dispose()}). Exposed so an orderly app-exit
+     * path can join it with a bounded wait (the shutdown is off-EDT, so the
+     * exit must not halt the JVM before the agent processes are reaped).
+     */
+    private volatile Thread acpShutdownThread;
+    /**
+     * The AI panels' update sinks of this workbench, fanned out by the one
+     * session-manager {@code onUpdate} subscription (each panel filters by its
+     * own active session record). A workbench can host several AI panels
+     * simultaneously, so the list is copy-on-write (no external locking).
+     */
+    private final java.util.concurrent.CopyOnWriteArrayList<Consumer<AcpTranscriptEntry>> acpSessionListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
     /**
      * The live "Enable AI functionality" toggle listener. The settings sheet is a
      * global singleton that outlives every workbench, so the subscription must be
@@ -465,6 +542,11 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
         JIPipeDesktopRunnableLogsCollection.getInstance();
 
         documentTabPane = new JIPipeDesktopTabPane(true, JIPipeDesktopTabPane.Style.TopPill);
+        documentTabPane.getTabbedPane().addChangeListener(e -> onDocumentTabSelectionChanged());
+        // The single MCP call recorder of this window (see mcpCallSink): weak
+        // subscription, so the closed window's workbench is collected instead
+        // of lingering on the static emitter.
+        JIPipeDesktopMCPIntegration.CALL_EVENTS.subscribeWeak(mcpCallSink);
         documentTabPane.setTabPanelBorder(BorderFactory.createEmptyBorder(12, 4, 12, 4));
         documentTabPane.registerSingletonTab(TAB_INTRODUCTION,
                 "Getting started",
@@ -732,6 +814,10 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
                 statusBar.repaint();
             }
         } else if (!aiEnabled && aiStatusBarItem != null) {
+            // Tear the item down BEFORE dropping the reference: without this, a shown
+            // ask bubble survives as a stale orphan (visible, unsubscribed, answering
+            // nothing) - the 2026-11-27 field repro's silent "Allow always".
+            aiStatusBarItem.dispose();
             if (statusBar != null) {
                 statusBar.remove(aiStatusBarItem);
                 statusBar.revalidate();
@@ -740,6 +826,380 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
             aiStatusBarItem = null;
         }
     }
+
+    /**
+     * The ACP agent runtime shared by every AI panel of this workbench
+     * (pipeline editor, compartments editor, project overview). One
+     * {@code AcpConnectionManager} + {@code AcpSessionManager} per project
+     * window: the session manager's {@code onUpdate} sink is wired ONCE here
+     * (not per panel) and fanned out to the panels' update consumers, so a
+     * transcript entry is never appended twice when two panels are open.
+     * <p>
+     * Created lazily on the EDT (from an AI panel); the project's cwd is
+     * resolved through a supplier so it follows the project's work directory.
+     *
+     * @return the runtime, never null
+     */
+    public AcpAgentRuntime getAcpAgentRuntime() {
+        if (acpAgentRuntime == null) {
+            acpAgentRuntime = new AcpAgentRuntime(
+                    JIPipe.getJIPipeUserDir(false),
+                    this::resolveAcpCwd,
+                    this::resolveAcpUserPaths);
+            // The desktop permission presenter (task 13): answers the agent's
+            // session/request_permission prompts. Created here (on the EDT, the
+            // only place getAcpAgentRuntime runs) and wired into the runtime's
+            // connection manager so every connection the runtime creates - and
+            // any already live - routes its permission prompts through it.
+            acpPermissionPresenter = new JIPipeDesktopAcpPermissionPresenter(this);
+            acpAgentRuntime.getConnections().setPermissionPresenter(acpPermissionPresenter);
+            acpElicitationPresenter = new JIPipeDesktopAcpElicitationPresenter(this);
+            acpAgentRuntime.getConnections().setElicitationPresenter(acpElicitationPresenter);
+            acpAgentRuntime.getSessions().onUpdate(entry -> {
+                for (Consumer<AcpTranscriptEntry> listener : acpSessionListeners) {
+                    try {
+                        listener.accept(entry);
+                    } catch (RuntimeException e) {
+                        // One panel's sink failing must not stop the others.
+                        logger.warn("ACP session listener failed: {}", e.toString(), e);
+                    }
+                }
+            });
+        }
+        return acpAgentRuntime;
+    }
+
+    /**
+     * @return the desktop permission presenter (created with the runtime), or
+     * null when the runtime was never created on this workbench
+     */
+    public JIPipeDesktopAcpPermissionPresenter getAcpPermissionPresenter() {
+        return acpPermissionPresenter;
+    }
+
+    /**
+     * @return the desktop elicitation presenter (created with the runtime), or
+     * null when the runtime was never created on this workbench
+     */
+    public JIPipeDesktopAcpElicitationPresenter getAcpElicitationPresenter() {
+        return acpElicitationPresenter;
+    }
+
+    /**
+     * The ACP agent runtime of this workbench WITHOUT creating it: the live
+     * runtime when the AI panel has already built one, or null otherwise. The
+     * monitor page uses this to list the active ACP connections and open
+     * sessions without side effects (building the runtime just to read its
+     * state would spawn the agent process). Null is a normal state (the AI
+     * panel has not been opened yet), not an error.
+     *
+     * @return the live runtime, or null when it has not been created yet
+     */
+    public AcpAgentRuntime peekAcpAgentRuntime() {
+        return acpAgentRuntime;
+    }
+
+    /**
+     * The ACP activity snapshot for the status overlay: the session manager's
+     * per-record states with pending permission asks AND pending elicitations
+     * upgraded to AWAITING_PERMISSION. Empty when the runtime was never
+     * created (AI off or no AI panel used yet); never null.
+     */
+    public List<AcpSessionActivity> getAcpActivitySnapshot() {
+        AcpAgentRuntime runtime = peekAcpAgentRuntime();
+        if (runtime == null) {
+            return List.of();
+        }
+        JIPipeDesktopAcpPermissionPresenter presenter = getAcpPermissionPresenter();
+        Set<String> pending = presenter != null
+                ? new HashSet<>(presenter.pendingAcpSessionIds())
+                : new HashSet<>();
+        JIPipeDesktopAcpElicitationPresenter elicitationPresenter = getAcpElicitationPresenter();
+        if (elicitationPresenter != null) {
+            pending.addAll(elicitationPresenter.pendingAcpSessionIds());
+        }
+        return runtime.getSessions().activitySnapshot(pending);
+    }
+
+    /**
+     * Handles a document tab selection change (EDT). The front tab's AI
+     * panel adopts the project's current agent session and becomes the
+     * permission ask sink; a front tab without an AI panel detaches the
+     * sink so asks fall back to the floating dialog. The AI dock reveals
+     * when the show-dock-for-active-sessions setting is on and a session is
+     * current. Exactly these three UIs host an AI panel; add a branch here
+     * when a new host appears.
+     */
+    private void onDocumentTabSelectionChanged() {
+        Component content = documentTabPane.getCurrentContent();
+        JIPipeDesktopAIAssistantPanel panel = null;
+        JIPipeDesktopDockPanel dock = null;
+        if (content instanceof JIPipeDesktopPipelineGraphEditorUI ui) {
+            panel = ui.getAiAssistantPanel();
+            dock = ui.getDockPanel();
+        } else if (content instanceof JIPipeDesktopCompartmentsGraphEditorUI ui) {
+            panel = ui.getAiAssistantPanel();
+            dock = ui.getDockPanel();
+        } else if (content instanceof JIPipeDesktopProjectOverviewUI ui) {
+            panel = ui.getAiAssistantPanel();
+            dock = ui.getDockPanel();
+        }
+        JIPipeDesktopAcpPermissionPresenter presenter = getAcpPermissionPresenter();
+        if (panel == null) {
+            if (presenter != null) {
+                presenter.setAskSink(null);
+            }
+            return;
+        }
+        panel.onFrontTabActivated();
+        if (dock != null
+                && AIApplicationSettings.getInstance().isShowAiDockForActiveSession()
+                && panel.hasCurrentSession()) {
+            dock.activatePanel(JIPipeDesktopGraphEditorUI.DOCK_AI_ASSISTANT, true);
+        }
+    }
+
+    /**
+     * The project's current agent session: the id stored by
+     * {@link #setCurrentAcpSession} resolved against the project's session
+     * records.
+     *
+     * @return the current session record, or null when none is set or the
+     * record no longer exists (a deleted record clears the stored id lazily)
+     */
+    public AcpSessionRecord getCurrentAcpSessionRecord() {
+        String id = currentAcpSessionId;
+        if (id == null || getProject() == null || getProject().getAiSessions() == null) {
+            return null;
+        }
+        AcpSessionRecord record = getProject().getAiSessions().stream()
+                .filter(r -> id.equals(r.getId()))
+                .findFirst().orElse(null);
+        if (record == null) {
+            currentAcpSessionId = null; // the record was deleted
+        }
+        return record;
+    }
+
+    /**
+     * Makes the given session the project's current agent session.
+     *
+     * @param record the session record, or null to clear the pointer
+     */
+    public void setCurrentAcpSession(AcpSessionRecord record) {
+        currentAcpSessionId = record != null ? record.getId() : null;
+    }
+
+    /**
+     * Records one MCP operation dispatch attempt in the project's current
+     * session transcript: an {@link AcpTranscriptEntryType#MCP_CALL} entry
+     * whose tool name is the operation id, whose text is the outcome line
+     * plus the compact request summary (what the agent called with; the
+     * ground truth when an exported transcript is used to debug agent
+     * mistakes), and whose status carrier maps the dispatch outcome ("ok"
+     * completed, everything else failed) so the row never renders a finished
+     * call as
+     * "Running". Only this window's project is recorded (the event's project
+     * key against this window's session id), and only when a session is
+     * current - calls with no open session stay in the MCP operation log and
+     * the broker log. ONE recorder per window (see {@link #mcpCallSink}).
+     * <p>
+     * The record resolution and the append join the EDT: the session pointer
+     * and the project's session list are EDT-managed GUI state (the same
+     * threading the pointer's other readers use), and the session manager's
+     * append is thread-safe with its fan-out hopping to the EDT itself.
+     */
+    private void onMCPCall(MCPCallEvent event) {
+        if (event.getProjectKey() == null || !event.getProjectKey()
+                .equals(((JIPipeDesktopProjectWindow) getWindow()).getSessionId().toString())) {
+            return;
+        }
+        String outcomeLine = event.getOutcome() + " (" + event.getDurationMs() + " ms)";
+        String text = event.getRequestSummary() != null
+                ? outcomeLine + " " + event.getRequestSummary()
+                : outcomeLine;
+        String status = "ok".equals(event.getOutcome()) ? "completed" : "failed";
+        SwingUtilities.invokeLater(() -> {
+            AcpSessionRecord record = getCurrentAcpSessionRecord();
+            if (record == null) {
+                return;
+            }
+            // Peek (not get): an MCP call must never create an ACP runtime as
+            // a side effect. No runtime means no sessions to record into.
+            AcpAgentRuntime runtime = peekAcpAgentRuntime();
+            if (runtime == null) {
+                return;
+            }
+            runtime.getSessions().appendSystemEntry(record, new AcpTranscriptEntry(
+                    null, null, AcpTranscriptEntryType.MCP_CALL, text, null, status,
+                    event.getOperationId(), null, null, null, null, null));
+        });
+    }
+
+    /**
+     * The working directory for new ACP sessions: the project folder (the
+     * user-visible work directory holding the project file and the user's
+     * data), else the project's temporary base directory while the project
+     * has no work directory. Delegates to the shared ACP context directory
+     * helper, so the agent cwd and the automation read-backs resolve the
+     * same tree. NEVER the JIPX workspace folder: that is internal data
+     * inside the project's temporary directory, invisible to the user and
+     * useless to the agent.
+     */
+    private Path resolveAcpCwd() {
+        return AcpAgentContextDirectories.contextDirectory(getProject());
+    }
+
+    /**
+     * The named user paths of the project (project settings) for the agent
+     * context provisioning: the folders the user linked into the project,
+     * rendered into the provisioned instruction block so the agent knows
+     * they exist and what the user calls them. Delegates to the shared ACP
+     * context directory helper.
+     */
+    private Map<String, Path> resolveAcpUserPaths() {
+        return AcpAgentContextDirectories.namedUserPaths(getProject());
+    }
+
+    /**
+     * Registers an AI panel's transcript-entry sink with this workbench's
+     * shared session manager (see {@link #getAcpAgentRuntime()}).
+     *
+     * @param listener the sink, called on the SDK update-delivery thread
+     */
+    public void addAcpSessionListener(Consumer<AcpTranscriptEntry> listener) {
+        getAcpAgentRuntime();
+        acpSessionListeners.addIfAbsent(listener);
+    }
+
+    /**
+     * Unregisters an AI panel's transcript-entry sink.
+     *
+     * @param listener the sink
+     */
+    public void removeAcpSessionListener(Consumer<AcpTranscriptEntry> listener) {
+        acpSessionListeners.remove(listener);
+    }
+
+    /**
+     * Routes to this workbench's AI assistant panel, reveals its dock, and
+     * starts a new session with the given agent. This is the workbench-level
+     * entry point the brief names ({@code startAIChatSession}).
+     * <p>
+     * <b>Brief deviation:</b> the brief's signature is
+     * {@code startAIChatSession(AcpLaunchConfig, String projectWindowId)}. The
+     * {@code projectWindowId} parameter is dropped: a
+     * {@code JIPipeDesktopProjectWorkbench} IS one project window, and the
+     * ACP runtime is per-workbench (see {@link #getAcpAgentRuntime()}), so a
+     * separate window id would be redundant. The method is called on the
+     * workbench that should host the session.
+     *
+     * @param config the agent's launch config (from the agent picker)
+     *
+     * <p>Must be called on the EDT (it activates dock tabs and panel cards).
+     */
+    public void startAIChatSession(AcpLaunchConfig config) {
+        // The terms are the back-off switch for agent sessions: asked once,
+        // persisted; declining aborts the session before anything starts.
+        if (!JIPipeDesktopAgentTermsDialog.ensureAccepted(getWindow())) {
+            return;
+        }
+        JIPipeDesktopAIAssistantPanel panel = routeToAIAssistantPanel();
+        if (panel != null) {
+            panel.startNewSession(config);
+        }
+    }
+
+    /**
+     * Sends a prompt to the workbench's active AI session (the workbench-level
+     * "send to AI" entry point the brief names). Routes to the AI panel and
+     * reveals its dock; the prompt is delivered only when a session is active
+     * in that panel (a panel on the session list is left unchanged).
+     *
+     * @param text the user's message
+     *
+     * <p>Must be called on the EDT (it activates dock tabs and panel cards).
+     */
+    public void sendToAI(String text) {
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        JIPipeDesktopAIAssistantPanel panel = routeToAIAssistantPanel();
+        if (panel != null) {
+            panel.sendPrompt(text);
+        }
+    }
+
+    /**
+     * Inserts an attachment into the AI chat's composer as an inline entity
+     * (the workbench-level "attach as context" entry point used by the log,
+     * error, and results panels). Routes to the AI panel and reveals its
+     * dock; a panel on the session list is left unchanged.
+     *
+     * <p>Must be called on the EDT (it activates dock tabs and panel cards).
+     *
+     * @param attachment the attachment (null is ignored)
+     */
+    public void attachToAIChat(AcpAttachment attachment) {
+        if (attachment == null) {
+            return;
+        }
+        JIPipeDesktopAIAssistantPanel panel = routeToAIAssistantPanel();
+        if (panel != null) {
+            panel.insertAttachmentEntity(attachment);
+        }
+    }
+
+    /**
+     * Routes to this workbench's AI assistant panel: switches to the tab that
+     * hosts the AI dock (the current graph editor first, then any graph
+     * editor, then the project overview as the fallback view) and activates
+     * the AI dock.
+     *
+     * @return the AI panel, or null when no host with an AI dock is available
+     *         (the AI feature is disabled)
+     */
+    private JIPipeDesktopAIAssistantPanel routeToAIAssistantPanel() {
+        JIPipeDesktopTabPane.DocumentTab target = null;
+        // 1. The current graph editor, when it hosts the AI dock (avoids an
+        //    unnecessary tab jump).
+        Component current = documentTabPane.getCurrentContent();
+        if (current instanceof JIPipeDesktopGraphEditorUI editor
+                && editor.getDockPanel().containsPanel(JIPipeDesktopGraphEditorUI.DOCK_AI_ASSISTANT)) {
+            target = documentTabPane.getTabContainingContent(current);
+        }
+        // 2. Any graph-editor tab that hosts the AI dock.
+        if (target == null) {
+            for (JIPipeDesktopTabPane.DocumentTab tab : documentTabPane.getTabs()) {
+                Component content = tab.getContent();
+                if (content instanceof JIPipeDesktopGraphEditorUI editor
+                        && editor.getDockPanel().containsPanel(JIPipeDesktopGraphEditorUI.DOCK_AI_ASSISTANT)) {
+                    target = tab;
+                    break;
+                }
+            }
+        }
+        if (target != null) {
+            documentTabPane.switchToContent(target.getContent());
+            if (target.getContent() instanceof JIPipeDesktopGraphEditorUI editor) {
+                editor.getDockPanel().activatePanel(JIPipeDesktopGraphEditorUI.DOCK_AI_ASSISTANT, true);
+                return editor.getDockPanel().getPanelComponent(
+                        JIPipeDesktopGraphEditorUI.DOCK_AI_ASSISTANT, JIPipeDesktopAIAssistantPanel.class);
+            }
+        }
+        // 3. Fallback: the project overview (the AI view when no editor is
+        //    open).
+        documentTabPane.selectSingletonTab(TAB_PROJECT_OVERVIEW);
+        Component overviewContent = documentTabPane.getCurrentContent();
+        if (overviewContent instanceof JIPipeDesktopProjectOverviewUI overview
+                && overview.getDockPanel().containsPanel(JIPipeDesktopGraphEditorUI.DOCK_AI_ASSISTANT)) {
+            overview.getDockPanel().activatePanel(JIPipeDesktopGraphEditorUI.DOCK_AI_ASSISTANT, true);
+            return overview.getDockPanel().getPanelComponent(
+                    JIPipeDesktopGraphEditorUI.DOCK_AI_ASSISTANT, JIPipeDesktopAIAssistantPanel.class);
+        }
+        return null;
+    }
+
 
     /**
      * Sends a text to the status bar
@@ -1697,6 +2157,10 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
             return;
         }
         disposed = true;
+        // Release the MCP call sink (the same stable reference initialize
+        // added): a disposed workbench must not record calls into a dead
+        // session pointer.
+        JIPipeDesktopMCPIntegration.CALL_EVENTS.unsubscribe(mcpCallSink);
         // Release the keymap subscription; the menu accelerators are
         // display-only, so clear them as well (the dispatcher still fires
         // the actions regardless).
@@ -1711,9 +2175,57 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
             JIPipeDesktopShortcutDispatcher.setStatusTextSink(null);
         }
         shortcutStatusSink = null;
+        if (acpAgentRuntime != null) {
+            // Shut down the workbench's ACP agent processes + sessions so a
+            // closed window does not leave spawned agent CLIs running. The
+            // runtime is a workbench field (not a panel), so this is the
+            // single owner that releases it. The shutdown is BLOCKING (it
+            // closes SDK clients and terminates the agent processes), so it
+            // runs on a short-lived DAEMON thread, not the EDT (the same
+            // pattern the window's "Project cleanup" close run uses). A daemon
+            // thread is used instead of a new JIPipeQueuedRunnableExecutor
+            // because that executor's SwingWorker pool is non-daemon and would
+            // never be shut down, leaking a live thread per window close; and
+            // a daemon cannot hold the JVM open during app exit.
+            AcpAgentRuntime runtime = acpAgentRuntime;
+            acpAgentRuntime = null;
+            currentAcpSessionId = null;
+            acpSessionListeners.clear();
+            // Answer the presenter's still-pending asks cancelled and dispose
+            // its dialogs first (on the EDT, where this runs), so a closing
+            // window leaves no permission dialogs and no blocked handler. The
+            // session-close path already cancels asks per session; this is the
+            // workbench-level sweep for any ask outlived by the teardown.
+            if (acpPermissionPresenter != null) {
+                acpPermissionPresenter.dispose();
+                acpPermissionPresenter = null;
+            }
+            if (acpElicitationPresenter != null) {
+                acpElicitationPresenter.dispose();
+                acpElicitationPresenter = null;
+            }
+            Thread shutdown = new Thread(() -> runtime.shutdown(), "ACP shutdown");
+            shutdown.setDaemon(true);
+            acpShutdownThread = shutdown;
+            shutdown.start();
+        }
         if (documentTabPane != null) {
             documentTabPane.dispose();
         }
+    }
+
+    /**
+     * The daemon thread running this workbench's ACP runtime shutdown, or null
+     * when there is no pending shutdown (the runtime was never created, or the
+     * shutdown thread has already been joined / finished). An orderly
+     * app-exit path uses this to join the shutdown with a bounded wait so the
+     * agent processes are reaped before the JVM halts (the shutdown is
+     * off-EDT and must not be cut off by the exit).
+     *
+     * @return the shutdown thread, or null
+     */
+    public Thread getAcpShutdownThread() {
+        return acpShutdownThread;
     }
 
     public static class ProjectSavingEventEmitter extends JIPipeEventEmitter<ProjectSavingEvent, ProjectSavingEventListener> {

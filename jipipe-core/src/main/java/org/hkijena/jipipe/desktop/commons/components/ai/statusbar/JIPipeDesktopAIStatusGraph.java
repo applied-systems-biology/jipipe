@@ -14,20 +14,27 @@
 package org.hkijena.jipipe.desktop.commons.components.ai.statusbar;
 
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.acp.AcpSessionActivity;
+import org.hkijena.jipipe.api.acp.AcpSessionActivityState;
 import org.hkijena.jipipe.api.ai.llm.activity.LLMActivityEntry;
 import org.hkijena.jipipe.api.ai.llm.activity.LLMActivityPhase;
 import org.hkijena.jipipe.api.ai.llm.activity.LLMActivityTracker;
+import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityStatus;
+import org.hkijena.jipipe.api.microservice.MicroserviceState;
 import org.hkijena.jipipe.api.service.components.JIPipeAIServiceComponent;
 import org.hkijena.jipipe.desktop.app.automation.JIPipeDesktopMCPIntegration;
 import org.hkijena.jipipe.desktop.app.automation.MCPStatusEvent;
 import org.hkijena.jipipe.desktop.app.automation.MCPStatusEventListener;
+import org.hkijena.jipipe.desktop.commons.theme.JIPipeDesktopModernThemeStyle;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
 import java.awt.*;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Supplier;
 
 /**
  * A two-row, wall-clock activity timeline for the AI features.
@@ -51,12 +58,12 @@ import java.util.Locale;
  * </p>
  * <p>
  * Left-aligned text (mirroring {@link org.hkijena.jipipe.desktop.commons.components.tools.JIPipeDesktopMemoryGraph})
- * shows two measured lines: the current AI phase (with tokens/s when available, or the
- * elapsed time for MCP tool-call phases, which record no token flow) and
- * the MCP indicator ("MCP off", "MCP starting...", "MCP paused", "MCP ready", or
- * "MCP: &lt;operation id&gt;"). Both lines and the compact variant's preferred height are derived
- * from the font metrics (never hardcoded pixel sizes); long operation ids are
- * ellipsized to the available width.
+ * shows two measured lines: the latest AI status across features (the current
+ * phase or the most recent ACP session state; see {@link #latestStatusLine}),
+ * and a row of feature badges (LLM, MCP, ACP) rendered as measured chips. Both
+ * lines and the compact variant's preferred height are derived
+ * from the font metrics (never hardcoded pixel sizes); the status line is
+ * ellipsized to the available width, and a chip that no longer fits is omitted.
  * </p>
  * <p>
  * Sizing has two variants: the compact status bar variant derives its preferred (and
@@ -67,10 +74,13 @@ import java.util.Locale;
  * collapse to a text-only sliver.
  * </p>
  * <p>
- * The MCP line is refreshed by a weak subscription to
+ * The MCP badge is refreshed by a weak subscription to
  * {@link JIPipeDesktopMCPIntegration#STATUS_EVENTS} (the emitter is static and outlives
  * the component, so a disposed graph is collected together with its subscription) and
- * by the same 1000 ms repaint cadence as the memory graph.
+ * by the same 1000 ms repaint cadence as the memory graph. The ACP badge and the
+ * ACP entries of the status line come from an activity supplier installed via
+ * {@link #setAcpActivitySupplier(Supplier)} (the project workbench's
+ * {@code getAcpActivitySnapshot()}); a null supplier means no ACP data.
  * </p>
  */
 public class JIPipeDesktopAIStatusGraph extends JPanel implements MCPStatusEventListener {
@@ -94,6 +104,23 @@ public class JIPipeDesktopAIStatusGraph extends JPanel implements MCPStatusEvent
      * Vertical gap between the two text lines.
      */
     private static final int TEXT_LINE_GAP = 1;
+
+    /**
+     * Horizontal padding inside a badge chip (a pure gap, not a text size: the
+     * chip width is the measured label width plus twice this value).
+     */
+    private static final int CHIP_H_PADDING = 4;
+
+    /**
+     * Vertical padding inside a badge chip (a pure gap, not a text size: the
+     * chip height is the font height plus twice this value).
+     */
+    private static final int CHIP_V_PADDING = 1;
+
+    /**
+     * Corner arc of the badge chips (a pure geometry constant).
+     */
+    private static final int CHIP_ARC = 6;
 
     /**
      * Default preferred width. The manager embeds the graph with this width.
@@ -127,6 +154,15 @@ public class JIPipeDesktopAIStatusGraph extends JPanel implements MCPStatusEvent
     private final boolean withMaxCache;
 
     private boolean showLegend = false;
+
+    /**
+     * Supplies the workbench's ACP activity snapshot for the overlay: the ACP
+     * badge and the ACP entries of the status line (null = no ACP data, e.g.
+     * a monitor window without a project workbench). Queried on the EDT during
+     * painting; the supplier must be thread-safe (the workbench's snapshot
+     * read is).
+     */
+    private Supplier<List<AcpSessionActivity>> acpActivitySupplier;
 
     /**
      * Creates a new AI activity timeline graph.
@@ -184,6 +220,57 @@ public class JIPipeDesktopAIStatusGraph extends JPanel implements MCPStatusEvent
 
     public void setShowLegend(boolean showLegend) {
         this.showLegend = showLegend;
+    }
+
+    /**
+     * Installs the ACP activity supplier (the workbench's
+     * {@code getAcpActivitySnapshot()}). Null-safe: a null supplier, and a
+     * supplier returning null, are treated as an empty snapshot: no ACP
+     * status-line candidates and no active ACP highlight (the badge's shown
+     * state comes from the capability, not from the snapshot).
+     *
+     * @param supplier the snapshot supplier, or null to detach ACP
+     */
+    public void setAcpActivitySupplier(Supplier<List<AcpSessionActivity>> supplier) {
+        this.acpActivitySupplier = supplier;
+    }
+
+    /**
+     * One feature's claim on the overlay's status line, compared by
+     * {@link #latestStatusLine(List)}: whether the feature is currently doing
+     * something and when its last activity happened.
+     *
+     * @param inProgress true while the feature is actively working (a phase
+     *                   in flight, an ACP turn open, a permission ask pending)
+     * @param recencyMs  the epoch milliseconds of the feature's last activity
+     *                   (the phase's start for an in-progress phase, the ACP
+     *                   record's most recent transcript entry otherwise)
+     * @param text       the rendered line for this candidate
+     */
+    record StatusCandidate(boolean inProgress, long recencyMs, String text) {
+    }
+
+    /**
+     * Selects the status line: the most recent activity across all AI
+     * features. An in-progress candidate always beats a finished one,
+     * regardless of recency (work happening now is what the user is watching
+     * for); within a class the larger recency timestamp wins. No candidates
+     * at all yields the idle line.
+     *
+     * @param candidates the features' current claims, never null
+     * @return the selected line's text, or "AI idle" when the list is empty
+     */
+    static String latestStatusLine(List<StatusCandidate> candidates) {
+        StatusCandidate best = null;
+        for (StatusCandidate candidate : candidates) {
+            if (best == null
+                    || (candidate.inProgress() && !best.inProgress())
+                    || (candidate.inProgress() == best.inProgress()
+                        && candidate.recencyMs() >= best.recencyMs())) {
+                best = candidate;
+            }
+        }
+        return best != null ? best.text() : "AI idle";
     }
 
     /**
@@ -326,8 +413,9 @@ public class JIPipeDesktopAIStatusGraph extends JPanel implements MCPStatusEvent
             g2d.setStroke(new BasicStroke(1f));
             g2d.drawLine(innerLeft, separatorY, innerRight, separatorY);
 
-            // --- Left-aligned text (AI phase line + MCP indicator line) ---
-            paintText(history, currentPhase, currentTokens, phaseStartMs, now, g2d, width);
+            // --- Left-aligned text (latest status line + feature badges) ---
+            List<AcpSessionActivity> acpActivity = readAcpActivity();
+            paintText(history, currentPhase, currentTokens, phaseStartMs, now, acpActivity, g2d, width);
 
             if (showLegend) {
                 paintLegend(g2d, width, height);
@@ -343,20 +431,19 @@ public class JIPipeDesktopAIStatusGraph extends JPanel implements MCPStatusEvent
      * {@code paintText}: {@code x=TEXT_X}, baselines measured from the font metrics,
      * color {@code getTextForeground()}, font {@code Font.DIALOG}.
      *
-     * <p>Line 1 is the AI phase: {@code "AI: <phase>"} plus {@code "<tokens> tok/s"}
-     * when a non-zero tokens/s value is available (from the in-progress phase or the
-     * most recently finalized entry); {@code "AI: Idle"} when idle. A ToolCall phase
-     * (the MCP operation dispatches, which record no token flow) shows the elapsed
-     * time instead ({@code "AI: T 3.2s"}); the operation id itself is already shown on
-     * the MCP line. Line 2 is the MCP indicator from
-     * {@link JIPipeDesktopMCPIntegration#currentSnapshot()}. Both lines are ellipsized
-     * to the available width.</p>
+     * <p>Line 1 is the latest status across features, selected by
+     * {@link #latestStatusLine(List)} from the LLM tracker's current phase (the
+     * existing phase format: the short label, plus tok/s or, for ToolCall
+     * phases, the elapsed time) and the ACP session states. Line 2 is the row
+     * of feature badges (LLM, MCP, ACP) in fixed order, each a measured chip
+     * (see {@link #paintBadges}); chips that do not apply render nothing.</p>
      */
     private void paintText(List<LLMActivityEntry> history,
                            LLMActivityPhase currentPhase,
                            int currentTokens,
                            long phaseStartMs,
                            long now,
+                           List<AcpSessionActivity> acpActivity,
                            Graphics2D g2d,
                            int width) {
         g2d.setFont(infoFont);
@@ -365,6 +452,52 @@ public class JIPipeDesktopAIStatusGraph extends JPanel implements MCPStatusEvent
 
         int maxWidth = width - TEXT_X - PADDING;
 
+        String aiText = latestStatusLine(statusCandidates(currentPhase, phaseStartMs, now,
+                currentTokens, history, acpActivity));
+
+        int line1Baseline = PADDING + fontMetrics.getAscent();
+        int line2Baseline = PADDING + fontMetrics.getHeight() + TEXT_LINE_GAP + fontMetrics.getAscent();
+
+        g2d.drawString(ellipsize(aiText, fontMetrics, maxWidth), TEXT_X, line1Baseline);
+        paintBadges(g2d, fontMetrics, currentPhase, acpActivity, line2Baseline, width);
+    }
+
+    /**
+     * The status-line candidates from the LLM tracker's current phase. Only a
+     * non-idle phase contributes: the phase just finished (tracker back to
+     * Idle) is not an ACP/tracker status, and the finalized timeline bars
+     * still show it. The text is the existing overlay phase format.
+     */
+    private static List<StatusCandidate> statusCandidates(LLMActivityPhase currentPhase,
+                                                          long phaseStartMs,
+                                                          long now,
+                                                          int currentTokens,
+                                                          List<LLMActivityEntry> history,
+                                                          List<AcpSessionActivity> acpActivity) {
+        List<StatusCandidate> candidates = new ArrayList<>();
+        if (currentPhase != LLMActivityPhase.Idle) {
+            candidates.add(new StatusCandidate(true, phaseStartMs, phaseText(currentPhase, phaseStartMs, now, currentTokens, history)));
+        }
+        if (acpActivity != null) {
+            for (AcpSessionActivity activity : acpActivity) {
+                if (activity == null || activity.state() == null) {
+                    continue;
+                }
+                candidates.add(new StatusCandidate(
+                        activity.state() != AcpSessionActivityState.IDLE,
+                        activity.lastActivityMs(),
+                        acpText(activity)));
+            }
+        }
+        return candidates;
+    }
+
+    /** The tracker's phase text in the existing overlay format. */
+    private static String phaseText(LLMActivityPhase currentPhase,
+                                    long phaseStartMs,
+                                    long now,
+                                    int currentTokens,
+                                    List<LLMActivityEntry> history) {
         int tokensPerSec = currentTokens;
         if ((tokensPerSec == 0) && history != null && !history.isEmpty()) {
             LLMActivityEntry last = history.get(history.size() - 1);
@@ -372,27 +505,176 @@ public class JIPipeDesktopAIStatusGraph extends JPanel implements MCPStatusEvent
                 tokensPerSec = last.tokenCount();
             }
         }
-
-        String aiText;
-        if (currentPhase == LLMActivityPhase.Idle) {
-            aiText = "AI: Idle";
-        } else if (currentPhase == LLMActivityPhase.ToolCall && phaseStartMs > 0) {
+        if (currentPhase == LLMActivityPhase.ToolCall && phaseStartMs > 0) {
             // MCP operations are ToolCall phases without a token flow (tokenCount = 0):
             // a tok/s figure would be zero or would leak the previous phase's tokens, so
-            // the elapsed time is shown instead. The operation id stays on line 2.
-            aiText = "AI: " + currentPhase.getShortLabel() + " " + formatElapsed(now - phaseStartMs);
-        } else {
-            aiText = "AI: " + currentPhase.getShortLabel();
-            if (tokensPerSec > 0) {
-                aiText += " " + tokensPerSec + " tok/s";
-            }
+            // the elapsed time is shown instead.
+            return "AI: " + currentPhase.getShortLabel() + " " + formatElapsed(now - phaseStartMs);
         }
+        String text = "AI: " + currentPhase.getShortLabel();
+        if (tokensPerSec > 0) {
+            text += " " + tokensPerSec + " tok/s";
+        }
+        return text;
+    }
 
-        int line1Baseline = PADDING + fontMetrics.getAscent();
-        int line2Baseline = PADDING + fontMetrics.getHeight() + TEXT_LINE_GAP + fontMetrics.getAscent();
+    /**
+     * The ACP overlay line for one open session record. Package-private: the
+     * state-to-wording contract is pinned by the selector test. An expression
+     * switch (no {@code default}): the enum's four states each name their own
+     * line, so a newly added state is a compile error rather than a silent
+     * "working".
+     */
+    static String acpText(AcpSessionActivity activity) {
+        String agent = activity.agentName() != null && !activity.agentName().isBlank()
+                ? activity.agentName() : "agent";
+        // The tool name (when the record carries one) names what the agent is
+        // currently running.
+        String working = activity.toolName() != null && !activity.toolName().isBlank()
+                ? "ACP " + agent + ": working: " + activity.toolName()
+                : "ACP " + agent + ": working";
+        return switch (activity.state()) {
+            case WORKING -> working;
+            case AWAITING_PERMISSION -> "ACP " + agent + ": awaiting your answer";
+            case OPENING -> "ACP " + agent + ": working";
+            case IDLE -> "ACP " + agent + ": idle";
+        };
+    }
 
-        g2d.drawString(ellipsize(aiText, fontMetrics, maxWidth), TEXT_X, line1Baseline);
-        g2d.drawString(ellipsize(mcpStatusText(), fontMetrics, maxWidth), TEXT_X, line2Baseline);
+    /**
+     * Queries the ACP activity supplier on the EDT (paint time), null-safe:
+     * no supplier or a null result means no ACP data.
+     */
+    private List<AcpSessionActivity> readAcpActivity() {
+        Supplier<List<AcpSessionActivity>> supplier = acpActivitySupplier;
+        if (supplier == null) {
+            return null;
+        }
+        return supplier.get();
+    }
+
+    /**
+     * The badge row (line 2): the feature chips in fixed order LLM, MCP, ACP.
+     * Chip width = measured label width plus the horizontal padding, chip
+     * height = font height plus the vertical padding (all measured, the gaps
+     * pure). Chips that do not apply render nothing. Active features (the
+     * matching tracker phase, an ACP session not idle) get the theme's
+     * primary fill; plain ones a muted outline.
+     */
+    private void paintBadges(Graphics2D g2d,
+                             FontMetrics fontMetrics,
+                             LLMActivityPhase currentPhase,
+                             List<AcpSessionActivity> acpActivity,
+                             int baseline,
+                             int width) {
+        JIPipeDesktopModernThemeStyle theme = ThemeUtils.getCurrentStyle();
+        int chipHeight = fontMetrics.getHeight() + 2 * CHIP_V_PADDING;
+        int chipY = baseline - fontMetrics.getAscent() - CHIP_V_PADDING;
+
+        MicroserviceState embeddingState = null;
+        JIPipeAIServiceComponent aiService = JIPipe.getInstance().getAiService();
+        if (aiService != null) {
+            embeddingState = aiService.getEmbeddingModelStatus();
+        }
+        List<BadgeChip> chips = assembleBadges(
+                embeddingState,
+                JIPipeDesktopMCPIntegration.currentLayerState(),
+                acpClientAvailable(),
+                currentPhase == LLMActivityPhase.Embedding,
+                currentPhase == LLMActivityPhase.ToolCall,
+                acpActivity);
+
+        int x = 0;
+        for (int i = 0; i < chips.size(); i++) {
+            BadgeChip chip = chips.get(i);
+            int chipWidth = fontMetrics.stringWidth(chip.label());
+            if (x + chipWidth > width - PADDING) {
+                break; // the row ran out of space: omit the remaining chips
+            }
+            if (chip.active()) {
+                g2d.setColor(theme.getSuccessColor());
+            } else {
+                g2d.setColor(theme.getTextMuted());
+            }
+            g2d.drawString(chip.label(), x + CHIP_H_PADDING, baseline);
+            x += chipWidth + CHIP_H_PADDING * 2;
+
+            if(i <  chips.size() - 1) {
+                g2d.setColor(theme.getTextForeground());
+                g2d.drawString("·", x, baseline);
+            }
+
+            x += CHIP_H_PADDING;
+
+        }
+    }
+
+    /**
+     * One badge chip: its measured label and its OWN active flag. The flag
+     * travels with the chip (never is derived from the chip's position in
+     * the row): when an earlier chip is omitted, the flags of the later
+     * chips must not shift (that shift was the bug the active highlight
+     * vanished with).
+     */
+    record BadgeChip(String label, boolean active) {
+    }
+
+    /**
+     * Assembles the badge chips in fixed order LLM, MCP, ACP: which chips
+     * exist and whether each is active. The active flag belongs to the
+     * feature the chip represents, independent of which other chips are
+     * shown. Headless and pure (enums, booleans, the activity record list
+     * in), so the shown/active predicates are testable without a component.
+     *
+     * @param embeddingState   the LLM embedding model's state, or null when
+     *                         there is no AI service component (no LLM chip)
+     * @param mcpState         the MCP layer's state (no MCP chip when Off)
+     * @param acpClientAvailable the ACP client capability's AVAILABLE state
+     *                         (no ACP chip when false)
+     * @param llmActive        the LLM chip's active flag (the embedding phase
+     *                         is the current tracker phase)
+     * @param mcpActive        the MCP chip's active flag (the tool-call phase
+     *                         is the current tracker phase)
+     * @param acpActivities    the ACP activity snapshot (any session not idle
+     *                         makes the ACP chip active), or null for none
+     * @return the chips to render, in order (possibly empty)
+     */
+    static List<BadgeChip> assembleBadges(MicroserviceState embeddingState,
+                                          JIPipeDesktopMCPIntegration.LayerState mcpState,
+                                          boolean acpClientAvailable,
+                                          boolean llmActive,
+                                          boolean mcpActive,
+                                          List<AcpSessionActivity> acpActivities) {
+        List<BadgeChip> chips = new ArrayList<>(3);
+        if (embeddingState == MicroserviceState.Ready || embeddingState == MicroserviceState.Starting) {
+            chips.add(new BadgeChip("LLM", llmActive));
+        }
+        if (mcpState != JIPipeDesktopMCPIntegration.LayerState.Off) {
+            chips.add(new BadgeChip("MCP", mcpActive));
+        }
+        if (acpClientAvailable) {
+            boolean acpActive = false;
+            if (acpActivities != null) {
+                for (AcpSessionActivity activity : acpActivities) {
+                    if (activity != null && activity.state() != null && activity.state() != AcpSessionActivityState.IDLE) {
+                        acpActive = true;
+                        break;
+                    }
+                }
+            }
+            chips.add(new BadgeChip("ACP", acpActive));
+        }
+        return chips;
+    }
+
+    /** Whether the ACP client capability resolves AVAILABLE (the ACP badge's shown state). */
+    private static boolean acpClientAvailable() {
+        try {
+            JIPipeCapabilityStatus status = JIPipe.getCapabilities().getStatus("ai:acp-client");
+            return status != null && status.state() == JIPipeCapabilityStatus.State.AVAILABLE;
+        } catch (RuntimeException e) {
+            return false; // fail closed: a broken capability read is "no ACP"
+        }
     }
 
     /**
@@ -406,29 +688,6 @@ public class JIPipeDesktopAIStatusGraph extends JPanel implements MCPStatusEvent
             return String.format(Locale.ROOT, "%.1fs", Math.max(0, ms) / 1000.0);
         }
         return (totalSeconds / 60) + "m " + String.format(Locale.ROOT, "%02ds", totalSeconds % 60);
-    }
-
-    /**
-     * The MCP indicator text for the second overlay line, from the current status
-     * snapshot. An operation in flight shows its id (the busy spinner semantics stay
-     * out of the text).
-     */
-    private String mcpStatusText() {
-        JIPipeDesktopMCPIntegration.StatusSnapshot snapshot = JIPipeDesktopMCPIntegration.currentSnapshot();
-        switch (snapshot.state()) {
-            case Off:
-                return "MCP off";
-            case Starting:
-                return "MCP starting...";
-            case Paused:
-                return "MCP paused";
-            case Running:
-            default:
-                if (snapshot.lastOperationId() != null && !snapshot.lastOperationId().isEmpty()) {
-                    return "MCP: " + snapshot.lastOperationId();
-                }
-                return "MCP ready";
-        }
     }
 
     /**

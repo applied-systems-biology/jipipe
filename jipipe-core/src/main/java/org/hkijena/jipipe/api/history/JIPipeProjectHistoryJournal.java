@@ -67,6 +67,29 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
 //                new JIPipeGraph(project.getCompartmentGraph())));
     }
 
+    /**
+     * Captures the current project state synchronously: both graphs are deep-copied on the
+     * calling thread, so the entry holds exactly the state the caller sees. Callers that mutate
+     * the graph immediately after the snapshot need this: the asynchronous
+     * {@link #snapshot(String, String, UUID, Icon)} copies the graphs on a worker thread and
+     * races with the mutation that follows the call, so its entry can hold the post-mutation
+     * state. The stack bookkeeping and the change event are the same as the asynchronous
+     * capture's completion.
+     */
+    @Override
+    public void snapshotSync(String name, String description, UUID compartment, Icon icon) {
+        if (settings.getMaxEntries() == 0) {
+            return;
+        }
+        addSnapshot(new Snapshot(this,
+                LocalDateTime.now(),
+                name,
+                description,
+                icon,
+                new JIPipeGraph(project.getGraph()),
+                new JIPipeGraph(project.getCompartmentGraph())));
+    }
+
     @Override
     public List<JIPipeHistoryJournalSnapshot> getSnapshots() {
         List<JIPipeHistoryJournalSnapshot> snapshots = new ArrayList<>(undoStack);

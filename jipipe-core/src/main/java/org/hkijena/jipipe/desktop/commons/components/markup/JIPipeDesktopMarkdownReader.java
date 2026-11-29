@@ -14,22 +14,14 @@
 package org.hkijena.jipipe.desktop.commons.components.markup;
 
 import com.google.common.base.Charsets;
-import com.vladsch.flexmark.ext.autolink.AutolinkExtension;
-import com.vladsch.flexmark.ext.tables.TablesExtension;
-import com.vladsch.flexmark.ext.toc.TocExtension;
-import com.vladsch.flexmark.parser.Parser;
 import com.vladsch.flexmark.pdf.converter.PdfConverterExtension;
 import com.vladsch.flexmark.util.data.MutableDataHolder;
-import com.vladsch.flexmark.util.data.MutableDataSet;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.desktop.JIPipeDesktop;
-import org.hkijena.jipipe.desktop.commons.theme.JIPipeDesktopModernThemeStyle;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 import org.hkijena.jipipe.plugins.parameters.library.markup.MarkdownText;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeFileChooserApplicationSettings;
-import org.hkijena.jipipe.utils.ColorUtils;
 import org.hkijena.jipipe.utils.PathUtils;
-import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
@@ -37,24 +29,22 @@ import javax.swing.event.HyperlinkEvent;
 import javax.swing.text.*;
 import javax.swing.text.html.HTML;
 import javax.swing.text.html.HTMLDocument;
-import javax.swing.text.html.HTMLEditorKit;
-import javax.swing.text.html.StyleSheet;
 import java.awt.*;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
 
 /**
  * Panel that allows reading of Markdown data
  */
 public class JIPipeDesktopMarkdownReader extends JPanel {
 
-    public static final MutableDataHolder OPTIONS = new MutableDataSet()
-            .set(Parser.EXTENSIONS, Arrays.asList(TablesExtension.create(), AutolinkExtension.create(), TocExtension.create()));
-    private final List<String> cssRules = new ArrayList<>();
+    /**
+     * The shared flexmark options (Tables, Autolink, Toc). Kept as a public
+     * constant for source compatibility: the options live in
+     * {@link JIPipeDesktopMarkdownHtml#OPTIONS}.
+     */
+    public static final MutableDataHolder OPTIONS = JIPipeDesktopMarkdownHtml.OPTIONS;
     private final JToolBar toolBar = new JToolBar();
     private JScrollPane scrollPane;
     private JTextPane content;
@@ -77,7 +67,6 @@ public class JIPipeDesktopMarkdownReader extends JPanel {
      * @param document    initialize with a document
      */
     public JIPipeDesktopMarkdownReader(boolean withToolbar, MarkdownText document) {
-        initializeDefaultCSSRules();
         initialize(withToolbar);
         if (document != null) {
             this.setDocument(document);
@@ -104,26 +93,13 @@ public class JIPipeDesktopMarkdownReader extends JPanel {
         return reader;
     }
 
-    private void initializeDefaultCSSRules() {
-        JIPipeDesktopModernThemeStyle style = ThemeUtils.getCurrentStyle();
-        cssRules.add("body { font-family: \"Dialog\"; font-size: " + style.getFontSizeNormal() + "pt; color: " + ColorUtils.colorToHexString(style.getTextForeground()) + "; }");
-        cssRules.add("pre { background-color: " + ColorUtils.colorToHexString(style.getSelectionBackground()) + "; border: 3px " + ColorUtils.colorToHexString(style.getBorderColor()) + " solid; }");
-        cssRules.add("code { background-color: " + ColorUtils.colorToHexString(style.getFormBackground()) + "; border: none; }");
-        cssRules.add("h1 { padding-top: 5px; font-weight bolder; font-size: " + style.getFontSizeHuge() + "pt }");
-        cssRules.add("h2 { padding-top: 20px; font-size: " + style.getFontSizeLarge() + "pt }");
-        cssRules.add("h3 { padding-top: 20px; font-size: " + style.getFontSizeLarge() + "pt }");
-        cssRules.add("h4 { padding-top: 20px; font-size: " + style.getFontSizeNormal() + "pt }");
-        cssRules.add("h5 { padding-top: 20px; font-size: " + style.getFontSizeNormal() + "pt }");
-        cssRules.add("th { border-bottom: 1px solid " + ColorUtils.colorToHexString(style.getBorderColor()) + "; }");
-        cssRules.add("a { color: " + ColorUtils.colorToHexString(style.getTextLink()) + "; }");
-        cssRules.add(".toc-list { list-style: none; }");
-    }
-
     private void initialize(boolean withToolbar) {
         setLayout(new BorderLayout());
 
-        content = new JTextPane();
-        content.setEditable(false);
+        content = JIPipeDesktopMarkdownHtml.createThemedPane();
+        // The helper's pane is transparent for embedding in rows; the reader
+        // keeps its opaque form-background look.
+        content.setOpaque(true);
         content.addHyperlinkListener(e -> {
             if (e.getEventType() == HyperlinkEvent.EventType.ACTIVATED) {
                 if (e.getDescription() != null && e.getDescription().startsWith("#")) {
@@ -134,11 +110,6 @@ public class JIPipeDesktopMarkdownReader extends JPanel {
             }
         });
 
-        HTMLEditorKit kit = new HTMLEditorKit();
-        initializeStyleSheet(kit.getStyleSheet());
-
-        content.setEditorKit(kit);
-        content.setContentType("text/html");
         scrollPane = new JScrollPane(content);
         add(scrollPane, BorderLayout.CENTER);
 
@@ -243,18 +214,8 @@ public class JIPipeDesktopMarkdownReader extends JPanel {
      */
     private String toHTML() {
         String html = content.getText();
-        StringBuilder stylesheet = new StringBuilder();
-        for (String rule : cssRules) {
-            stylesheet.append(rule).append(" ");
-        }
-        html = "<html><head><style>" + stylesheet + "</style></head><body>" + html + "</body></html>";
+        html = "<html><head><style>" + JIPipeDesktopMarkdownHtml.themeCss() + "</style></head><body>" + html + "</body></html>";
         return html;
-    }
-
-    private void initializeStyleSheet(StyleSheet styleSheet) {
-        for (String rule : cssRules) {
-            styleSheet.addRule(rule);
-        }
     }
 
     public MarkdownText getDocument() {

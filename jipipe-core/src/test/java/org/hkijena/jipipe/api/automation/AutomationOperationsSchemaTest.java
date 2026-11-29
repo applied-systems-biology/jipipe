@@ -68,6 +68,7 @@ public class AutomationOperationsSchemaTest {
             "run_compartment",
             "run_pipeline",
             "update_cache",
+            "clear_cache",
             "get_job_status",
             "cancel_job",
             "arrange_nodes",
@@ -82,6 +83,11 @@ public class AutomationOperationsSchemaTest {
             "set_project_metadata",
             "add_compartment",
             "rename_compartment",
+            "graph.remove_compartment",
+            "graph.disconnect_compartment",
+            // Canvas-space operations
+            "expand_canvas",
+            "crop_canvas",
             // Slot operations
             "add_slot",
             "remove_slot",
@@ -104,6 +110,9 @@ public class AutomationOperationsSchemaTest {
             "search_knowledge",
             "get_knowledge_entry",
             "list_knowledge_domains",
+            // Skill discovery operations (#1376)
+            "list_skills",
+            "load_skill",
             // Data operations
             "describe_data",
             "export_data",

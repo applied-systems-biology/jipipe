@@ -15,6 +15,7 @@ package org.hkijena.jipipe.desktop.app.running.logs;
 
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.run.JIPipeRunnableLogEntry;
+import org.hkijena.jipipe.api.acp.AcpAttachment;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
 import org.hkijena.jipipe.utils.JIPipeDesktopSplitPane;
@@ -66,6 +67,12 @@ public class JIPipeDesktopLogViewer extends JIPipeDesktopProjectWorkbenchPanel i
                 JIPipe.RESOURCES.getIcon16("actions/check-double.png"),
                 () -> JIPipeDesktopRunnableLogsCollection.getInstance().markAllAsRead()));
 
+        // Attach the shown run's log to the AI chat: the agent reads the
+        // NDJSON file directly (fewer turns than asking the user where it is).
+        leftToolbar.add(UIUtils.createButton("Attach to AI chat",
+                JIPipe.RESOURCES.getIcon16("actions/attach-path.png"),
+                this::attachShownLogToAIChat));
+
         // Split pane
         splitPane = new JIPipeDesktopSplitPane(JSplitPane.HORIZONTAL_SPLIT,
                 UIUtils.wrapInIslandPanelIfNeeded(leftPanel),
@@ -78,6 +85,24 @@ public class JIPipeDesktopLogViewer extends JIPipeDesktopProjectWorkbenchPanel i
     public void onLogCleared(JIPipeDesktopRunnableLogsCollection.LogClearedEvent event) {
         currentlyDisplayedLog = null;
         updateEntryList();
+    }
+
+    /**
+     * Attaches the currently shown run's log to the AI chat (the project
+     * workbench's attachment tray; an AI panel sends it with the next
+     * prompt). The log is referenced by its NDJSON path - the agent reads
+     * it directly.
+     */
+    private void attachShownLogToAIChat() {
+        JIPipeRunnableLogEntry entry = currentlyDisplayedLog;
+        if (entry == null || !(getWorkbench() instanceof JIPipeDesktopProjectWorkbench projectWorkbench)) {
+            return;
+        }
+        String label = entry.getName() != null ? entry.getName() : "Run log";
+        // The log is an ndjson file on disk: it travels as a resource link
+        // (the agent reads the file itself, the IntelliJ pattern).
+        projectWorkbench.attachToAIChat(AcpAttachment.of(AcpAttachment.Kind.Log,
+                label, entry.getPath() != null ? entry.getPath().toString() : null, null));
     }
 
     @Override

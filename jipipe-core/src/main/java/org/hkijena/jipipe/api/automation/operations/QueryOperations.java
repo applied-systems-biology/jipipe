@@ -54,13 +54,17 @@ public class QueryOperations {
 
         @Override
         public String getDescription() {
-            return "Get nodes and connections for a compartment (or all if not specified)";
+            return "Get nodes and connections for a compartment (or all if not specified). Each node object also "
+                    + "reports gridWidth and gridHeight, the node's canvas footprint in grid cells (1 cell = 25 px): "
+                    + "the measured layout-cache footprint for algorithm and comment nodes, the declared "
+                    + "grid-width/grid-height parameters for text boxes (the same units query_notes uses). Both "
+                    + "fields are omitted when a footprint cannot be determined";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
                 .string("compartment-id", "Limit the result to this compartment (UUID, alias, or name); omit to return nodes and connections of all compartments")
                 .arrayOfEnumStrings("fields", "Whitelist of fields to include in each node object (they are emitted in the canonical order regardless of the request order); omit to include all fields", JIPipeAutomationAPI.QUERY_GRAPH_NODE_FIELDS)
-                .bool("omit-positions", "Drop the x and y fields from node objects, even when listed in fields")
+                .bool("omit-positions", "Drop the x and y fields from node objects, even when listed in fields (the footprint fields gridWidth and gridHeight are kept)")
                 .bool("connections-only", "Return only the connections: the nodes array is empty")
                 .build();
 
@@ -294,8 +298,13 @@ public class QueryOperations {
         public String getDescription() {
             return "Get the data table of a node's slot: row count, column names (Name, text-annotation columns, "
                     + "then data-annotation columns), dataAnnotationTypes (data-annotation column to data type id), "
-                    + "and up to limit rows with Name, text-annotation and data-annotation values as readable "
-                    + "strings. Use describe_data for full column schemas";
+                    + "itemTypes (item display name to row count - one row is ONE data item; an 'ImageJ table' item "
+                    + "is itself a table with its own rows), and up to limit rows with Name, itemType, text-annotation "
+                    + "and data-annotation values as readable strings. rowCount is the FULL row count; when more rows "
+                    + "exist than limit, rows are capped and truncated is true. When an automation run covering this "
+                    + "node is queued or running, run-in-flight is true with the covering jobs in run-jobs: the "
+                    + "returned data is then the PREVIOUS cache, not the incoming result. Use describe_data for full "
+                    + "column schemas";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()

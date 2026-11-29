@@ -8,6 +8,7 @@ import org.hkijena.jipipe.api.automation.AutomationContext;
 import org.hkijena.jipipe.api.automation.AutomationOperation;
 import org.hkijena.jipipe.api.automation.AutomationOperationCategory;
 import org.hkijena.jipipe.api.automation.AutomationSchemaSpec;
+import org.hkijena.jipipe.api.automation.JIPipeAutomationAPI;
 import org.hkijena.jipipe.api.data.JIPipeData;
 import org.hkijena.jipipe.api.data.JIPipeDataSlot;
 import org.hkijena.jipipe.api.data.JIPipeDataSlotInfo;
@@ -211,6 +212,8 @@ public class SlotOperations {
             }
 
             String description = params.has("description") ? params.get("description").asText() : "";
+            JIPipeAutomationAPI.snapshotAgentHistory(ctx, "add_slot",
+                    "Added " + side + " slot '" + name + "' to node '" + nodeId + "'");
             configuration.addSlot(name, new JIPipeDataSlotInfo(dataClass, slotType, name, description), true);
             ObjectNode result = mapper.createObjectNode();
             result.put("added", true);
@@ -302,6 +305,8 @@ public class SlotOperations {
                         + "; disconnect them first with remove_connection");
             }
 
+            JIPipeAutomationAPI.snapshotAgentHistory(ctx, "remove_slot",
+                    "Removed " + side + " slot '" + name + "' from node '" + nodeId + "'");
             if (slotType == JIPipeSlotType.Input) {
                 configuration.removeInputSlot(name, true);
             } else {

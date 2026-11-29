@@ -210,11 +210,12 @@ public final class KnowledgeService {
      * reactor), or the tree unpacked once into a temporary directory when it
      * ships inside the jipipe-core jar (the loader walks file system paths).
      * Mirrors the classpath approach of the launcher gate support class
-     * {@code KdbProductionCorpus}.
+     * {@code KdbProductionCorpus}. Public for the headless {@code
+     * build-embedding-db} command, which pre-calculates the corpus vectors
+     * from exactly this tree.
      */
-    private static Path packagedCorpusRoot() {
-        URL url = KnowledgeService.class.getResource(PACKAGED_CORPUS_LOCATION);
-        if (url == null) {
+    public static Path packagedCorpusRoot() {
+        URL url = KnowledgeService.class.getResource(PACKAGED_CORPUS_LOCATION);        if (url == null) {
             throw new IllegalStateException("The packaged KDB corpus root is missing from the classpath: "
                     + PACKAGED_CORPUS_LOCATION);
         }
@@ -294,7 +295,24 @@ public final class KnowledgeService {
                 return aiService.embedNow(text);
             }
         };
-        return new KdbVectorLane(entries, embedder, embeddingCacheDir(aiService.getModelId()));
+        // The distribution's pre-computed entry vectors: release packages ship
+        // the corpus vectors in the embedding model bundle's kdb-embeddings
+        // directory, so a fresh install never computes entry vectors (the
+        // embedding CPU spike of the blob-analysis agent session). A dev build
+        // without the bundle directory falls back to JIT computation.
+        Path bundleVectorDir = null;
+        try {
+            var bundleDir = org.hkijena.jipipe.api.ai.EmbeddingModelBundle.resolveBundleDir();
+            if (bundleDir.isPresent()) {
+                Path candidate = bundleDir.get().resolve("kdb-embeddings");
+                if (java.nio.file.Files.isDirectory(candidate)) {
+                    bundleVectorDir = candidate;
+                }
+            }
+        } catch (Throwable ignored) {
+            // The bundle is optional: the lane degrades to JIT computation.
+        }
+        return new KdbVectorLane(entries, embedder, embeddingCacheDir(aiService.getModelId()), bundleVectorDir);
     }
 
     /**

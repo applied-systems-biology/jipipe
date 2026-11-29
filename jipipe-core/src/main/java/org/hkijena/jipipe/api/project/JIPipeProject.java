@@ -27,6 +27,7 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.JIPipeDependency;
 import org.hkijena.jipipe.JIPipeMutableDependency;
 import org.hkijena.jipipe.api.*;
+import org.hkijena.jipipe.api.acp.AcpSessionRecord;
 import org.hkijena.jipipe.api.cache.JIPipeLocalProjectMemoryCache;
 import org.hkijena.jipipe.api.compartments.algorithms.IOInterfaceAlgorithm;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
@@ -134,6 +135,15 @@ public class JIPipeProject implements JIPipeValidatable {
     private JIPipeRuntimePartitionConfiguration runtimePartitions = new JIPipeRuntimePartitionConfiguration();
     private JIPipeProjectRunSetsConfiguration runSetsConfiguration = new JIPipeProjectRunSetsConfiguration();
     private Map<String, JIPipeMetadataObject> additionalMetadata = new HashMap<>();
+    /**
+     * The AI session records persisted in the JIPX container's
+     * {@code ai-sessions} part (a container-level part, not a monolith
+     * field - the legacy writer never emits it). It is a plain in-memory
+     * field that is populated by the JIPX reader and persisted by the JIPX
+     * writer; the legacy {@code .jip} format does not store it. A project
+     * that is never read or saved as JIPX keeps an empty list.
+     */
+    private List<AcpSessionRecord> aiSessions = new ArrayList<>();
     private Path workDirectory;
     private Path temporaryBaseDirectory;
     private boolean isCleaningUp;
@@ -412,6 +422,12 @@ public class JIPipeProject implements JIPipeValidatable {
      * Gets this project's workspace (spec §5.4) - the materialized
      * working copy of the project's parts in the project's temporary
      * base directory, at {@code <temp base>/jipx-workspace}.
+     * <p>
+     * <b>This is internal JIPipe data, not the project folder:</b> never
+     * expose it to the user or root an AI agent session in it (see
+     * {@link org.hkijena.jipipe.api.acp.AcpAgentContextDirectories} for the
+     * ONE definition of the agent context directories - the project folder,
+     * {@link #getWorkDirectory()}).
      * <p>
      * <b>Ordering:</b> only call this <i>after</i>
      * {@link #setWorkDirectory(Path)} has been called (or after the
@@ -1044,6 +1060,28 @@ public class JIPipeProject implements JIPipeValidatable {
 
     public void setAdditionalMetadata(Map<String, JIPipeMetadataObject> additionalMetadata) {
         this.additionalMetadata = additionalMetadata;
+    }
+
+    /**
+     * The AI session records this project persists in the JIPX container's
+     * {@code ai-sessions} part. Never null: a project without AI sessions
+     * returns an empty list. See the field Javadoc for why this is not part
+     * of the legacy monolith.
+     *
+     * @return the AI session records, never null
+     */
+    public List<AcpSessionRecord> getAiSessions() {
+        return aiSessions;
+    }
+
+    /**
+     * Sets the AI session records. A {@code null} argument is normalized to
+     * an empty list so that {@link #getAiSessions()} never returns null.
+     *
+     * @param aiSessions the records to store, may be null
+     */
+    public void setAiSessions(List<AcpSessionRecord> aiSessions) {
+        this.aiSessions = aiSessions == null ? new ArrayList<>() : new ArrayList<>(aiSessions);
     }
 
     /**

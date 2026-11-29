@@ -14,6 +14,7 @@
 package org.hkijena.jipipe.desktop.app.cache;
 
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.acp.AcpAttachment;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.cache.JIPipeCache;
 import org.hkijena.jipipe.api.cache.JIPipeCacheClearOutdatedRun;
@@ -165,6 +166,14 @@ public class JIPipeDesktopAlgorithmCacheBrowserUI extends JIPipeDesktopProjectWo
 
         resultsBand.add(new JIPipeDesktopRibbon.Action(Arrays.asList(new JLabel("Data slot"), Box.createHorizontalStrut(8), slotSelection), 1, new Insets(2, 2, 2, 2)));
 
+        // Attach to AI chat: a summary of the displayed cached result(s)
+        // rides along with the next prompt (the cache itself is in memory).
+        if (getDesktopWorkbench() instanceof JIPipeDesktopProjectWorkbench) {
+            resultsBand.add(new JIPipeDesktopSmallButtonRibbonAction("Attach to AI chat",
+                    "Attaches a summary of the displayed result(s) to the AI chat",
+                    JIPipe.RESOURCES.getIcon16("actions/attach-path.png"), this::attachResultsToAIChat));
+        }
+
         JIPipeDesktopRibbon.Band cacheUpdateBand = cacheTask.addBand("Update");
         JIPipeDesktopLargeButtonRibbonAction updateCacheAction = new JIPipeDesktopLargeButtonRibbonAction("Update cache", "Updates the cache. Intermediate results are not stored", JIPipe.RESOURCES.getIcon32("actions/update-cache.png"), () -> {
         });
@@ -203,6 +212,48 @@ public class JIPipeDesktopAlgorithmCacheBrowserUI extends JIPipeDesktopProjectWo
             selectedSlot = (JIPipeDataSlot) slotSelection.getSelectedItem();
             refreshTable();
         });
+    }
+
+    /**
+     * Attaches a summary of the displayed cached result(s) to the AI chat.
+     * The cache itself lives in memory, so the payload is the table shape
+     * (rows, columns) per slot: the agent learns what the result is and can
+     * ask for an export next.
+     */
+    private void attachResultsToAIChat() {
+        if (!(getDesktopWorkbench() instanceof JIPipeDesktopProjectWorkbench projectWorkbench)) {
+            return;
+        }
+        Map<String, JIPipeDataTable> slotMap = getProject().getCache().query(
+                graphNode, graphNode.getUUIDInParentGraph(), new JIPipeProgressInfo());
+        if (slotMap == null || slotMap.isEmpty()) {
+            JIPipeDesktopDialogs.message(this, "Attach to AI chat",
+                    "There is no cached data to attach. Run the algorithm with caching enabled first.");
+            return;
+        }
+        StringBuilder payload = new StringBuilder();
+        for (Map.Entry<String, JIPipeDataTable> entry : slotMap.entrySet()) {
+            if (selectedSlot != null && !entry.getKey().equals(selectedSlot.getName())) {
+                continue;
+            }
+            JIPipeDataTable table = entry.getValue();
+            payload.append("Slot '").append(entry.getKey()).append("': ")
+                    .append(table.getRowCount()).append(" rows, ")
+                    .append(table.getColumnCount()).append(" columns");
+            if (table.getColumnCount() > 0) {
+                List<String> columns = new ArrayList<>();
+                for (int i = 0; i < table.getColumnCount(); i++) {
+                    columns.add(table.getColumnName(i));
+                }
+                payload.append(" (").append(String.join(", ", columns)).append(")");
+            }
+            payload.append("\n");
+        }
+        if (payload.isEmpty()) {
+            return;
+        }
+        projectWorkbench.attachToAIChat(AcpAttachment.of(AcpAttachment.Kind.Text,
+                "Results of " + graphNode.getDisplayName(), null, payload.toString().stripTrailing()));
     }
 
     private void updateCache(boolean storeIntermediateResults) {

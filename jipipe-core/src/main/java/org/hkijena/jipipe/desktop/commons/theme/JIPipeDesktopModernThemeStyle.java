@@ -35,6 +35,24 @@ public class JIPipeDesktopModernThemeStyle {
     private Color warningColor = new Color(0xE58457);
     @JsonProperty("info")
     private Color infoColor = new Color(0x17A2B8);
+    /*
+     * Semantic BACKGROUND colors (badges, chips): the tinted backdrop a
+     * semantic foreground color sits on. Defined per theme (a dark theme
+     * needs a dark tint, not a blend toward white), so UI code never derives
+     * one from the foreground.
+     */
+    @JsonProperty("success-background")
+    private Color successBackground = new Color(0xEAF6EE);
+    @JsonProperty("danger-background")
+    private Color dangerBackground = new Color(0xFCEBED);
+    @JsonProperty("warning-background")
+    private Color warningBackground = new Color(0xFDF1EA);
+    @JsonProperty("info-background")
+    private Color infoBackground = new Color(0xE8F6F8);
+    @JsonProperty("primary-background")
+    private Color primaryBackground = new Color(0xEFF5FC);
+    @JsonProperty("secondary-background")
+    private Color secondaryBackground = new Color(0xF5F0FC);
 
     /*
      * Font sizes
@@ -239,6 +257,12 @@ public class JIPipeDesktopModernThemeStyle {
         this.dangerColor = other.dangerColor;
         this.warningColor = other.warningColor;
         this.infoColor = other.infoColor;
+        this.successBackground = other.successBackground;
+        this.dangerBackground = other.dangerBackground;
+        this.warningBackground = other.warningBackground;
+        this.infoBackground = other.infoBackground;
+        this.primaryBackground = other.primaryBackground;
+        this.secondaryBackground = other.secondaryBackground;
         this.fontSizeHuge = other.fontSizeHuge;
         this.fontSizeLarge = other.fontSizeLarge;
         this.fontSizeNormal = other.fontSizeNormal;
@@ -469,6 +493,54 @@ public class JIPipeDesktopModernThemeStyle {
 
     public void setInfoColor(Color infoColor) {
         this.infoColor = infoColor;
+    }
+
+    public Color getSuccessBackground() {
+        return successBackground;
+    }
+
+    public void setSuccessBackground(Color successBackground) {
+        this.successBackground = successBackground;
+    }
+
+    public Color getDangerBackground() {
+        return dangerBackground;
+    }
+
+    public void setDangerBackground(Color dangerBackground) {
+        this.dangerBackground = dangerBackground;
+    }
+
+    public Color getWarningBackground() {
+        return warningBackground;
+    }
+
+    public void setWarningBackground(Color warningBackground) {
+        this.warningBackground = warningBackground;
+    }
+
+    public Color getInfoBackground() {
+        return infoBackground;
+    }
+
+    public void setInfoBackground(Color infoBackground) {
+        this.infoBackground = infoBackground;
+    }
+
+    public Color getPrimaryBackground() {
+        return primaryBackground;
+    }
+
+    public void setPrimaryBackground(Color primaryBackground) {
+        this.primaryBackground = primaryBackground;
+    }
+
+    public Color getSecondaryBackground() {
+        return secondaryBackground;
+    }
+
+    public void setSecondaryBackground(Color secondaryBackground) {
+        this.secondaryBackground = secondaryBackground;
     }
 
     public Color getTextForeground() {

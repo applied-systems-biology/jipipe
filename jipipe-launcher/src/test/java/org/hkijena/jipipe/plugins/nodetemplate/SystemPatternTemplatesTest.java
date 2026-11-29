@@ -68,14 +68,13 @@ import static org.junit.jupiter.api.Assertions.*;
  *       external slot enabled where wired), then the B2 ruling drops 6
  *       patterns containing an io-interface node (5 mined + 1 derived),
  *       then Ruling 13 drops the 4 sealed-slot patterns whose restored
- *       slot configurations cannot load on the sealed types (4 mined; the
- *       drop pass is in utils/generate-dag-system-template-metadata.py),
+ *       slot configurations cannot load on the sealed types (4 mined),
  *       then the item-3c ruling drops 16: 5 patterns involving the
  *       (to-be-redesigned) JIPipe scripting system, 2 loop-plumbing
  *       tunnel patterns, and 9 degenerate multi-component harvest
  *       artifacts (34 further multi-component patterns keep their largest
- *       connected component). Decisions:
- *       {@code utils/taxonomy-research/dag-pattern-decisions.json}.</li>
+ *       connected component). The decision record was kept in the retired
+ *       taxonomy research workspace (git history keeps it).</li>
  * </ul>
  * A pattern ships only if it has a proper derivable name of what it does.
  * <p>
@@ -114,8 +113,7 @@ import static org.junit.jupiter.api.Assertions.*;
  *       images/rois at max count) resolves to the lexicographically-first id.</li>
  * </ol>
  * <p>
- * Mirrors {@link org.hkijena.jipipe.api.nodes.taxonomy.RegistryDumperTest}'s
- * bootstrap: this module's registered ImageJ legacy-patcher
+ * Bootstrap: this module's registered ImageJ legacy-patcher
  * {@code LauncherSessionListener} preinits the patcher before any test class
  * loads, so {@code JIPipe.ensureInstance()} is safe; no new listeners or
  * {@code --add-opens} are needed. jipipe-launcher has no AssertJ, so JUnit
@@ -348,9 +346,9 @@ class SystemPatternTemplatesTest {
         // dynamically-registered clij:plugin:* / clijx:* kernels that the
         // older test-JVM cLij2 does not register; fromJson drops exactly those
         // (they load fine in the dist). The authoritative stale-id oracle is the
-        // 2072-node full-launcher registry, enforced at generation
-        // (generate-dag-system-template-metadata.py fails closed on any
-        // unregistered id) - per the 1324 (D) ruling that the (D) id oracle is
+        // 2072-node full-launcher registry, enforced at generation (the retired
+        // generation pipeline failed closed on any unregistered id) - per the
+        // 1324 (D) ruling that the (D) id oracle is
         // the full-launcher dump, never the test-classpath registry. Filtering
         // to resolvable ids here makes the guard tolerant of ONLY that
         // version-gated cLij2 gap while still catching every real defect:

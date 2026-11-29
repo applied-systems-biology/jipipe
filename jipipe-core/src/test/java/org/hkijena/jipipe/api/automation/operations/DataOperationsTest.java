@@ -39,10 +39,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
 import java.util.Comparator;
+import java.util.List;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -228,12 +230,12 @@ public class DataOperationsTest {
     void exportDataRefusesTargetOutsideAllowedRoots() throws IOException {
         Fixture fixture = createFixture();
         Path outside = Files.createTempDirectory("mcp-export-forbidden");
-        JsonNode result = new DataOperations.ExportData().execute(createContext(fixture.project()),
-                exportParams(fixture, "jipipe", outside.toString()));
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new DataOperations.ExportData().execute(createContext(fixture.project()),
+                        exportParams(fixture, "jipipe", outside.toString())));
 
-        assertTrue(result.has("error"), "a target outside the allowed roots must be refused");
-        assertTrue(result.get("error").asText().contains("allowed"),
-                "the error must mention the allowed roots");
+        assertTrue(error.getMessage().contains("allowed"),
+                "the error must mention the allowed roots: " + error.getMessage());
     }
 
     @Test
@@ -241,12 +243,12 @@ public class DataOperationsTest {
         Fixture fixture = createFixture();
         Path inside = Path.of(System.getProperty("java.io.tmpdir"), "jipipe-mcp-export");
         Path traversal = inside.resolve("..").resolve("..").resolve("escaped-via-traversal");
-        JsonNode result = new DataOperations.ExportData().execute(createContext(fixture.project()),
-                exportParams(fixture, "jipipe", traversal.toString()));
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new DataOperations.ExportData().execute(createContext(fixture.project()),
+                        exportParams(fixture, "jipipe", traversal.toString())));
 
-        assertTrue(result.has("error"), "a '..' traversal out of an allowed root must be refused");
-        assertTrue(result.get("error").asText().contains("allowed"),
-                "the error must mention the allowed roots");
+        assertTrue(error.getMessage().contains("allowed"),
+                "the error must mention the allowed roots: " + error.getMessage());
     }
 
     /**
@@ -284,12 +286,106 @@ public class DataOperationsTest {
     @Test
     void exportDataRejectsUnknownFormat() {
         Fixture fixture = createFixture();
-        JsonNode result = new DataOperations.ExportData().execute(createContext(fixture.project()),
-                exportParams(fixture, "no-such-format", null));
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new DataOperations.ExportData().execute(createContext(fixture.project()),
+                        exportParams(fixture, "png", null)));
 
-        assertTrue(result.has("error"), "an unmatched format must return an error field");
-        assertTrue(result.get("error").asText().contains("jipipe"),
-                "the error must list the accepted formats");
+        assertTrue(error.getMessage().contains("png"),
+                "the error must name the rejected format: " + error.getMessage());
+        assertTrue(error.getMessage().contains("jipipe"),
+                "the error must list the accepted formats: " + error.getMessage());
+    }
+
+    /**
+     * The I-b field repro: exporting a slot without data (the Cellpose Input
+     * slot of the field session) must fail loudly with the describe_data
+     * message style, naming the empty slot. The old implementation returned
+     * an error payload with saved-to paths, which clients that check the
+     * exception path read as success while ZERO files were written.
+     */
+    @Test
+    void exportDataFailsForEmptySlotWithoutWritingFiles() throws IOException {
+        Fixture fixture = createFixture();
+        Path target = Path.of(System.getProperty("java.io.tmpdir"), "jipipe-mcp-export", "export-empty-slot");
+        cleanup(target);
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new DataOperations.ExportData().execute(createContext(fixture.project()),
+                        exportParams(fixture, "jipipe", target.toString()).put("slot", "empty-output")));
+
+        assertTrue(error.getMessage().contains("No cached data"),
+                "the error must use the describe_data message style: " + error.getMessage());
+        assertTrue(error.getMessage().contains("empty-output"),
+                "the error must name the empty slot: " + error.getMessage());
+        assertFalse(Files.exists(target), "no target directory may be created for an empty slot");
+    }
+
+    /**
+     * The I-b overwrite repro: repeated exports into one target directory
+     * must not silently overwrite each other (the old implementation wrote a
+     * fixed "data" base name, so the second export replaced the first).
+     * Written file names are unique per node, slot, and entry.
+     */
+    @Test
+    void exportDataWritesUniqueNamesPerSlotAndEntry() throws IOException {
+        // A dedicated fixture with two entries in "output" and one entry in
+        // "second": exporting all of them into ONE directory must keep all
+        // three contents (the text thumbnail data exports its text as .txt)
+        JIPipeNodeInfo info = findInstantiableNodeInfo();
+        assumeTrue(info != null, "no instantiable node type found in this environment");
+        JIPipeProject project = new JIPipeProject();
+        var compartment = project.addCompartment("Unique Names Compartment");
+        JIPipeGraphNode node = info.newInstance();
+        project.getGraph().insertNode(node, compartment.getProjectCompartmentUUID());
+        JIPipeOutputDataSlot table = new JIPipeOutputDataSlot(
+                new JIPipeDataSlotInfo(JIPipeTextThumbnailData.class, JIPipeSlotType.Output, "output", ""), node);
+        table.addData(new JIPipeTextThumbnailData("alpha"), new JIPipeProgressInfo());
+        table.addData(new JIPipeTextThumbnailData("beta"), new JIPipeProgressInfo());
+        project.getCache().store(node, node.getUUIDInParentGraph(), table, "output", new JIPipeProgressInfo());
+        JIPipeOutputDataSlot second = new JIPipeOutputDataSlot(
+                new JIPipeDataSlotInfo(JIPipeTextThumbnailData.class, JIPipeSlotType.Output, "second", ""), node);
+        second.addData(new JIPipeTextThumbnailData("gamma"), new JIPipeProgressInfo());
+        project.getCache().store(node, node.getUUIDInParentGraph(), second, "second", new JIPipeProgressInfo());
+        AutomationContext ctx = createContext(project);
+        String alias = project.getGraph().getAliasIdOf(node);
+
+        Path target = Path.of(System.getProperty("java.io.tmpdir"), "jipipe-mcp-export", "export-unique-names");
+        cleanup(target);
+        for (int entry = 0; entry < 2; entry++) {
+            ObjectNode params = mapper.createObjectNode();
+            params.put("compartment", "Unique Names Compartment");
+            params.put("node", alias);
+            params.put("slot", "output");
+            params.put("entry", entry);
+            params.put("format", "jipipe");
+            params.put("target-dir", target.toString());
+            int entryIndex = entry;
+            JsonNode result = new DataOperations.ExportData().execute(ctx, params);
+            assertFalse(result.has("error"), () -> "entry " + entryIndex + " must export: " + result);
+        }
+        ObjectNode secondParams = mapper.createObjectNode();
+        secondParams.put("compartment", "Unique Names Compartment");
+        secondParams.put("node", alias);
+        secondParams.put("slot", "second");
+        secondParams.put("format", "jipipe");
+        secondParams.put("target-dir", target.toString());
+        JsonNode secondResult = new DataOperations.ExportData().execute(ctx, secondParams);
+        assertFalse(secondResult.has("error"), () -> "the second slot must export: " + secondResult);
+
+        // Three distinct files, and every content survives
+        try (Stream<Path> files = Files.list(target)) {
+            List<Path> written = files.filter(p -> p.getFileName().toString().endsWith(".txt")).toList();
+            assertEquals(3, written.size(), "three exports into one directory must write three files");
+            assertEquals(3, written.stream().map(Path::getFileName).distinct().count(),
+                    "the file names must be pairwise distinct");
+            StringBuilder contents = new StringBuilder();
+            for (Path file : written) {
+                contents.append(Files.readString(file)).append("\n");
+            }
+            assertTrue(contents.toString().contains("alpha"), "the first entry's content must survive");
+            assertTrue(contents.toString().contains("beta"), "the second entry's content must survive");
+            assertTrue(contents.toString().contains("gamma"), "the second slot's content must survive");
+        }
+        cleanup(target);
     }
 
     @Test

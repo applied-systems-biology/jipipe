@@ -52,7 +52,7 @@ public class TotalRamStatisticsItem implements JIPipeStatisticsItem {
     }
 
     @Override
-    public org.hkijena.jipipe.desktop.commons.components.cards.JIPipeDesktopCardVariant getCardVariant() {
-        return org.hkijena.jipipe.desktop.commons.components.cards.JIPipeDesktopCardVariant.Info;
+    public org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCardVariant getCardVariant() {
+        return org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCardVariant.Info;
     }
 }

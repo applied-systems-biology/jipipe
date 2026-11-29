@@ -31,4 +31,25 @@ class JIPipeCapabilityRequirementPlanTest {
         assertTrue(plan.rows().get(0).options().isEmpty());
         assertNull(plan.rows().get(0).preselectedProviderId());
     }
+
+    @Test
+    void leafCapabilityPlanHasSingleRowAndEmptyInstallOrder() {
+        JIPipeCapabilityRegistry reg = new JIPipeCapabilityRegistry();
+        reg.register(new JIPipeCapability("embedding", "ai", "Embedding", "", null, List.of()));
+        reg.registerProvider(JIPipeCapabilityProvider.builder(() -> JIPipeCapabilityStatus.State.UNAVAILABLE)
+                .kind(JIPipeProviderKind.ARTIFACT).provides("artifact:embedding").build());
+        JIPipeCapabilityRequirementPlan plan = reg.planInstall("embedding");
+        assertEquals(1, plan.rows().size());
+        assertEquals("embedding", plan.rows().get(0).capabilityId());
+        assertTrue(plan.installOrder().isEmpty());
+    }
+
+    @Test
+    void availableCapabilityYieldsEmptyPlan() {
+        JIPipeCapabilityRegistry reg = new JIPipeCapabilityRegistry();
+        reg.register(new JIPipeCapability("embedding", "ai", "Embedding", "", null, List.of()));
+        reg.registerProvider(JIPipeCapabilityProvider.builder(() -> JIPipeCapabilityStatus.State.AVAILABLE)
+                .kind(JIPipeProviderKind.ARTIFACT).provides("artifact:embedding").build());
+        assertTrue(reg.planInstall("embedding").rows().isEmpty());
+    }
 }

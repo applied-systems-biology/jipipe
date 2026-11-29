@@ -17,6 +17,9 @@ import org.hkijena.jipipe.utils.json.schema.JsonBooleanSchema;
 import org.hkijena.jipipe.utils.json.schema.JsonObjectSchema;
 import org.hkijena.jipipe.utils.json.schema.JsonStringSchema;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Built-in modification operations.
  */
@@ -35,14 +38,36 @@ public class ModificationOperations {
 
         @Override
         public String getDescription() {
-            return "Add a node to a compartment";
+            return "Add a node to a compartment through the tested placement protocol. Call without commit"
+                    + " (the default) first: nothing is written, the response carries the verdict at the requested"
+                    + " position (free, or collides with the occupants), a free-spot suggestion, and a capture image"
+                    + " of the tested region. Then call with commit: true to write the node at the tested position"
+                    + " (the write re-validates immediately before it runs). Positions are GRAPH coordinates in grid"
+                    + " cells (1 cell = 25 px), not screen pixels; negative coordinates are rejected"
+                    + " (expand_canvas makes room). connect-from / connect-to wire the new node in the same commit"
+                    + " call. Layout convention: vertical flow, 1 empty grid cell between nodes (the suggester's"
+                    + " {near, side} spots follow it)";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
-                .string("compartment-id", "Compartment to add the node to (UUID or alias); omit to add the node without a compartment")
+                .string("compartment-id", "Compartment to add the node to (UUID, alias, or display name); omit to add the node without a compartment")
                 .string("node-type-id", "The id of the node type to add, as returned by list_algorithms").required()
-                .integer("x", "Initial node position on the canvas (default 0)")
-                .integer("y", "Initial node position on the canvas (default 0)")
+                .freeFormObject("position", "Where to place the node: either {\"x\": int, \"y\": int} (GRAPH canvas"
+                        + " grid cells, 1 cell = 25 px, not screen pixels) or {\"near\": nodeId, \"side\":"
+                        + " \"left\"|\"right\"|\"above\"|\"below\"} to resolve the spot through the suggester."
+                        + " JIPipe layouts flow VERTICALLY (top to bottom): place each successive node of a chain"
+                        + " below the previous one, leaving 1 empty grid cell between the nodes (the suggester's"
+                        + " spots follow this convention; prefer {\"near\": previous, \"side\": \"below\"} over"
+                        + " hand-computed coordinates). Required. Call without commit first to test the spot")
+                .bool("commit", "false (default) tests the placement and writes NOTHING: the response carries the"
+                        + " verdict, the suggestion, and the capture. true writes the node, but only at a position"
+                        + " tested before in this project (re-validated immediately before the write)").defaultsTo(false)
+                .bool("capture", "Attach the placement capture (a model-space render of the tested region with the"
+                        + " proposed footprint outlined) to the tester response").defaultsTo(true)
+                .arrayOfStrings("connect-from", "Optional node ids whose first output slot is wired into the new"
+                        + " node's first input slot after the commit write (ignored by the tester)")
+                .arrayOfStrings("connect-to", "Optional node ids the new node's first output slot is wired into"
+                        + " (their first input slot) after the commit write (ignored by the tester)")
                 .build();
 
         @Override
@@ -64,13 +89,42 @@ public class ModificationOperations {
         public JsonNode execute(AutomationContext ctx, JsonNode params) {
             String compartment = params.has("compartment-id") ? params.get("compartment-id").asText() : null;
             String nodeType = params.get("node-type-id").asText();
-            int x = params.has("x") ? params.get("x").asInt() : 0;
-            int y = params.has("y") ? params.get("y").asInt() : 0;
-            String alias = JIPipeAutomationAPI.addNode(ctx, compartment, nodeType, x, y);
-            // Result payload key: the kebab-case convention applies to input parameters only
-            ObjectNode result = new ObjectMapper().createObjectNode();
-            result.put("nodeId", alias);
-            return result;
+            // The tested placement protocol: position (required), commit
+            // default false, capture default true
+            JsonNode position = params.get("position");
+            if (position == null || position.isNull()) {
+                throw new IllegalArgumentException("position is required: {\"x\": int, \"y\": int} in graph grid"
+                        + " cells, or {\"near\": nodeId, \"side\": \"left\"|\"right\"|\"above\"|\"below\"}."
+                        + " Call without commit first to test the spot");
+            }
+            boolean commit = params.path("commit").asBoolean(false);
+            boolean capture = params.path("capture").asBoolean(true);
+            List<String> connectFrom = stringListValue(params, "connect-from");
+            List<String> connectTo = stringListValue(params, "connect-to");
+            return JIPipeAutomationAPI.placeNode(ctx, compartment, nodeType, position, commit, capture,
+                    connectFrom, connectTo);
+        }
+
+        /**
+         * Reads an optional string array parameter into a list (null when
+         * absent; refuses non-array values and non-string entries).
+         */
+        private static List<String> stringListValue(JsonNode params, String key) {
+            JsonNode array = params.get(key);
+            if (array == null || array.isNull()) {
+                return null;
+            }
+            if (!array.isArray()) {
+                throw new IllegalArgumentException(key + " must be an array of node ids");
+            }
+            List<String> values = new ArrayList<>();
+            for (JsonNode entry : array) {
+                if (!entry.isTextual()) {
+                    throw new IllegalArgumentException(key + " must contain node id texts");
+                }
+                values.add(entry.asText());
+            }
+            return values;
         }
     }
 
@@ -129,13 +183,33 @@ public class ModificationOperations {
 
         @Override
         public String getDescription() {
-            return "Move a node to a grid position (1 cell = 25 px). Works on any node, including canvas notes. No overlap checks are applied: notes may be placed on top of nodes. Use arrange_nodes for automatic topological layout. An open graph canvas shows the new position after its next refresh";
+            return "Move a single node through the tested placement protocol. Call without commit (the default)"
+                    + " first: nothing is written, the response carries the verdict at the requested position"
+                    + " (free, or collides with the occupants), the node's current position, a free-spot"
+                    + " suggestion, and a capture image of the tested region (the proposed footprint outlined,"
+                    + " the node's current position marked). Then call with commit: true to move the node to the"
+                    + " tested position (the write re-validates immediately before it runs). Positions are GRAPH"
+                    + " coordinates in grid cells (1 cell = 25 px), not screen pixels; negative coordinates are"
+                    + " rejected (expand_canvas makes room). Works on any node, including canvas notes: notes"
+                    + " are validated only against other notes. This is the way to place ONE node (e.g. bringing"
+                    + " a far-out node into view): reserve arrange_nodes for laying out a whole compartment";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
                 .string("node", "The node id as used by query_graph (alias id or UUID)").required()
-                .integer("x", "Canvas column in grid cells (1 cell = 25 px)").required()
-                .integer("y", "Canvas row in grid cells (1 cell = 25 px)").required()
+                .freeFormObject("position", "Where to move the node: either {\"x\": int, \"y\": int} (GRAPH canvas"
+                        + " grid cells, 1 cell = 25 px, not screen pixels) or {\"near\": nodeId, \"side\":"
+                        + " \"left\"|\"right\"|\"above\"|\"below\"} to resolve the spot through the suggester."
+                        + " JIPipe layouts flow VERTICALLY: a chain node goes below its predecessor with"
+                        + " 1 empty grid cell between the nodes (the suggester's spots follow this)."
+                        + " Required. Call without commit first to test the spot")
+                .bool("commit", "false (default) tests the move and writes NOTHING: the response carries the"
+                        + " verdict, the node's current position, the suggestion, and the capture. true moves"
+                        + " the node, but only to a position tested before in this project (re-validated"
+                        + " immediately before the write)").defaultsTo(false)
+                .bool("capture", "Attach the placement capture (a model-space render of the tested region with"
+                        + " the proposed footprint outlined and the node's current position marked) to the"
+                        + " tester response").defaultsTo(true)
                 .build();
 
         @Override
@@ -155,7 +229,18 @@ public class ModificationOperations {
 
         @Override
         public JsonNode execute(AutomationContext ctx, JsonNode params) {
-            return JIPipeAutomationAPI.moveNode(ctx, params.get("node").asText(), params.get("x").asInt(), params.get("y").asInt());
+            String nodeId = params.get("node").asText();
+            // The tested placement protocol: position (required), commit
+            // default false, capture default true
+            JsonNode position = params.get("position");
+            if (position == null || position.isNull()) {
+                throw new IllegalArgumentException("position is required: {\"x\": int, \"y\": int} in graph grid"
+                        + " cells, or {\"near\": nodeId, \"side\": \"left\"|\"right\"|\"above\"|\"below\"}."
+                        + " Call without commit first to test the spot");
+            }
+            boolean commit = params.path("commit").asBoolean(false);
+            boolean capture = params.path("capture").asBoolean(true);
+            return JIPipeAutomationAPI.relocateNode(ctx, nodeId, position, commit, capture);
         }
     }
 
@@ -172,7 +257,18 @@ public class ModificationOperations {
 
         @Override
         public String getDescription() {
-            return "Create a canvas note in one call: a text box (title, content, size, position) or a comment (title is the node name). Sizes and positions are grid cells (1 cell = 25 px). Edit the note later with set_parameter (text-title, text-content, grid-width, grid-height) and delete it with remove_node. The response reports width/height as grid cells; query_notes reports the same sizes in pixels";
+            return "Create a canvas note through the tested placement protocol. Call without commit (the default)"
+                    + " first: nothing is created, the response carries the verdict at the requested position"
+                    + " (free, or collides with the notes blocking it; notes are validated only against OTHER"
+                    + " notes, so a note may sit under an algorithm node), a free-spot suggestion, and a capture"
+                    + " image of the tested region. Then call with commit: true to create the note at the tested"
+                    + " position (the write re-validates immediately before it runs). The kind picks the note:"
+                    + " a text box (title, content, declared width/height) or a comment (the title is the node"
+                    + " name; its footprint comes from the node layout cache). Positions and sizes are grid cells"
+                    + " (1 cell = 25 px); negative coordinates are rejected (expand_canvas makes room). Edit the"
+                    + " note later with set_parameter (text-title, text-content, grid-width, grid-height; a note"
+                    + " resize that would overlap another note is refused) and delete it with remove_node. The"
+                    + " response reports width/height as grid cells; query_notes reports the same sizes in pixels";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
@@ -180,8 +276,14 @@ public class ModificationOperations {
                 .enumeration("kind", "The note kind: a text box has title, content, size, and position; a comment carries its title as the node name", "text-box", "comment").defaultsTo("text-box")
                 .string("title", "The note title (default: Text box for a text box, Comment for a comment)")
                 .string("content", "Text-box content; only valid for kind text-box")
-                .integer("x", "Canvas column in grid cells (1 cell = 25 px)").defaultsTo(0)
-                .integer("y", "Canvas row in grid cells (1 cell = 25 px)").defaultsTo(0)
+                .freeFormObject("position", "Where to place the note: {\"x\": int, \"y\": int} (GRAPH canvas grid"
+                        + " cells, 1 cell = 25 px, not screen pixels). Required. Notes have no connection"
+                        + " neighbors, so the {\"near\" shape of add_node and move_node is not supported")
+                .bool("commit", "false (default) tests the placement and creates NOTHING: the response carries the"
+                        + " verdict, the suggestion, and the capture. true creates the note, but only at a position"
+                        + " tested before in this project (re-validated immediately before the write)").defaultsTo(false)
+                .bool("capture", "Attach the placement capture (a model-space render of the tested region with the"
+                        + " proposed footprint outlined) to the tester response").defaultsTo(true)
                 .integer("width", "Text-box width in grid cells; only valid for kind text-box")
                 .integer("height", "Text-box height in grid cells; only valid for kind text-box")
                 .build();
@@ -209,11 +311,26 @@ public class ModificationOperations {
             String kind = params.has("kind") ? params.get("kind").asText() : "text-box";
             String title = params.has("title") ? params.get("title").asText() : null;
             String content = params.has("content") ? params.get("content").asText() : null;
-            int x = params.has("x") ? params.get("x").asInt() : 0;
-            int y = params.has("y") ? params.get("y").asInt() : 0;
             Integer width = params.has("width") ? params.get("width").asInt() : null;
             Integer height = params.has("height") ? params.get("height").asInt() : null;
-            return JIPipeAutomationAPI.createNote(ctx, params.get("compartment").asText(), kind, title, content, x, y, width, height);
+            // The tested placement protocol: position (required), commit
+            // default false, capture default true. The note fields travel in
+            // noteParams, the position through the same placement position
+            // handling as add_node and move_node
+            if (params.get("position") == null || params.get("position").isNull()) {
+                throw new IllegalArgumentException("position is required: {\"x\": int, \"y\": int} in graph grid"
+                        + " cells. Call without commit first to test the spot");
+            }
+            ObjectNode noteParams = new ObjectMapper().createObjectNode();
+            noteParams.put("kind", kind);
+            if (title != null) noteParams.put("title", title);
+            if (content != null) noteParams.put("content", content);
+            if (width != null) noteParams.put("width", width);
+            if (height != null) noteParams.put("height", height);
+            noteParams.set("position", params.get("position"));
+            boolean commit = params.path("commit").asBoolean(false);
+            boolean capture = params.path("capture").asBoolean(true);
+            return JIPipeAutomationAPI.placeNote(ctx, params.get("compartment").asText(), noteParams, commit, capture);
         }
     }
 
@@ -324,13 +441,15 @@ public class ModificationOperations {
 
         @Override
         public String getDescription() {
-            return "Set a parameter on a node. The response carries the effective value after conversion - verify it matches your intent.";
+            return "Set a parameter on a node. The response carries the effective value after conversion - verify it matches your intent."
+                    + " Optional parameters (query_node shows '[Disabled]') take a plain content value (enables it)"
+                    + " or the JSON {\"enabled\": bool, \"value\"|\"content\": ...}";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
                 .string("node-id", "The node id as used by query_graph (alias id or UUID)").required()
-                .string("key", "Parameter key as reported by query_node or get_node_docs").required()
-                .string("value", "New value as text; it is converted to the parameter type (numbers, booleans, enum names, paths)").required()
+                .string("key", "Parameter key as reported by query_node or get_node_docs (sub-parameters need their full path, e.g. 'collection/parameter')").required()
+                .string("value", "New value as text, converted to the parameter type: numbers, booleans, enum names, paths, JSON arrays for list parameters, JSON objects for pair parameters, and optional parameters (query_node shows '[Disabled]') take a plain content value (enables it, e.g. 'Image') or the JSON {\"enabled\": bool, \"value\"|\"content\": ...}. The response carries the effective value after conversion - verify it matches your intent.").required()
                 .build();
 
         @Override
@@ -611,8 +730,13 @@ public class ModificationOperations {
             if (project == null) throw new IllegalStateException("No project available");
             String compartment = params.get("compartment-id").asText();
             String name = params.get("name").asText();
-            var comp = project.findCompartment(compartment);
+            // The name-aware shared resolver (UUID, alias, or display name): the
+            // project's own findCompartment is alias-only, so renaming by the
+            // display name the UI and query_compartments show would refuse.
+            var comp = JIPipeAutomationAPI.findCompartment(project, compartment);
             if (comp == null) throw new IllegalArgumentException("Compartment not found: " + compartment);
+            JIPipeAutomationAPI.snapshotAgentHistory(ctx, "rename_compartment",
+                    "Renamed compartment '" + compartment + "' to '" + name + "'");
             comp.setCustomName(name);
             ctx.getEventBus().publish(new CompartmentChangedEvent(
                     ctx.getProjectId(), comp.getProjectCompartmentUUID().toString(), name, "renamed"));

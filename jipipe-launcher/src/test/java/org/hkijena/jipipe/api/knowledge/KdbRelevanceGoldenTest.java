@@ -72,6 +72,10 @@ class KdbRelevanceGoldenTest {
         return "bioimage-analysis/decision-trees/" + name;
     }
 
+    private static String conceptKey(String name) {
+        return "core-semantics/concepts/" + name;
+    }
+
     /**
      * One pinned query. {@code expectedEntryKeys} must equal the returned
      * entry key set exactly; {@code expectedLanes} must equal the union of
@@ -141,11 +145,12 @@ class KdbRelevanceGoldenTest {
             new GoldenQuery("concept-annotation-management",
                     "rename annotations folder",
                     Set.of(patternKey("import-split-annotate"), patternKey("common-workflow-outline"),
-                            patternKey("high-content-screening"), patternKey("measurement")),
+                            conceptKey("annotations-and-batch-processing"), patternKey("measurement"),
+                            patternKey("high-content-screening")),
                     LEXICAL_AND_RELATION,
                     "Concept phrase: annotation management vocabulary hits import-split-annotate, "
-                            + "common-workflow-outline, and high-content-screening; measurement follows "
-                            + "as high-content-screening's declared crossRef"),
+                            + "common-workflow-outline, and the annotations-and-batch-processing concept, "
+                            + "high-content-screening follows, and measurement as its declared crossRef"),
             new GoldenQuery("error-rename-annotation",
                     "error:rename-annotation",
                     Set.of(patternKey("import-split-annotate"), patternKey("common-workflow-outline")),

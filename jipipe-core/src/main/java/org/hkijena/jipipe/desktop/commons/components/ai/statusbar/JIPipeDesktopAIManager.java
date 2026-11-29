@@ -27,10 +27,9 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchPanel;
 import org.hkijena.jipipe.desktop.app.automation.JIPipeDesktopMCPIntegration;
 import org.hkijena.jipipe.desktop.app.automation.MCPStatusEvent;
 import org.hkijena.jipipe.desktop.app.automation.MCPStatusEventListener;
-import org.hkijena.jipipe.desktop.commons.components.ai.JIPipeDesktopAISetupDialog;
 import org.hkijena.jipipe.desktop.commons.components.ai.monitor.JIPipeDesktopAIMonitorWindow;
 import org.hkijena.jipipe.plugins.automation.settings.MCPApplicationSettings;
-import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopAIStoreApplicationSettings;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
@@ -44,7 +43,8 @@ import java.awt.event.MouseEvent;
  * Structurally parallel to {@link org.hkijena.jipipe.desktop.commons.components.tools.JIPipeDesktopMemoryManager}.
  * <p>
  * It replaces the former AI status control and MCP status control: the graph shows the
- * AI phase timeline and an MCP indicator line (see {@link JIPipeDesktopAIStatusGraph}),
+ * AI phase timeline, the latest status line, and the feature badge row
+ * (see {@link JIPipeDesktopAIStatusGraph}),
  * and the popup merges the embedding model entries with the AI and MCP settings entries.
  * The MCP layer controls (start/stop, server URL and token, grants, pending asks) and
  * the operation and broker logs live in the AI monitor window.
@@ -85,6 +85,9 @@ public class JIPipeDesktopAIManager extends JIPipeDesktopProjectWorkbenchPanel
         aiStatusGraph = new JIPipeDesktopAIStatusGraph(ThemeUtils.getCurrentStyle().getFontSizeTiny(), false);
         initialize();
         aiStatusGraph.startRepaintTimer();
+        // The ACP badge and the ACP entries of the status line (the workbench's
+        // shared ACP runtime: never created just to read an empty state).
+        aiStatusGraph.setAcpActivitySupplier(() -> getDesktopProjectWorkbench().getAcpActivitySnapshot());
 
         // Embedding status changes (weak listener; the service outlives this item).
         JIPipe.getInstance().getAiService().getEmbeddingModelService().getStateChangeEventEmitter().subscribeWeak(this);
@@ -180,7 +183,12 @@ public class JIPipeDesktopAIManager extends JIPipeDesktopProjectWorkbenchPanel
     }
 
     private void openAISettingsSection() {
-        getDesktopProjectWorkbench().openSettingsSection(SettingsScope.APPLICATION, AIApplicationSettings.ID);
+        openAIStoreSettingsSection();
+    }
+
+    private void openAIStoreSettingsSection() {
+        getDesktopProjectWorkbench().openSettingsSection(SettingsScope.APPLICATION,
+                JIPipeDesktopAIStoreApplicationSettings.ID);
     }
 
     private void openMCPSettingsSection() {
@@ -188,10 +196,11 @@ public class JIPipeDesktopAIManager extends JIPipeDesktopProjectWorkbenchPanel
     }
 
     private void startEmbeddingModel() {
-        if (!JIPipeDesktopAISetupDialog.checkFirstTimeSetup(getDesktopProjectWorkbench())) {
+        JIPipeAIServiceComponent aiService = JIPipe.getInstance().getAiService();
+        if (!aiService.hasConfiguredAndReadyEmbeddingModel()) {
+            openAIStoreSettingsSection();
             return;
         }
-        JIPipeAIServiceComponent aiService = JIPipe.getInstance().getAiService();
         aiService.tryStartEmbeddingModel();
     }
 
@@ -348,6 +357,28 @@ public class JIPipeDesktopAIManager extends JIPipeDesktopProjectWorkbenchPanel
         if (integration != null) {
             integration.answerAsk(ask, allow, grantAlways);
         }
+    }
+
+    /**
+     * Tears the item down when the workbench removes it (the AI setting toggled off):
+     * unsubscribes the status listeners, stops the graph's repaint timer, and closes
+     * the ask bubble. Without this, a bubble shown at removal time survives as a stale
+     * orphan: it stays visible attached to a component no longer in the hierarchy, its
+     * buttons answer an ask the queue has already resolved, and the user's click
+     * silently does nothing while the real ask waits out its bound.
+     * EDT only (the removal path runs on the EDT).
+     */
+    public void dispose() {
+        JIPipe.getInstance().getAiService().getEmbeddingModelService().getStateChangeEventEmitter().unsubscribe(this);
+        JIPipeDesktopMCPIntegration.STATUS_EVENTS.unsubscribe(this);
+        aiStatusGraph.stopRepaintTimer();
+        hideAskBubble();
+        if (askBubble != null) {
+            getDesktopProjectWorkbench().getProjectWindow().unregisterBalloon(askBubble);
+            askBubble.closeBalloon();
+            askBubble = null;
+        }
+        displayedAsk = null;
     }
 
     /**

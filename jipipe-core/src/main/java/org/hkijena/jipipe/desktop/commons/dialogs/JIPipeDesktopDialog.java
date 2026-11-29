@@ -13,10 +13,7 @@
 
 package org.hkijena.jipipe.desktop.commons.dialogs;
 
-import org.hkijena.jipipe.desktop.commons.theme.ui.JIPipeDesktopRoundedButtonUI;
-import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
-import org.hkijena.jipipe.utils.ui.RoundedLineBorder;
 
 import javax.swing.*;
 import java.awt.*;
@@ -207,9 +204,10 @@ class JIPipeDesktopDialog extends JDialog {
      */
     private void addBodyToContentPane() {
         JPanel contentPane = (JPanel) getContentPane();
-        JComponent body = content != null
-                ? UIUtils.wrapInBackgroundIslandPanelIfNeeded(bodyPanel)
-                : bodyPanel;
+//        JComponent body = content != null
+//                ? UIUtils.wrapInBackgroundIslandPanelIfNeeded(bodyPanel)
+//                : bodyPanel;
+        JComponent body = bodyPanel;
         contentPane.remove(bodyPanel);
         contentPane.add(body, BorderLayout.CENTER);
     }
@@ -283,7 +281,7 @@ class JIPipeDesktopDialog extends JDialog {
                 // default-flagged copy of CANCEL too, which loses the
                 // constant's identity via asDefault().
                 if (!Button.CANCEL.getLabel().equals(b.getLabel())) {
-                    styleAsPrimary(jButton);
+                    UIUtils.styleAsPrimaryButton(jButton);
                 }
             }
             buttonDescriptors.add(b);
@@ -333,27 +331,6 @@ class JIPipeDesktopDialog extends JDialog {
      * parameter actions use - while the remaining actions stay standard theme
      * buttons.
      */
-    private void styleAsPrimary(JButton button) {
-        Color fill = ThemeUtils.getCurrentStyle().getParameterActionHighlightedBackground();
-        button.setOpaque(true);
-        button.setContentAreaFilled(false);
-        button.setBackground(fill);
-        button.setForeground(isLight(fill) ? Color.BLACK : Color.WHITE);
-        button.setUI(new JIPipeDesktopRoundedButtonUI(5, fill, fill.darker()));
-        button.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createEmptyBorder(1, 1, 1, 1),
-                BorderFactory.createCompoundBorder(
-                        new RoundedLineBorder(fill, 1, 5),
-                        BorderFactory.createEmptyBorder(1, 12, 1, 12))));
-    }
-
-    /**
-     * @return whether the color is light enough to carry dark text
-     */
-    private static boolean isLight(Color color) {
-        return (0.299 * color.getRed() + 0.587 * color.getGreen() + 0.114 * color.getBlue()) / 255.0 > 0.6;
-    }
-
     /**
      * Configures whether a Cancel button is offered for this dialog.
      * Should be called before {@link #setButtons(Button...)}; the implicit

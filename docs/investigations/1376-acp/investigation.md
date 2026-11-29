@@ -605,3 +605,33 @@ relocation requirement (5).
 - deja-vu session ses_f493ee54cff (2026-09-19): embedding server shared-instance
   infrastructure notes (api/servers PortManager/ProcessSupervisor/leases,
   EmbeddingServerPlugin, OpenAI-compatible /v1/embeddings endpoint).
+
+## Implementation
+
+Status: **implemented (2026-11-22)**. Work item #1376 is done on branch
+`1376-acp-client-and-ai-panel`; the capability system landed separately as MR
+!213 (closes #1396).
+
+Deliverables and where to read them:
+
+- Design spec: `docs/superpowers/specs/2026-11-21-1376-acp-capabilities-design.md`
+  (decisions D1-D7, constraints).
+- Capability system plan: `docs/superpowers/plans/2026-11-21-capability-system.md`
+  (the `ai:*` and `acp:agent` registry, the providers/probes, the requirement
+  plan, the AI settings store, MR !213).
+- ACP client and AI panel plan:
+  `docs/superpowers/plans/2026-11-21-acp-client-panel.md` (tasks 1-16: catalog,
+  connection/session managers, fs sandbox, restore ladder, permission bridge,
+  panel, prompts, the stdio proxy fallback).
+- Technical reference (the behavior as shipped):
+  `docs/ai-capabilities-and-acp.md`.
+- The MCP server (tool access, work item #1369) is the separate layer this work
+  builds on.
+
+JIPX container format note: this work bumps the `.jipx` container to
+`format-version: 2` to add the container-level `ai-sessions` part (the project's
+AI session records). A project without AI sessions emits no `ai-sessions` part,
+so it stays byte-for-byte identical to the v1 part set; a present-but-malformed
+part is reported as corruption. The legacy `.jip` monolith has no `ai-sessions`
+field, so a project saved as `.jip` drops its AI sessions (they persist only in
+the JIPX container).

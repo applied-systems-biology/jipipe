@@ -44,8 +44,17 @@ public class JIPipeXManifest {
 
     /**
      * The current version of the JIPX container manifest format.
+     * <p>
+     * Version 2 adds the container-level {@code ai-sessions} part
+     * ({@link JIPipeAISessionsPart#PART_KEY}). Version 1 containers predate
+     * the part and are read with the same tolerance: a missing part means
+     * no AI sessions, never an error. Current writers store the sessions as
+     * per-session parts (keys {@link JIPipeAISessionsPart#SESSION_KEY_PREFIX}
+     * + the sanitized record id) under the same format version: the AI
+     * session storage never shipped in a release, so no version bump was
+     * needed (owner ruling).
      */
-    public static final int FORMAT_VERSION = 1;
+    public static final int FORMAT_VERSION = 2;
 
     /**
      * The zip entry path of the main project graph part.
@@ -109,9 +118,13 @@ public class JIPipeXManifest {
 
     /**
      * Creates the default manifest for a container authored by JIPipe:
-     * all 9 default parts at {@code project/<part key>.json} (file name
-     * = part key with {@code ':'} replaced by {@code '-'}; the value
-     * keeps the real part key), no unknown parts.
+     * every part in {@link JIPipeProjectParts#PART_KEYS} at
+     * {@code project/<part key>.json} (file name = part key with
+     * {@code ':'} replaced by {@code '-'}; the value keeps the real part
+     * key), no unknown parts. The per-session {@code ai-sessions:<id>}
+     * entries are not part of this default: the workspace adds one entry
+     * per session when the project holds sessions (see
+     * {@link JIPipeLocalProjectWorkspace}).
      *
      * @param jipipeVersion the JIPipe version to record
      * @return the default manifest

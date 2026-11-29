@@ -340,7 +340,11 @@ public class DataOperations {
                     + "formats (jipipe, the data type id, and the data type display name, matched "
                     + "case-insensitively) route to the data type's native export: the format only selects "
                     + "the accepted spellings, never a different writer. The saved-to field of the result "
-                    + "reports the target directory the exported files were written into";
+                    + "reports the target directory the exported files were written into. Written files "
+                    + "carry a unique base name per node, slot, and entry (<alias>-<slot>-entryNNN), so "
+                    + "repeated exports into one directory do not overwrite each other. Failures are thrown "
+                    + "as errors (an empty slot, an unknown format, a refused target), never returned as a "
+                    + "result payload";
         }
 
         private static final AutomationSchemaSpec SPEC = targetSchema(AutomationSchemaSpec.object(), true).build();
@@ -364,36 +368,53 @@ public class DataOperations {
         public JsonNode execute(AutomationContext ctx, JsonNode params) {
             JIPipeProject project = ctx.getProject();
             if (project == null) {
-                return error("No project loaded");
+                throw new IllegalArgumentException("No project loaded");
             }
             ResolvedEntry resolved = resolveEntry(ctx, params);
             if (resolved.error() != null) {
-                return resolved.error();
+                // Fail loudly: an error payload reads as success to clients
+                // that check the exception path (the field repro exported an
+                // uncached slot, reported ok, and wrote ZERO files)
+                throw new IllegalArgumentException(resolved.error().get("error").asText());
             }
             String format = params.get("format").asText();
             List<String> accepted = acceptedFormats(resolved.dataTypeId(), resolved.dataTypeName());
             String normalized = format.trim().toLowerCase();
             if (accepted.stream().noneMatch(candidate -> candidate.toLowerCase().equals(normalized))) {
-                return error("Unknown export format '" + format + "'. Accepted formats (matched case-insensitively): "
-                        + String.join(", ", accepted));
+                throw new IllegalArgumentException("Unknown export format '" + format
+                        + "'. Accepted formats (matched case-insensitively): " + String.join(", ", accepted));
             }
             TargetDir targetDir = resolveTargetDir(project, params);
             if (targetDir.path() == null) {
-                return error(targetDir.errorMessage());
+                throw new IllegalArgumentException(targetDir.errorMessage());
             }
             Path target = targetDir.path();
             try {
                 Files.createDirectories(target);
                 resolved.store().getData(ctx.getProgressInfo()).exportData(
-                        new JIPipeFileSystemWriteDataStorage(ctx.getProgressInfo(), target), "data", true,
-                        ctx.getProgressInfo());
+                        new JIPipeFileSystemWriteDataStorage(ctx.getProgressInfo(), target),
+                        exportBaseName(ctx, resolved), true, ctx.getProgressInfo());
             } catch (Exception e) {
-                return error("Export failed: " + e.getMessage());
+                throw new RuntimeException("Export failed: " + e.getMessage(), e);
             }
             ObjectNode data = mapper.createObjectNode();
             data.put("saved-to", target.toAbsolutePath().normalize().toString());
             data.put("dataType", resolved.dataTypeId());
             return data;
+        }
+
+        /**
+         * The base file name of one exported entry: the node alias, the slot name,
+         * and the entry index, sanitized to safe file name characters. Unique per
+         * node, slot, and entry, so exports into one target directory never
+         * overwrite each other's files (the old fixed "data" name made every
+         * export into the same directory replace the previous one).
+         */
+        private static String exportBaseName(AutomationContext ctx, ResolvedEntry resolved) {
+            String alias = ctx.getGraph().getAliasIdOf(resolved.node());
+            String raw = (alias != null ? alias : resolved.node().getUUIDInParentGraph().toString())
+                    + "-" + resolved.slotName() + "-entry" + String.format("%03d", resolved.entry());
+            return raw.replaceAll("[^A-Za-z0-9_.-]", "-");
         }
     }
 

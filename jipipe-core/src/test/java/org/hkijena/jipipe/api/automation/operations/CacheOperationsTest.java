@@ -20,7 +20,9 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.DefaultJIPipeRunnable;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.automation.AutomationContext;
+import org.hkijena.jipipe.api.automation.AutomationOperationCategory;
 import org.hkijena.jipipe.api.automation.AutomationOperationRegistry;
+import org.hkijena.jipipe.api.automation.AutomationRunQueue;
 import org.hkijena.jipipe.api.automation.InstrumentationEventBus;
 import org.hkijena.jipipe.api.automation.InstrumentationJob;
 import org.hkijena.jipipe.api.automation.InstrumentationJobManager;
@@ -257,6 +259,102 @@ public class CacheOperationsTest {
         }
     }
 
+    /**
+     * Recording seam for the clear_cache operation (the same delegation seam
+     * the update_cache tests use): records the cleared targets and the
+     * invalidate flag instead of touching a real cache.
+     */
+    private static class RecordingClearer implements CacheOperations.CacheClearer {
+        final List<List<JIPipeGraphNode>> targets = new ArrayList<>();
+        final List<Boolean> invalidated = new ArrayList<>();
+
+        @Override
+        public void clear(JIPipeProject project, List<JIPipeGraphNode> targets, boolean invalidate) {
+            this.targets.add(targets);
+            this.invalidated.add(invalidate);
+        }
+    }
+
+    private static ObjectNode clearCacheParams(String scope, String compartment, String node, Boolean invalidate) {
+        ObjectNode params = mapper.createObjectNode();
+        params.put("scope", scope);
+        if (compartment != null) {
+            params.put("compartment", compartment);
+        }
+        if (node != null) {
+            params.put("node", node);
+        }
+        if (invalidate != null) {
+            params.put("invalidate", invalidate);
+        }
+        return params;
+    }
+
+    @Test
+    void cacheOperationsFormTheirOwnPermissionSet() {
+        // The Cache category is the separate permission set the user asked for:
+        // cached data may represent expensive computations, so clearing (and
+        // updating) the cache is grouped - and deniable - independently of
+        // modification and run grants
+        assertEquals(AutomationOperationCategory.Cache, new CacheOperations.UpdateCache().getCategory());
+        assertEquals(AutomationOperationCategory.Cache, new CacheOperations.ClearCache().getCategory());
+        assertFalse(new CacheOperations.ClearCache().isReadOnly(),
+                "clear_cache must resolve to Ask (its pinned default), never to the read-only Allow");
+    }
+
+    @Test
+    void clearCacheWithNodeScopeClearsExactlyTheAddressedNode() {
+        Fixture fixture = createFixture();
+        RecordingClearer clearer = new RecordingClearer();
+        ObjectNode params = clearCacheParams("node", "Cache Test Compartment",
+                fixture.project().getGraph().getAliasIdOf(fixture.node()), null);
+
+        JsonNode result = new CacheOperations.ClearCache(clearer).execute(createContext(fixture.project()), params);
+
+        assertTrue(!result.has("error"), () -> "valid args must not produce an error: " + result);
+        assertEquals(List.of(fixture.node()), clearer.targets.get(0),
+                "the node scope must clear exactly the addressed node");
+        assertEquals(false, clearer.invalidated.get(0),
+                "the default is the desktop Clear cache semantics: data removal without invalidating the tracked state");
+    }
+
+    @Test
+    void clearCachePassesTheInvalidateFlagThrough() {
+        Fixture fixture = createFixture();
+        RecordingClearer clearer = new RecordingClearer();
+        ObjectNode params = clearCacheParams("node", "Cache Test Compartment",
+                fixture.project().getGraph().getAliasIdOf(fixture.node()), true);
+
+        new CacheOperations.ClearCache(clearer).execute(createContext(fixture.project()), params);
+
+        assertEquals(true, clearer.invalidated.get(0), "invalidate=true must reach the cache call");
+    }
+
+    @Test
+    void clearCacheWithPipelineScopeClearsAllNodes() {
+        Fixture fixture = createFixture();
+        RecordingClearer clearer = new RecordingClearer();
+        ObjectNode params = clearCacheParams("pipeline", null, null, null);
+
+        JsonNode result = new CacheOperations.ClearCache(clearer).execute(createContext(fixture.project()), params);
+
+        assertTrue(!result.has("error"), () -> "valid args must not produce an error: " + result);
+        assertTrue(clearer.targets.get(0).contains(fixture.node()),
+                "the pipeline scope must clear the nodes of the project");
+    }
+
+    @Test
+    void clearCacheWithUnknownNodeErrors() {
+        Fixture fixture = createFixture();
+        RecordingClearer clearer = new RecordingClearer();
+        ObjectNode params = clearCacheParams("node", "Cache Test Compartment", "no-such-node", null);
+
+        JsonNode result = new CacheOperations.ClearCache(clearer).execute(createContext(fixture.project()), params);
+
+        assertTrue(result.has("error"), "an unknown node must error: " + result);
+        assertTrue(clearer.targets.isEmpty(), "a failed resolution must not clear anything");
+    }
+
     @Test
     void updateCacheJobFollowsTheCacheRunLifecycle() throws InterruptedException {
         Fixture fixture = createFixture();
@@ -366,7 +464,7 @@ public class CacheOperationsTest {
         JIPipeRunnable run = testCacheRun();
         InstrumentationJob job = new InstrumentationJobManager(new InstrumentationEventBus(), "test")
                 .createJob("update_cache", "Update cache (full)");
-        CacheOperations.wireJobToExecutorLifecycle(job, run, executor);
+        AutomationRunQueue.wireJobToExecutorLifecycle(job, run, executor);
 
         JIPipeRunnableWorker worker = new JIPipeRunnableWorker(run, true);
         JIPipeRunnableWorker otherWorker = new JIPipeRunnableWorker(testCacheRun(), true);
@@ -392,7 +490,7 @@ public class CacheOperationsTest {
         JIPipeRunnable run = testCacheRun();
         InstrumentationJob job = new InstrumentationJobManager(new InstrumentationEventBus(), "test")
                 .createJob("update_cache", "Update cache (full)");
-        CacheOperations.wireJobToExecutorLifecycle(job, run, executor);
+        AutomationRunQueue.wireJobToExecutorLifecycle(job, run, executor);
 
         JIPipeRunnableWorker worker = new JIPipeRunnableWorker(run, true);
         executor.getStartedEventEmitter().emit(new JIPipeRunnable.StartedEvent(run, worker));
@@ -409,7 +507,7 @@ public class CacheOperationsTest {
         JIPipeRunnable run = testCacheRun();
         InstrumentationJob job = new InstrumentationJobManager(new InstrumentationEventBus(), "test")
                 .createJob("update_cache", "Update cache (full)");
-        CacheOperations.wireJobToExecutorLifecycle(job, run, executor);
+        AutomationRunQueue.wireJobToExecutorLifecycle(job, run, executor);
 
         // cancel_job marks the job CANCELLED and runs the handler (executor.cancel),
         // which interrupts the run: the late interruption must not overwrite the state
@@ -609,21 +707,23 @@ public class CacheOperationsTest {
         JsonNode positions = result.get("positions");
         assertNotNull(positions, "arrange_nodes must return the new positions");
         assertEquals(3, positions.size(), "every node of the compartment must appear in the positions");
-        int xFirst = positionX(positions, project.getGraph().getAliasIdOf(fixture.first()));
-        int xSecond = positionX(positions, project.getGraph().getAliasIdOf(fixture.second()));
-        int xThird = positionX(positions, project.getGraph().getAliasIdOf(fixture.third()));
-        assertTrue(xFirst < xSecond, "the chain source must be left of its successor");
-        assertTrue(xSecond < xThird, "the chain middle must be left of its target");
-        assertNotEquals(xFirst, xSecond);
+        // JIPipe's layout convention is vertical: topological depth maps to
+        // rows, so the chain flows downward in one column.
+        int yFirst = positionY(positions, project.getGraph().getAliasIdOf(fixture.first()));
+        int ySecond = positionY(positions, project.getGraph().getAliasIdOf(fixture.second()));
+        int yThird = positionY(positions, project.getGraph().getAliasIdOf(fixture.third()));
+        assertTrue(yFirst < ySecond, "the chain source must be above its successor");
+        assertTrue(ySecond < yThird, "the chain middle must be above its target");
+        assertNotEquals(yFirst, ySecond);
         // The graph model must carry the new locations
-        assertEquals(xFirst, fixture.first().getNodeUILocationWithin(
-                project.getCompartments().keySet().iterator().next().toString()).x);
+        assertEquals(yFirst, fixture.first().getNodeUILocationWithin(
+                project.getCompartments().keySet().iterator().next().toString()).y);
     }
 
-    private static int positionX(JsonNode positions, String alias) {
+    private static int positionY(JsonNode positions, String alias) {
         for (JsonNode position : positions) {
             if (alias.equals(position.get("node").asText())) {
-                return position.get("x").asInt();
+                return position.get("y").asInt();
             }
         }
         throw new AssertionError("no position returned for node " + alias);

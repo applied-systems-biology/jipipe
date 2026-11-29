@@ -18,6 +18,9 @@ import net.lingala.zip4j.ZipFile;
 import net.lingala.zip4j.model.ZipParameters;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
+import org.hkijena.jipipe.api.acp.AcpSessionRecord;
+import org.hkijena.jipipe.api.acp.AcpTranscriptEntry;
+import org.hkijena.jipipe.api.acp.AcpTranscriptEntryType;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
 import org.hkijena.jipipe.api.nodes.JIPipeGraph;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
@@ -27,6 +30,7 @@ import org.hkijena.jipipe.api.project.io.JIPipeLegacyProjectReader;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReport;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReportEntry;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReportSettings;
+import org.hkijena.jipipe.api.validation.JIPipeValidationRuntimeException;
 import org.hkijena.jipipe.api.validation.contexts.UnspecifiedValidationReportContext;
 import org.hkijena.jipipe.plugins.filesystem.datasources.FileListDataSource;
 import org.hkijena.jipipe.plugins.parameters.library.filesystem.PathList;
@@ -356,5 +360,195 @@ class JIPipeXProjectReaderTest {
         } finally {
             project.close(JIPipeProgressInfo.SILENT);
         }
+    }
+
+    // ---------------------------------------------------------------------
+    // Per-session ai-sessions parts (the split storage)
+    // ---------------------------------------------------------------------
+
+    /**
+     * Builds a JIPX container from the fixture parts plus extra container
+     * entries: {@code extraFiles} (container-relative path to raw bytes,
+     * written below the staging root) and {@code extraManifestEntries}
+     * (manifest parts-table path to key) - the seam the ai-sessions tests
+     * plant sessions through.
+     */
+    private static Path buildJipxWithExtras(Path jipxPath, Map<String, byte[]> extraFiles,
+                                            Map<String, String> extraManifestEntries)
+            throws IOException, URISyntaxException {
+        Map<String, JsonNode> parts = loadFixtureParts();
+        Path staging = jipxPath.getParent().resolve(jipxPath.getFileName() + "-staging");
+        writeParts(staging, parts);
+        for (Map.Entry<String, byte[]> entry : extraFiles.entrySet()) {
+            Path file = staging.resolve(entry.getKey());
+            Files.createDirectories(file.getParent());
+            Files.write(file, entry.getValue());
+        }
+        JIPipeXManifest manifest = JIPipeXManifest.defaultManifest(JIPipe.getJIPipeVersion());
+        manifest.getParts().entrySet().removeIf(e -> !parts.containsKey(e.getValue()));
+        manifest.getParts().putAll(extraManifestEntries);
+        writeJson(staging.resolve(JIPipeXManifest.MANIFEST_FILE_NAME), manifest.toJsonNode());
+        try (ZipFile zip = new ZipFile(jipxPath.toFile())) {
+            for (Path entryFile : listFiles(staging)) {
+                zip.addFile(entryFile.toFile(), fileNameInZipParams(staging, entryFile));
+            }
+        }
+        return jipxPath;
+    }
+
+    private static AcpSessionRecord sessionRecord(String id, String text) {
+        AcpSessionRecord r = AcpSessionRecord.create(id, "OpenCode", "acp:agent:opencode", "/proj");
+        r.setTranscript(List.of(new AcpTranscriptEntry(
+                "e1", "m1", AcpTranscriptEntryType.USER_MESSAGE, text,
+                null, null, null, List.of(), null, null, null, null)));
+        return r;
+    }
+
+    @Test
+    void readsPerSessionAiSessionsParts() throws IOException, URISyntaxException {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        files.put(JIPipeAISessionsPart.sessionPartPath("s1"),
+                JIPipeAISessionsPart.writeRecord(sessionRecord("s1", "first turn")));
+        files.put(JIPipeAISessionsPart.sessionPartPath("s2"),
+                JIPipeAISessionsPart.writeRecord(sessionRecord("s2", "second turn")));
+        Map<String, String> manifestEntries = new LinkedHashMap<>();
+        manifestEntries.put(JIPipeAISessionsPart.sessionPartPath("s1"),
+                JIPipeAISessionsPart.sessionPartKey("s1"));
+        manifestEntries.put(JIPipeAISessionsPart.sessionPartPath("s2"),
+                JIPipeAISessionsPart.sessionPartKey("s2"));
+        Path jipx = buildJipxWithExtras(tmp.resolve("sessions-split.jipx"), files, manifestEntries);
+
+        JIPipeProject project = new JIPipeXProjectReader().read(jipx,
+                new UnspecifiedValidationReportContext(), new JIPipeValidationReport(),
+                new JIPipeNotificationInbox(), JIPipeProgressInfo.SILENT);
+
+        List<AcpSessionRecord> sessions = project.getAiSessions();
+        assertEquals(2, sessions.size(), "both per-session parts must load: " + sessions.size());
+        Map<String, String> texts = new LinkedHashMap<>();
+        for (AcpSessionRecord session : sessions) {
+            texts.put(session.getId(), session.getTranscript().get(0).text());
+        }
+        assertEquals("first turn", texts.get("s1"));
+        assertEquals("second turn", texts.get("s2"));
+    }
+
+    @Test
+    void readsLegacySingleFileAiSessionsPart() throws IOException, URISyntaxException {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        files.put("project/ai-sessions.json",
+                JIPipeAISessionsPart.write(List.of(sessionRecord("s1", "legacy layout"))));
+        Map<String, String> manifestEntries = new LinkedHashMap<>();
+        manifestEntries.put("project/ai-sessions.json", JIPipeAISessionsPart.PART_KEY);
+        Path jipx = buildJipxWithExtras(tmp.resolve("sessions-legacy.jipx"), files, manifestEntries);
+
+        JIPipeProject project = new JIPipeXProjectReader().read(jipx,
+                new UnspecifiedValidationReportContext(), new JIPipeValidationReport(),
+                new JIPipeNotificationInbox(), JIPipeProgressInfo.SILENT);
+
+        assertEquals(1, project.getAiSessions().size());
+        assertEquals("s1", project.getAiSessions().get(0).getId());
+        assertEquals("legacy layout", project.getAiSessions().get(0).getTranscript().get(0).text());
+    }
+
+    @Test
+    void rejectsMalformedSessionFile() throws IOException, URISyntaxException {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        // A session file that holds an ARRAY (the legacy document shape)
+        // instead of the one-record object is corruption, not tolerance.
+        files.put(JIPipeAISessionsPart.sessionPartPath("s1"),
+                JIPipeAISessionsPart.write(List.of(sessionRecord("s1", "wrong shape"))));
+        Map<String, String> manifestEntries = new LinkedHashMap<>();
+        manifestEntries.put(JIPipeAISessionsPart.sessionPartPath("s1"),
+                JIPipeAISessionsPart.sessionPartKey("s1"));
+        Path jipx = buildJipxWithExtras(tmp.resolve("sessions-malformed.jipx"), files, manifestEntries);
+
+        RuntimeException e = assertThrows(RuntimeException.class,
+                () -> new JIPipeXProjectReader().read(jipx,
+                        new UnspecifiedValidationReportContext(), new JIPipeValidationReport(),
+                        new JIPipeNotificationInbox(), JIPipeProgressInfo.SILENT));
+        // getMessage() summarizes the entry TITLES; the offending part is
+        // named in the report entry's explanation (what the error dialog
+        // shows the user).
+        assertTrue(e instanceof JIPipeValidationRuntimeException,
+                "the reader must reject a malformed session file with the corruption error");
+        JIPipeValidationReport report = ((JIPipeValidationRuntimeException) e).getReport();
+        String explanation = report.stream()
+                .map(entry -> entry.getExplanation() + " " + entry.getSolution())
+                .collect(java.util.stream.Collectors.joining(" "));
+        assertTrue(explanation.contains("ai-sessions"),
+                "the corruption error must name the offending part, got: " + explanation);
+    }
+
+    /**
+     * A session file holding the JSON null literal reads as a null record
+     * (Jackson's treeToValue maps null to null): accepting it would put a
+     * null element into the session list and make the next save throw an
+     * NPE. Corruption, not tolerance.
+     */
+    @Test
+    void rejectsNullSessionRecord() throws IOException, URISyntaxException {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        files.put(JIPipeAISessionsPart.sessionPartPath("s1"), "null".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Map<String, String> manifestEntries = new LinkedHashMap<>();
+        manifestEntries.put(JIPipeAISessionsPart.sessionPartPath("s1"),
+                JIPipeAISessionsPart.sessionPartKey("s1"));
+        Path jipx = buildJipxWithExtras(tmp.resolve("sessions-null.jipx"), files, manifestEntries);
+
+        RuntimeException e = assertThrows(RuntimeException.class,
+                () -> new JIPipeXProjectReader().read(jipx,
+                        new UnspecifiedValidationReportContext(), new JIPipeValidationReport(),
+                        new JIPipeNotificationInbox(), JIPipeProgressInfo.SILENT));
+        assertTrue(e instanceof JIPipeValidationRuntimeException,
+                "a null session record must be rejected as corruption");
+    }
+
+    /**
+     * A session record without an id (or with a blank one) has no identity:
+     * the writer would fold every such record into the same "session" file.
+     * Corruption, not tolerance.
+     */
+    @Test
+    void rejectsSessionRecordWithoutId() throws IOException, URISyntaxException {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        files.put(JIPipeAISessionsPart.sessionPartPath("s1"),
+                "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Map<String, String> manifestEntries = new LinkedHashMap<>();
+        manifestEntries.put(JIPipeAISessionsPart.sessionPartPath("s1"),
+                JIPipeAISessionsPart.sessionPartKey("s1"));
+        Path jipx = buildJipxWithExtras(tmp.resolve("sessions-no-id.jipx"), files, manifestEntries);
+
+        RuntimeException e = assertThrows(RuntimeException.class,
+                () -> new JIPipeXProjectReader().read(jipx,
+                        new UnspecifiedValidationReportContext(), new JIPipeValidationReport(),
+                        new JIPipeNotificationInbox(), JIPipeProgressInfo.SILENT));
+        assertTrue(e instanceof JIPipeValidationRuntimeException,
+                "a session record without an id must be rejected as corruption");
+    }
+
+    /**
+     * A legacy array record and a per-session record whose ids sanitize to
+     * the same file name (ids differing only in unsafe characters) cannot
+     * coexist: one would silently overwrite the other on the next save.
+     * Corruption, not tolerance.
+     */
+    @Test
+    void rejectsSessionRecordsWhoseIdsCollide() throws IOException, URISyntaxException {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        files.put("project/ai-sessions.json",
+                JIPipeAISessionsPart.write(List.of(sessionRecord("a/b", "first"))));
+        files.put(JIPipeAISessionsPart.sessionPartPath("a_b"),
+                JIPipeAISessionsPart.writeRecord(sessionRecord("a_b", "second")));
+        Map<String, String> manifestEntries = new LinkedHashMap<>();
+        manifestEntries.put("project/ai-sessions.json", JIPipeAISessionsPart.PART_KEY);
+        manifestEntries.put(JIPipeAISessionsPart.sessionPartPath("a_b"),
+                JIPipeAISessionsPart.sessionPartKey("a_b"));
+        Path jipx = buildJipxWithExtras(tmp.resolve("sessions-collide.jipx"), files, manifestEntries);
+
+        RuntimeException e = assertThrows(RuntimeException.class,
+                () -> new JIPipeXProjectReader().read(jipx,
+                        new UnspecifiedValidationReportContext(), new JIPipeValidationReport(),
+                        new JIPipeNotificationInbox(), JIPipeProgressInfo.SILENT));
+        assertTrue(e instanceof JIPipeValidationRuntimeException,
+                "colliding session ids must be rejected as corruption");
     }
 }

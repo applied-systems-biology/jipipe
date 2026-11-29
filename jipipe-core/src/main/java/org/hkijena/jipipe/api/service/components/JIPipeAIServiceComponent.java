@@ -1,6 +1,7 @@
 package org.hkijena.jipipe.api.service.components;
 
 import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.DefaultJIPipeRunnable;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.ai.EmbeddingModelBundle;
@@ -16,6 +17,7 @@ import org.hkijena.jipipe.api.microservice.AbstractMicroservice;
 import org.hkijena.jipipe.api.microservice.MicroserviceState;
 import org.hkijena.jipipe.api.microservice.ServiceAwareEphemeralExecutor;
 import org.hkijena.jipipe.api.microservice.ServiceAwareQueuedExecutor;
+import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityStatus;
 import org.hkijena.jipipe.api.nodes.database.embeddings.JIPipeGlobalEmbeddingSearch;
 import org.hkijena.jipipe.api.progress.JIPipeProgressLog;
 import org.hkijena.jipipe.api.run.JIPipeRunnableExecutor;
@@ -23,7 +25,9 @@ import org.hkijena.jipipe.api.servers.JIPipeServerLease;
 import org.hkijena.jipipe.api.service.JIPipeService;
 import org.hkijena.jipipe.api.service.JIPipeServiceComponent;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
+import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.plugins.ai.AIPlugin;
+import org.hkijena.jipipe.plugins.ai.EmbeddingApplicationSettings;
 import org.hkijena.jipipe.plugins.ai.EmbeddingModelType;
 import org.hkijena.jipipe.plugins.ai.environments.EmbeddingModelEnvironment;
 import org.hkijena.jipipe.plugins.embeddingserver.EmbeddingServerInstance;
@@ -286,22 +290,25 @@ public class JIPipeAIServiceComponent extends JIPipeServiceComponent {
      * Checks if the embedding model is configured and ready to be started (not if it is currently running).
      * This checks if the model CAN be started, not if it IS started.
      * <p>
-     * For the default embedding artifact query, a validated embedding model
-     * bundle (the model files release packages ship inside
-     * {@code embedding-model-bundle/}) also satisfies this check: the model can
-     * be started from the bundle without any artifact download. Any other
-     * artifact query is unaffected.
+     * The default embedding artifact query resolves through the capability
+     * registry (the single authority): its OR-combined providers report
+     * AVAILABLE when the default artifact is installed locally or a validated
+     * embedding model bundle (the model files release packages ship inside
+     * {@code embedding-model-bundle/}) is present. Any other artifact query
+     * and non-artifact environments are unaffected.
      *
      * @return true if the model can be started
      */
     public boolean hasConfiguredAndReadyEmbeddingModel() {
-        AIApplicationSettings settings = AIApplicationSettings.getInstance();
+        EmbeddingApplicationSettings settings = EmbeddingApplicationSettings.getInstance();
         EmbeddingModelEnvironment environment = settings.getEmbeddingModelEnvironment();
         if (environment.isLoadFromArtifact()) {
             String query = environment.getArtifactQuery().getQuery();
-            if (AIPlugin.DEFAULT_EMBEDDING_ARTIFACT.equals(query)
-                    && isDefaultEmbeddingModelBundleAvailable()) {
-                return true;
+            if (AIPlugin.DEFAULT_EMBEDDING_ARTIFACT.equals(query)) {
+                // The registry is the authority for the default model: AVAILABLE
+                // means an installed default artifact OR a verified bundle.
+                return JIPipe.getCapabilities().getStatus(AIPlugin.EMBEDDING_CAPABILITY_ID)
+                        .state() == JIPipeCapabilityStatus.State.AVAILABLE;
             }
             // Resolve the artifact and check if it's downloaded
             JIPipeArtifact artifact = getService().getArtifacts()
@@ -311,21 +318,6 @@ public class JIPipeAIServiceComponent extends JIPipeServiceComponent {
             // Do a local configuration check
             return environment.isValid();
         }
-    }
-
-    /**
-     * Checks if a verified embedding model bundle is available for the default
-     * embedding artifact: the bundle resolves and passes the integrity
-     * verification, and its manifest model id matches the default artifact
-     * coordinate prefix. Read-only and cached per bundle identity, so callers
-     * may probe repeatedly.
-     *
-     * @return true when the bundle can serve the default embedding model
-     */
-    private static boolean isDefaultEmbeddingModelBundleAvailable() {
-        Optional<EmbeddingModelBundle.ResolvedBundle> bundle = EmbeddingModelBundle.resolveValidated();
-        return bundle.isPresent()
-                && EmbeddingModelBundle.isUsableFor(bundle.get(), AIPlugin.DEFAULT_EMBEDDING_ARTIFACT_PREFIX);
     }
 
     // ===== Progress Info Access =====
@@ -401,7 +393,7 @@ public class JIPipeAIServiceComponent extends JIPipeServiceComponent {
         protected void onStart() throws Exception {
             embeddingProgressInfo.log("Starting embedding model ...");
 
-            AIApplicationSettings settings = AIApplicationSettings.getInstance();
+            EmbeddingApplicationSettings settings = EmbeddingApplicationSettings.getInstance();
             EmbeddingModelEnvironment environment = settings.getEmbeddingModelEnvironment();
             embeddingModelError = null;
 

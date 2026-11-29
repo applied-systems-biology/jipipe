@@ -259,7 +259,8 @@ class JIPipeProjectCrateConformanceTest {
 
         // Manifest fields (profile 1.0 requirement 5)
         JsonNode manifest = readZipEntryAsJson(jipx, "jipx.json");
-        assertEquals(1, manifest.get("format-version").asInt(), "manifest format-version must be 1");
+        assertEquals(JIPipeXManifest.FORMAT_VERSION, manifest.get("format-version").asInt(),
+                "manifest format-version must be the current format version");
         assertEquals(JIPipe.getJIPipeVersion(), manifest.get("jipipe-version").asText(),
                 "the manifest must record the writing JIPipe version");
         assertEquals("project/graph.json", manifest.get("main-graph").asText(),

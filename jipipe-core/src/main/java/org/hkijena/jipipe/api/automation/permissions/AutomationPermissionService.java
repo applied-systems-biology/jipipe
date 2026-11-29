@@ -26,7 +26,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * Resolves the {@link AutomationPermissionState} of automation operations.
  * <p>
  * Resolution order in {@link #resolve}: "Allow always" grant for (operation id, project key),
- * then CLI override, then user state, then the category default
+ * then CLI override, then user state, then the pinned default
+ * ({@link #setDefaultState}), then the category default
  * ({@code operation.isReadOnly() ? Allow : Ask}).
  * <p>
  * All storage is backed by concurrent maps: {@link #resolve} may be called from HTTP threads
@@ -53,6 +54,7 @@ public class AutomationPermissionService {
             AutomationPermissionState.Allow);
 
     private final ConcurrentHashMap<String, AutomationPermissionState> userStates = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, AutomationPermissionState> defaultStates = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<AutomationPermissionState, Set<String>> cliOverrides = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<AutomationGrant, Boolean> grants = new ConcurrentHashMap<>();
 
@@ -65,6 +67,22 @@ public class AutomationPermissionService {
             userStates.remove(operationId);
         } else {
             userStates.put(operationId, state);
+        }
+    }
+
+    /**
+     * Pins the default state of one operation id, consulted when no grant, CLI override,
+     * or user state applies, and before the category default
+     * ({@code operation.isReadOnly() ? Allow : Ask}). Registration sites use this to make
+     * an operation's default explicit and to pin it against a future change of the
+     * generic rule. A later call for the same id replaces the earlier one; a null state
+     * clears the pin.
+     */
+    public void setDefaultState(String operationId, AutomationPermissionState state) {
+        if (state == null) {
+            defaultStates.remove(operationId);
+        } else {
+            defaultStates.put(operationId, state);
         }
     }
 
@@ -98,6 +116,10 @@ public class AutomationPermissionService {
         AutomationPermissionState userState = userStates.get(operationId);
         if (userState != null) {
             return userState;
+        }
+        AutomationPermissionState defaultState = defaultStates.get(operationId);
+        if (defaultState != null) {
+            return defaultState;
         }
         return operation.isReadOnly() ? AutomationPermissionState.Allow : AutomationPermissionState.Ask;
     }

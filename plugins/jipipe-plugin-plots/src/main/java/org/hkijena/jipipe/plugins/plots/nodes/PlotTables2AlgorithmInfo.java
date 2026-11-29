@@ -95,7 +95,13 @@ public class PlotTables2AlgorithmInfo implements JIPipeNodeInfo {
 
     @Override
     public HTMLText getDescription() {
-        return new HTMLText("Plots the incoming table(s). This node will create a " + plotDataType.getName() + ".");
+        return new HTMLText("Plots the incoming table(s). This node will create a " + plotDataType.getName()
+                + ". Each incoming table becomes one series, named by the series-name "
+                + "expression (an expression over the row's text annotations). Tables that "
+                + "arrive in the SAME iteration step (matched #-prefixed annotation values) "
+                + "become multiple series of ONE plot; different values become one plot per "
+                + "table. For figures beyond JFreeChart use the Python (matplotlib), R, or "
+                + "ImageJ macro nodes.");
     }
 
     @Override

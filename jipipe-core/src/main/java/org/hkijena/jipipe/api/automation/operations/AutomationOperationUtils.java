@@ -9,6 +9,7 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWindow;
 import org.hkijena.jipipe.plugins.expressions.DefaultExpressionParameter;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionEvaluator;
 import org.hkijena.jipipe.plugins.parameters.api.enums.JIPipeDynamicEnumParameter;
+import org.hkijena.jipipe.plugins.parameters.api.pairs.JIPipePairParameter;
 import org.hkijena.jipipe.plugins.parameters.library.quantities.Quantity;
 import org.hkijena.jipipe.utils.ColorUtils;
 
@@ -113,9 +114,10 @@ public final class AutomationOperationUtils {
 
     /**
      * The jipipe-mcp-export subdirectory of the system temp directory (default export target
-     * and always-present allowed root).
+     * and always-present allowed root; also the write target of the placement capture, which
+     * mints its unique file names inside this root).
      */
-    static Path systemExportRoot() {
+    public static Path systemExportRoot() {
         return Path.of(System.getProperty("java.io.tmpdir"), EXPORT_DIRECTORY_NAME).toAbsolutePath().normalize();
     }
 
@@ -179,6 +181,9 @@ public final class AutomationOperationUtils {
         }
         if (DefaultExpressionParameter.class.isAssignableFrom(fieldClass)) {
             return parseExpressionParameter(value, fieldClass);
+        }
+        if (JIPipePairParameter.class.isAssignableFrom(fieldClass)) {
+            return parsePairParameter(value, fieldClass);
         }
         if (fieldClass == Quantity.class) {
             Quantity quantity = Quantity.parse(value);
@@ -273,5 +278,134 @@ public final class AutomationOperationUtils {
         }
         ((JIPipeDynamicEnumParameter<Object>) parameter).setValue(value);
         return parameter;
+    }
+
+    /**
+     * Parses a pair parameter (the {@link JIPipePairParameter} family, for example the
+     * table column source of the plot nodes): either the JSON object {@code {"key": ...,
+     * "value": ...}} that the pair's own serializer writes (so the value echoed by
+     * {@code set_parameter} / {@code query_node} can be written back verbatim), or a
+     * bare value, which is stored as the pair's value without touching its key (for a
+     * column source: the column name, when the current source is "existing column").
+     * <p>
+     * A pair must never be stored as a raw String: {@code JIPipeMutableParameterAccess}
+     * duplicates its value through the parameter type info (copy construction) when the
+     * project graph is deep-copied, and a String throws
+     * "No such accessible constructor" there - failing every later
+     * {@code set_parameter} of the project. A pair this method cannot build is therefore
+     * refused with the accepted encoding instead of falling through to the raw string.
+     *
+     * @param value      the raw parameter value
+     * @param fieldClass the pair type
+     * @return the pair instance
+     * @throws IllegalArgumentException when the value cannot be decoded into the pair
+     */
+    private static Object parsePairParameter(String value, Class<?> fieldClass) {
+        String trimmed = value == null ? "" : value.trim();
+        String expected = "Expected encoding: a JSON object like {\"key\": \"<key>\", \"value\": "
+                + "\"<value>\"} (the form query_node reports), or a bare value stored as the pair's value";
+        JIPipePairParameter<?, ?> pair;
+        try {
+            var constructor = fieldClass.getDeclaredConstructor();
+            constructor.setAccessible(true);
+            pair = (JIPipePairParameter<?, ?>) constructor.newInstance();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalArgumentException("Cannot create a value for " + fieldClass.getSimpleName()
+                    + ": the type has no usable standard constructor. " + expected);
+        }
+        if (trimmed.startsWith("{")) {
+            JsonNode root;
+            try {
+                root = new com.fasterxml.jackson.databind.ObjectMapper().readTree(trimmed);
+            } catch (Exception e) {
+                throw new IllegalArgumentException("Invalid " + fieldClass.getSimpleName() + " value '" + value
+                        + "': " + e.getMessage() + ". " + expected);
+            }
+            try {
+                if (root.has("key") && !root.get("key").isNull()) {
+                    ((JIPipePairParameter<Object, Object>) pair).setKey(decodePairPart(root.get("key"),
+                            pair.getKeyClass(), "key"));
+                }
+                if (root.has("value")) {
+                    ((JIPipePairParameter<Object, Object>) pair).setValue(decodePairPart(root.get("value"),
+                            pair.getValueClass(), "value"));
+                }
+            } catch (IllegalArgumentException e) {
+                if (e.getMessage() != null && e.getMessage().contains("Expected encoding")) {
+                    throw e;
+                }
+                throw new IllegalArgumentException("Invalid " + fieldClass.getSimpleName() + " value '" + value
+                        + "': " + e.getMessage() + ". " + expected);
+            }
+            return pair;
+        }
+        // A bare value: the pair's value, with the pair's current key.
+        try {
+            ((JIPipePairParameter<Object, Object>) pair).setValue(decodePairPart(
+                    new com.fasterxml.jackson.databind.node.TextNode(trimmed), pair.getValueClass(), "value"));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid " + fieldClass.getSimpleName() + " value '" + value
+                    + "': " + e.getMessage() + ". " + expected);
+        }
+        return pair;
+    }
+
+    /**
+     * Decodes one half of a pair from JSON: an enum by its constant or display name
+     * (case-insensitive, via {@link #parseEnumValue}), a plain String verbatim, anything
+     * else through Jackson's reader for the declared class.
+     */
+    private static Object decodePairPart(JsonNode node, Class<?> partClass, String partName) {
+        if (partClass == null) {
+            throw new IllegalArgumentException("the pair declares no " + partName + " type");
+        }
+        if (partClass.isEnum()) {
+            return parseEnumValue(node.asText(), partClass);
+        }
+        if (partClass == String.class) {
+            return node.asText();
+        }
+        if (DefaultExpressionParameter.class.isAssignableFrom(partClass) && node.isTextual()) {
+            // The expression text without the JSON quoting (so {"value": "Area"}
+            // and the bare form both mean the expression Area, while
+            // {"value": "\"Area\""} means the string literal "Area").
+            Object parsed = parseExpressionParameter(node.asText(), partClass);
+            if (parsed == null) {
+                throw new IllegalArgumentException("the " + partName + " type " + partClass.getSimpleName()
+                        + " has no usable standard constructor");
+            }
+            return parsed;
+        }
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().readerFor(partClass).readValue(node);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("the " + partName + " " + node + " is not a valid "
+                    + partClass.getSimpleName() + " (" + e.getMessage() + ")");
+        }
+    }
+
+    /**
+     * Parses an enum value from a string, matching the constant name or the display
+     * string ({@code toString}), case-insensitively.
+     */
+    private static Object parseEnumValue(String value, Class<?> enumClass) {
+        String trimmed = value == null ? "" : value.trim();
+        Object[] constants = enumClass.getEnumConstants();
+        for (Object constant : constants) {
+            if (((Enum<?>) constant).name().equalsIgnoreCase(trimmed)) {
+                return constant;
+            }
+        }
+        for (Object constant : constants) {
+            if (String.valueOf(constant).equalsIgnoreCase(trimmed)) {
+                return constant;
+            }
+        }
+        List<String> accepted = new ArrayList<>();
+        for (Object constant : constants) {
+            accepted.add(((Enum<?>) constant).name());
+        }
+        throw new IllegalArgumentException("'" + value + "' is not a " + enumClass.getSimpleName()
+                + " (accepted: " + String.join(", ", accepted) + ")");
     }
 }

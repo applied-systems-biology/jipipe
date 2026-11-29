@@ -112,8 +112,8 @@ public class LargestProjectCompartmentsStatisticsItem implements JIPipeStatistic
     }
 
     @Override
-    public org.hkijena.jipipe.desktop.commons.components.cards.JIPipeDesktopCardVariant getCardVariant() {
-        return org.hkijena.jipipe.desktop.commons.components.cards.JIPipeDesktopCardVariant.Primary;
+    public org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCardVariant getCardVariant() {
+        return org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCardVariant.Primary;
     }
 
     @Override

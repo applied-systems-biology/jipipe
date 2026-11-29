@@ -310,8 +310,12 @@ assumed size clips or misplaces text. Always measure:
   changing any text in a reused renderer row, force a synchronous re-layout:
   `panel.invalidate(); panel.validate();` (see `JIPipeDesktopFindPanel.FindTreeCellRenderer`).
 - Fixed-size struts/padding around text are allowed only as gaps (they do not encode a text
-  size); anything that must enclose or align with text (badges, chips, columns, dialogs) must
+  size); anything that must enclose or align with text (badges, chips, columns) must
   derive its size from measurement.
+- Dialogs and windows are exempt from content-derived sizing: size them like every other app
+  dialog (a sensible fixed size, or a proportion of the screen, with scroll panes for
+  overflow), never from measured text or row counts. The rule targets controls inside a
+  layout, not the window itself.
 - Audit rule for reviews: in new UI code, flag `setPreferredSize`/`new Dimension`/fixed-width
   arithmetic on or near text-bearing components unless the value is measured or a pure gap.
 
@@ -441,6 +445,26 @@ JIPipe exposes its automation operations to external agents over MCP (Model Cont
    via `registerAutomationOperation(id, operation)`; MCP exposure is automatic (`list_operations` itself is
    excluded from the tool catalog)
 4. Fire events via `ctx.getEventBus().publish(...)` so connected clients are notified of changes
+
+### Layout convention: vertical (IMPORTANT)
+
+JIPipe workflows flow **vertically, top to bottom**. The UI's own behavior is the convention source:
+the "find matching node" flow drops the next node below the output
+(`placeCursorBelowOutput`), and the auto-layout arranges topological layers as rows
+(`rearrangeSugiyamaVertical`). Everything the automation layer does must agree:
+
+- The spacing convention is **1 empty grid cell between nodes** (25 px at 100% zoom; ruling
+  2026-11-28). The placement suggester leaves exactly that gap below/beside the anchor, the
+  validator is a pure overlap check (spacing is a convention, not a validation rule), and
+  `arrange_nodes` strides are the max footprint plus the 1-cell convention gap.
+- The placement suggester's default walk continues the chain downward (below the reference, skipping
+  occupied rows); its content-edge fallback proposes the first free row below the content.
+- `arrange_nodes` maps topological depth to rows (siblings spread along the column axis).
+- Agent-facing texts (operation schemas, the provisioned `agents-block.md`) state the convention:
+  place each successive node of a chain below the previous one.
+
+Do not introduce placement or layout logic that prefers horizontal flow; an agent that lays a chain
+out left to right is a bug against this convention (2026-11-28 field repro).
 
 ## Progress system (6.0.0)
 

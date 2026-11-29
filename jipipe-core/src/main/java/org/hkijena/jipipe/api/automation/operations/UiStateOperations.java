@@ -364,7 +364,6 @@ public class UiStateOperations {
      * the view change is applied after the target tab is visible when a tab must be opened.
      */
     public static class FitToNodes implements AutomationOperation {
-
         /**
          * The zoom limits of the graph canvas (the same bounds zoomOut/zoomIn enforce).
          */
@@ -477,8 +476,10 @@ public class UiStateOperations {
          * computes the fitting zoom and scroll with {@link ViewFit#compute}, sets the zoom,
          * and defers the scrollbar positions (the zoom's re-layout must land before the
          * scroll clamps). An editor without nodes or without a scroll pane is a no-op.
+         * Shared with the other view-changing operations (arrange_nodes fits the
+         * compartment after applying, so the arranged content is on screen).
          */
-        private static AppliedFit applyFit(JIPipeDesktopGraphEditorUI editorUI) {
+        static AppliedFit applyFit(JIPipeDesktopGraphEditorUI editorUI) {
             JIPipeDesktopGraphCanvasUI canvas = editorUI.getCanvasUI();
             Rectangle2D bounds = null;
             for (JIPipeDesktopGraphNodeUI nodeUI : canvas.getNodeUIs().values()) {
@@ -509,7 +510,7 @@ public class UiStateOperations {
          * The outcome of applying a fit: the zoom that is now set (the unchanged current
          * zoom for a no-op) and the number of nodes the fit covered (0 for a no-op).
          */
-        private record AppliedFit(double zoom, int nodes) {
+        record AppliedFit(double zoom, int nodes) {
         }
 
         /**

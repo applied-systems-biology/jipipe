@@ -21,6 +21,7 @@ import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.deser.ContextualDeserializer;
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
 import org.hkijena.jipipe.utils.ReflectionUtils;
 import org.hkijena.jipipe.utils.scripting.ScriptUtils;
 
@@ -30,6 +31,13 @@ import java.util.HashSet;
 /**
  * An {@link DefaultExpressionParameter} that utilizes the {@link JIPipeExpressionEvaluator} to generate results
  */
+@AddJIPipeDocumentationDescription(description = "This parameter is an expression in the JIPipe expression language. " +
+        "It is evaluated where the parameter is used, with the variables that the surrounding node and the " +
+        "parameter's own documentation describe (for example data annotations, or column values when the " +
+        "expression runs per table row). The value written by agents and the UI is the expression string itself, " +
+        "for example <code>#Dataset + \" row\"</code> or <code>MAKE_SEQUENCE(0, 10)</code>. String literals are " +
+        "written in double quotes. The available functions and variables for a parameter are listed in the " +
+        "expression editor UI and in the parameter's documentation.")
 @JsonSerialize(using = JIPipeExpressionParameter.Serializer.class)
 @JsonDeserialize(using = JIPipeExpressionParameter.Deserializer.class)
 public class JIPipeExpressionParameter extends DefaultExpressionParameter {

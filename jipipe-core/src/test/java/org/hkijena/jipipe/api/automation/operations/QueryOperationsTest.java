@@ -21,18 +21,32 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.JIPipeMutableDependency;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.annotation.JIPipeTextAnnotation;
+import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.annotation.JIPipeTextAnnotationMergeMode;
 import org.hkijena.jipipe.api.automation.AutomationContext;
+import org.hkijena.jipipe.api.automation.AutomationRunQueue;
 import org.hkijena.jipipe.api.automation.InstrumentationEventBus;
 import org.hkijena.jipipe.api.automation.InstrumentationJobManager;
 import org.hkijena.jipipe.api.automation.JIPipeAutomationAPI;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
+import org.hkijena.jipipe.api.data.JIPipeData;
 import org.hkijena.jipipe.api.data.JIPipeDataItemStore;
+import org.hkijena.jipipe.api.data.JIPipeDataSlotInfo;
 import org.hkijena.jipipe.api.data.JIPipeOutputDataSlot;
+import org.hkijena.jipipe.api.data.JIPipeSlotType;
+import org.hkijena.jipipe.api.data.thumbnails.JIPipeTextThumbnailData;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
+import org.hkijena.jipipe.api.nodes.JIPipeGraphNodeRunContext;
+import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
+import org.hkijena.jipipe.api.nodes.algorithm.JIPipeSimpleIteratingAlgorithm;
 import org.hkijena.jipipe.api.nodes.annotation.JIPipeGraphCanvasNote;
 import org.hkijena.jipipe.api.nodes.infos.JIPipeJavaNodeInfo;
+import org.hkijena.jipipe.api.nodes.iterationstep.JIPipeIterationContext;
+import org.hkijena.jipipe.api.nodes.iterationstep.JIPipeSingleIterationStep;
 import org.hkijena.jipipe.api.parameters.JIPipeCustomTextDescriptionParameter;
+import org.hkijena.jipipe.api.parameters.JIPipeDynamicParameterCollection;
+import org.hkijena.jipipe.api.parameters.JIPipeMutableParameterAccess;
+import org.hkijena.jipipe.api.parameters.JIPipeParameter;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterAccess;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterCollection;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterTree;
@@ -86,6 +100,10 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * column to the registered data type id), per-row data-annotation values as
  * string representations (empty string when a cell is empty), and the
  * unchanged response for a table that has text annotations only.
+ * Also tests the query_data cache-first resolution (the I-a fix): the data
+ * of a finished run lives in the project cache, so cache-only slots report
+ * their real rows and columns, non-tabular cached types report one real row,
+ * and a slot without data anywhere fails instead of a fake empty table.
  */
 public class QueryOperationsTest {
 
@@ -490,7 +508,7 @@ public class QueryOperationsTest {
         assertTrue(result.has("error"), "an unknown fields entry must be refused: " + result);
         String error = result.get("error").asText();
         assertTrue(error.contains("bogus"), error);
-        assertTrue(error.contains("id, name, typeId, compartmentId, uuid, x, y"), error);
+        assertTrue(error.contains("id, name, typeId, compartmentId, uuid, x, y, gridWidth, gridHeight"), error);
     }
 
     @Test
@@ -681,9 +699,9 @@ public class QueryOperationsTest {
     /**
      * A project with one compartment and one comment node whose live
      * "Comment" output slot carries the table rows for the query_data tests.
-     * query_data reads the slot of the node directly (output slots first, then
-     * input slots), so populating the live slot is the verified wiring; a
-     * project-cache entry would not be read by query_data.
+     * query_data resolves the project cache first and falls back to the slot
+     * of the node (output slots first, then input slots); these tests
+     * populate the live slot, which exercises the fallback wiring.
      */
     private record QueryDataFixture(JIPipeProject project, JIPipeGraphNode node) {
     }
@@ -702,6 +720,38 @@ public class QueryOperationsTest {
         params.put("node-id", nodeId);
         params.put("slot-name", slotName);
         return params;
+    }
+
+    /**
+     * The transcript-7 misread: query_data caps rows at limit and the agent
+     * read a capped response as an accumulating cache ("failed runs appended
+     * instead of replacing"), burned a clear_cache cycle on it. A capped
+     * response must say so (truncated), rowCount stays the full count.
+     */
+    @Test
+    void queryDataMarksCappedResponsesAsTruncated() {
+        assumeTrue(hasNodeType(COMMENT_NODE_ID), COMMENT_NODE_ID + " node type not registered - skipping");
+        QueryDataFixture fixture = createQueryDataFixture();
+        JIPipeOutputDataSlot slot = fixture.node().getOutputSlot("Comment");
+        for (int i = 1; i <= 3; i++) {
+            slot.addData(new StringData("row-" + i), List.of(), JIPipeTextAnnotationMergeMode.OverwriteExisting,
+                    new JIPipeProgressInfo());
+        }
+        AutomationContext ctx = createContext(fixture.project());
+        String nodeId = fixture.project().getGraph().getAliasIdOf(fixture.node());
+
+        ObjectNode cappedParams = queryDataParams(nodeId, "Comment");
+        cappedParams.put("limit", 2);
+        JsonNode capped = new QueryOperations.QueryData().execute(ctx, cappedParams);
+        assertEquals(3, capped.get("rowCount").asInt(), "rowCount stays the full count");
+        assertEquals(2, capped.get("rows").size(), "rows are capped at limit");
+        assertTrue(capped.get("truncated").asBoolean(false),
+                "a capped response must be marked truncated: " + capped);
+
+        JsonNode full = new QueryOperations.QueryData().execute(ctx, queryDataParams(nodeId, "Comment"));
+        assertEquals(3, full.get("rows").size());
+        assertFalse(full.get("truncated").asBoolean(true),
+                "an uncapped response is not truncated: " + full);
     }
 
     @Test
@@ -773,10 +823,178 @@ public class QueryOperationsTest {
 
         assertEquals(1, result.get("rows").size());
         JsonNode row0 = result.get("rows").get(0);
-        assertEquals(Set.of("Name", "Tag"), fieldNames(row0),
-                "the row must carry no data-annotation fields: " + row0);
+        assertEquals(Set.of("Name", "Tag", "itemType"), fieldNames(row0),
+                "the row must carry no data-annotation fields, but the item type: " + row0);
         assertEquals("row-1", row0.get("Name").asText());
         assertEquals("t-1", row0.get("Tag").asText());
+    }
+
+    /**
+     * The count-table misread of the blob-analysis agent session: the node
+     * emitted ONE table item that itself contained a 4x2 table, and
+     * query_data reported rowCount=1 - the agent read it as the collapse
+     * anti-pattern and spent a large part of its budget disproving its own
+     * correct pipeline. Every row now reports the display name of its data
+     * ("itemType", e.g. 'ImageJ table'), and the response summarizes the
+     * item types over ALL rows, so '1 row of ImageJ table' reads as one
+     * table ITEM, not as a collapsed result.
+     */
+    @Test
+    void queryDataReportsTheItemTypeOfEveryRow() {
+        assumeTrue(hasNodeType(COMMENT_NODE_ID), COMMENT_NODE_ID + " node type not registered - skipping");
+        QueryDataFixture fixture = createQueryDataFixture();
+        JIPipeOutputDataSlot slot = fixture.node().getOutputSlot("Comment");
+        slot.addData(new StringData("row-1"), List.of(), JIPipeTextAnnotationMergeMode.OverwriteExisting,
+                new JIPipeProgressInfo());
+        slot.addData(new StringData("row-2"), List.of(), JIPipeTextAnnotationMergeMode.OverwriteExisting,
+                new JIPipeProgressInfo());
+        AutomationContext ctx = createContext(fixture.project());
+
+        JsonNode result = new QueryOperations.QueryData().execute(ctx,
+                queryDataParams(fixture.project().getGraph().getAliasIdOf(fixture.node()), "Comment"));
+
+        String expectedName = JIPipeData.getNameOf(StringData.class);
+        JsonNode itemTypes = result.get("itemTypes");
+        assertNotNull(itemTypes, "the response must summarize the item types: " + result);
+        assertEquals(1, itemTypes.size(), "one distinct item type: " + itemTypes);
+        assertEquals(2, itemTypes.get(expectedName).asInt(),
+                "both rows are " + expectedName + " items: " + itemTypes);
+        for (JsonNode row : result.get("rows")) {
+            assertEquals(expectedName, row.get("itemType").asText(),
+                    "each row names its data type: " + row);
+        }
+    }
+
+    /**
+     * The stale read of the blob-analysis agent session: query_data during an
+     * in-flight automation run returned the PREVIOUS cached data with no
+     * hint, and the agent built wrong theories on it. When a node is covered
+     * by a queued or running automation run, the response says so and names
+     * the jobs.
+     */
+    @Test
+    void queryDataReportsInFlightAutomationRuns() {
+        assumeTrue(hasNodeType(COMMENT_NODE_ID), COMMENT_NODE_ID + " node type not registered - skipping");
+        QueryDataFixture fixture = createQueryDataFixture();
+        JIPipeOutputDataSlot slot = fixture.node().getOutputSlot("Comment");
+        slot.addData(new StringData("row-1"), List.of(), JIPipeTextAnnotationMergeMode.OverwriteExisting,
+                new JIPipeProgressInfo());
+        AutomationContext ctx = createContext(fixture.project());
+
+        // Simulate an in-flight run covering the node (the run operations
+        // register their targets before enqueueing)
+        java.util.Set<java.util.UUID> targets = java.util.Set.of(fixture.node().getUUIDInParentGraph());
+        AutomationRunQueue.registerRunTargets("test-job-1", targets);
+        try {
+            JsonNode result = new QueryOperations.QueryData().execute(ctx,
+                    queryDataParams(fixture.project().getGraph().getAliasIdOf(fixture.node()), "Comment"));
+
+            assertTrue(result.get("run-in-flight").asBoolean(),
+                    "a covered node reports the in-flight run: " + result);
+            assertEquals("test-job-1", result.get("run-jobs").get(0).asText(),
+                    "the response names the covering jobs: " + result);
+        } finally {
+            AutomationRunQueue.unregisterRunTargets("test-job-1");
+        }
+
+        JsonNode after = new QueryOperations.QueryData().execute(ctx,
+                queryDataParams(fixture.project().getGraph().getAliasIdOf(fixture.node()), "Comment"));
+        assertFalse(after.has("run-in-flight"), "no hint when no run covers the node: " + after);
+    }
+
+    /**
+     * The I-a field repro: the data of a finished run lives in the project
+     * cache (the run executes on a copy of the graph and stores its outputs
+     * into the cache), while the live slots of the project's nodes stay
+     * empty. query_data must resolve the project cache first (the same
+     * resolution describe_data and export_data use) and report the real rows
+     * and columns; the old implementation read only the live slot and
+     * answered rowCount 0 with a fake Name-only table.
+     */
+    @Test
+    void queryDataReadsCachedDataFromTheProjectCache() {
+        assumeTrue(hasNodeType(COMMENT_NODE_ID), COMMENT_NODE_ID + " node type not registered - skipping");
+        QueryDataFixture fixture = createQueryDataFixture();
+        // The live "Comment" output slot stays empty: the state after a run
+        JIPipeOutputDataSlot cached = new JIPipeOutputDataSlot(
+                new JIPipeDataSlotInfo(StringData.class, JIPipeSlotType.Output, "Comment", ""), fixture.node());
+        cached.addData(new StringData("cached-1"),
+                List.of(new JIPipeTextAnnotation("Tag", "c-1")),
+                JIPipeTextAnnotationMergeMode.OverwriteExisting, new JIPipeProgressInfo());
+        cached.addData(new StringData("cached-2"),
+                List.of(new JIPipeTextAnnotation("Tag", "c-2")),
+                JIPipeTextAnnotationMergeMode.OverwriteExisting, new JIPipeProgressInfo());
+        fixture.project().getCache().store(fixture.node(), fixture.node().getUUIDInParentGraph(), cached,
+                "Comment", new JIPipeProgressInfo());
+        assertEquals(0, fixture.node().getOutputSlot("Comment").getRowCount(),
+                "fixture precondition: the live slot is empty, the data is cache-only");
+        AutomationContext ctx = createContext(fixture.project());
+
+        JsonNode result = new QueryOperations.QueryData().execute(ctx,
+                queryDataParams(fixture.project().getGraph().getAliasIdOf(fixture.node()), "Comment"));
+
+        assertFalse(result.has("error"), () -> "cached data must be reported: " + result);
+        assertEquals(2, result.get("rowCount").asInt(), "the cache-only rows must be reported");
+        JsonNode columns = result.get("columns");
+        assertEquals(2, columns.size(), "columns must be Name plus the cached annotation columns: " + columns);
+        assertEquals("Name", columns.get(0).asText());
+        assertEquals("Tag", columns.get(1).asText());
+        assertEquals(2, result.get("rows").size());
+        assertEquals("cached-1", result.get("rows").get(0).get("Name").asText());
+        assertEquals("c-1", result.get("rows").get(0).get("Tag").asText());
+        assertEquals("cached-2", result.get("rows").get(1).get("Name").asText());
+        assertEquals("c-2", result.get("rows").get(1).get("Tag").asText());
+    }
+
+    /**
+     * A non-tabular cached data type must produce a real row (the string
+     * representation as Name), never a silent empty table: the field session
+     * could not inspect ROI/Labels/ResultsTableData slots at all.
+     */
+    @Test
+    void queryDataReportsRowsForNonTabularCachedData() {
+        assumeTrue(hasNodeType(COMMENT_NODE_ID), COMMENT_NODE_ID + " node type not registered - skipping");
+        QueryDataFixture fixture = createQueryDataFixture();
+        JIPipeOutputDataSlot cached = new JIPipeOutputDataSlot(
+                new JIPipeDataSlotInfo(JIPipeTextThumbnailData.class, JIPipeSlotType.Output, "Comment", ""),
+                fixture.node());
+        cached.addData(new JIPipeTextThumbnailData("hello mcp"), new JIPipeProgressInfo());
+        fixture.project().getCache().store(fixture.node(), fixture.node().getUUIDInParentGraph(), cached,
+                "Comment", new JIPipeProgressInfo());
+        AutomationContext ctx = createContext(fixture.project());
+
+        JsonNode result = new QueryOperations.QueryData().execute(ctx,
+                queryDataParams(fixture.project().getGraph().getAliasIdOf(fixture.node()), "Comment"));
+
+        assertFalse(result.has("error"), () -> "cached data must be reported: " + result);
+        assertEquals(1, result.get("rowCount").asInt(), "the non-tabular entry must be one real row");
+        assertEquals(1, result.get("rows").size());
+        String expectedName = cached.getDataItemStore(0).getStringRepresentation();
+        assertEquals(expectedName, result.get("rows").get(0).get("Name").asText(),
+                "the Name must be the string representation of the cached data");
+    }
+
+    /**
+     * A slot without data anywhere (no cache entry, empty live slot) must
+     * fail with the describe_data message style instead of pretending an
+     * empty table (the old rowCount 0 response).
+     */
+    @Test
+    void queryDataFailsForSlotWithoutData() {
+        assumeTrue(hasNodeType(COMMENT_NODE_ID), COMMENT_NODE_ID + " node type not registered - skipping");
+        QueryDataFixture fixture = createQueryDataFixture();
+        assertEquals(0, fixture.node().getOutputSlot("Comment").getRowCount(),
+                "fixture precondition: the live slot is empty and nothing is cached");
+        AutomationContext ctx = createContext(fixture.project());
+
+        JsonNode result = new QueryOperations.QueryData().execute(ctx,
+                queryDataParams(fixture.project().getGraph().getAliasIdOf(fixture.node()), "Comment"));
+
+        assertTrue(result.has("error"), "a slot without data must fail instead of returning an empty table");
+        String error = result.get("error").asText();
+        assertTrue(error.contains("No cached data"), "the error must use the describe_data message style: " + error);
+        assertTrue(error.contains("Comment"), "the error must name the empty slot: " + error);
+        assertFalse(result.has("rowCount"), "no fake table fields may accompany the error");
     }
 
     @Test
@@ -936,6 +1154,79 @@ public class QueryOperationsTest {
                     "jipipe-prefixed keys must stay excluded, but '" + key + "' was emitted");
         }
     }
+
+    /**
+     * A node with a nested dynamic parameter collection (the bar-plot shape:
+     * PlotTables2Algorithm's input-columns is a JIPipeDynamicParameterCollection
+     * whose entries the storage path prefixes). The reader/writer contract of
+     * the blob-analysis agent session: query_node must report the STORAGE PATH
+     * of every parameter - the exact key set_parameter accepts - so an agent
+     * never sets 'Category' when the writer needs 'input-columns/Category'.
+     * get_parameter_diff already reports the tree's full-path keys; query_node
+     * used the access's basename key and the two readers disagreed.
+     */
+    public static class DynamicColumnsNode extends JIPipeSimpleIteratingAlgorithm {
+        private final JIPipeDynamicParameterCollection inputColumns = new JIPipeDynamicParameterCollection();
+
+        public DynamicColumnsNode(JIPipeNodeInfo info) {
+            super(info);
+            JIPipeMutableParameterAccess access = new JIPipeMutableParameterAccess();
+            access.setKey("Category");
+            access.setName("Category");
+            access.setFieldClass(JIPipeExpressionParameter.class);
+            access.set(new JIPipeExpressionParameter());
+            inputColumns.addParameter(access);
+        }
+
+        public DynamicColumnsNode(DynamicColumnsNode other) {
+            super(other);
+        }
+
+        @Override
+        protected void runIteration(JIPipeSingleIterationStep iterationStep, JIPipeIterationContext iterationContext,
+                                    JIPipeGraphNodeRunContext runContext, JIPipeProgressInfo progressInfo) {
+            iterationStep.addOutputData(getFirstOutputSlot(), iterationStep.getInputData(getFirstInputSlot(), JIPipeData.class, progressInfo), progressInfo);
+        }
+
+        @JIPipeParameter("input-columns")
+        public JIPipeDynamicParameterCollection getInputColumns() {
+            return inputColumns;
+        }
+    }
+
+    private static final String DYNAMIC_COLUMNS_NODE_ID = "test-query-node-dynamic-columns";
+
+    @Test
+    void queryNodeReportsStoragePathsThatSetParameterAccepts() {
+        if (!JIPipe.getNodes().hasNodeInfoWithId(DYNAMIC_COLUMNS_NODE_ID)) {
+            JIPipe.getNodes().register(new JIPipeJavaNodeInfo(DYNAMIC_COLUMNS_NODE_ID, DynamicColumnsNode.class),
+                    TEST_DEPENDENCY);
+        }
+        JIPipeProject project = new JIPipeProject();
+        JIPipeProjectCompartment compartment = project.addCompartment("Analysis");
+        JIPipeGraphNode node = JIPipe.createNode(DYNAMIC_COLUMNS_NODE_ID);
+        project.getGraph().insertNode(node, compartment.getProjectCompartmentUUID());
+        AutomationContext ctx = createContext(project);
+        String alias = project.getGraph().getAliasIdOf(node);
+
+        JsonNode result = new QueryOperations.QueryNode().execute(ctx, queryNodeParams(alias));
+
+        JsonNode parameters = result.get("parameters");
+        // The storage path (what set_parameter resolves) must be the reported key
+        assertTrue(parameters.has("input-columns/Category"),
+                "query_node must report the storage path 'input-columns/Category', got keys: " + fieldNames(parameters));
+        assertFalse(parameters.has("Category"),
+                "the bare basename must not be reported: set_parameter rejects it and the error hint lists storage paths");
+
+        // The reported key round-trips into set_parameter (the same tree the writer resolves)
+        ObjectNode setParams = mapper.createObjectNode();
+        setParams.put("node-id", alias);
+        setParams.put("key", "input-columns/Category");
+        setParams.put("value", "\"Category\"");
+        JsonNode setResult = new ModificationOperations.SetParameter().execute(ctx, setParams);
+        assertFalse(setResult.has("error"), "the reported key must be accepted by set_parameter: " + setResult);
+    }
+
 
     /**
      * Minimal canned parameter access for the renderer-seam tests: the key,

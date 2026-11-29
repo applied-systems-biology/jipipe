@@ -240,4 +240,56 @@ class KdbVectorLaneTest {
                 "The corrupt entries are recomputed through the embedder");
         assertEquals(expected, actual, "The recomputed vectors produce identical rankings");
     }
+
+    /**
+     * The distribution pre-calculation (the embedding CPU spike of the
+     * blob-analysis agent session): release packages ship pre-computed entry
+     * vectors in the embedding model bundle's kdb-embeddings directory. A
+     * lane with a bundle directory serves the entry vectors from there
+     * WITHOUT calling the embedder; the query is still embedded (and the
+     * ranking matches the computed one).
+     */
+    @Test
+    void bundleDirectoryServesPrecomputedEntryVectors(@TempDir Path bundleDir) {
+        List<KdbEntry> corpus = entries();
+        // Pre-calculate exactly what the build-embedding-db command writes:
+        // one vector file per entry, keyed by the entry's embedding hash
+        KdbVectorLane writer = new KdbVectorLane(corpus, KdbVectorLaneTest::stubEmbed, null);
+        for (KdbEntry entry : corpus) {
+            String hash = writer.entryEmbeddingHash(entry);
+            KdbVectorLane.writeVectorFile(bundleDir, hash, stubEmbed("orbit"));
+        }
+        AtomicInteger calls = new AtomicInteger();
+        Function<String, float[]> counting = text -> {
+            calls.incrementAndGet();
+            return stubEmbed(text);
+        };
+        KdbVectorLane lane = new KdbVectorLane(corpus, counting, null, bundleDir);
+        lane.search("zebra cat", 10);
+        assertEquals(1, calls.get(),
+                "Only the query is embedded: every entry vector comes from the bundle");
+    }
+
+    /**
+     * A bundle vector whose dimension differs from the embedder's output (a
+     * different model) is a miss: the vector is recomputed.
+     */
+    @Test
+    void bundleVectorsOfWrongDimensionAreMisses(@TempDir Path bundleDir) {
+        List<KdbEntry> corpus = entries();
+        KdbVectorLane writer = new KdbVectorLane(corpus, KdbVectorLaneTest::stubEmbed, null);
+        for (KdbEntry entry : corpus) {
+            KdbVectorLane.writeVectorFile(bundleDir, writer.entryEmbeddingHash(entry),
+                    new float[]{1.0f, 2.0f});
+        }
+        AtomicInteger calls = new AtomicInteger();
+        Function<String, float[]> counting = text -> {
+            calls.incrementAndGet();
+            return stubEmbed(text);
+        };
+        KdbVectorLane lane = new KdbVectorLane(corpus, counting, null, bundleDir);
+        lane.search("zebra cat", 10);
+        assertEquals(corpus.size() + 1, calls.get(),
+                "Wrong-dimension bundle vectors are recomputed");
+    }
 }

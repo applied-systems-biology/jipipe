@@ -388,8 +388,8 @@ public class TaxonomyPlugin extends JIPipePrepackagedDefaultJavaPlugin {
      * The 64 curated, deduplicated patterns (185 research artifacts: the
      * statistical fan shapes and the compartment-sink patterns are excluded
      * as workflow-specific noise, and the survivors' shape-label duplicates
-     * are collapsed - see {@code utils/generate-system-template-metadata.py})
-     * ship as
+     * are collapsed - the one-time mining/generation pipeline has been
+     * retired, git history keeps it) ship as
      * bundled resources under
      * {@code org/hkijena/jipipe/plugins/nodetemplate/patterns/}:
      * <ul>
