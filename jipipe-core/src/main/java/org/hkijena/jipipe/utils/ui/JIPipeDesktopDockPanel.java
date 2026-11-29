@@ -14,6 +14,7 @@ import org.hkijena.jipipe.api.shortcuts.JIPipeShortcutRegistry;
 import org.hkijena.jipipe.desktop.app.shortcuts.JIPipeDesktopShortcutDispatcher;
 import org.hkijena.jipipe.desktop.app.shortcuts.ShortcutScope;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopVerticalToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.utils.JIPipeDesktopSplitPane;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
@@ -51,6 +52,9 @@ public class JIPipeDesktopDockPanel extends JPanel implements JIPipeDesktopSplit
     private final JPanel rightResizerPanel = new JPanel();
     private final Map<String, Panel> panels = new LinkedHashMap<>();
     private final Map<String, JToggleButton> panelVisibilityToggles = new HashMap<>();
+    // The panel toolbar of each dock panel (work item #1400), keyed by panel ID. Storage
+    // only: rendering these toolbars is owned by a later-stage plan
+    private final Map<String, JIPipeDesktopToolBar> panelToolBars = new HashMap<>();
     // The pinned dock per side: keys are the lowercase side names (same
     // shape as State.pins), values are dock IDs
     private final Map<String, String> pins = new HashMap<>();
@@ -1224,6 +1228,31 @@ public class JIPipeDesktopDockPanel extends JPanel implements JIPipeDesktopSplit
 
     public boolean containsPanel(String id) {
         return panels.containsKey(id);
+    }
+
+    /**
+     * Stores the panel toolbar of a dock panel (work item #1400). Storage only: rendering the
+     * toolbar into the dock UI is owned by a later-stage plan.
+     *
+     * @param panel   the panel
+     * @param toolBar the panel toolbar, or null to drop the entry
+     */
+    public void setPanelToolBar(Panel panel, JIPipeDesktopToolBar toolBar) {
+        if (toolBar == null) {
+            panelToolBars.remove(panel.getId());
+        } else {
+            panelToolBars.put(panel.getId(), toolBar);
+        }
+    }
+
+    /**
+     * Returns the panel toolbar stored for a dock panel, or null if none is stored.
+     *
+     * @param panel the panel
+     * @return the panel toolbar, or null
+     */
+    public JIPipeDesktopToolBar getPanelToolBar(Panel panel) {
+        return panelToolBars.get(panel.getId());
     }
 
     public Map<String, Panel> getPanels() {

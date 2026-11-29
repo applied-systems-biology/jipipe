@@ -1,32 +1,448 @@
+/*
+ * Copyright by Zoltán Cseresnyés, Ruman Gerst
+ *
+ * Research Group Applied Systems Biology - Head: Prof. Dr. Marc Thilo Figge
+ * https://www.leibniz-hki.de/en/applied-systems-biology.html
+ * HKI-Center for Systems Biology of Infection
+ * Leibniz Institute for Natural Product Research and Infection Biology - Hans Knöll Institute (HKI)
+ * Adolf-Reichwein-Straße 23, 07745 Jena, Germany
+ *
+ * The project code is licensed under MIT.
+ * See the LICENSE file provided with the code for the full license.
+ */
+
 package org.hkijena.jipipe.desktop.commons.components.toolbar;
 
+import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.utils.UIUtils;
+
 import javax.swing.*;
+import javax.swing.event.PopupMenuEvent;
+import javax.swing.event.PopupMenuListener;
 import java.awt.*;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.DegradableGroup;
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.GroupState;
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.chevronWidth;
 
 /**
- * The adaptive toolbar (work item #1400).
+ * The adaptive toolbar (work item #1400): a single row of {@link Group}s that degrades per group
+ * when the row is too narrow, following the pure decision of {@link JIPipeDesktopToolBarSolver}.
  * <p>
- * Task 2 only introduces the nested {@link Item} base, the {@link Mode} enum, and the
- * constructors so that {@link JIPipeDesktopToolBarAction} can compile. Group management,
- * the row layout, the collapse rendering, and the drawer are filled in by the following task.
+ * Consumers follow the ribbon lifecycle: {@link #clear()}, add groups and items, then
+ * {@link #rebuild()}. The component never observes child component visibility, uses no timers,
+ * and does all measurement and layout on the EDT.
+ * <ul>
+ *     <li>{@link Mode#INLINE}: the row degrades. {@code EXPANDED} groups show their items,
+ *     {@code COLLAPSED_MENU} groups show one labelled menu button, and {@code DRAWER} groups are
+ *     not on the row at all; they are listed in the chevron's drawer popup. The chevron is only
+ *     visible while at least one group is in the drawer and shows the drawer count.</li>
+ *     <li>{@link Mode#PANEL}: the solver never runs. Groups are laid out left to right and all
+ *     items are shown (dock panel toolbars).</li>
+ * </ul>
  */
 public class JIPipeDesktopToolBar extends JPanel {
+
+    /**
+     * The width of the separator in front of every row entry (pure gap). Folded into the
+     * measured group widths so the solver's total matches the composed row.
+     */
+    private static final int GROUP_SEPARATOR_WIDTH = 1;
 
     public enum Mode {
         INLINE, PANEL
     }
 
     private final Mode mode;
+    /**
+     * The groups in insertion order. The map makes {@link #getOrCreateGroup(String, String, Tier)}
+     * idempotent per ID and makes IDs reusable after {@link #clear()}.
+     */
+    private final LinkedHashMap<String, Group> groupsById = new LinkedHashMap<>();
+    /**
+     * The expanded wrapper of each group: a row of the group's items, used for the expanded
+     * presentation and its measurement. Rebuilt from the live items on every layout pass.
+     */
+    private final Map<Group, JPanel> expandedWrappers = new HashMap<>();
+    private final JPanel rowPanel = new JPanel();
+    private JButton chevronButton;
+    /**
+     * The groups currently in the drawer, refreshed on every layout pass. The drawer popup is
+     * filled from this list when it is shown.
+     */
+    private List<Group> drawerGroups = List.of();
+    private int lastSolvedWidth = -1;
+    private boolean relayouting;
 
     public JIPipeDesktopToolBar(Mode mode) {
         this.mode = mode;
+        initialize();
     }
 
     public JIPipeDesktopToolBar() {
         this(Mode.INLINE);
     }
+
+    private void initialize() {
+        setLayout(new BorderLayout());
+        setOpaque(false);
+        setBackground(UIManager.getColor("Panel.background"));
+        setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+        rowPanel.setLayout(new BoxLayout(rowPanel, BoxLayout.X_AXIS));
+        rowPanel.setOpaque(false);
+    }
+
+    // ==================================================================
+    // Group management
+    // ==================================================================
+
+    /**
+     * Returns the group with the given stable ID, creating it with order 0 when it does not
+     * exist yet. Calling this method again with the same ID returns the same group. Group IDs
+     * are unique per toolbar instance and become reusable after {@link #clear()}.
+     *
+     * @param id    the stable group ID
+     * @param label the group label
+     * @param tier  the tier
+     * @return the group
+     */
+    public Group getOrCreateGroup(String id, String label, Tier tier) {
+        return getOrCreateGroup(id, label, tier, 0);
+    }
+
+    /**
+     * Returns the group with the given stable ID, creating it when it does not exist yet.
+     * Calling this method again with the same ID returns the same group unchanged.
+     *
+     * @param id    the stable group ID
+     * @param label the group label
+     * @param tier  the tier
+     * @param order the order within the tier
+     * @return the group
+     */
+    public Group getOrCreateGroup(String id, String label, Tier tier, int order) {
+        Group existing = groupsById.get(id);
+        if (existing != null) {
+            return existing;
+        }
+        Group group = new Group(id, label, tier, order);
+        groupsById.put(id, group);
+        return group;
+    }
+
+    /**
+     * Returns the group with the given ID, or null if it does not exist.
+     *
+     * @param id the stable group ID
+     * @return the group, or null
+     */
+    public Group getGroup(String id) {
+        return groupsById.get(id);
+    }
+
+    /**
+     * Returns all groups sorted by tier, then order, then insertion order. The list includes
+     * invisible groups; use {@link #getVisibleGroups()} for the groups that participate in
+     * the layout.
+     *
+     * @return the sorted groups
+     */
+    public List<Group> getGroups() {
+        List<Group> groups = new ArrayList<>(groupsById.values());
+        groups.sort((a, b) -> JIPipeDesktopToolBarAction.compareByTier(a.getTier(), a.getOrder(), b.getTier(), b.getOrder()));
+        return groups;
+    }
+
+    /**
+     * Returns the visible groups, sorted like {@link #getGroups()}. These are the groups the
+     * layout works with.
+     *
+     * @return the sorted visible groups
+     */
+    public List<Group> getVisibleGroups() {
+        return getGroups().stream().filter(Group::isVisible).toList();
+    }
+
+    /**
+     * Drops all groups and their items. Group IDs become reusable. Consumers follow with
+     * adding groups and a {@link #rebuild()}.
+     */
+    public void clear() {
+        groupsById.clear();
+        expandedWrappers.clear();
+        drawerGroups = List.of();
+    }
+
+    // ==================================================================
+    // Layout
+    // ==================================================================
+
+    /**
+     * Rebuilds the toolbar row from the current groups and items. Consumers call this after
+     * any change to the group set, the item set, or group visibility (the component never
+     * observes those changes itself). Must run on the EDT.
+     */
+    public void rebuild() {
+        if (!SwingUtilities.isEventDispatchThread()) {
+            throw new IllegalStateException("The toolbar must be rebuilt on the EDT");
+        }
+        rowPanel.removeAll();
+        if (rowPanel.getParent() != this) {
+            add(rowPanel, BorderLayout.CENTER);
+        }
+        if (mode == Mode.PANEL) {
+            // Panel mode never runs the solver: every visible group is laid out expanded,
+            // left to right
+            List<Group> visibleGroups = getVisibleGroups();
+            for (int i = 0; i < visibleGroups.size(); i++) {
+                if (i > 0) {
+                    rowPanel.add(createGroupSeparator());
+                }
+                rowPanel.add(getExpandedWrapper(visibleGroups.get(i)));
+            }
+            revalidate();
+            repaint();
+        } else {
+            relayout();
+        }
+    }
+
+    /**
+     * Re-solves the group states for the current width and recomposes the row. INLINE mode
+     * only; must run on the EDT. Called by {@link #rebuild()} and by {@link #doLayout()}
+     * when the width changed since the last solve.
+     */
+    private void relayout() {
+        if (mode != Mode.INLINE || relayouting) {
+            return;
+        }
+        if (!SwingUtilities.isEventDispatchThread()) {
+            throw new IllegalStateException("The toolbar must be laid out on the EDT");
+        }
+        relayouting = true;
+        try {
+            List<Group> visibleGroups = getVisibleGroups();
+
+            // Measure both presentations of every visible group. The separator in front of
+            // every row entry (pure gap) is folded into the measured width so the solver's
+            // total matches the composed row.
+            List<DegradableGroup> degradableGroups = new ArrayList<>();
+            for (int i = 0; i < visibleGroups.size(); i++) {
+                Group group = visibleGroups.get(i);
+                int expandedWidth = getExpandedWrapper(group).getPreferredSize().width + GROUP_SEPARATOR_WIDTH;
+                int collapsedWidth = group.getCollapsedMenuButton().getPreferredSize().width + GROUP_SEPARATOR_WIDTH;
+                degradableGroups.add(new DegradableGroup(group.getTier(), i, expandedWidth, collapsedWidth));
+            }
+
+            int availableWidth = getAvailableWidth();
+            GroupState[] states = new GroupState[visibleGroups.size()];
+            JIPipeDesktopToolBarSolver.solve(availableWidth, degradableGroups, states);
+            List<Group> newDrawerGroups = collectDrawerGroups(visibleGroups, states);
+
+            // The solver reserves a fixed gap for the chevron; the real chevron (icon plus
+            // drawer count) can be wider. Tighten the available width by the difference and
+            // re-solve until the budget is stable. A narrower budget never reduces the drawer
+            // count, so the loop terminates once the badge width stops growing.
+            int extra = 0;
+            for (int pass = 0; pass < 8 && !newDrawerGroups.isEmpty(); ++pass) {
+                setChevronCount(newDrawerGroups.size());
+                int required = Math.max(0, getChevronButton().getPreferredSize().width - chevronWidth());
+                if (required == extra) {
+                    break;
+                }
+                extra = required;
+                JIPipeDesktopToolBarSolver.solve(availableWidth - extra, degradableGroups, states);
+                newDrawerGroups = collectDrawerGroups(visibleGroups, states);
+            }
+            drawerGroups = newDrawerGroups;
+
+            // Recompose the row from the solved states. On an unrecoverable dead end the
+            // solver left every group EXPANDED, so the row clips like the old ribbon and the
+            // chevron stays hidden (no group is in the drawer).
+            rowPanel.removeAll();
+            for (int i = 0; i < visibleGroups.size(); i++) {
+                Group group = visibleGroups.get(i);
+                switch (states[i]) {
+                    case EXPANDED -> {
+                        if (rowPanel.getComponentCount() > 0) {
+                            rowPanel.add(createGroupSeparator());
+                        }
+                        rowPanel.add(getExpandedWrapper(group));
+                    }
+                    case COLLAPSED_MENU -> {
+                        if (rowPanel.getComponentCount() > 0) {
+                            rowPanel.add(createGroupSeparator());
+                        }
+                        rowPanel.add(getCollapsedButton(group));
+                    }
+                    case DRAWER -> {
+                    }
+                }
+            }
+            getChevronButton().setVisible(!drawerGroups.isEmpty());
+
+            lastSolvedWidth = getWidth();
+            revalidate();
+            repaint();
+        } finally {
+            relayouting = false;
+        }
+    }
+
+    private int getAvailableWidth() {
+        Insets insets = getInsets();
+        return Math.max(0, getWidth() - insets.left - insets.right);
+    }
+
+    private List<Group> collectDrawerGroups(List<Group> visibleGroups, GroupState[] states) {
+        List<Group> drawerGroupList = new ArrayList<>();
+        for (int i = 0; i < visibleGroups.size(); i++) {
+            if (states[i] == GroupState.DRAWER) {
+                drawerGroupList.add(visibleGroups.get(i));
+            }
+        }
+        return drawerGroupList;
+    }
+
+    @Override
+    public void doLayout() {
+        super.doLayout();
+        if (mode == Mode.INLINE && !relayouting && getWidth() != lastSolvedWidth) {
+            relayout();
+        }
+    }
+
+    /**
+     * Returns the expanded wrapper of a group, rebuilt from the group's current items. The
+     * rebuild returns components that a popup borrowed back into the wrapper, so the
+     * measurement always sees the complete row content.
+     */
+    private JPanel getExpandedWrapper(Group group) {
+        JPanel wrapper = expandedWrappers.get(group);
+        if (wrapper == null) {
+            wrapper = new JPanel();
+            wrapper.setLayout(new BoxLayout(wrapper, BoxLayout.X_AXIS));
+            wrapper.setOpaque(false);
+            expandedWrappers.put(group, wrapper);
+        }
+        fillExpandedWrapper(wrapper, group);
+        return wrapper;
+    }
+
+    private void fillExpandedWrapper(JPanel wrapper, Group group) {
+        wrapper.removeAll();
+        for (Item item : group.getItems()) {
+            for (Component component : item.getComponents()) {
+                wrapper.add(component);
+            }
+        }
+    }
+
+    /**
+     * Returns the components that a popup borrowed for rendering (component items are added
+     * to popup menus as-is) to their expanded wrappers. Called when a popup closes, so the
+     * next measurement sees the complete row content again.
+     */
+    private void restoreExpandedWrappers() {
+        for (Group group : groupsById.values()) {
+            JPanel wrapper = expandedWrappers.get(group);
+            if (wrapper != null) {
+                fillExpandedWrapper(wrapper, group);
+            }
+        }
+        revalidate();
+        repaint();
+    }
+
+    /**
+     * Returns a collapsed-menu button for a group: the collapsed presentation of the group on
+     * the row (the group label plus a caret) with its popup wired. The popup content is
+     * rebuilt from the group's current items whenever it is shown. A fresh button is built on
+     * every layout pass; the reusable measurement button is the one cached in the group.
+     */
+    private JButton getCollapsedButton(Group group) {
+        JButton button = group.createCollapsedMenuButton();
+        JPopupMenu popupMenu = new JPopupMenu();
+        popupMenu.addPopupMenuListener(new PopupMenuListener() {
+            @Override
+            public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
+            }
+
+            @Override
+            public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
+                restoreExpandedWrappers();
+            }
+
+            @Override
+            public void popupMenuCanceled(PopupMenuEvent e) {
+                restoreExpandedWrappers();
+            }
+        });
+        UIUtils.addReloadablePopupMenuToButton(button, popupMenu,
+                () -> JIPipeDesktopToolBarMenus.fillCollapsedMenu(popupMenu, group));
+        return button;
+    }
+
+    /**
+     * Returns the chevron button, creating and wiring it once. The drawer popup is rebuilt
+     * from the current drawer groups whenever it is shown.
+     */
+    private JButton getChevronButton() {
+        if (chevronButton == null) {
+            chevronButton = new JButton();
+            chevronButton.setOpaque(false);
+            Icon icon = JIPipe.RESOURCES.getIcon16("actions/view-more.png");
+            if (icon != null && icon.getIconWidth() > 0) {
+                chevronButton.setIcon(icon);
+            } else {
+                chevronButton.setText("...");
+            }
+            chevronButton.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 2));
+            JPopupMenu popupMenu = new JPopupMenu();
+            popupMenu.addPopupMenuListener(new PopupMenuListener() {
+                @Override
+                public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
+                }
+
+                @Override
+                public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
+                    restoreExpandedWrappers();
+                }
+
+                @Override
+                public void popupMenuCanceled(PopupMenuEvent e) {
+                    restoreExpandedWrappers();
+                }
+            });
+            UIUtils.addReloadablePopupMenuToButton(chevronButton, popupMenu,
+                    () -> JIPipeDesktopToolBarMenus.fillDrawer(popupMenu, drawerGroups));
+        }
+        return chevronButton;
+    }
+
+    private void setChevronCount(int count) {
+        JButton button = getChevronButton();
+        button.setText(String.valueOf(count));
+        button.setToolTipText(String.format("%d more group(s)", count));
+    }
+
+    private Component createGroupSeparator() {
+        JSeparator separator = new JSeparator(SwingConstants.VERTICAL);
+        separator.setBorder(BorderFactory.createEmptyBorder(4, 0, 4, 0));
+        separator.setPreferredSize(new Dimension(GROUP_SEPARATOR_WIDTH, 1));
+        separator.setMaximumSize(new Dimension(GROUP_SEPARATOR_WIDTH, Integer.MAX_VALUE));
+        return separator;
+    }
+
+    // ==================================================================
+    // Item and group
+    // ==================================================================
 
     /**
      * A single entry of the toolbar: one or more components plus an optional popup menu.
@@ -58,6 +474,147 @@ public class JIPipeDesktopToolBar extends JPanel {
 
         public void setPopupMenu(JPopupMenu popupMenu) {
             this.popupMenu = popupMenu;
+        }
+    }
+
+    /**
+     * A group of toolbar items that is laid out, collapsed, or drawn into the drawer as a unit.
+     * Groups are created through {@link #getOrCreateGroup(String, String, Tier)} and ordered by
+     * tier, then order, then insertion.
+     */
+    public static class Group {
+
+        private final String id;
+        private final Tier tier;
+        private final int order;
+        private String label;
+        private boolean visible = true;
+        private final List<Item> items = new ArrayList<>();
+        private JButton collapsedMenuButton;
+
+        private Group(String id, String label, Tier tier, int order) {
+            this.id = id;
+            this.label = label;
+            this.tier = tier;
+            this.order = order;
+        }
+
+        /**
+         * @return the stable string literal ID of this group
+         */
+        public String getId() {
+            return id;
+        }
+
+        /**
+         * @return the group label
+         */
+        public String getLabel() {
+            return label;
+        }
+
+        /**
+         * Sets the group label (shown by the collapsed-menu presentation).
+         *
+         * @param label the label
+         */
+        public void setLabel(String label) {
+            this.label = label;
+            // The cached measurement button shows the label
+            collapsedMenuButton = null;
+        }
+
+        /**
+         * @return the tier of this group
+         */
+        public Tier getTier() {
+            return tier;
+        }
+
+        /**
+         * @return the order of this group within its tier
+         */
+        public int getOrder() {
+            return order;
+        }
+
+        /**
+         * @return true when the group participates in the layout
+         */
+        public boolean isVisible() {
+            return visible;
+        }
+
+        /**
+         * Sets whether the group participates in the layout. The change takes effect when the
+         * consumer rebuilds the toolbar.
+         *
+         * @param visible the visibility
+         */
+        public void setVisible(boolean visible) {
+            this.visible = visible;
+        }
+
+        /**
+         * Adds items to the group.
+         *
+         * @param items the items
+         */
+        public void add(Item... items) {
+            this.items.addAll(List.of(items));
+        }
+
+        /**
+         * Adds an action item to the group.
+         *
+         * @param action the action item
+         */
+        public void addAction(JIPipeDesktopToolBarAction action) {
+            items.add(action);
+        }
+
+        /**
+         * @return the items of this group
+         */
+        public List<Item> getItems() {
+            return List.copyOf(items);
+        }
+
+        /**
+         * Removes all items from the group.
+         */
+        public void clear() {
+            items.clear();
+        }
+
+        /**
+         * Caches a reusable button that shows the collapsed-menu presentation (the group label
+         * plus a caret). The toolbar measures this button to decide how many groups fit the
+         * row; it is never displayed.
+         *
+         * @return the cached measurement button
+         */
+        public JButton getCollapsedMenuButton() {
+            if (collapsedMenuButton == null) {
+                collapsedMenuButton = createCollapsedMenuButton();
+            }
+            return collapsedMenuButton;
+        }
+
+        private JButton createCollapsedMenuButton() {
+            JButton button = new JButton();
+            button.setOpaque(false);
+            button.setText(label);
+            Icon caret = JIPipe.RESOURCES.getIcon16("actions/caret-down.png");
+            if (caret != null && caret.getIconWidth() > 0) {
+                button.setIcon(caret);
+                button.setHorizontalTextPosition(SwingConstants.LEFT);
+            } else {
+                button.setText(label + " \u25BE");
+            }
+            button.setToolTipText(label);
+            button.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+            return button;
         }
     }
 }

@@ -72,13 +72,7 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
      * @return the action item
      */
     public static JIPipeDesktopToolBarAction button(String label, String tooltip, Icon icon, Runnable action) {
-        JButton button = new JButton();
-        button.setOpaque(false);
-        button.setToolTipText(tooltip);
-        button.setText(label);
-        button.setIcon(icon);
-        button.setHorizontalAlignment(SwingConstants.LEFT);
-        button.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+        JButton button = styleFlatButton(new JButton(), label, tooltip, icon, SwingConstants.LEFT);
         button.addActionListener(e -> action.run());
         return new JIPipeDesktopToolBarAction(button);
     }
@@ -94,13 +88,7 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
      * @return the action item
      */
     public static JIPipeDesktopToolBarAction menuButton(String label, String tooltip, Icon icon, Component... menuItems) {
-        JButton button = new JButton();
-        button.setOpaque(false);
-        button.setToolTipText(tooltip);
-        button.setText(label);
-        button.setIcon(icon);
-        button.setHorizontalAlignment(SwingConstants.LEFT);
-        button.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+        JButton button = styleFlatButton(new JButton(), label, tooltip, icon, SwingConstants.LEFT);
 
         JPopupMenu menu = UIUtils.addPopupMenuToButton(button);
         for (Component item : menuItems) {
@@ -124,20 +112,14 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
      * @return the action item
      */
     public static JIPipeDesktopToolBarAction toggle(String label, String tooltip, Icon icon, boolean selected, Consumer<JToggleButton> action) {
-        JToggleButton button = new JToggleButton();
-        button.setOpaque(false);
-        button.setToolTipText(tooltip);
+        JToggleButton button = styleFlatButton(new JToggleButton(), label, tooltip, icon, SwingConstants.LEFT);
         button.setSelected(selected);
-        button.setText(label);
-        button.setIcon(icon);
-        button.setHorizontalAlignment(SwingConstants.LEFT);
-        button.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
         button.addActionListener(e -> action.accept(button));
         return new JIPipeDesktopToolBarAction(button);
     }
 
     /**
-     * Creates a flat check box.
+     * Creates a flat check box. The check box keeps its natural text alignment.
      *
      * @param label    the label
      * @param tooltip  the tooltip
@@ -147,17 +129,14 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
      */
     public static JIPipeDesktopToolBarAction checkBox(String label, String tooltip, boolean selected, Consumer<JCheckBox> action) {
         JCheckBox check = new JCheckBox();
-        check.setOpaque(false);
+        styleFlatButton(check, label, tooltip, null, check.getHorizontalAlignment());
         check.setSelected(selected);
-        check.setToolTipText(tooltip);
-        check.setText(label);
-        check.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
         check.addActionListener(e -> action.accept(check));
         return new JIPipeDesktopToolBarAction(check);
     }
 
     /**
-     * Creates an icon-only flat toggle button (25x25).
+     * Creates an icon-only flat toggle button styled by {@link UIUtils#makeButtonFlat25x25}.
      *
      * @param tooltip  the tooltip
      * @param icon     the icon
@@ -172,5 +151,27 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
         button.setIcon(icon);
         button.addActionListener(e -> action.accept(button));
         return new JIPipeDesktopToolBarAction(button);
+    }
+
+    /**
+     * Applies the standard flat small-button presentation to a button: non-opaque, tooltip,
+     * label, icon, text alignment, and the flat 2 px border.
+     *
+     * @param button              the button
+     * @param label               the label
+     * @param tooltip             the tooltip
+     * @param icon                the icon
+     * @param horizontalAlignment the text alignment; pass the button's current alignment to
+     *                            keep its natural alignment
+     * @return the styled button
+     */
+    private static <T extends AbstractButton> T styleFlatButton(T button, String label, String tooltip, Icon icon, int horizontalAlignment) {
+        button.setOpaque(false);
+        button.setToolTipText(tooltip);
+        button.setText(label);
+        button.setIcon(icon);
+        button.setHorizontalAlignment(horizontalAlignment);
+        button.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+        return button;
     }
 }
