@@ -5,6 +5,8 @@ import java.util.List;
 /**
  * Pure layout decision for the adaptive toolbar (work item #1400).
  * No Swing: callers pass measured widths in and receive group states out.
+ * A menu-only group is never presented expanded: it starts at the collapsed menu
+ * presentation and degrades to the drawer under the usual victim selection.
  */
 public final class JIPipeDesktopToolBarSolver {
 
@@ -17,7 +19,12 @@ public final class JIPipeDesktopToolBarSolver {
 
     public enum GroupState { EXPANDED, COLLAPSED_MENU, DRAWER }
 
-    public record DegradableGroup(Tier tier, int order, int expandedWidth, int collapsedMenuWidth) {
+    /**
+     * A toolbar group with its measured widths in both presentations and its tier.
+     * A group marked menu-only is never presented expanded: it starts at the collapsed menu
+     * presentation and degrades to the drawer under the usual victim selection.
+     */
+    public record DegradableGroup(Tier tier, int order, int expandedWidth, int collapsedMenuWidth, boolean menuOnly) {
     }
 
     public static int chevronWidth() {
@@ -39,8 +46,8 @@ public final class JIPipeDesktopToolBarSolver {
     /**
      * Computes the per-group states that fit the available width and returns the number of groups in the drawer.
      * On an unrecoverable dead end (no group can be degraded further and the content still overflows) the method
-     * returns the simulated drawer count while {@code out} is left all EXPANDED; consumers must re-measure to
-     * detect the unrecoverable overflow.
+     * returns the simulated drawer count while {@code out} is reverted to the initial states (EXPANDED, or
+     * COLLAPSED_MENU for menu-only groups); consumers must re-measure to detect the unrecoverable overflow.
      *
      * @param availableWidth the width the row may occupy
      * @param groups         the groups in row order
@@ -49,7 +56,7 @@ public final class JIPipeDesktopToolBarSolver {
      */
     public static int solve(int availableWidth, List<DegradableGroup> groups, GroupState[] out) {
         for (int i = 0; i < out.length; i++) {
-            out[i] = GroupState.EXPANDED;
+            out[i] = groups.get(i).menuOnly() ? GroupState.COLLAPSED_MENU : GroupState.EXPANDED;
         }
 
         while (true) {
@@ -95,10 +102,11 @@ public final class JIPipeDesktopToolBarSolver {
             if (victim == -1) {
                 // Dead end: no group can be degraded further yet the content still does not fit, e.g. an
                 // ANCHOR alone is wider than the available width. No degraded state will ever be laid out
-                // in that case, so revert out to EXPANDED and return the drawer count the simulation
-                // reached, which signals that the overflow is unrecoverable.
+                // in that case, so revert out to the initial states (EXPANDED, or COLLAPSED_MENU for
+                // menu-only groups) and return the drawer count the simulation reached, which signals
+                // that the overflow is unrecoverable.
                 for (int i = 0; i < out.length; i++) {
-                    out[i] = GroupState.EXPANDED;
+                    out[i] = groups.get(i).menuOnly() ? GroupState.COLLAPSED_MENU : GroupState.EXPANDED;
                 }
                 return drawers;
             }

@@ -269,7 +269,7 @@ public class JIPipeDesktopToolBar extends JPanel {
                 Group group = visibleGroups.get(i);
                 int expandedWidth = getExpandedWrapper(group).getPreferredSize().width + GROUP_SEPARATOR_WIDTH;
                 int collapsedWidth = group.getCollapsedMenuButton().getPreferredSize().width + GROUP_SEPARATOR_WIDTH;
-                degradableGroups.add(new DegradableGroup(group.getTier(), i, expandedWidth, collapsedWidth));
+                degradableGroups.add(new DegradableGroup(group.getTier(), i, expandedWidth, collapsedWidth, false));
             }
 
             int availableWidth = getAvailableWidth();
