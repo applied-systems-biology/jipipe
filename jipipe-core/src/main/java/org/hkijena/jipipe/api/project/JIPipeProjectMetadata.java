@@ -45,6 +45,8 @@ public class JIPipeProjectMetadata extends JIPipeStandardMetadata {
      * {@link JIPipeStandardMetadata}.
      */
     private final AuthorsChangedEventEmitter authorsChangedEventEmitter = new AuthorsChangedEventEmitter();
+    // Mirrors the authors emitter above (non-serialized runtime field, fired
+    // only on an actual change); covers every metadata field, not only authors
     private final MetadataChangedEventEmitter metadataChangedEventEmitter = new MetadataChangedEventEmitter();
     private JIPipeImageJUpdateSiteDependencyList updateSiteDependencies = new JIPipeImageJUpdateSiteDependencyList();
     private String templateDescription = "";

@@ -2356,9 +2356,9 @@ public final class JIPipeAutomationAPI {
      *
      * @param ctx              the automation context
      * @param name             the new project name (null keeps the current)
-     * @param description      the new description as plain text (null keeps the current)
+     * @param description      the new description as formatted HTML or plain text (null keeps the current)
      * @param license          the new license (null keeps the current)
-     * @param summary          the new summary as plain text (null keeps the current)
+     * @param summary          the new summary as formatted HTML or plain text (null keeps the current)
      * @param website          the new website (null keeps the current)
      * @param citation         the new citation (null keeps the current)
      * @param authors          the replacement author list (null keeps the current)

@@ -356,6 +356,9 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
                 .show();
         if (result.orElse(null) == Button.OK) {
             getProject().getMetadata().setDescription(new HTMLText(editor.getHTML()));
+            // The close guard keys off this flag - without it the edit is lost
+            // silently when the window closes (review of feature #1416)
+            getDesktopProjectWorkbench().setProjectModified(true);
             refreshCenterPanel();
         }
     }
@@ -374,6 +377,9 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
                 .show();
         if (result.orElse(null) == Button.OK) {
             getProject().getMetadata().setSummary(new HTMLText(editor.getHTML()));
+            // The close guard keys off this flag - without it the edit is lost
+            // silently when the window closes (review of feature #1416)
+            getDesktopProjectWorkbench().setProjectModified(true);
             refreshCenterPanel();
         }
     }

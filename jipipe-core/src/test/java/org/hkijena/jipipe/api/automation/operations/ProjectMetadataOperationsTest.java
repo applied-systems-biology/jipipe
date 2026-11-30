@@ -443,5 +443,13 @@ public class ProjectMetadataOperationsTest {
         // Re-writing the same value changes nothing and fires nothing
         setMetadata(project, mapper.createObjectNode().put("name", "Renamed"));
         assertEquals(1, events.size());
+
+        // The HTMLText fields suppress no-ops through HTMLText.equals (the html
+        // string), not through the wrapper object - the same description twice
+        // must not fire (feature #1416: the no-op guard the UI reload depends on)
+        setMetadata(project, mapper.createObjectNode().put("description", "Same"));
+        assertEquals(2, events.size());
+        setMetadata(project, mapper.createObjectNode().put("description", "Same"));
+        assertEquals(2, events.size());
     }
 }
