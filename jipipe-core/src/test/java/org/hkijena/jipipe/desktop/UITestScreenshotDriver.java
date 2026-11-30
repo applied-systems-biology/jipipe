@@ -171,9 +171,10 @@ public final class UITestScreenshotDriver {
         capture(frameHolder[0], outputDir.resolve("toolbar-narrow.png"));
 
         // The collapsed-menu shot needs the Cache group collapsed: shrink until its
-        // collapsed-menu button is on the row
+        // collapsed-menu button is on the row (the icon-only row widths collapse the group
+        // below 320, so the sweep must reach 200)
         int width = 520;
-        while (width > 320) {
+        while (width > 200) {
             if (hasCollapsedCacheButton(toolBarHolder[0])) {
                 break;
             }
@@ -187,7 +188,7 @@ public final class UITestScreenshotDriver {
         // The drawer shot needs the Cache group drawn into the drawer (no combo left on the
         // row); the frame grows tall so the whole drawer content is visible
         closeAllPopups(frameHolder[0]);
-        while (width > 230) {
+        while (width > 200) {
             if (isCacheInDrawer(toolBarHolder[0])) {
                 break;
             }
