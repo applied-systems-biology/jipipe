@@ -319,8 +319,8 @@ icon-only scope (dock panel toolbars included) was confirmed by the human partne
    Size, FPS, Mask color, Highlight color; the label names a control, not an action, so it
    stays inline). Rendering normalizes all managed controls to one control height (measured,
    never assumed) and centers them vertically, so the row height is uniform regardless of
-   content. All raw-item call sites (12 today, plus the screenshot test driver) migrate to the
-   managed factories.
+   content. All raw-item call sites (20 today: 18 in main sources, 2 in the screenshot
+   test driver) migrate to the managed factories.
 
 2. **Icon-only inline actions, system-wide.** Action buttons render icon-only on every
    surface, INLINE and PANEL rows alike. Labels appear only in menu mode: the collapsed group
