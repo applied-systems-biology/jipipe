@@ -449,7 +449,7 @@ public class ModificationOperations {
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
                 .string("node-id", "The node id as used by query_graph (alias id or UUID)").required()
                 .string("key", "Parameter key as reported by query_node or get_node_docs (sub-parameters need their full path, e.g. 'collection/parameter')").required()
-                .string("value", "New value as text, converted to the parameter type: numbers, booleans, enum names, paths, JSON arrays for list parameters, JSON objects for pair parameters, and optional parameters (query_node shows '[Disabled]') take a plain content value (enables it, e.g. 'Image') or the JSON {\"enabled\": bool, \"value\"|\"content\": ...}. The response carries the effective value after conversion - verify it matches your intent.").required()
+                .string("value", "New value as text, converted to the parameter type: numbers, booleans, enum names, paths, JSON arrays for list parameters, JSON objects for pair parameters, and optional parameters (query_node shows '[Disabled]') take a plain content value (enables it, e.g. 'Image') or the JSON {\"enabled\": bool, \"value\"|\"content\": ...}. HTML text parameters (for example the node description 'jipipe:node:description') take formatted HTML; plain text is accepted and rendered literally. The response carries the effective value after conversion - verify it matches your intent.").required()
                 .build();
 
         @Override
@@ -514,9 +514,9 @@ public class ModificationOperations {
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
                 .string("name", "New project name; the current name is kept when omitted")
-                .string("description", "New project description; the current description is kept when omitted")
+                .string("description", "New project description as formatted HTML (for example '<p>...</p>'; tags like <b>, <i>, <ul>/<li>, <a href=\"...\"); plain text is accepted and rendered literally. The current description is kept when omitted")
                 .string("license", "New license name like MIT or GPL v3; the current license is kept when omitted; a blank string is stored as-is (clears the field)")
-                .string("summary", "New short summary; the current summary is kept when omitted; a blank string is stored as-is (clears the field)")
+                .string("summary", "New short summary as formatted HTML (for example '<p>...</p>'); plain text is accepted and rendered literally. The current summary is kept when omitted; a blank string is stored as-is (clears the field)")
                 .string("website", "New project website; the current website is kept when omitted; a blank string is stored as-is (clears the field)")
                 .string("citation", "New citation of the work where the project is published; the current citation is kept when omitted; a blank string is stored as-is (clears the field)")
                 .arrayOfObjects("authors", "Replaces the whole author list (no merge): a present array, even an empty one, replaces the current list, only an omitted key keeps it. Each entry needs a non-blank firstName and lastName; one invalid entry refuses the whole call and leaves the project untouched", AUTHOR_ENTRY)
@@ -535,7 +535,9 @@ public class ModificationOperations {
 
         @Override
         public String getDescription() {
-            return "Set project name, description, license, summary, website, citation, authors, or acknowledgements. The FAIR check needs license, summary, and at least one author - see check_fair.";
+            return "Set project name, description, license, summary, website, citation, authors, or acknowledgements. "
+                    + "Description and summary are formatted HTML (plain text is rendered literally). "
+                    + "The FAIR check needs license, summary, and at least one author - see check_fair.";
         }
 
         @Override
