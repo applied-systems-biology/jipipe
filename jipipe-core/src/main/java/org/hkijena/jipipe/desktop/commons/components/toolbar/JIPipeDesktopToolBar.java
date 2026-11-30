@@ -328,8 +328,9 @@ public class JIPipeDesktopToolBar extends JPanel {
             drawerGroups = newDrawerGroups;
 
             // Recompose the row from the solved states. On an unrecoverable dead end the
-            // solver left every group EXPANDED, so the row clips like the old ribbon and the
-            // chevron stays hidden (no group is in the drawer).
+            // solver reverts every group to its initial state (EXPANDED, or COLLAPSED_MENU
+            // for a menu-only group), so the row clips like the old ribbon and the chevron
+            // stays hidden (no group is in the drawer).
             rowPanel.removeAll();
             for (int i = 0; i < visibleGroups.size(); i++) {
                 Group group = visibleGroups.get(i);

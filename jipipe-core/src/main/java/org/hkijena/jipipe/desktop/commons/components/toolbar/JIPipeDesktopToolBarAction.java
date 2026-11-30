@@ -34,8 +34,10 @@ import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDeskto
  * Existing live controls are wrapped by their matching factory.
  * <p>
  * Every managed control is normalized to the standard control height
- * ({@link #standardControlHeight()}, measured, never assumed), so the toolbar row is uniform:
- * shorter controls are raised to the standard and centered, taller controls keep their height.
+ * ({@link #standardControlHeight()}, measured, never assumed): controls shorter than the
+ * standard are raised to it, and the row height is the standard plus the row's vertical
+ * padding, so every toolbar row is uniform. Controls taller than the standard are not
+ * expected because every managed type is in the reference set.
  * <p>
  * Action buttons render icon-only on every surface; the label is carried as data on the
  * wrapper ({@link #getLabel()}) and appears only in menu mode (popup rows). An action created
@@ -388,10 +390,10 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     }
 
     /**
-     * Raises the preferred height of the control to the standard control height when it is
-     * shorter (the width is untouched). Taller controls keep their preferred height: the
-     * standard is the maximum over the reference set, so the row layout centers them instead
-     * of clipping them.
+     * Raises the preferred height of controls shorter than the standard control height to it
+     * (the width is untouched). The row height is the standard plus the row's vertical
+     * padding, and controls taller than the standard are not expected because every managed
+     * type is in the reference set.
      *
      * @param control the control to normalize
      */

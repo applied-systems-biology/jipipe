@@ -113,8 +113,8 @@ class JIPipeDesktopToolBarSolverTest {
         GroupState[] out = new GroupState[list.size()];
         // Impossible width: the ANCHOR alone exceeds it and no group can degrade further. The
         // documented dead-end contract: the return is the drawer count the simulation reached
-        // while out is reverted to all EXPANDED, so consumers re-measure and detect the
-        // unrecoverable overflow
+        // while out is reverted to the initial states (all EXPANDED here since no group is
+        // menu-only), so consumers re-measure and detect the unrecoverable overflow
         int drawers = JIPipeDesktopToolBarSolver.solve(10, list, out);
         assertEquals(1, drawers);
         assertArrayEquals(new GroupState[]{GroupState.EXPANDED, GroupState.EXPANDED}, out);
