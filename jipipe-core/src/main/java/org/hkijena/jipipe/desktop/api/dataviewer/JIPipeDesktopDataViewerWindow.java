@@ -392,7 +392,10 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
 
     /**
      * Adds the window-level toolbar groups (Data navigation, Cache, Export) to the toolbar.
-     * Called by {@link #rebuildUI()} before the viewer hook contributes its groups.
+     * The Export group is menu-only (via
+     * {@link JIPipeDesktopDataTableToolBarGroups#buildExportMenu}): the data table UI's export
+     * items and the window's own items merge into one permanent Export menu. Called by
+     * {@link #rebuildUI()} before the viewer hook contributes its groups.
      */
     private void buildWindowToolBarGroups() {
         if (dataTableBrowser != null) {
@@ -403,11 +406,10 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
                     "Go to the previous data item",
                     JIPipe.RESOURCES.getIcon16("actions/caret-up.png"),
                     this::goToPreviousData));
-            rowButton = new JButton(String.format("Row %d/%d", currentDataRow + 1, dataTableInfo.getRowCount()));
-            rowButton.setOpaque(false);
-            rowButton.setToolTipText("More options");
-            rowButton.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
-            data.add(new JIPipeDesktopToolBar.Item(rowButton));
+            JIPipeDesktopToolBarAction rowIndicator = JIPipeDesktopToolBarAction.indicator(
+                    String.format("Row %d/%d", currentDataRow + 1, dataTableInfo.getRowCount()), "More options");
+            data.addAction(rowIndicator);
+            rowButton = (JButton) rowIndicator.getFirstComponent();
             data.addAction(JIPipeDesktopToolBarAction.button("Next",
                     "Go to the next data item",
                     JIPipe.RESOURCES.getIcon16("actions/caret-down.png"),

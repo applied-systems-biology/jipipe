@@ -237,7 +237,7 @@ public final class UITestScreenshotDriver {
             label.setIcon(value == null ? null : slotIcon);
             return label;
         });
-        cache.add(new JIPipeDesktopToolBar.Item(slotSelection));
+        cache.addAction(JIPipeDesktopToolBarAction.comboBox(slotSelection));
         cache.addAction(JIPipeDesktopToolBarAction.button("Attach to AI chat",
                 "Attaches a summary of the displayed result(s) to the AI chat",
                 JIPipe.RESOURCES.getIcon16("actions/mail-attachment.png"), () -> {
@@ -729,7 +729,7 @@ public final class UITestScreenshotDriver {
                 JIPipe.RESOURCES.getIcon16("actions/zoom.png"),
                 JIPipeGeneralDataApplicationSettings.getInstance().isGenerateResultPreviews(),
                 toggle -> JIPipeGeneralDataApplicationSettings.getInstance().setGenerateResultPreviews(toggle.isSelected())));
-        table.add(new JIPipeDesktopToolBar.Item(UIUtils.boxHorizontal(new JLabel("Size"), new JIPipeDesktopDataPreviewControlUI())));
+        table.addAction(JIPipeDesktopToolBarAction.labeledControl("Size", new JIPipeDesktopDataPreviewControlUI()));
 
         JIPipeDesktopDataTableToolBarGroups.buildExportMenu(toolBar, () -> {
             List<JMenuItem> items = new ArrayList<>();

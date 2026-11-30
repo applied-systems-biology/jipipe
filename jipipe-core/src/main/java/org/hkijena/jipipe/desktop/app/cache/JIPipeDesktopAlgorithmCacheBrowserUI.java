@@ -156,7 +156,9 @@ public class JIPipeDesktopAlgorithmCacheBrowserUI extends JIPipeDesktopProjectWo
      * Adds the cache browser's groups to the toolbar of the embedded data table UI: the Cache
      * group (slot selection combo, AI chat attachment, cache update), the Manage group (clear
      * all and clear outdated), and the cache Import/Export items, which merge into the shared
-     * Export group (the ribbon relabeled that shared task the same way).
+     * Export group (the ribbon relabeled that shared task the same way). The group is
+     * menu-only: it renders as one permanent menu containing the export items plus Import
+     * cache and Export cache.
      *
      * @param toolBar the toolbar of the embedded data table UI
      */
@@ -169,7 +171,7 @@ public class JIPipeDesktopAlgorithmCacheBrowserUI extends JIPipeDesktopProjectWo
 
         initializeSlotSelectionComboBox(slotSelection);
 
-        cache.add(new JIPipeDesktopToolBar.Item(slotSelection));
+        cache.addAction(JIPipeDesktopToolBarAction.comboBox(slotSelection));
 
         // Attach to AI chat: a summary of the displayed cached result(s)
         // rides along with the next prompt (the cache itself is in memory).
@@ -201,9 +203,11 @@ public class JIPipeDesktopAlgorithmCacheBrowserUI extends JIPipeDesktopProjectWo
                 JIPipe.RESOURCES.getIcon16("actions/document-open-recent.png"),
                 () -> JIPipeQueuedRunnableExecutor.getInstance().enqueue(new JIPipeCacheClearOutdatedRun(getProject().getCache()))));
 
-        // Cache import/export merges into the shared Export group
+        // Cache import/export merges into the shared Export group, rendered permanently as
+        // its menu button
         JIPipeDesktopToolBar.Group export = toolBar.getOrCreateGroup("export", "Export", JIPipeDesktopToolBarSolver.Tier.SECONDARY);
         export.setLabel("Import/Export");
+        export.setMenuOnly(true);
         export.addAction(JIPipeDesktopToolBarAction.button("Import cache",
                 "Imports the whole cache from a directory",
                 JIPipe.RESOURCES.getIcon16("actions/document-import.png"), this::importCache));

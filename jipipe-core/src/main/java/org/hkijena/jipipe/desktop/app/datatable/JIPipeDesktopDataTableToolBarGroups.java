@@ -119,8 +119,9 @@ public class JIPipeDesktopDataTableToolBarGroups {
 
     /**
      * Builds the {@code export} group (tier {@link Tier#SECONDARY}, order 2): exactly one menu
-     * button whose popup contains the union of the items of all contributors. The first caller
-     * on a fresh toolbar creates the Export menu button; every later caller appends its items
+     * button whose popup contains the union of the items of all contributors. The group is
+     * menu-only: it renders permanently as its collapsed menu button. The first caller on a
+     * fresh toolbar creates the Export menu button; every later caller appends its items
      * to the same button's popup (after a separator), so hosts that merge contributors (the
      * data viewer window adds its data and data table items, then the data table UI adds its
      * table items) render one Export menu in contribution order.
@@ -138,6 +139,7 @@ public class JIPipeDesktopDataTableToolBarGroups {
      */
     public static JIPipeDesktopToolBarAction buildExportMenu(JIPipeDesktopToolBar toolBar, Supplier<List<JMenuItem>> exportItems) {
         JIPipeDesktopToolBar.Group export = toolBar.getOrCreateGroup("export", "Export", Tier.SECONDARY, 2);
+        export.setMenuOnly(true);
         JIPipeDesktopToolBarAction action = findExportMenuAction(export);
         if (action == null) {
             action = JIPipeDesktopToolBarAction.menuButton("Export",
