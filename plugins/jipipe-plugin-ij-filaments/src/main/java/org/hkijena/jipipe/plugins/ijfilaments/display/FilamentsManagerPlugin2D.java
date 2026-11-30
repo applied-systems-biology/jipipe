@@ -114,12 +114,13 @@ public class FilamentsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlug
 
         JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("filaments.view", "View", Tier.PRIMARY, 3);
 
-        viewGroup.add(new JIPipeDesktopToolBar.Item(displayFilamentsViewMenuItem));
+        viewGroup.addAction(JIPipeDesktopToolBarAction.toggle(displayFilamentsViewMenuItem));
 
         viewGroup.addAction(JIPipeDesktopToolBarAction.button("More settings ...", "Opens a dialog where all available visualization settings can be changed", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openDrawingSettings));
         viewGroup.addAction(JIPipeDesktopToolBarAction.button("Save settings", "Saves the current settings as default", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveDefaults));
 
         JIPipeDesktopToolBar.Group fileGroup = toolBar.getOrCreateGroup("filaments.import-export", "Import/Export", Tier.PRIMARY, 4);
+        fileGroup.setMenuOnly(true);
         fileGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports filaments from a file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importFilamentsFromFile));
         fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports filaments to a file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportFilamentsToFile));
     }

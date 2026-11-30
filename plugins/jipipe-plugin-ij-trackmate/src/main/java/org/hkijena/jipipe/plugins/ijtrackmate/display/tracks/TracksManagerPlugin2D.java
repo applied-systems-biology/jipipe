@@ -337,7 +337,7 @@ public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2
 
         JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("tracks.view", "View", Tier.PRIMARY, 3);
 
-        viewGroup.add(new JIPipeDesktopToolBar.Item(displayTracksViewMenuItem));
+        viewGroup.addAction(JIPipeDesktopToolBarAction.toggle(displayTracksViewMenuItem));
 
         JIPipeDesktopToolBarAction colorButton = JIPipeDesktopToolBarAction.button("Color by ...", "Allows to change how tracks are colored", JIPipe.RESOURCES.getIcon16("actions/colors-rgb.png"), () -> {
         });
@@ -392,6 +392,7 @@ public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2
         viewGroup.addAction(JIPipeDesktopToolBarAction.button("Save settings", "Saves the current settings as default", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveDefaults));
 
         JIPipeDesktopToolBar.Group fileGroup = toolBar.getOrCreateGroup("tracks.import-export", "Import/Export", Tier.PRIMARY, 4);
+        fileGroup.setMenuOnly(true);
 
         fileGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports tracks from a file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importTracksFromFile));
         fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportTracksToFile));

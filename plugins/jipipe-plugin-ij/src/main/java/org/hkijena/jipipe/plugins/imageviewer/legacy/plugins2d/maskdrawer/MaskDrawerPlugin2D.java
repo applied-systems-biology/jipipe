@@ -646,10 +646,10 @@ public class MaskDrawerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D i
 
         maskColorButton.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
         highlightColorButton.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
-        colorsGroup.add(new JIPipeDesktopToolBar.Item(Arrays.asList(new JLabel("Mask color"), maskColorButton)));
-        colorsGroup.add(new JIPipeDesktopToolBar.Item(Arrays.asList(new JLabel("Highlight color"), highlightColorButton)));
+        colorsGroup.addAction(JIPipeDesktopToolBarAction.labeledControl("Mask color", maskColorButton));
+        colorsGroup.addAction(JIPipeDesktopToolBarAction.labeledControl("Highlight color", highlightColorButton));
 
-        tweaksGroup.add(new JIPipeDesktopToolBar.Item(showGuidesToggle));
+        tweaksGroup.addAction(JIPipeDesktopToolBarAction.checkBox(showGuidesToggle));
 
         // Modify menu
         JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("mask.modify", "Modify", Tier.PRIMARY, 13);
@@ -667,6 +667,7 @@ public class MaskDrawerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D i
 
         // Import/Export menu
         JIPipeDesktopToolBar.Group importExportGroup = toolBar.getOrCreateGroup("mask.import-export", "Import/Export", Tier.PRIMARY, 14);
+        importExportGroup.setMenuOnly(true);
         importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Import mask", "Imports the mask slice from a *.tif file", JIPipe.RESOURCES.getIcon16("actions/document-import.png"), this::importMask));
         importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Export mask", "Exports the mask slice to a *.tif file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportMask));
         importExportGroup.addAction(JIPipeDesktopToolBarAction.button("To ROI", "Exports the mask to the ROI manager", JIPipe.RESOURCES.getIcon16("data-types/roi.png"), this::addToROIManager));

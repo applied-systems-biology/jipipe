@@ -203,7 +203,7 @@ public class ROIManagerPlugin3D extends JIPipeDesktopLegacyImageViewerPlugin2D {
         // Rendering group (former View menu for general display)
         JIPipeDesktopToolBar.Group renderingGroup = toolBar.getOrCreateGroup("roi3d.rendering", "Rendering", Tier.PRIMARY, 0);
 
-        renderingGroup.add(new JIPipeDesktopToolBar.Item(displayROIViewMenuItem));
+        renderingGroup.addAction(JIPipeDesktopToolBarAction.toggle(displayROIViewMenuItem));
 
         renderingGroup.addAction(JIPipeDesktopToolBarAction.button("More settings ...", "Opens more rendering settings", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openRoiDrawingSettings));
         renderingGroup.addAction(JIPipeDesktopToolBarAction.button("Save settings", "Saves the current settings as default", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveDefaults));
@@ -258,6 +258,7 @@ public class ROIManagerPlugin3D extends JIPipeDesktopLegacyImageViewerPlugin2D {
         // Import/Export group
         {
             JIPipeDesktopToolBar.Group importExportGroup = toolBar.getOrCreateGroup("roi3d.import-export", "Import/Export", Tier.PRIMARY, 5);
+            importExportGroup.setMenuOnly(true);
 
             importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports ROI from a *.roi or *.zip file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importROIsFromFile));
             importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a *.zip file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportROIsToFile));

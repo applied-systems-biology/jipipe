@@ -474,9 +474,9 @@ public class ROIManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D {
                 uploadSliceToCanvas();
             }));
 
-            viewGroup.add(new JIPipeDesktopToolBar.Item(displayROIViewMenuItem));
+            viewGroup.addAction(JIPipeDesktopToolBarAction.toggle(displayROIViewMenuItem));
 
-            viewGroup.add(new JIPipeDesktopToolBar.Item(renderROIAsOverlayViewMenuItem));
+            viewGroup.addAction(JIPipeDesktopToolBarAction.toggle(renderROIAsOverlayViewMenuItem));
             viewGroup.addAction(JIPipeDesktopToolBarAction.button("More settings ...", "Opens more rendering settings", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openRoiDrawingSettings));
             viewGroup.addAction(JIPipeDesktopToolBarAction.button("Save settings", "Saves the current settings as default", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveDefaults));
         }
@@ -484,6 +484,7 @@ public class ROIManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D {
         // Import/Export group
         {
             JIPipeDesktopToolBar.Group importExportGroup = toolBar.getOrCreateGroup("roi2d.import-export", "Import/Export", Tier.PRIMARY, 5);
+            importExportGroup.setMenuOnly(true);
 
             importExportGroup.addAction(JIPipeDesktopToolBarAction.button("To ROI Manager", "Exports the ROI into the ImageJ ROI manager", JIPipe.RESOURCES.getIcon16("apps/imagej2.png"), this::exportROIsToManager));
 

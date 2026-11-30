@@ -120,8 +120,8 @@ public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D
 
         JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("spots.view", "View", Tier.PRIMARY, 3);
 
-        viewGroup.add(new JIPipeDesktopToolBar.Item(displaySpotsViewMenuItem));
-        viewGroup.add(new JIPipeDesktopToolBar.Item(displayLabelsViewMenuItem));
+        viewGroup.addAction(JIPipeDesktopToolBarAction.toggle(displaySpotsViewMenuItem));
+        viewGroup.addAction(JIPipeDesktopToolBarAction.toggle(displayLabelsViewMenuItem));
 
         JIPipeDesktopToolBarAction colorButton = JIPipeDesktopToolBarAction.button("Color by ...", "Allows to change how spots are colored", JIPipe.RESOURCES.getIcon16("actions/colors-rgb.png"), () -> {
         });
@@ -174,6 +174,7 @@ public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D
         viewGroup.addAction(JIPipeDesktopToolBarAction.button("Save settings", "Saves the current settings as default", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveDefaults));
 
         JIPipeDesktopToolBar.Group fileGroup = toolBar.getOrCreateGroup("spots.import-export", "Import/Export", Tier.PRIMARY, 4);
+        fileGroup.setMenuOnly(true);
 
         fileGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports spots from a file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importSpotsFromFile));
         fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportSpotsToFile));

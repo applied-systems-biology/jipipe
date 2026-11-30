@@ -107,7 +107,7 @@ public class MeasurementDrawerPlugin2D extends MaskDrawerPlugin2D implements Mas
         JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("mask.measure", "Measure", Tier.PRIMARY, 20);
         measureGroup.addAction(JIPipeDesktopToolBarAction.button("Measure", "Measures the image/mask now", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureCurrentMask));
         measureGroup.addAction(JIPipeDesktopToolBarAction.button("Settings ...", "Opens the settings for the measurement tool", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::showSettings));
-        measureGroup.add(new JIPipeDesktopToolBar.Item(autoMeasureToggle));
+        measureGroup.addAction(JIPipeDesktopToolBarAction.checkBox(autoMeasureToggle));
 
         measureGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports the measurements to *.csv/*.xlsx", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportMeasurementsToFile));
         measureGroup.addAction(JIPipeDesktopToolBarAction.button("Open in editor", "Opens the measurements in a table editor", JIPipe.RESOURCES.getIcon16("actions/open-in-new-window.png"), this::exportMeasurementsToEditor));

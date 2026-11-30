@@ -406,7 +406,7 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
 
         // Zoom buttons
         view.addAction(JIPipeDesktopToolBarAction.button("Zoom in", "Increases the zoom", JIPipe.RESOURCES.getIcon16("actions/magnifying-glass-plus.png"), this::increaseZoom));
-        view.add(new JIPipeDesktopToolBar.Item(zoomStatusButton));
+        view.addAction(JIPipeDesktopToolBarAction.indicator(zoomStatusButton));
         view.addAction(JIPipeDesktopToolBarAction.button("Zoom out", "Decreases the zoom", JIPipe.RESOURCES.getIcon16("actions/magnifying-glass-minus.png"), this::decreaseZoom));
     }
 
@@ -448,8 +448,8 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
 
         // The check box and the FPS control render as component items next to the menu button
         JIPipeDesktopToolBar.Group export = toolBar.getGroup("export");
-        export.add(new JIPipeDesktopToolBar.Item(exportDisplayedScaleToggle));
-        export.add(new JIPipeDesktopToolBar.Item(UIUtils.boxHorizontal(new JLabel("FPS"), Box.createHorizontalStrut(8), animationFPSControl)));
+        export.addAction(JIPipeDesktopToolBarAction.checkBox(exportDisplayedScaleToggle));
+        export.addAction(JIPipeDesktopToolBarAction.labeledControl("FPS", animationFPSControl));
     }
 
     /**
