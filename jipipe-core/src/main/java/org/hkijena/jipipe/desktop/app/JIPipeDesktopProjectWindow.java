@@ -1672,7 +1672,16 @@ public class JIPipeDesktopProjectWindow extends JFrame {
                 if (disposing) {
                     return;
                 }
-                finishProjectLoad(path, loadedProject, report, notifications, initiatorWindow);
+                // Issue #1402: the loading screen must advance from "Closing
+                // project" to "Opening project" once the previous project was
+                // released. The workbench is built synchronously below (it
+                // blocks the EDT), so the label change is deferred by one
+                // event-loop hop: the repaint scheduled by setTask was queued
+                // earlier and is painted before the blocking load starts
+                if (loadingScreen != null) {
+                    loadingScreen.setTask("Opening project");
+                }
+                SwingUtilities.invokeLater(() -> finishProjectLoad(path, loadedProject, report, notifications, initiatorWindow));
             });
         } else {
             finishProjectLoad(path, loadedProject, report, notifications, initiatorWindow);
