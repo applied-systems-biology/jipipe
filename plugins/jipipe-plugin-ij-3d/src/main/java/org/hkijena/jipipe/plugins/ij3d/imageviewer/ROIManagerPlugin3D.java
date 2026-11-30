@@ -250,7 +250,7 @@ public class ROIManagerPlugin3D extends JIPipeDesktopLegacyImageViewerPlugin2D {
         });
         UIUtils.addPopupMenuToButton((JButton) modifyEditAction.getFirstComponent(), modifyEditMenu);
         modifyEditAction.setPopupMenu(modifyEditMenu);
-        modifyGroup.add(modifyEditAction);
+        modifyGroup.addAction(modifyEditAction);
 
         measureGroup.addAction(JIPipeDesktopToolBarAction.button("Measure", "Measures the ROI and displays the results as table", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureSelectedROI));
         measureGroup.addAction(JIPipeDesktopToolBarAction.button("Settings ...", "Opens the measurement settings", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openMeasurementSettings));

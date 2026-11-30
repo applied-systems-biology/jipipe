@@ -637,7 +637,7 @@ public class MaskDrawerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D i
                 }
             });
             tool.addToggleButton((JToggleButton) action.getFirstComponent(), getViewerPanel2D().getCanvas());
-            toolsGroup.add(action);
+            toolsGroup.addAction(action);
         }
 
         // Additional functions

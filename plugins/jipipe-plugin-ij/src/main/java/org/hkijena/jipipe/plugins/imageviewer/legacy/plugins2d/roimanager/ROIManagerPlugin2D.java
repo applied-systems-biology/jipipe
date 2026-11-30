@@ -405,7 +405,7 @@ public class ROIManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D {
             JIPipeDesktopToolBarAction pickerToggle = JIPipeDesktopToolBarAction.toggle("Pick", "Allows to select ROI via the mouse", JIPipe.RESOURCES.getIcon16("actions/followmouse.png"), false, button -> {
             });
             pickerTool.addToggleButton((JToggleButton) pickerToggle.getFirstComponent(), getViewerPanel2D().getCanvas());
-            selectGroup.add(pickerToggle);
+            selectGroup.addAction(pickerToggle);
 
             selectGroup.addAction(JIPipeDesktopToolBarAction.button("Select all", "Selects all ROI", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
             selectGroup.addAction(JIPipeDesktopToolBarAction.button("Clear selection", "Deselects all ROI", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
@@ -437,7 +437,7 @@ public class ROIManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D {
             });
             UIUtils.addPopupMenuToButton((JButton) modifyEditAction.getFirstComponent(), modifyEditMenu);
             modifyEditAction.setPopupMenu(modifyEditMenu);
-            modifyGroup.add(modifyEditAction);
+            modifyGroup.addAction(modifyEditAction);
 
             measureGroup.addAction(JIPipeDesktopToolBarAction.button("Metadata", "Shows the metadata of the selected ROI as table", JIPipe.RESOURCES.getIcon16("actions/tag.png"), this::showSelectedROIMetadata));
 

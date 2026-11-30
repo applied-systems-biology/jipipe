@@ -341,7 +341,7 @@ public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2
 
         JIPipeDesktopToolBarAction colorButton = JIPipeDesktopToolBarAction.button("Color by ...", "Allows to change how tracks are colored", JIPipe.RESOURCES.getIcon16("actions/colors-rgb.png"), () -> {
         });
-        viewGroup.add(colorButton);
+        viewGroup.addAction(colorButton);
         {
             JPopupMenu colorByMenu = UIUtils.addPopupMenuToButton((JButton) colorButton.getFirstComponent());
             EdgeFeature.VALUE_LABELS.keySet().stream().sorted(NaturalOrderComparator.INSTANCE).forEach(key -> {
@@ -374,7 +374,7 @@ public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2
 
         JIPipeDesktopToolBarAction displayModeButton = JIPipeDesktopToolBarAction.button("Display mode", "Sets the display mode", JIPipe.RESOURCES.getIcon16("actions/distribute-graph-directed.png"), () -> {
         });
-        viewGroup.add(displayModeButton);
+        viewGroup.addAction(displayModeButton);
         {
             JPopupMenu displayMenu = UIUtils.addPopupMenuToButton((JButton) displayModeButton.getFirstComponent());
             for (DisplaySettings.TrackDisplayMode displayMode : DisplaySettings.TrackDisplayMode.values()) {

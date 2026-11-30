@@ -125,7 +125,7 @@ public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D
 
         JIPipeDesktopToolBarAction colorButton = JIPipeDesktopToolBarAction.button("Color by ...", "Allows to change how spots are colored", JIPipe.RESOURCES.getIcon16("actions/colors-rgb.png"), () -> {
         });
-        viewGroup.add(colorButton);
+        viewGroup.addAction(colorButton);
         {
             JPopupMenu colorByMenu = UIUtils.addPopupMenuToButton((JButton) colorButton.getFirstComponent());
             SpotFeature.VALUE_LABELS.keySet().stream().sorted(NaturalOrderComparator.INSTANCE).forEach(key -> {
@@ -145,7 +145,7 @@ public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D
 
         JIPipeDesktopToolBarAction labelButton = JIPipeDesktopToolBarAction.button("Set label to ...", "Allows to change how spots are labeled", JIPipe.RESOURCES.getIcon16("actions/colors-rgb.png"), () -> {
         });
-        viewGroup.add(labelButton);
+        viewGroup.addAction(labelButton);
         {
             JPopupMenu setLabelMenu = UIUtils.addPopupMenuToButton((JButton) labelButton.getFirstComponent());
             {
