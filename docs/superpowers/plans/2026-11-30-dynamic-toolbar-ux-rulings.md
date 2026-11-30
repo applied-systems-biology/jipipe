@@ -61,11 +61,11 @@ void menuOnlyGroupStartsCollapsedWhileOthersExpand() {
 void menuOnlyGroupDegradesToDrawerUnderPressure() {
     List<DegradableGroup> list = List.of(
             new DegradableGroup(Tier.PRIMARY, 0, 300, 110, true),
-            new DegradableGroup(Tier.PRIMARY, 1, 300, 110, false));
-    // 410 needed with the menu-only group collapsed; 300 available: the menu-only group
-    // (earlier insertion order, same tier) is the victim and goes to the drawer
+            new DegradableGroup(Tier.ANCHOR, 1, 300, 110, false));
+    // 410 needed, 350 available: the anchor can never degrade, so the menu-only group
+    // is the only victim and goes to the drawer (300 + 24 chevron = 324 <= 350)
     assertArrayEquals(new GroupState[]{GroupState.DRAWER, GroupState.EXPANDED},
-            solve(300, list));
+            solve(350, list));
 }
 
 @Test
@@ -79,13 +79,14 @@ void menuOnlyAnchorStaysMenuAtAnyWidth() {
 }
 
 @Test
-void menuOnlyGroupsCountAtCollapsedWidthInTheBudget() {
+void menuOnlyGroupCountsAtCollapsedWidthInTheBudget() {
     List<DegradableGroup> list = List.of(
             new DegradableGroup(Tier.PRIMARY, 0, 300, 110, true),
             new DegradableGroup(Tier.PRIMARY, 1, 300, 110, false));
-    // 110 + 110 (separator folded into widths by the caller convention: 2x110 + slack) fits
-    // at 220 exactly when the menu-only group counts at its collapsed width
-    assertArrayEquals(new GroupState[]{GroupState.COLLAPSED_MENU, GroupState.EXPANDED},
+    // The menu-only group counts at its collapsed width (110) in the budget: the
+    // normal group collapses (collapse beats drawer within a tier) and 110 + 110
+    // fits exactly at 220
+    assertArrayEquals(new GroupState[]{GroupState.COLLAPSED_MENU, GroupState.COLLAPSED_MENU},
             solve(220, list));
 }
 ```
@@ -159,8 +160,8 @@ git commit -m "feat(#1400): toolbar renders menu-only groups as permanent menus"
   - Label as data: private `String label` field, package-private `getLabel()`. `button`, `menuButton`, `toggle` store the label and stop calling `setText` when an icon is present; when `icon == null` they keep `setText(label)` (fallback). `checkBox` keeps its inline label (calls `setText`). `iconToggle` unchanged. `styleFlatButton` gains no text when an icon exists.
   - Caret: `menuButton` renders `icon + small caret` as one composite icon (`private static Icon withCaret(Icon icon)`: paint the icon, then the `actions/caret-down.png` caret to its right, gap 2 px, height = max of both icon heights; sized from icons only).
   - New managed factories: `comboBox(JComboBox<?> existing)` (wraps the live combo, tooltip from the combo), `indicator(String text, String tooltip)` (creates a flat non-opaque `JButton`, text + tooltip, no action), `indicator(JButton existing)` (wraps a live status button such as the zoom status button), `toggle(JToggleButton existing)`, `checkBox(JCheckBox existing)`, `labeledControl(String label, JComponent control)` (builds `UIUtils.boxHorizontal(new JLabel(label), control)`; label stays visible inline). The existing-control factories read label/tooltip from the control (`label` field = the control's text, or its tooltip when the text is blank).
-  - Height normalization: package-private static `normalizeHeight(JComponent control)` on `JIPipeDesktopToolBarAction`, called by every factory (created and existing-control variants) and by `Group.createCollapsedMenuButton` and the chevron button. It lazily computes one `STANDARD_CONTROL_HEIGHT` as the maximum preferred height over the reference set (flat icon button with the 2 px empty border, a text-bearing collapsed-menu button, `JComboBox`, `JSpinner`, `JCheckBox`), then raises the control's preferred height to the standard when it is shorter (width untouched).
-  - Closing the raw path: `JIPipeDesktopToolBar.Item` constructors become package-private; `JIPipeDesktopToolBar.Group.add(Item...)` becomes private. `addAction` stays the public entry.
+  - Height normalization: package-private static `normalizeHeight(JComponent control)` on `JIPipeDesktopToolBarAction`, called by every factory (created and existing-control variants) and by `Group.createCollapsedMenuButton` and the chevron button. It lazily computes one `STANDARD_CONTROL_HEIGHT` as the maximum preferred height over the reference set (flat icon button with the 2 px empty border, a text-bearing collapsed-menu button, `JComboBox`, `JSpinner`, `JCheckBox`), then raises the control's preferred height to the standard when it is shorter (width untouched). Package-private static accessor `standardControlHeight()` for the test probe.
+  - The raw `Item` path is intentionally NOT closed in this task (the screenshot test driver still uses raw items and is migrated in Task 4; the closure lands in Task 6 when no caller remains).
 - Produces (toolbar height contract): `JIPipeDesktopToolBar` overrides `getPreferredSize()`: INLINE returns height `STANDARD_CONTROL_HEIGHT + 2 * VERTICAL_PADDING` (new constant `VERTICAL_PADDING = 6`, replacing the 2 px top/bottom border values with `(VERTICAL_PADDING, 2, VERTICAL_PADDING, 2)`); PANEL returns the row panel's wrap-layout preferred height plus the same padding. The existing `doLayout` PANEL revalidation loop stays.
 - Produces (popup labels): `JIPipeDesktopToolBarMenus.addMirroredRow` resolves the row text as: wrapper label (when the item is a `JIPipeDesktopToolBarAction` with a non-blank label), then button text, then tooltip. `copyRow` keeps today's behavior (popup rows carry their own text).
 
@@ -211,19 +212,19 @@ class JIPipeDesktopToolBarActionPresentationTest {
 Run: `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 mvn -q -pl jipipe-core -o test -Dtest=JIPipeDesktopToolBarActionPresentationTest`
 Expected: COMPILATION ERROR (factories and accessors do not exist yet)
 
-- [ ] **Step 3: Implement the action changes** per the Interfaces block: label field, factory text behavior, caret composite, new factories, `normalizeHeight` with the reference-set measurement, package-private `Item` constructors, private `Group.add`.
+- [ ] **Step 3: Implement the action changes** per the Interfaces block: label field, factory text behavior, caret composite, new factories, `normalizeHeight` with the reference-set measurement.
 
 - [ ] **Step 4: Implement the toolbar height contract and popup label preference** per the Interfaces block (`getPreferredSize` override, border constant, `displayText` order in `addMirroredRow`).
 
 - [ ] **Step 5: Run the toolbar tests to verify they pass**
 
-Run: `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 mvn -q -pl jipipe-core -o test -Dtest='JIPipeDesktopToolBar*Test'`
+Run: `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 mvn -q -pl jipipe-core -o test -Dtest='JIPipeDesktopToolBar*Test' -DfailIfNoTests=false`
 Expected: PASS (solver and presentation tests)
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add jipipe-core/src/main/java/org/hkijena/jipipe/desktop/commons/components/toolbar/ jipipe-core/src/test/java/org/hkijena/jipipe/desktop/commons/components/toolbar/
+git add jipipe-core/src/main/java/org/hkijena/jipipe/desktop/commons/components/toolbar/ jipipe-core/src/test/java/org/hkijena/jipipe/desktop/commons/components/toolbar/JIPipeDesktopToolBarActionPresentationTest.java
 git commit -m "feat(#1400): managed toolbar types, icon-only inline actions, normalized height"
 ```
 
@@ -285,9 +286,9 @@ git commit -m "refactor(#1400): core toolbar consumers use managed types, export
 - Consumes: `toggle(JToggleButton)`, `checkBox(JCheckBox)`, `indicator(JButton)`, `labeledControl(String, JComponent)` from Task 3.
 - Produces: no API changes; behavior parity (fields keep their types where other code touches them).
 
-- [ ] **Step 1: Plugin manager view toggles become managed actions**
+- [ ] **Step 1: Plugin manager view toggles become managed items**
 
-For each view toggle field (display filaments/ROI/spots/tracks ROI 2D + 3D, display labels): change the field to hold the action, `private final JIPipeDesktopToolBarAction displayXViewToggle = JIPipeDesktopToolBarAction.toggle(...)`, and wherever other code needs the button use `getFirstComponent()` (cast to `JToggleButton`). The group build calls `viewGroup.addAction(displayXViewToggle)` instead of the raw `Item` add. Keep every tooltip and icon verbatim.
+The view-toggle fields stay exactly as they are today (they are read and written in about ten places per plugin: settings sync, listeners, render guards) - only the toolbar entry point changes. At each raw add site, wrap the live control in the matching existing-control factory: `viewGroup.add(new JIPipeDesktopToolBar.Item(displayXViewMenuItem))` becomes `viewGroup.addAction(JIPipeDesktopToolBarAction.toggle(displayXViewMenuItem));`. This covers all seven sites: displayFilaments, displayROI (2D and 3D), displaySpots, displayLabels, displayTracks, renderROIAsOverlay. Every tooltip and icon stays verbatim (the factories read label/tooltip from the control).
 
 - [ ] **Step 2: Plugin manager Import/Export groups become menu-only**
 
@@ -295,7 +296,7 @@ Add `group.setMenuOnly(true);` to the six Import/Export groups: `filaments.impor
 
 - [ ] **Step 3: Mask drawer and measurement drawer**
 
-`MeasurementDrawerPlugin2D`: the `autoMeasureToggle` field becomes the checkbox of `JIPipeDesktopToolBarAction.checkBox("Measure on changes", <existing tooltip or "Determines whether the mask is measured on every change">, true, b -> { }).getFirstComponent()` (no listener exists today; the state is polled); `measureGroup.add(new Item(autoMeasureToggle))` becomes `measureGroup.addAction(JIPipeDesktopToolBarAction.checkBox(autoMeasureToggle));`. `MaskDrawerPlugin2D` lines 649-650 become `colorsGroup.addAction(JIPipeDesktopToolBarAction.labeledControl("Mask color", maskColorButton));` and the highlight equivalent; line 652 `showGuidesToggle` wraps via the matching existing-control factory (`toggle` or `checkBox`, matching its actual type). Line 669: `mask.import-export` group menu-only (covered in step 2).
+`MeasurementDrawerPlugin2D`: the `autoMeasureToggle` field (a `JCheckBox("Measure on changes")`) stays as-is (its state is polled in the measure path); `measureGroup.add(new Item(autoMeasureToggle))` becomes `measureGroup.addAction(JIPipeDesktopToolBarAction.checkBox(autoMeasureToggle));` (existing-control factory: label from the control's text, tooltip set to "Determines whether the mask is measured on every change"). `MaskDrawerPlugin2D` lines 649-650 become `colorsGroup.addAction(JIPipeDesktopToolBarAction.labeledControl("Mask color", maskColorButton));` and the highlight equivalent; line 652 `showGuidesToggle` (a `JCheckBox("Show guide lines")`) becomes `tweaksGroup.addAction(JIPipeDesktopToolBarAction.checkBox(showGuidesToggle));`. Line 669: `mask.import-export` group menu-only (covered in step 2).
 
 - [ ] **Step 4: Legacy image viewer panel**
 
@@ -313,30 +314,45 @@ git add plugins
 git commit -m "refactor(#1400): plugin toolbar consumers use managed types, import/export groups menu-only"
 ```
 
-### Task 6: Verification and eye-pass handoff
+### Task 6: Close the raw path and verify
 
 **Files:**
-- Create: `.superpowers/sdd/2026-11-30-dynamic-toolbar-ux/task-reports/` notes if the harness requires them (optional)
+- Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/desktop/commons/components/toolbar/JIPipeDesktopToolBar.java` (the `Item` constructors and `Group.add(Item...)`)
+- Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/desktop/commons/components/toolbar/JIPipeDesktopToolBarAction.java` (the component-taking constructors)
 
-**Interfaces:** Consumes everything; produces verification evidence.
+**Interfaces:**
+- Consumes: the migrations of Tasks 4 and 5; no caller outside the toolbar package constructs `Item` or `JIPipeDesktopToolBarAction` raw anymore (verify with the grep in Step 2 before committing).
+- Produces: the closed API. Public entry points are `Group.addAction(JIPipeDesktopToolBarAction)` and the factories on `JIPipeDesktopToolBarAction`.
 
-- [ ] **Step 1: No raw path remains**
+- [ ] **Step 1: Close the raw path**
+
+`JIPipeDesktopToolBar.Item` constructors become package-private; `Group.add(Item...)` becomes private (keep `addAction` and `getItems` public). `JIPipeDesktopToolBarAction`'s component-taking constructors become package-private. Update the class Javadoc: the managed types are the only way in, and every toolbar control is rendered at the standard control height.
+
+- [ ] **Step 2: Verify no raw path remains and everything compiles**
 
 Run: `grep -rn "new JIPipeDesktopToolBar.Item\|new JIPipeDesktopToolBarAction(" --include='*.java' jipipe-core plugins | grep -v 'components/toolbar/'`
 Expected: no output
 
-- [ ] **Step 2: Full core suite**
+Run: `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 mvn -q -o compile -DskipTests` (timeout 600000 ms)
+Expected: BUILD SUCCESS (a raw caller surfacing here is a Task 4/5 miss - find it and migrate it before committing)
+
+- [ ] **Step 3: Full core suite**
 
 Run: `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 mvn -q -pl jipipe-core -o test`
 Expected: 0 failures, 2 pre-existing skips
 
-- [ ] **Step 3: Full reactor compile** (already run in Task 5; rerun if anything changed since)
+- [ ] **Step 4: Commit**
 
-- [ ] **Step 4: Screenshot pass, if Xvfb is available**
+```bash
+git add jipipe-core/src/main/java/org/hkijena/jipipe/desktop/commons/components/toolbar/
+git commit -m "feat(#1400): close the raw toolbar item path, managed types only"
+```
+
+- [ ] **Step 5: Screenshot pass, if Xvfb is available**
 
 Run the existing `UITestScreenshotDriver` modes `toolbar` and `panel-toolbars` under `xvfb-run -a` as the round-1 verification did, and inspect the screenshots for: icon-only rows, one Export menu, normalized heights, definite bar height. If Xvfb is unavailable, skip and note it for the human eye pass.
 
-- [ ] **Step 5: Push and handoff note**
+- [ ] **Step 6: Push and handoff note**
 
 ```bash
 git push origin 1400-dynamic-toolbar
