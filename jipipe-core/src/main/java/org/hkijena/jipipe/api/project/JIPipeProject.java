@@ -529,6 +529,7 @@ public class JIPipeProject implements JIPipeValidatable {
             }
             if (!authorsBefore.equals(JsonUtils.toJsonString(metadata.getAuthors()))) {
                 metadata.getAuthorsChangedEventEmitter().emit(new JIPipeProjectMetadata.AuthorsChangedEvent(metadata));
+                metadata.getMetadataChangedEventEmitter().emit(new JIPipeProjectMetadata.MetadataChangedEvent(metadata));
             }
         }
     }

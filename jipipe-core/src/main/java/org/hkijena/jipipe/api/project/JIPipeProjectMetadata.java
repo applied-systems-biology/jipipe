@@ -45,6 +45,7 @@ public class JIPipeProjectMetadata extends JIPipeStandardMetadata {
      * {@link JIPipeStandardMetadata}.
      */
     private final AuthorsChangedEventEmitter authorsChangedEventEmitter = new AuthorsChangedEventEmitter();
+    private final MetadataChangedEventEmitter metadataChangedEventEmitter = new MetadataChangedEventEmitter();
     private JIPipeImageJUpdateSiteDependencyList updateSiteDependencies = new JIPipeImageJUpdateSiteDependencyList();
     private String templateDescription = "";
     private JIPipeProjectPermissions permissions = new JIPipeProjectPermissions();
@@ -58,6 +59,10 @@ public class JIPipeProjectMetadata extends JIPipeStandardMetadata {
 
     public AuthorsChangedEventEmitter getAuthorsChangedEventEmitter() {
         return authorsChangedEventEmitter;
+    }
+
+    public MetadataChangedEventEmitter getMetadataChangedEventEmitter() {
+        return metadataChangedEventEmitter;
     }
 
     @SetJIPipeDocumentation(name = "Automatically add new authors", description = "If enabled, automatically add the configured authors in " +
@@ -217,6 +222,28 @@ public class JIPipeProjectMetadata extends JIPipeStandardMetadata {
         @Override
         protected void call(AuthorsChangedEventListener listener, AuthorsChangedEvent event) {
             listener.onAuthorsChanged(event);
+        }
+    }
+
+    public interface MetadataChangedEventListener {
+        void onMetadataChanged(MetadataChangedEvent event);
+    }
+
+    /**
+     * A change to any field of the project metadata (feature #1416). Fired only
+     * on an actual change by write paths that bypass the parameter commit, so
+     * UI displaying the metadata can refresh.
+     */
+    public static class MetadataChangedEvent extends AbstractJIPipeEvent {
+        public MetadataChangedEvent(JIPipeProjectMetadata source) {
+            super(source);
+        }
+    }
+
+    public static class MetadataChangedEventEmitter extends JIPipeEventEmitter<MetadataChangedEvent, MetadataChangedEventListener> {
+        @Override
+        protected void call(MetadataChangedEventListener listener, MetadataChangedEvent event) {
+            listener.onMetadataChanged(event);
         }
     }
 }
