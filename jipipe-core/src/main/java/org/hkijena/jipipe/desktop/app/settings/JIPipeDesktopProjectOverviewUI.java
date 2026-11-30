@@ -106,6 +106,7 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
 
     private final JIPipeDesktopFormPanel centerPanel;
     private final JTextPane descriptionReader;
+    private final JTextPane summaryReader;
 
     private final JPanel runtimePartitionsPanel;
     private final JIPipeDesktopRunSetsListEditor runSetsEditor;
@@ -144,6 +145,13 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
         descriptionReader.setEditorKit(new JIPipeDesktopHTMLEditorKit());
         descriptionReader.setEditable(false);
         UIUtils.registerHyperlinkHandler(descriptionReader);
+
+        // Summary (feature #1416: same pattern as the description reader)
+        summaryReader = new JTextPane();
+        summaryReader.setContentType("text/html");
+        summaryReader.setEditorKit(new JIPipeDesktopHTMLEditorKit());
+        summaryReader.setEditable(false);
+        UIUtils.registerHyperlinkHandler(summaryReader);
 
         // Center panel
         centerPanel = new JIPipeDesktopFormPanel(JIPipeDesktopFormPanel.WITH_SCROLLING);
@@ -299,6 +307,16 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
         JIPipeDesktopCardGrid tipsGrid = new JIPipeDesktopCardGrid();
         tipsGrid.setMinCardWidth(260);
 
+        // Summary (feature #1416: above the description, the same card pattern)
+        if (!StringUtils.isNullOrEmpty(getProject().getMetadata().getSummary().toPlainText())) {
+            addPanelToCenterPanel(JIPipe.RESOURCES.getIcon32("actions/document-properties.png"), "Summary", summaryReader,
+                    UIUtils.makeButtonTransparent(UIUtils.createButton("", JIPipe.RESOURCES.getIcon16("actions/edit.png"), this::editProjectSummary)));
+            summaryReader.setText(getProject().getMetadata().getSummary().getHtml());
+        } else {
+            addToTipsPanel(tipsGrid, "Write a summary", "Write a short summary of what the workflow does. A summary is required for the FAIR check.",
+                    UIUtils.makeButtonTransparent(UIUtils.createButton("Edit metadata", JIPipe.RESOURCES.getIcon16("actions/edit.png"), this::editProjectSummary)));
+        }
+
         if (!StringUtils.isNullOrEmpty(getProject().getMetadata().getDescription().toPlainText())) {
             addPanelToCenterPanel(JIPipe.RESOURCES.getIcon32("status/messagebox_info.png"), "Description", descriptionReader, UIUtils.makeButtonTransparent(UIUtils.createButton("", JIPipe.RESOURCES.getIcon16("actions/edit.png"), this::editProjectDescription)));
             descriptionReader.setText(getProject().getMetadata().getDescription().getHtml());
@@ -338,6 +356,24 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
                 .show();
         if (result.orElse(null) == Button.OK) {
             getProject().getMetadata().setDescription(new HTMLText(editor.getHTML()));
+            refreshCenterPanel();
+        }
+    }
+
+    /**
+     * Edits the project summary (feature #1416): the same dialog flow as
+     * {@link #editProjectDescription()}.
+     */
+    private void editProjectSummary() {
+        JIPipeDesktopHTMLEditor editor = new JIPipeDesktopHTMLEditor(getDesktopProjectWorkbench(), JIPipeDesktopHTMLEditor.Mode.Full, JIPipeDesktopHTMLEditor.WITH_SCROLL_BAR);
+        editor.setText(getProject().getMetadata().getSummary().getHtml());
+        Optional<Button> result = JIPipeDesktopDialogs.builder(this, "Edit project summary")
+                .content(editor)
+                .buttons(Button.OK, Button.CANCEL)
+                .size(800, 600)
+                .show();
+        if (result.orElse(null) == Button.OK) {
+            getProject().getMetadata().setSummary(new HTMLText(editor.getHTML()));
             refreshCenterPanel();
         }
     }
