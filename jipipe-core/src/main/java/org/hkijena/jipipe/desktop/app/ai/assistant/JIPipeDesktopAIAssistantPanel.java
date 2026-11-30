@@ -206,6 +206,13 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
     private final AtomicInteger openCount = new AtomicInteger(0);
     /** The active handle's session id, for the busy supplier and the title. */
     private final AtomicReference<AcpSessionManager.AcpSession> activeHandle = new AtomicReference<>();
+    /**
+     * The session title the chat header currently shows (feature #1416). EDT
+     * only: written by {@link #updateActiveTitle}, compared by
+     * {@link #onAcpMetadataChange} so a title that changed without an open or
+     * restore re-renders the header.
+     */
+    private String lastShownTitle;
 
     /**
      * Whether the one automatic retry after a login was already spent for the
@@ -686,6 +693,12 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
             if (handle != null) {
                 chatUI.setSessionControls(handle);
             }
+            // Feature #1416: the record's title can change without an open or
+            // restore (the agent-side adoption after a turn), and the session
+            // list is not the only surface showing it - re-render the header.
+            if (!java.util.Objects.equals(record.getTitle(), lastShownTitle)) {
+                updateActiveTitle(record, handle == null ? null : handle.getRestoreResult());
+            }
         });
     }
 
@@ -976,6 +989,9 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
                 activeRecord.setTitle(derived);
                 getDesktopProjectWorkbench().setProjectModified(true);
                 sessionListPanel.refresh();
+                // Feature #1416: the chat header shows the same title now,
+                // without waiting for the turn's metadata fan-out.
+                updateActiveTitle(activeRecord, handle.getRestoreResult());
             }
         }
         // The input is disabled from the moment the prompt is sent (including
@@ -1886,6 +1902,10 @@ public class JIPipeDesktopAIAssistantPanel extends JIPipeDesktopProjectWorkbench
         // future in-chat title editing.
         activeSessionTitle.setText(base);
         activeSessionMeta.setText(agentNameOf(record) + badge);
+        // Feature #1416: remember what the header shows, so onAcpMetadataChange
+        // can detect a title that changed without an open/restore (the first-
+        // prompt derivation, or the agent-side adoption after a turn).
+        lastShownTitle = record.getTitle();
     }
 
     /**

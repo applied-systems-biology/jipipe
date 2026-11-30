@@ -24,8 +24,10 @@ import org.hkijena.jipipe.api.metadata.JIPipeAuthorMetadata;
 import org.hkijena.jipipe.api.nodes.JIPipeAlgorithm;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterAccess;
+import org.hkijena.jipipe.api.parameters.JIPipeParameterCollection;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterTree;
 import org.hkijena.jipipe.api.project.JIPipeProjectRunSetsConfiguration;
+import org.hkijena.jipipe.api.project.JIPipeProjectMetadata;
 import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAIAssistantPanel;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.scijava.Disposable;
@@ -93,9 +95,18 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
     private JIPipeDesktopAIAssistantPanel aiAssistantPanel;
     /** Whether {@link #dispose()} already ran (it is idempotent). */
     private boolean disposed;
+    /**
+     * Refreshes this overview when the project metadata changes outside this
+     * panel's own edit dialogs (feature #1416): the automation layer's
+     * set_project_metadata, the auto-save author merge, or a commit through the
+     * project settings sheet (reflection parameter access). A named object so
+     * {@link #dispose()} can unsubscribe both emitters.
+     */
+    private final ProjectMetadataReloadListener metadataReloadListener = new ProjectMetadataReloadListener();
 
     private final JIPipeDesktopFormPanel centerPanel;
     private final JTextPane descriptionReader;
+    private final JTextPane summaryReader;
 
     private final JPanel runtimePartitionsPanel;
     private final JIPipeDesktopRunSetsListEditor runSetsEditor;
@@ -124,6 +135,9 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
         // Run sets
         runSetsEditor = new JIPipeDesktopRunSetsListEditor(workbench);
         workbench.getProject().getRunSetsConfiguration().getModifiedEventEmitter().subscribe(this);
+        // Project metadata changes (feature #1416)
+        getProject().getMetadata().getMetadataChangedEventEmitter().subscribe(metadataReloadListener);
+        getProject().getMetadata().getParameterChangedEventEmitter().subscribe(metadataReloadListener);
 
         // Description
         descriptionReader = new JTextPane();
@@ -131,6 +145,13 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
         descriptionReader.setEditorKit(new JIPipeDesktopHTMLEditorKit());
         descriptionReader.setEditable(false);
         UIUtils.registerHyperlinkHandler(descriptionReader);
+
+        // Summary (feature #1416: same pattern as the description reader)
+        summaryReader = new JTextPane();
+        summaryReader.setContentType("text/html");
+        summaryReader.setEditorKit(new JIPipeDesktopHTMLEditorKit());
+        summaryReader.setEditable(false);
+        UIUtils.registerHyperlinkHandler(summaryReader);
 
         // Center panel
         centerPanel = new JIPipeDesktopFormPanel(JIPipeDesktopFormPanel.WITH_SCROLLING);
@@ -159,12 +180,33 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
             return;
         }
         disposed = true;
+        getProject().getMetadata().getMetadataChangedEventEmitter().unsubscribe(metadataReloadListener);
+        getProject().getMetadata().getParameterChangedEventEmitter().unsubscribe(metadataReloadListener);
         if (aiAssistantPanel != null) {
             aiAssistantPanel.dispose();
             aiAssistantPanel = null;
         }
         JIPipeQueuedRunnableExecutor.getInstance().getFinishedEventEmitter().unsubscribe(this);
         JIPipeQueuedRunnableExecutor.getInstance().getInterruptedEventEmitter().unsubscribe(this);
+    }
+
+    /**
+     * The metadata reload listener of this overview (feature #1416): refreshes
+     * the whole panel when the project metadata changes outside this panel's
+     * own edit dialogs. Runs on the emitter's thread; the refresh hops to the
+     * EDT.
+     */
+    private class ProjectMetadataReloadListener implements JIPipeProjectMetadata.MetadataChangedEventListener,
+            JIPipeParameterCollection.ParameterChangedEventListener {
+        @Override
+        public void onMetadataChanged(JIPipeProjectMetadata.MetadataChangedEvent event) {
+            SwingUtilities.invokeLater(JIPipeDesktopProjectOverviewUI.this::refreshAll);
+        }
+
+        @Override
+        public void onParameterChanged(JIPipeParameterCollection.ParameterChangedEvent event) {
+            SwingUtilities.invokeLater(JIPipeDesktopProjectOverviewUI.this::refreshAll);
+        }
     }
 
     public JIPipeDesktopDockPanel getDockPanel() {
@@ -265,6 +307,16 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
         JIPipeDesktopCardGrid tipsGrid = new JIPipeDesktopCardGrid();
         tipsGrid.setMinCardWidth(260);
 
+        // Summary (feature #1416: above the description, the same card pattern)
+        if (!StringUtils.isNullOrEmpty(getProject().getMetadata().getSummary().toPlainText())) {
+            addPanelToCenterPanel(JIPipe.RESOURCES.getIcon32("actions/document-properties.png"), "Summary", summaryReader,
+                    UIUtils.makeButtonTransparent(UIUtils.createButton("", JIPipe.RESOURCES.getIcon16("actions/edit.png"), this::editProjectSummary)));
+            summaryReader.setText(getProject().getMetadata().getSummary().getHtml());
+        } else {
+            addToTipsPanel(tipsGrid, "Write a summary", "Write a short summary of what the workflow does. A summary is required for the FAIR check.",
+                    UIUtils.makeButtonTransparent(UIUtils.createButton("Edit metadata", JIPipe.RESOURCES.getIcon16("actions/edit.png"), this::editProjectSummary)));
+        }
+
         if (!StringUtils.isNullOrEmpty(getProject().getMetadata().getDescription().toPlainText())) {
             addPanelToCenterPanel(JIPipe.RESOURCES.getIcon32("status/messagebox_info.png"), "Description", descriptionReader, UIUtils.makeButtonTransparent(UIUtils.createButton("", JIPipe.RESOURCES.getIcon16("actions/edit.png"), this::editProjectDescription)));
             descriptionReader.setText(getProject().getMetadata().getDescription().getHtml());
@@ -304,6 +356,30 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
                 .show();
         if (result.orElse(null) == Button.OK) {
             getProject().getMetadata().setDescription(new HTMLText(editor.getHTML()));
+            // The close guard keys off this flag - without it the edit is lost
+            // silently when the window closes (review of feature #1416)
+            getDesktopProjectWorkbench().setProjectModified(true);
+            refreshCenterPanel();
+        }
+    }
+
+    /**
+     * Edits the project summary (feature #1416): the same dialog flow as
+     * {@link #editProjectDescription()}.
+     */
+    private void editProjectSummary() {
+        JIPipeDesktopHTMLEditor editor = new JIPipeDesktopHTMLEditor(getDesktopProjectWorkbench(), JIPipeDesktopHTMLEditor.Mode.Full, JIPipeDesktopHTMLEditor.WITH_SCROLL_BAR);
+        editor.setText(getProject().getMetadata().getSummary().getHtml());
+        Optional<Button> result = JIPipeDesktopDialogs.builder(this, "Edit project summary")
+                .content(editor)
+                .buttons(Button.OK, Button.CANCEL)
+                .size(800, 600)
+                .show();
+        if (result.orElse(null) == Button.OK) {
+            getProject().getMetadata().setSummary(new HTMLText(editor.getHTML()));
+            // The close guard keys off this flag - without it the edit is lost
+            // silently when the window closes (review of feature #1416)
+            getDesktopProjectWorkbench().setProjectModified(true);
             refreshCenterPanel();
         }
     }

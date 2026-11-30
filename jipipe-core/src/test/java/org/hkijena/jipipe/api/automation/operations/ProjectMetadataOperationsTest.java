@@ -25,10 +25,13 @@ import org.hkijena.jipipe.api.automation.InstrumentationJobManager;
 import org.hkijena.jipipe.api.metadata.JIPipeAuthorMetadata;
 import org.hkijena.jipipe.api.metadata.JIPipeOrganizationMetadata;
 import org.hkijena.jipipe.api.project.JIPipeProject;
+import org.hkijena.jipipe.api.project.JIPipeProjectMetadata;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -423,5 +426,30 @@ public class ProjectMetadataOperationsTest {
                 "got: " + result.get("missing").get(0).asText());
         assertTrue(result.get("missing").get(1).asText().startsWith("Summary -"),
                 "got: " + result.get("missing").get(1).asText());
+    }
+
+    @Test
+    void setProjectMetadata_firesMetadataChangedEventOnlyOnActualChange() {
+        JIPipeProject project = new JIPipeProject();
+        project.getMetadata().setName("Original");
+        List<JIPipeProjectMetadata.MetadataChangedEvent> events = new ArrayList<>();
+        project.getMetadata().getMetadataChangedEventEmitter()
+                .subscribeLambda((emitter, event) -> events.add(event));
+
+        // A value that differs from the stored one fires exactly one event
+        setMetadata(project, mapper.createObjectNode().put("name", "Renamed"));
+        assertEquals(1, events.size());
+
+        // Re-writing the same value changes nothing and fires nothing
+        setMetadata(project, mapper.createObjectNode().put("name", "Renamed"));
+        assertEquals(1, events.size());
+
+        // The HTMLText fields suppress no-ops through HTMLText.equals (the html
+        // string), not through the wrapper object - the same description twice
+        // must not fire (feature #1416: the no-op guard the UI reload depends on)
+        setMetadata(project, mapper.createObjectNode().put("description", "Same"));
+        assertEquals(2, events.size());
+        setMetadata(project, mapper.createObjectNode().put("description", "Same"));
+        assertEquals(2, events.size());
     }
 }

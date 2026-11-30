@@ -2349,12 +2349,16 @@ public final class JIPipeAutomationAPI {
      * a provided authors/acknowledgements list replaces the whole list (an empty
      * list is a replacement with an empty list). Blank strings are stored as-is:
      * clearing a field is a legitimate intent (the FAIR check reports it as missing).
+     * Fires {@link JIPipeProjectMetadata.MetadataChangedEvent} once when anything
+     * actually changed (feature #1416), so UI displaying the metadata can refresh
+     * and the workbench can mark the project modified. The authors path
+     * additionally fires {@link JIPipeProjectMetadata.AuthorsChangedEvent} as before.
      *
      * @param ctx              the automation context
      * @param name             the new project name (null keeps the current)
-     * @param description      the new description as plain text (null keeps the current)
+     * @param description      the new description as formatted HTML or plain text (null keeps the current)
      * @param license          the new license (null keeps the current)
-     * @param summary          the new summary as plain text (null keeps the current)
+     * @param summary          the new summary as formatted HTML or plain text (null keeps the current)
      * @param website          the new website (null keeps the current)
      * @param citation         the new citation (null keeps the current)
      * @param authors          the replacement author list (null keeps the current)
@@ -2367,25 +2371,61 @@ public final class JIPipeAutomationAPI {
         if (project == null) throw new IllegalStateException("No project available");
         snapshotAgentHistory(ctx, "set_project_metadata",
                 "Updated the project metadata (the history journal restores graphs only, not metadata)");
-        if (name != null) project.getMetadata().setName(name);
-        if (description != null) project.getMetadata().setDescription(new HTMLText(description));
-        if (license != null) project.getMetadata().setLicense(license);
-        if (summary != null) project.getMetadata().setSummary(new HTMLText(summary));
-        if (website != null) project.getMetadata().setWebsite(website);
-        if (citation != null) project.getMetadata().setCitation(citation);
+        JIPipeProjectMetadata metadata = project.getMetadata();
+        // Apply a provided value only when it differs from the stored one, and
+        // fire the metadata-changed signal at most once (feature #753 pattern:
+        // no event spam for no-op writes)
+        boolean changed = false;
+        if (name != null && !name.equals(metadata.getName())) {
+            metadata.setName(name);
+            changed = true;
+        }
+        if (description != null) {
+            HTMLText newDescription = new HTMLText(description);
+            if (!newDescription.equals(metadata.getDescription())) {
+                metadata.setDescription(newDescription);
+                changed = true;
+            }
+        }
+        if (license != null && !license.equals(metadata.getLicense())) {
+            metadata.setLicense(license);
+            changed = true;
+        }
+        if (summary != null) {
+            HTMLText newSummary = new HTMLText(summary);
+            if (!newSummary.equals(metadata.getSummary())) {
+                metadata.setSummary(newSummary);
+                changed = true;
+            }
+        }
+        if (website != null && !website.equals(metadata.getWebsite())) {
+            metadata.setWebsite(website);
+            changed = true;
+        }
+        if (citation != null && !citation.equals(metadata.getCitation())) {
+            metadata.setCitation(citation);
+            changed = true;
+        }
         if (authors != null) {
-            JIPipeProjectMetadata metadata = project.getMetadata();
             // Fire the authors-changed signal only on an actual change (feature #753
             // pattern), so an open project window recomputes the FAIR badge without
             // being spammed
-            boolean changed = !JsonUtils.toJsonString(metadata.getAuthors()).equals(JsonUtils.toJsonString(authors));
+            boolean authorsChanged = !JsonUtils.toJsonString(metadata.getAuthors()).equals(JsonUtils.toJsonString(authors));
             metadata.setAuthors(authors);
-            if (changed) {
+            if (authorsChanged) {
                 metadata.getAuthorsChangedEventEmitter().emit(new JIPipeProjectMetadata.AuthorsChangedEvent(metadata));
+                changed = true;
             }
         }
         if (acknowledgements != null) {
-            project.getMetadata().setAcknowledgements(acknowledgements);
+            boolean acknowledgementsChanged = !JsonUtils.toJsonString(metadata.getAcknowledgements()).equals(JsonUtils.toJsonString(acknowledgements));
+            metadata.setAcknowledgements(acknowledgements);
+            if (acknowledgementsChanged) {
+                changed = true;
+            }
+        }
+        if (changed) {
+            metadata.getMetadataChangedEventEmitter().emit(new JIPipeProjectMetadata.MetadataChangedEvent(metadata));
         }
     }
 
@@ -3009,6 +3049,11 @@ public final class JIPipeAutomationAPI {
     static Object convertParameterValue(String value, Class<?> fieldClass) {
         if (fieldClass == String.class) {
             return value;
+        }
+        if (fieldClass == HTMLText.class) {
+            // Full HTML passes through; plain text is wrapped into a complete
+            // document (the same behavior as every other HTMLText write path)
+            return new HTMLText(value);
         }
         if (fieldClass == int.class || fieldClass == Integer.class) {
             try {

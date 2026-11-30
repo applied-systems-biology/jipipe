@@ -118,6 +118,7 @@ import org.hkijena.jipipe.plugins.statistics.settings.JIPipeStatisticsApplicatio
 import org.hkijena.jipipe.plugins.statistics.ui.JIPipeDesktopStatisticsButton;
 import org.hkijena.jipipe.plugins.statistics.ui.JIPipeDesktopStatisticsUI;
 import org.hkijena.jipipe.utils.*;
+import org.hkijena.jipipe.utils.json.JsonUtils;
 import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -198,6 +199,16 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
     private JIPipeDesktopReloadableValidityChecker validityCheckerPanel;
     private JIPipeDesktopPluginValidityCheckerPanel pluginValidityCheckerPanel;
     private boolean projectModified;
+    /**
+     * The project metadata's JSON at the last clean (loaded or saved) state,
+     * the reference for the metadata commit guard in the constructor (feature
+     * #1416 follow-up): the parameter-access commit path of the Project-metadata
+     * settings sheet carries no old value in its event, so the guard compares
+     * the current metadata JSON against this snapshot instead. Reset whenever
+     * the project becomes clean again ({@link #setProjectModified(boolean)}),
+     * so reverts compare correctly against the saved state.
+     */
+    private String metadataCleanSnapshot;
     private JButton openProjectOverviewButton;
     /**
      * The status bar of this workbench. Held as a field so the live AI feature toggle
@@ -341,6 +352,25 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
         // commit cannot touch the publish button from a worker thread.
         project.getMetadata().getParameterChangedEventEmitter().subscribeLambda((emitter, event) -> SwingUtilities.invokeLater(this::updatePublishFairBadge));
         project.getMetadata().getAuthorsChangedEventEmitter().subscribeLambda((emitter, event) -> SwingUtilities.invokeLater(this::updatePublishFairBadge));
+        // Any actual metadata change (feature #1416: the automation layer's
+        // set_project_metadata, or the auto-save author merge) marks the project
+        // modified - the graph-changed watchers below are the equivalent for
+        // graph writes
+        project.getMetadata().getMetadataChangedEventEmitter().subscribeLambda((emitter, event) -> SwingUtilities.invokeLater(() -> setProjectModified(true)));
+        // Manual metadata edits committed through the project settings sheet's
+        // parameter editors fire the parameter-changed emitter (reflection
+        // parameter access). The event carries no old value, so the guard
+        // compares the metadata JSON against the snapshot of the last clean
+        // state: a commit that changes nothing (retried keystroke, focus loss
+        // without change) does not spam the modified flag (#753 pattern,
+        // consumer-side). Feature #1416 follow-up.
+        metadataCleanSnapshot = JsonUtils.toJsonString(project.getMetadata());
+        project.getMetadata().getParameterChangedEventEmitter().subscribeLambda((emitter, event) -> SwingUtilities.invokeLater(() -> {
+            String current = JsonUtils.toJsonString(project.getMetadata());
+            if (!current.equals(metadataCleanSnapshot)) {
+                setProjectModified(true);
+            }
+        }));
         updatePublishFairBadge();
 
         project.getCompartmentRemovedEventEmitter().subscribe(this);
@@ -2011,6 +2041,12 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
     public void setProjectModified(boolean projectModified) {
         if (this.projectModified != projectModified) {
             this.projectModified = projectModified;
+            if (!projectModified && project != null && metadataCleanSnapshot != null) {
+                // The save paths mark the project clean here: the metadata as
+                // just saved is the new reference state for the settings-sheet
+                // commit guard (feature #1416 follow-up)
+                metadataCleanSnapshot = JsonUtils.toJsonString(project.getMetadata());
+            }
             window.updateTitle();
         }
     }
