@@ -95,21 +95,21 @@ final class JIPipeDesktopToolBarMenus {
 
     private static void addMirroredRow(Consumer<Component> target, JIPipeDesktopToolBar.Item item, Component component) {
         if (component instanceof JRadioButton radioButton) {
-            JRadioButtonMenuItem menuItem = new JRadioButtonMenuItem(displayText(radioButton), radioButton.getIcon(), radioButton.isSelected());
+            JRadioButtonMenuItem menuItem = new JRadioButtonMenuItem(displayText(item, radioButton), radioButton.getIcon(), radioButton.isSelected());
             mirrorToggle(menuItem, radioButton);
             target.accept(menuItem);
         } else if (component instanceof JToggleButton toggleButton) {
-            JCheckBoxMenuItem menuItem = new JCheckBoxMenuItem(displayText(toggleButton), toggleButton.getIcon(), toggleButton.isSelected());
+            JCheckBoxMenuItem menuItem = new JCheckBoxMenuItem(displayText(item, toggleButton), toggleButton.getIcon(), toggleButton.isSelected());
             mirrorToggle(menuItem, toggleButton);
             target.accept(menuItem);
         } else if (component instanceof AbstractButton button && hasRows(item.getPopupMenu())) {
-            JMenu subMenu = new JMenu(displayText(button));
+            JMenu subMenu = new JMenu(displayText(item, button));
             subMenu.setIcon(button.getIcon());
             subMenu.setToolTipText(button.getToolTipText());
             copyRows(subMenu::add, item.getPopupMenu());
             target.accept(subMenu);
         } else if (component instanceof AbstractButton button) {
-            JMenuItem menuItem = new JMenuItem(displayText(button), button.getIcon());
+            JMenuItem menuItem = new JMenuItem(displayText(item, button), button.getIcon());
             menuItem.setToolTipText(button.getToolTipText());
             menuItem.setEnabled(button.isEnabled());
             menuItem.addActionListener(e -> button.doClick());
@@ -233,6 +233,21 @@ final class JIPipeDesktopToolBarMenus {
         }
         String tooltip = button.getToolTipText();
         return tooltip != null ? tooltip : "";
+    }
+
+    /**
+     * @return the row text of a mirrored button: the wrapper label of a managed action when
+     * it is non-blank (the live button no longer displays text for icon-only actions), then
+     * the button text, then the tooltip
+     */
+    private static String displayText(JIPipeDesktopToolBar.Item item, AbstractButton button) {
+        if (item instanceof JIPipeDesktopToolBarAction action) {
+            String label = action.getLabel();
+            if (label != null && !label.isBlank()) {
+                return label;
+            }
+        }
+        return displayText(button);
     }
 
     private static boolean hasRows(JPopupMenu popupMenu) {

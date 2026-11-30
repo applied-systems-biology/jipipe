@@ -184,7 +184,8 @@ class JIPipeDesktopToolBarGroupCompositionTest {
         assertEquals(4, table.getItems().size());
 
         // The row holds exactly the four flat buttons: the preview state controls live in
-        // the bottom toolbar and must not return to the row
+        // the bottom toolbar and must not return to the row. The buttons render icon-only;
+        // the label is carried as data on the wrapper.
         List<String> labels = new ArrayList<>();
         for (JIPipeDesktopToolBar.Item value : table.getItems()) {
             assertInstanceOf(JIPipeDesktopToolBarAction.class, value);
@@ -193,7 +194,7 @@ class JIPipeDesktopToolBarGroupCompositionTest {
             Component component = tableAction.getFirstComponent();
             assertInstanceOf(JButton.class, component);
             assertFalse(component instanceof JToggleButton, "the previews toggle belongs in the bottom toolbar");
-            labels.add(((JButton) component).getText());
+            labels.add(tableAction.getLabel());
         }
         assertEquals(List.of("Open as tab", "Filter", "Fit columns", "Compact columns"), labels);
     }

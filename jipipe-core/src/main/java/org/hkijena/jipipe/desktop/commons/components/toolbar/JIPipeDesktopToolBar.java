@@ -57,6 +57,12 @@ public class JIPipeDesktopToolBar extends JPanel {
      */
     private static final int GROUP_SEPARATOR_WIDTH = 1;
 
+    /**
+     * The fixed vertical padding above and below the row (pure gap). Together with the
+     * standard control height it defines the definite height of every toolbar.
+     */
+    private static final int VERTICAL_PADDING = 6;
+
     public enum Mode {
         INLINE, PANEL
     }
@@ -100,7 +106,7 @@ public class JIPipeDesktopToolBar extends JPanel {
         setLayout(new BorderLayout());
         setOpaque(false);
         setBackground(UIManager.getColor("Panel.background"));
-        setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+        setBorder(BorderFactory.createEmptyBorder(VERTICAL_PADDING, 2, VERTICAL_PADDING, 2));
         if (mode == Mode.PANEL) {
             // Panel mode wraps: groups flow onto additional rows instead of clipping at
             // the dock panel's width (no silently hidden operations)
@@ -109,6 +115,23 @@ public class JIPipeDesktopToolBar extends JPanel {
             rowPanel.setLayout(new BoxLayout(rowPanel, BoxLayout.X_AXIS));
         }
         rowPanel.setOpaque(false);
+    }
+
+    /**
+     * Returns the definite preferred size of the toolbar. INLINE mode is one row as tall as
+     * the standard control height plus the vertical padding; PANEL mode is the wrap layout's
+     * preferred height (which grows with the wrapped row count) plus the same padding. Row
+     * height never varies with the content.
+     *
+     * @return the preferred size
+     */
+    @Override
+    public Dimension getPreferredSize() {
+        Dimension preferred = super.getPreferredSize();
+        if (mode == Mode.PANEL) {
+            return new Dimension(preferred.width, rowPanel.getPreferredSize().height + 2 * VERTICAL_PADDING);
+        }
+        return new Dimension(preferred.width, JIPipeDesktopToolBarAction.standardControlHeight() + 2 * VERTICAL_PADDING);
     }
 
     // ==================================================================
@@ -454,6 +477,7 @@ public class JIPipeDesktopToolBar extends JPanel {
                 chevronButton.setText("...");
             }
             chevronButton.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 2));
+            JIPipeDesktopToolBarAction.normalizeHeight(chevronButton);
             JPopupMenu popupMenu = new JPopupMenu();
             popupMenu.addPopupMenuListener(createPopupListener(popupMenu,
                     () -> JIPipeDesktopToolBarMenus.fillDrawer(popupMenu, drawerGroups)));
@@ -719,6 +743,7 @@ public class JIPipeDesktopToolBar extends JPanel {
             }
             button.setToolTipText(label);
             button.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+            JIPipeDesktopToolBarAction.normalizeHeight(button);
             return button;
         }
     }
