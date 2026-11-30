@@ -98,6 +98,7 @@ public class MeasurementDrawerPlugin2D extends MaskDrawerPlugin2D implements Mas
 
     private void initialize() {
         autoMeasureToggle.setSelected(true);
+        autoMeasureToggle.setToolTipText("Determines whether the mask is measured on every change");
     }
 
     @Override

@@ -227,7 +227,9 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     /**
      * Creates a flat indicator: a non-interactive status control (for example Row N/M) that
      * carries text and tooltip but no action. Consumers may attach their own popup to the
-     * live button.
+     * live button. Indicators are status controls, not actions: if a group containing one is
+     * mirrored into a popup, the indicator renders as a clickable row that does nothing, so
+     * do not add indicators to groups that can collapse or appear in the drawer.
      *
      * @param text    the text
      * @param tooltip the tooltip
@@ -240,7 +242,10 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
 
     /**
      * Wraps a live status button (for example the zoom status button) as a managed indicator.
-     * The button keeps its text, tooltip, and popup; the label is read from the control.
+     * The button keeps its text, tooltip, and popup; the label is read from the control. Like
+     * every indicator it is a status display, not an action, so do not add it to groups that
+     * can collapse or appear in the drawer, where it would mirror as a clickable row that
+     * does nothing.
      *
      * @param existing the live status button
      * @return the action item
@@ -316,6 +321,10 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     private static JIPipeDesktopToolBarAction managed(String label, JComponent control) {
         JIPipeDesktopToolBarAction action = new JIPipeDesktopToolBarAction(control);
         action.label = label;
+        // The label doubles as the control's accessible name: wrapping an already managed
+        // control again (a factory product handed into its existing-control factory) reads
+        // the short name back instead of falling to the tooltip sentence
+        control.getAccessibleContext().setAccessibleName(label);
         normalizeHeight(control);
         return action;
     }
@@ -330,12 +339,15 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     private static JIPipeDesktopToolBarAction existingControl(JComponent control) {
         JIPipeDesktopToolBarAction action = new JIPipeDesktopToolBarAction(control);
         action.label = controlLabel(control);
+        control.getAccessibleContext().setAccessibleName(action.label);
         normalizeHeight(control);
         return action;
     }
 
     /**
-     * @return the label of a live control: its text, or its tooltip when the text is blank
+     * @return the label of a live control: its text, then its accessible name when non-blank
+     * (factory products carry their label there, so a re-wrapped icon-only control gets its
+     * short name back instead of its tooltip sentence), then its tooltip
      */
     private static String controlLabel(JComponent control) {
         if (control instanceof AbstractButton button) {
@@ -343,6 +355,10 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
             if (text != null && !text.isBlank()) {
                 return text;
             }
+        }
+        String accessibleName = control.getAccessibleContext().getAccessibleName();
+        if (accessibleName != null && !accessibleName.isBlank()) {
+            return accessibleName;
         }
         return control.getToolTipText();
     }

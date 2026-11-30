@@ -579,8 +579,12 @@ public class JIPipeDesktopToolBar extends JPanel {
             this.components = new ArrayList<>(components);
         }
 
+        /**
+         * @return an unmodifiable view of the item's components; the item itself is the only
+         * entry point for them (it hands them to the toolbar's layouts)
+         */
         public List<Component> getComponents() {
-            return components;
+            return List.copyOf(components);
         }
 
         public Component getFirstComponent() {
