@@ -5,6 +5,7 @@ import org.hkijena.jipipe.api.automation.operations.AutomationOperationUtils;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionParameter;
 import org.hkijena.jipipe.plugins.expressions.TableColumnSourceExpressionParameter;
 import org.hkijena.jipipe.plugins.parameters.api.enums.JIPipeDynamicEnumParameter;
+import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 import org.hkijena.jipipe.plugins.parameters.library.primitives.optional.OptionalIntegerParameter;
 import org.hkijena.jipipe.plugins.parameters.library.primitives.optional.OptionalTextAnnotationNameParameter;
 import org.hkijena.jipipe.plugins.parameters.library.quantities.Quantity;
@@ -245,5 +246,18 @@ class AutomationUtilityHelpersTest {
         assertThrows(IllegalArgumentException.class,
                 () -> JIPipeAutomationAPI.convertParameterValue("not-a-number", OptionalIntegerParameter.class),
                 "a content that the content class refuses must refuse the whole value");
+    }
+
+    @Test
+    void htmlTextParameterTakesFormattedHtml() {
+        String html = "<html><head></head><body><p>A <b>bold</b> summary</p></body></html>";
+        HTMLText converted = (HTMLText) JIPipeAutomationAPI.convertParameterValue(html, HTMLText.class);
+        assertEquals(html, converted.getHtml());
+    }
+
+    @Test
+    void htmlTextParameterWrapsPlainText() {
+        HTMLText converted = (HTMLText) JIPipeAutomationAPI.convertParameterValue("A <b>bold</b> summary", HTMLText.class);
+        assertEquals("<html><head></head><body>A <b>bold</b> summary</body></html>", converted.getHtml());
     }
 }

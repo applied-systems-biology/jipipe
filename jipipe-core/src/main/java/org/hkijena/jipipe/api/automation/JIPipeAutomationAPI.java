@@ -3050,6 +3050,11 @@ public final class JIPipeAutomationAPI {
         if (fieldClass == String.class) {
             return value;
         }
+        if (fieldClass == HTMLText.class) {
+            // Full HTML passes through; plain text is wrapped into a complete
+            // document (the same behavior as every other HTMLText write path)
+            return new HTMLText(value);
+        }
         if (fieldClass == int.class || fieldClass == Integer.class) {
             try {
                 return Integer.parseInt(value.trim());
