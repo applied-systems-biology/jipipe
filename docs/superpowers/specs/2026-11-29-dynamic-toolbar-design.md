@@ -306,6 +306,47 @@ The first by-eye pass on the pilot produced these rulings; they amend everything
   are no Swing structure tests, and the user verifies the rendered row by eye in the running
   app.
 
+### UX rulings round 2 (2026-11-30, work item comment; binding amendments)
+
+Source: the work item comment of 2026-11-30 00:27. These rulings amend everything above. The
+icon-only scope (dock panel toolbars included) was confirmed by the human partner on 2026-11-30.
+
+1. **Managed types only.** Every control on a toolbar is a managed type created through the
+   toolbar API; arbitrary components can no longer be added (the `Item` raw-component
+   constructors become internal, closing that path). The managed set: button, menu button,
+   toggle, check box, icon toggle (existing), plus combo box, indicator (non-interactive
+   status text, e.g. Row N/M), and labelled control (an inline label plus one control, e.g.
+   Size, FPS, Mask color, Highlight color; the label names a control, not an action, so it
+   stays inline). Rendering normalizes all managed controls to one control height (measured,
+   never assumed) and centers them vertically, so the row height is uniform regardless of
+   content. All raw-item call sites (12 today, plus the screenshot test driver) migrate to the
+   managed factories.
+
+2. **Icon-only inline actions, system-wide.** Action buttons render icon-only on every
+   surface, INLINE and PANEL rows alike. Labels appear only in menu mode: the collapsed group
+   button (label plus caret), collapsed-menu popup rows, and drawer rows. The action carries
+   its label as data on the wrapper (the live button no longer displays text); popup
+   mirroring prefers the wrapper label, then button text, then tooltip. An action created
+   without an icon falls back to inline text (safety net; no current call site needs it).
+   Inline menu buttons render icon plus a small caret so their menu nature stays visible.
+   Check boxes keep their inline label (a bare check box is unreadable; the factory currently
+   has no call site).
+
+3. **Menu-only groups.** A group can be marked menu-only: its only row presentation is the
+   collapsed menu button (label plus caret); it never expands, and under width pressure it
+   degrades to the drawer like any other group. PANEL mode renders a menu-only group as the
+   same menu button. The solver receives the flag, starts such groups at COLLAPSED_MENU, and
+   the new transitions are unit-tested with the rest of the pure solver. Applied at migration
+   (product decisions, extendable after an eye pass): the cache browser's Export group
+   (Import cache and Export cache live under the shared Export menu) and every plugin
+   manager's Import/Export group (ROI 2D/3D, Mask, Filaments, Spots, Tracks).
+
+4. **Definite bar height.** Every toolbar has one definite height: the standard control
+   height (measured once from the managed types against the current font and look and feel)
+   plus a fixed vertical padding (a pure gap, not a text-derived size). Row height never
+   varies with content; controls are centered; PANEL mode applies the same standard to every
+   wrapped row.
+
 ## What is left to the builder
 
 - Exact measuring implementation (preferred-size probes versus `FontMetrics`), the resize
