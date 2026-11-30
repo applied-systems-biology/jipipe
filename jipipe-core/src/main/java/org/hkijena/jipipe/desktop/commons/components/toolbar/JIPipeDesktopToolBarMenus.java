@@ -32,6 +32,10 @@ import java.util.function.Consumer;
  * as-is. The toolbar returns the as-is components to their expanded wrappers when the popup
  * closes. The live combo itself is never a child of a popup: its dropdown would float
  * detached from the menu.
+ * <p>
+ * The collapsed popup of a menu-only group flattens an item's popup: an item that owns a
+ * popup menu contributes the rows of that popup directly to the group popup (separators
+ * preserved) instead of a nested submenu, so every action of the group is one level deep.
  */
 final class JIPipeDesktopToolBarMenus {
 
@@ -40,13 +44,15 @@ final class JIPipeDesktopToolBarMenus {
 
     /**
      * Fills the collapsed-menu popup of a group: one row per component of the group's items.
+     * For a menu-only group the rows of an item's popup menu are flattened directly into the
+     * group popup (separators preserved) instead of a nested submenu.
      *
      * @param menu  the popup of the collapsed-menu button
      * @param group the group
      */
     static void fillCollapsedMenu(JPopupMenu menu, JIPipeDesktopToolBar.Group group) {
         menu.removeAll();
-        addGroupRows(menu::add, group);
+        addGroupRows(menu::add, group, group.isMenuOnly());
         if (menu.getComponentCount() == 0) {
             menu.add(disabledItem("No items"));
         }
@@ -66,15 +72,21 @@ final class JIPipeDesktopToolBarMenus {
                 menu.addSeparator();
             }
             menu.add(createSectionHeader(groups.get(i)));
-            addGroupRows(menu::add, groups.get(i));
+            addGroupRows(menu::add, groups.get(i), false);
         }
         if (menu.getComponentCount() == 0) {
             menu.add(disabledItem("No items"));
         }
     }
 
-    private static void addGroupRows(Consumer<Component> target, JIPipeDesktopToolBar.Group group) {
+    private static void addGroupRows(Consumer<Component> target, JIPipeDesktopToolBar.Group group, boolean flat) {
         for (JIPipeDesktopToolBar.Item item : group.getItems()) {
+            if (flat && hasRows(item.getPopupMenu())) {
+                // A menu-only group presents the item's popup rows directly, so the group
+                // popup keeps one level of depth (no nested submenu)
+                copyRows(target, item.getPopupMenu());
+                continue;
+            }
             for (Component component : item.getComponents()) {
                 addMirroredRow(target, item, component);
             }

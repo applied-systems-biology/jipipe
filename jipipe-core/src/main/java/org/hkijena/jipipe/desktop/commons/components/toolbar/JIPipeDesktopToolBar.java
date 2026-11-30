@@ -212,23 +212,27 @@ public class JIPipeDesktopToolBar extends JPanel {
             add(rowPanel, BorderLayout.CENTER);
         }
         if (mode == Mode.PANEL) {
-            // Panel mode never runs the solver: every visible group is laid out expanded,
-            // left to right, wrapping onto additional rows when the row is too narrow
+            // Panel mode never runs the solver: every visible group is laid out left to
+            // right (expanded, or as its collapsed menu button when menu-only), wrapping
+            // onto additional rows when the row is too narrow
             List<Group> visibleGroups = getVisibleGroups();
             // The wrap layout sizes every component at its preferred size, so the
             // separators are measured against the tallest group of the row instead of
             // stretching like they do on the solver's BoxLayout row
+            List<Component> entries = new ArrayList<>(visibleGroups.size());
             int rowHeight = 0;
             for (Group group : visibleGroups) {
-                rowHeight = Math.max(rowHeight, getExpandedWrapper(group).getPreferredSize().height);
+                Component entry = getRowEntry(group);
+                entries.add(entry);
+                rowHeight = Math.max(rowHeight, entry.getPreferredSize().height);
             }
-            for (int i = 0; i < visibleGroups.size(); i++) {
+            for (int i = 0; i < entries.size(); i++) {
                 if (i > 0) {
                     Component separator = createGroupSeparator();
                     separator.setPreferredSize(new Dimension(GROUP_SEPARATOR_WIDTH, rowHeight));
                     rowPanel.add(separator);
                 }
-                rowPanel.add(getExpandedWrapper(visibleGroups.get(i)));
+                rowPanel.add(entries.get(i));
             }
             revalidate();
             repaint();
@@ -269,7 +273,7 @@ public class JIPipeDesktopToolBar extends JPanel {
                 Group group = visibleGroups.get(i);
                 int expandedWidth = getExpandedWrapper(group).getPreferredSize().width + GROUP_SEPARATOR_WIDTH;
                 int collapsedWidth = group.getCollapsedMenuButton().getPreferredSize().width + GROUP_SEPARATOR_WIDTH;
-                degradableGroups.add(new DegradableGroup(group.getTier(), i, expandedWidth, collapsedWidth, false));
+                degradableGroups.add(new DegradableGroup(group.getTier(), i, expandedWidth, collapsedWidth, group.isMenuOnly()));
             }
 
             int availableWidth = getAvailableWidth();
@@ -392,6 +396,15 @@ public class JIPipeDesktopToolBar extends JPanel {
                 wrapper.add(component);
             }
         }
+    }
+
+    /**
+     * Returns the row entry of a group for the PANEL presentation: the expanded wrapper, or
+     * the collapsed menu button for a menu-only group (which is never presented expanded, in
+     * either mode).
+     */
+    private Component getRowEntry(Group group) {
+        return group.isMenuOnly() ? (Component) getCollapsedButton(group) : (Component) getExpandedWrapper(group);
     }
 
     /**
@@ -560,6 +573,7 @@ public class JIPipeDesktopToolBar extends JPanel {
         private final int order;
         private String label;
         private boolean visible = true;
+        private boolean menuOnly;
         private final List<Item> items = new ArrayList<>();
         private JButton collapsedMenuButton;
 
@@ -624,6 +638,26 @@ public class JIPipeDesktopToolBar extends JPanel {
          */
         public void setVisible(boolean visible) {
             this.visible = visible;
+        }
+
+        /**
+         * @return true when this group is menu-only: it is never presented expanded and
+         * degrades to the drawer only. In INLINE mode the group shows the collapsed menu
+         * button regardless of the available width; in PANEL mode the collapsed menu button
+         * replaces the expanded row of items.
+         */
+        public boolean isMenuOnly() {
+            return menuOnly;
+        }
+
+        /**
+         * Sets whether this group is menu-only: it is never presented expanded and degrades
+         * to the drawer only. The change takes effect when the consumer rebuilds the toolbar.
+         *
+         * @param menuOnly the menu-only flag
+         */
+        public void setMenuOnly(boolean menuOnly) {
+            this.menuOnly = menuOnly;
         }
 
         /**
