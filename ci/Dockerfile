@@ -34,10 +34,15 @@ FROM maven:3-eclipse-temurin-21-jammy
 # ldd over the extracted jcef-bundle native libraries on the old image:
 # the list below resolves every "not found" entry.
 #
-# The institute network filters *.ubuntu.com DNS (observed 2026-11-11: even
-# external resolvers such as 8.8.8.8 cannot resolve archive.ubuntu.com, so
-# this is a network-level filter, not a resolver outage). Sources therefore
-# point at an official German mirror that is reachable from the runners.
+# archive.ubuntu.com has recurring upstream outages (several in November
+# 2026, e.g. 2026-11-11 and again 2026-11-30 on a distribution-files job:
+# apt-get update inside a stock ubuntu image died with "At least one
+# invalid signature was encountered" on every noble repository while the
+# mirrors themselves were intermittently broken). The sources therefore
+# point at an official German mirror, and no job installs packages at
+# runtime. (An earlier comment attributed this to an institute network
+# filter on *.ubuntu.com: that diagnosis was wrong, there is no such
+# filter, and the symptom is an upstream archive problem.)
 RUN sed -i 's|http://archive.ubuntu.com/ubuntu/|https://mirror.netcologne.de/ubuntu/|g; s|http://security.ubuntu.com/ubuntu/|https://mirror.netcologne.de/ubuntu/|g' /etc/apt/sources.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
