@@ -250,6 +250,7 @@ public final class UITestScreenshotDriver {
 
         JIPipeDesktopToolBar.Group export = toolBar.getOrCreateGroup("export", "Export", JIPipeDesktopToolBarSolver.Tier.SECONDARY);
         export.setLabel("Import/Export");
+        export.setMenuOnly(true);
         export.addAction(JIPipeDesktopToolBarAction.button("Import cache", "Imports the whole cache from a directory",
                 JIPipe.RESOURCES.getIcon16("actions/document-import.png"), () -> {
                 }));
