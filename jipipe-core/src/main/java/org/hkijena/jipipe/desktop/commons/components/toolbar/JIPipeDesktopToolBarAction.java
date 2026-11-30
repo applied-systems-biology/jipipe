@@ -40,6 +40,10 @@ import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDeskto
  * Action buttons render icon-only on every surface; the label is carried as data on the
  * wrapper ({@link #getLabel()}) and appears only in menu mode (popup rows). An action created
  * with a null icon falls back to inline text.
+ * <p>
+ * The component-taking constructors are package-private: the managed factories above are the
+ * only way to create an action, and every managed control is normalized to the standard
+ * control height, so each toolbar row has a definite height.
  */
 public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
 
@@ -70,16 +74,35 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
         return Integer.compare(aOrder, bOrder);
     }
 
-    public JIPipeDesktopToolBarAction(Component component) {
+    /**
+     * Wraps a single component. Package-private: use the managed factories above, which
+     * normalize the control to the standard control height.
+     *
+     * @param component the component
+     */
+    JIPipeDesktopToolBarAction(Component component) {
         super(component);
     }
 
-    public JIPipeDesktopToolBarAction(Component component, JPopupMenu popupMenu) {
+    /**
+     * Wraps a single component with a popup menu. Package-private: use the managed factories
+     * above, which normalize the control to the standard control height.
+     *
+     * @param component   the component
+     * @param popupMenu   the popup menu
+     */
+    JIPipeDesktopToolBarAction(Component component, JPopupMenu popupMenu) {
         super(component);
         setPopupMenu(popupMenu);
     }
 
-    public JIPipeDesktopToolBarAction(List<Component> components) {
+    /**
+     * Wraps several components. Package-private: use the managed factories above, which
+     * normalize the controls to the standard control height.
+     *
+     * @param components the components
+     */
+    JIPipeDesktopToolBarAction(List<Component> components) {
         super(components);
     }
 

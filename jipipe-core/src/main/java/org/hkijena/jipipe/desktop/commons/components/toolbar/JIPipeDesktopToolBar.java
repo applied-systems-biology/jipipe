@@ -48,6 +48,12 @@ import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDeskto
  *     items are shown, wrapping onto additional rows when the row is too narrow (dock panel
  *     toolbars).</li>
  * </ul>
+ * <p>
+ * The managed types are the only way in: consumers add items exclusively through
+ * {@link Group#addAction(JIPipeDesktopToolBarAction)} with items created by the static factories
+ * of {@link JIPipeDesktopToolBarAction}. Raw component items have no public constructor or
+ * entry point. Every toolbar control is normalized to the standard control height
+ * (measured, never assumed), so each row has a definite height.
  */
 public class JIPipeDesktopToolBar extends JPanel {
 
@@ -555,16 +561,20 @@ public class JIPipeDesktopToolBar extends JPanel {
     /**
      * A single entry of the toolbar: one or more components plus an optional popup menu.
      * The components are instances owned by the consumer and are re-added on rebuild, never cloned.
+     * <p>
+     * The constructors are package-private: outside the toolbar package an item can only be
+     * created by the managed factories of {@link JIPipeDesktopToolBarAction}, so the managed
+     * types are the only way in.
      */
     public static class Item {
         private final List<Component> components;
         private JPopupMenu popupMenu;
 
-        public Item(Component component) {
+        Item(Component component) {
             this.components = new ArrayList<>(List.of(component));
         }
 
-        public Item(List<Component> components) {
+        Item(List<Component> components) {
             this.components = new ArrayList<>(components);
         }
 
@@ -685,11 +695,12 @@ public class JIPipeDesktopToolBar extends JPanel {
         }
 
         /**
-         * Adds items to the group.
+         * Adds items to the group. Package-private: the only public way to add an item is
+         * {@link #addAction(JIPipeDesktopToolBarAction)}.
          *
          * @param items the items
          */
-        public void add(Item... items) {
+        void add(Item... items) {
             this.items.addAll(List.of(items));
         }
 
