@@ -24,8 +24,10 @@ import org.hkijena.jipipe.api.metadata.JIPipeAuthorMetadata;
 import org.hkijena.jipipe.api.nodes.JIPipeAlgorithm;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterAccess;
+import org.hkijena.jipipe.api.parameters.JIPipeParameterCollection;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterTree;
 import org.hkijena.jipipe.api.project.JIPipeProjectRunSetsConfiguration;
+import org.hkijena.jipipe.api.project.JIPipeProjectMetadata;
 import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAIAssistantPanel;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.scijava.Disposable;
@@ -93,6 +95,14 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
     private JIPipeDesktopAIAssistantPanel aiAssistantPanel;
     /** Whether {@link #dispose()} already ran (it is idempotent). */
     private boolean disposed;
+    /**
+     * Refreshes this overview when the project metadata changes outside this
+     * panel's own edit dialogs (feature #1416): the automation layer's
+     * set_project_metadata, the auto-save author merge, or a commit through the
+     * project settings sheet (reflection parameter access). A named object so
+     * {@link #dispose()} can unsubscribe both emitters.
+     */
+    private final ProjectMetadataReloadListener metadataReloadListener = new ProjectMetadataReloadListener();
 
     private final JIPipeDesktopFormPanel centerPanel;
     private final JTextPane descriptionReader;
@@ -124,6 +134,9 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
         // Run sets
         runSetsEditor = new JIPipeDesktopRunSetsListEditor(workbench);
         workbench.getProject().getRunSetsConfiguration().getModifiedEventEmitter().subscribe(this);
+        // Project metadata changes (feature #1416)
+        getProject().getMetadata().getMetadataChangedEventEmitter().subscribe(metadataReloadListener);
+        getProject().getMetadata().getParameterChangedEventEmitter().subscribe(metadataReloadListener);
 
         // Description
         descriptionReader = new JTextPane();
@@ -159,12 +172,33 @@ public class JIPipeDesktopProjectOverviewUI extends JIPipeDesktopProjectWorkbenc
             return;
         }
         disposed = true;
+        getProject().getMetadata().getMetadataChangedEventEmitter().unsubscribe(metadataReloadListener);
+        getProject().getMetadata().getParameterChangedEventEmitter().unsubscribe(metadataReloadListener);
         if (aiAssistantPanel != null) {
             aiAssistantPanel.dispose();
             aiAssistantPanel = null;
         }
         JIPipeQueuedRunnableExecutor.getInstance().getFinishedEventEmitter().unsubscribe(this);
         JIPipeQueuedRunnableExecutor.getInstance().getInterruptedEventEmitter().unsubscribe(this);
+    }
+
+    /**
+     * The metadata reload listener of this overview (feature #1416): refreshes
+     * the whole panel when the project metadata changes outside this panel's
+     * own edit dialogs. Runs on the emitter's thread; the refresh hops to the
+     * EDT.
+     */
+    private class ProjectMetadataReloadListener implements JIPipeProjectMetadata.MetadataChangedEventListener,
+            JIPipeParameterCollection.ParameterChangedEventListener {
+        @Override
+        public void onMetadataChanged(JIPipeProjectMetadata.MetadataChangedEvent event) {
+            SwingUtilities.invokeLater(JIPipeDesktopProjectOverviewUI.this::refreshAll);
+        }
+
+        @Override
+        public void onParameterChanged(JIPipeParameterCollection.ParameterChangedEvent event) {
+            SwingUtilities.invokeLater(JIPipeDesktopProjectOverviewUI.this::refreshAll);
+        }
     }
 
     public JIPipeDesktopDockPanel getDockPanel() {

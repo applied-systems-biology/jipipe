@@ -341,6 +341,11 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
         // commit cannot touch the publish button from a worker thread.
         project.getMetadata().getParameterChangedEventEmitter().subscribeLambda((emitter, event) -> SwingUtilities.invokeLater(this::updatePublishFairBadge));
         project.getMetadata().getAuthorsChangedEventEmitter().subscribeLambda((emitter, event) -> SwingUtilities.invokeLater(this::updatePublishFairBadge));
+        // Any actual metadata change (feature #1416: the automation layer's
+        // set_project_metadata, or the auto-save author merge) marks the project
+        // modified - the graph-changed watchers below are the equivalent for
+        // graph writes
+        project.getMetadata().getMetadataChangedEventEmitter().subscribeLambda((emitter, event) -> SwingUtilities.invokeLater(() -> setProjectModified(true)));
         updatePublishFairBadge();
 
         project.getCompartmentRemovedEventEmitter().subscribe(this);
