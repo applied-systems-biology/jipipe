@@ -65,7 +65,7 @@ public class JIPipeDesktopToolBar extends JPanel {
     static final int SEPARATOR_MARGIN = 5;
 
     /**
-     * The width of the group separator in front of every row entry: the 1 px line plus the
+     * The width of the group separator between row entries: the 1 px line plus the
      * mockup's margin on both sides. Folded into the measured group widths so the solver's
      * total matches the composed row. Package-private: the presentation test pins the
      * solver-budget/separator coupling through it.
@@ -303,9 +303,9 @@ public class JIPipeDesktopToolBar extends JPanel {
 
             List<Group> visibleGroups = getVisibleGroups();
 
-            // Measure both presentations of every visible group. The separator in front of
-            // every row entry (pure gap) is folded into the measured width so the solver's
-            // total matches the composed row.
+            // Measure both presentations of every visible group. The separator line plus
+            // its mockup margins (between row entries) is folded into the measured width
+            // so the solver's total matches the composed row.
             List<DegradableGroup> degradableGroups = new ArrayList<>();
             for (int i = 0; i < visibleGroups.size(); i++) {
                 Group group = visibleGroups.get(i);
@@ -562,7 +562,7 @@ public class JIPipeDesktopToolBar extends JPanel {
     }
 
     /**
-     * Creates the group separator in front of every row entry: the 1 px vertical line (the
+     * Creates the group separator between row entries: the 1 px vertical line (the
      * theme's control border color) inset by the mockup's 5 px horizontal margin and a 4 px
      * vertical inset, as a deterministic panel with a fixed width of
      * {@link #GROUP_SEPARATOR_WIDTH}. The maximum height is unbounded so the INLINE BoxLayout
