@@ -47,8 +47,9 @@ import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDeskto
  *     icon-only and is only visible while at least one group is in the drawer; the drawer count
  *     lives in its tooltip.</li>
  *     <li>{@link Mode#PANEL}: the solver never runs. Groups are laid out left to right and all
- *     items are shown, wrapping onto additional rows when the row is too narrow (dock panel
- *     toolbars).</li>
+ *     items are shown, wrapping onto additional rows when the row is too narrow (for hosts
+ *     that prefer wrapping over collapsing; since round-5 ruling 2 no dock panel toolbar
+ *     uses this mode).</li>
  * </ul>
  * <p>
  * The visual presentation is a {@link JIPipeDesktopToolBarDesign} chosen per host and
@@ -538,7 +539,15 @@ public class JIPipeDesktopToolBar extends JPanel {
                         if (rowPanel.getComponentCount() > 0) {
                             rowPanel.add(design.createGroupSpacing(this));
                         }
-                        rowPanel.add(getCollapsedButton(group));
+                        // The display button is a fresh instance per pass (the measurement
+                        // button is the one cached in the group), so the design decorates
+                        // it here: the island chip around the collapsed presentation, the
+                        // flat design a no-op. Without this the island row would render
+                        // collapsed groups bare, and the solver budget (the cached button's
+                        // chipped width) would no longer match the composed row
+                        JButton collapsedEntry = getCollapsedButton(group);
+                        design.decorateGroupEntry(this, collapsedEntry);
+                        rowPanel.add(collapsedEntry);
                     }
                     case DRAWER -> {
                     }

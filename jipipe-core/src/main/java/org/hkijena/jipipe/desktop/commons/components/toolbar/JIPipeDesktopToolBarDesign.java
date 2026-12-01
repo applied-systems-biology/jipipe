@@ -153,6 +153,13 @@ public interface JIPipeDesktopToolBarDesign {
         static final int BORDER = 1;
 
         /**
+         * The chip border's corner size (arc 5, the control border's rounded line). Shared
+         * by the chip border and {@link #CHIP_INSET}, so the inset tracks the chip geometry
+         * by construction
+         */
+        static final int CORNER_SIZE = 5;
+
+        /**
          * The chip's inner padding (pure gap)
          */
         static final int INNER_PADDING = 3;
@@ -164,7 +171,7 @@ public interface JIPipeDesktopToolBarDesign {
          * ({@link #chipInset()}) sources the per-side inset from this value, so the row
          * height always matches the border's real geometry
          */
-        static final int CHIP_INSET = Math.max(BORDER, 5);
+        static final int CHIP_INSET = Math.max(BORDER, CORNER_SIZE);
 
         /**
          * The gap between chips: the island's inter-group spacing (the flat 11 px separator's
@@ -222,33 +229,40 @@ public interface JIPipeDesktopToolBarDesign {
         public void decorateGroupEntry(JIPipeDesktopToolBar toolBar, Component entry) {
             if (entry instanceof JPanel panel) {
                 // The expanded wrapper: a chip around the group's items. The zoom control
-                // hosted directly in this island group sheds its own control border: the chip
-                // is the border there (the component's default border is untouched for every
-                // other host; no zoom control instance is shared between toolbars)
+                // hosted directly in this island group sheds its own control border and its
+                // opaque background: the chip is the border there, and the control's plain
+                // white panel background would otherwise show inside the chip (the mockup
+                // shows a uniform chip interior). The component's default border and
+                // background are untouched for every other host; the sharing constraint is
+                // the border's: no zoom control instance is shared between toolbars, so
+                // each adoption site constructs its own
                 for (Component child : panel.getComponents()) {
                     if (child instanceof JIPipeDesktopZoomControlUI zoomControl) {
                         zoomControl.setBorder(null);
+                        zoomControl.setOpaque(false);
                     }
                 }
             }
             // The chip is the group's own border, not a wrapper: both presentations (the
-            // expanded wrapper and the collapsed menu button) are the row entries. The chip
-            // replaces the entry's previous border on every decoration, so the cached
-            // expanded wrapper (re-decorated on every layout pass) does not stack a chip
-            // around the chip, and the collapsed button's own 3 px border is replaced by the
-            // chip's inner padding (the mockup chip: border plus padding, no double padding)
+            // expanded wrapper and the collapsed menu button, cached or fresh) are the row
+            // entries. The chip replaces the entry's previous border on every decoration,
+            // so the cached expanded wrapper (re-decorated on every layout pass) does not
+            // stack a chip around the chip, and the collapsed button's own 3 px border is
+            // replaced by the chip's inner padding (the mockup chip: border plus padding,
+            // no double padding)
             if (entry instanceof JComponent component) {
                 component.setBorder(createChipBorder());
             }
         }
 
         /**
-         * @return the chip border: a 1 px rounded line in the theme border color (arc 5, the
-         * control border's rounded line) plus the 3 px inner padding
+         * @return the chip border: a 1 px rounded line in the theme border color (arc
+         * {@value #CORNER_SIZE}, the control border's rounded line) plus the 3 px inner
+         * padding
          */
         private Border createChipBorder() {
             return BorderFactory.createCompoundBorder(
-                    new RoundedLineBorder(ThemeUtils.getCurrentStyle().getBorderColor(), BORDER, 5),
+                    new RoundedLineBorder(ThemeUtils.getCurrentStyle().getBorderColor(), BORDER, CORNER_SIZE),
                     BorderFactory.createEmptyBorder(INNER_PADDING, INNER_PADDING, INNER_PADDING, INNER_PADDING));
         }
     }
