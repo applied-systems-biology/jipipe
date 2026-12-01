@@ -42,8 +42,9 @@ import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDeskto
  * <ul>
  *     <li>{@link Mode#INLINE}: the row degrades. {@code EXPANDED} groups show their items,
  *     {@code COLLAPSED_MENU} groups show one labelled menu button, and {@code DRAWER} groups are
- *     not on the row at all; they are listed in the chevron's drawer popup. The chevron is only
- *     visible while at least one group is in the drawer and shows the drawer count.</li>
+ *     not on the row at all; they are listed in the chevron's drawer popup. The chevron renders
+ *     icon-only and is only visible while at least one group is in the drawer; the drawer count
+ *     lives in its tooltip.</li>
  *     <li>{@link Mode#PANEL}: the solver never runs. Groups are laid out left to right and all
  *     items are shown, wrapping onto additional rows when the row is too narrow (dock panel
  *     toolbars).</li>
@@ -310,13 +311,13 @@ public class JIPipeDesktopToolBar extends JPanel {
             JIPipeDesktopToolBarSolver.solve(availableWidth, degradableGroups, states);
             List<Group> newDrawerGroups = collectDrawerGroups(visibleGroups, states);
 
-            // The solver reserves a fixed gap for the chevron; the real chevron (icon plus
-            // drawer count) can be wider. Tighten the available width by the difference and
-            // re-solve until the budget is stable. A narrower budget never reduces the drawer
-            // count, so the loop terminates once the badge width stops growing.
+            // The chevron renders icon-only at a pinned 25x25 width (the drawer count lives
+            // in its tooltip, not on the row). The solver reserves a fixed gap for it
+            // (chevronWidth()); the compensation pass tightens the budget by the chevron's
+            // surplus over that gap and re-solves, so the pinned chevron always fits. The
+            // surplus is constant, so the pass converges in two rounds.
             int extra = 0;
             for (int pass = 0; pass < 8 && !newDrawerGroups.isEmpty(); ++pass) {
-                setChevronCount(newDrawerGroups.size());
                 int required = Math.max(0, getChevronButton().getPreferredSize().width - chevronWidth());
                 if (required == extra) {
                     break;
@@ -351,11 +352,12 @@ public class JIPipeDesktopToolBar extends JPanel {
                     }
                 }
             }
-            // Attach the chevron to the row when at least one group is in the drawer. The
-            // 2 px gap in front of it is part of the button's border, so the measured width
-            // covers the whole footprint.
+            // Attach the chevron to the row when at least one group is in the drawer. It
+            // joins the row like any other 25x25 flat button with a uniform 3 px border, so
+            // the measured width covers the whole footprint.
             boolean showChevron = !drawerGroups.isEmpty();
             if (showChevron) {
+                setChevronCount(drawerGroups.size());
                 rowPanel.add(getChevronButton());
             }
             getChevronButton().setVisible(showChevron);
@@ -541,10 +543,14 @@ public class JIPipeDesktopToolBar extends JPanel {
         }
     }
 
+    /**
+     * Updates the chevron's drawer-count tooltip. The chevron itself renders icon-only: the
+     * count is not on the row (the pinned 25x25 width would clip it), it is in the tooltip.
+     *
+     * @param count the number of groups in the drawer
+     */
     private void setChevronCount(int count) {
-        JButton button = getChevronButton();
-        button.setText(String.valueOf(count));
-        button.setToolTipText(String.format("%d more group(s)", count));
+        getChevronButton().setToolTipText(String.format("%d more group(s)", count));
     }
 
     private Component createGroupSeparator() {
