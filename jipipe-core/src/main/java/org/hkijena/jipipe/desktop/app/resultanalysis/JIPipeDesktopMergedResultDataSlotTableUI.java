@@ -196,7 +196,7 @@ public class JIPipeDesktopMergedResultDataSlotTableUI extends JIPipeDesktopProje
                     JIPipeGeneralDataApplicationSettings.getInstance().setGenerateResultPreviews(toggle.isSelected());
                     reloadTable();
                 }));
-        tableGroup.addAction(JIPipeDesktopToolBarAction.labeledControl("Size", new JIPipeDesktopDataPreviewControlUI()));
+        tableGroup.addAction(JIPipeDesktopToolBarAction.zoomControl(new JIPipeDesktopDataPreviewControlUI()));
 
         JIPipeDesktopDataTableToolBarGroups.buildExportMenu(toolBar, this::createExportMenuItems);
     }

@@ -57,6 +57,7 @@ import org.hkijena.jipipe.desktop.app.shortcuts.JIPipeDesktopShortcutDispatcher;
 import org.hkijena.jipipe.desktop.app.shortcuts.ShortcutScope;
 import org.hkijena.jipipe.desktop.commons.components.icons.SolidColorIcon;
 import org.hkijena.jipipe.desktop.commons.components.renderers.JIPipeDesktopGenericListCellRenderer;
+import org.hkijena.jipipe.desktop.commons.components.zoom.JIPipeDesktopZoomControlUI;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.canvasnotes.tools.ArrowNoteGraphNodeTool;
 import org.hkijena.jipipe.plugins.canvasnotes.tools.EditNotesGraphNodeTool;
@@ -902,57 +903,83 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
 
     private void initializeCommonToolbarZoom() {
 
-        JPanel zoomPanel = new JPanel(new BorderLayout());
-        zoomPanel.setBorder(UIUtils.createControlBorder());
-        zoomPanel.setPreferredSize(new Dimension(100, 32));
-        zoomPanel.setMaximumSize(new Dimension(100, 32));
+        JIPipeDesktopZoomControlUI zoomControl = new JIPipeDesktopZoomControlUI(new GraphCanvasZoomBinding());
+        toolBar.add(zoomControl);
+    }
 
-        JButton zoomOutButton = new JButton(JIPipe.RESOURCES.getIcon16("actions/square-minus.png"));
-        UIUtils.makeButtonFlat25x25(zoomOutButton);
-        zoomOutButton.setToolTipText(TooltipUtils.createTooltipWithShortcutText("Zoom out", null, shortcutVariantsText(JIPipeShortcutActions.EDITOR_ZOOM_OUT.id())));
-        zoomOutButton.addActionListener(e -> canvasUI.zoomOut());
-        zoomPanel.add(zoomOutButton, BorderLayout.WEST);
+    /**
+     * The binding of the common toolbar's zoom control: delegates to the graph canvas UI and
+     * carries the canvas zoom menu rows and the shortcut-aware button tooltips.
+     */
+    private class GraphCanvasZoomBinding implements JIPipeDesktopZoomControlUI.Binding {
 
-        JButton zoomButton = new JButton((int) (canvasUI.getZoom() * 100) + "%");
-        zoomButton.setToolTipText(TooltipUtils.createTooltipWithShortcutText("Change zoom", "Reset zoom", shortcutVariantsText(JIPipeShortcutActions.EDITOR_ZOOM_RESET.id())));
-        canvasUI.getZoomChangedEventEmitter().subscribeLambda((emitter, event) -> {
-            zoomButton.setText((int) (canvasUI.getZoom() * 100) + "%");
-        });
-        zoomButton.setBorder(null);
-        JPopupMenu zoomMenu = UIUtils.addPopupMenuToButton(zoomButton);
-        for (double zoom = 0.1; zoom <= 3; zoom += 0.25) {
-            JMenuItem changeZoomItem = new JMenuItem((int) (zoom * 100) + "%", JIPipe.RESOURCES.getIcon16("actions/zoom.png"));
-            double finalZoom = zoom;
-            changeZoomItem.addActionListener(e -> canvasUI.setZoom(finalZoom));
-            zoomMenu.add(changeZoomItem);
+        @Override
+        public double getZoom() {
+            return canvasUI.getZoom();
         }
-        zoomMenu.addSeparator();
-        zoomMenu.add(UIUtils.createMenuItem("Reset zoom", "Resets the zoom to 100%",
-                JIPipe.RESOURCES.getIcon16("actions/edit-reset.png"), () -> canvasUI.setZoom(1)));
-        JMenuItem changeZoomToItem = new JMenuItem("Set zoom value ...");
-        changeZoomToItem.addActionListener(e -> {
-            // String input (not inputInteger): the value carries a "%" suffix
-            JIPipeDesktopDialogs.inputText(this, "Input", "Please enter a new zoom value (in %)", (int) (canvasUI.getZoom() * 100) + "%")
-                    .ifPresent(zoomInput -> {
-                        String percentageString = zoomInput.replace("%", "");
-                        try {
-                            int percentage = Integer.parseInt(percentageString);
-                            canvasUI.setZoom(percentage / 100.0);
-                        } catch (NumberFormatException ex) {
-                            ex.printStackTrace();
-                        }
-                    });
-        });
-        zoomMenu.add(changeZoomToItem);
-        zoomPanel.add(zoomButton, BorderLayout.CENTER);
 
-        JButton zoomInButton = new JButton(JIPipe.RESOURCES.getIcon16("actions/square-plus.png"));
-        UIUtils.makeButtonFlat25x25(zoomInButton);
-        zoomInButton.setToolTipText(TooltipUtils.createTooltipWithShortcutText("Zoom in", null, shortcutVariantsText(JIPipeShortcutActions.EDITOR_ZOOM_IN.id())));
-        zoomInButton.addActionListener(e -> canvasUI.zoomIn());
-        zoomPanel.add(zoomInButton, BorderLayout.EAST);
+        @Override
+        public void setZoom(double zoom) {
+            canvasUI.setZoom(zoom);
+        }
 
-        toolBar.add(zoomPanel);
+        @Override
+        public void zoomIn() {
+            canvasUI.zoomIn();
+        }
+
+        @Override
+        public void zoomOut() {
+            canvasUI.zoomOut();
+        }
+
+        @Override
+        public String getStatusText() {
+            return (int) (canvasUI.getZoom() * 100) + "%";
+        }
+
+        @Override
+        public void populateMenu(JPopupMenu menu) {
+            for (double zoom = 0.1; zoom <= 3; zoom += 0.25) {
+                JMenuItem changeZoomItem = new JMenuItem((int) (zoom * 100) + "%", JIPipe.RESOURCES.getIcon16("actions/zoom.png"));
+                double finalZoom = zoom;
+                changeZoomItem.addActionListener(e -> canvasUI.setZoom(finalZoom));
+                menu.add(changeZoomItem);
+            }
+            menu.addSeparator();
+            menu.add(UIUtils.createMenuItem("Reset zoom", "Resets the zoom to 100%",
+                    JIPipe.RESOURCES.getIcon16("actions/edit-reset.png"), () -> canvasUI.setZoom(1)));
+            JMenuItem changeZoomToItem = new JMenuItem("Set zoom value ...");
+            changeZoomToItem.addActionListener(e -> {
+                // String input (not inputInteger): the value carries a "%" suffix
+                JIPipeDesktopDialogs.inputText(JIPipeDesktopGraphEditorUI.this, "Input", "Please enter a new zoom value (in %)", (int) (canvasUI.getZoom() * 100) + "%")
+                        .ifPresent(zoomInput -> {
+                            String percentageString = zoomInput.replace("%", "");
+                            try {
+                                int percentage = Integer.parseInt(percentageString);
+                                canvasUI.setZoom(percentage / 100.0);
+                            } catch (NumberFormatException ex) {
+                                ex.printStackTrace();
+                            }
+                        });
+            });
+            menu.add(changeZoomToItem);
+        }
+
+        @Override
+        public String getZoomInTooltip() {
+            return TooltipUtils.createTooltipWithShortcutText("Zoom in", null, shortcutVariantsText(JIPipeShortcutActions.EDITOR_ZOOM_IN.id()));
+        }
+
+        @Override
+        public String getZoomOutTooltip() {
+            return TooltipUtils.createTooltipWithShortcutText("Zoom out", null, shortcutVariantsText(JIPipeShortcutActions.EDITOR_ZOOM_OUT.id()));
+        }
+
+        @Override
+        public void addZoomChangedListener(Runnable listener) {
+            canvasUI.getZoomChangedEventEmitter().subscribeLambda((emitter, event) -> listener.run());
+        }
     }
 
     private void initializeEditingToolbar(Class<? extends JIPipeDesktopGraphEditorTool> baseClass) {

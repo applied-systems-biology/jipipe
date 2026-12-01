@@ -32,6 +32,7 @@ import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPan
 import org.hkijena.jipipe.desktop.commons.components.textfield.JIPipeDesktopPathEditorComponent;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
+import org.hkijena.jipipe.desktop.commons.components.zoom.JIPipeDesktopZoomControlUI;
 import org.hkijena.jipipe.desktop.commons.dialogs.Button;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.imagejdatatypes.datatypes.ImagePlusData;
@@ -73,7 +74,6 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
 
     public static final String DOCK_PANEL_PREFIX = "LEGACY_IMAGE_VIEWER2D_";
     private final JIPipeDesktopLegacyImageViewer imageViewer;
-    private final JButton zoomStatusButton = createZoomStatusButton();
     private final LegacyImageViewer2DUIApplicationSettings settings;
     private final JLabel stackSliderLabel = new JLabel("Slice (Z)");
     private final JLabel channelSliderLabel = new JLabel("Channel (C)");
@@ -99,6 +99,7 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
     private ImageCanvas exportDummyCanvas;
     private ImageProcessor currentSlice;
     private ImageViewerPanelCanvas2D canvas;
+    private JIPipeDesktopZoomControlUI zoomControl;
     private JIPipeDesktopFormPanel bottomPanel;
     private long lastTimeZoomed;
     private boolean isUpdatingSliders = false;
@@ -121,7 +122,6 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
         }
         exportDisplayedScaleToggle.setSelected(settings.isExportAsDisplayed());
         initialize();
-        updateZoomStatus();
     }
 
     private static void incrementSlider(JSlider slider) {
@@ -138,20 +138,6 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
         if (newIndex < 1)
             newIndex += maximum;
         slider.setValue(newIndex);
-    }
-
-    /**
-     * The zoom status button: shows the current zoom and opens the zoom menu
-     */
-    private static JButton createZoomStatusButton() {
-        JButton button = new JButton();
-        button.setOpaque(false);
-        button.setToolTipText("The status of the zoom");
-        button.setText("100%");
-        button.setIcon(JIPipe.RESOURCES.getIcon16("actions/transform-move-vertical.png"));
-        button.setHorizontalAlignment(SwingConstants.LEFT);
-        button.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
-        return button;
     }
 
     /**
@@ -260,7 +246,7 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
         initializeAnimationControls();
         add(viewerPanel, BorderLayout.CENTER);
 
-        createZoomMenu(zoomStatusButton);
+        zoomControl = new JIPipeDesktopZoomControlUI(new ZoomControlBinding());
     }
 
     public boolean isComposite() {
@@ -404,40 +390,72 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
         view.addAction(JIPipeDesktopToolBarAction.button("Fit", "Fits the image into the view", JIPipe.RESOURCES.getIcon16("actions/zoom-select-fit.png"), this::fitImageToScreen));
         view.addAction(JIPipeDesktopToolBarAction.button("Center", "Centers the image into the view", JIPipe.RESOURCES.getIcon16("actions/zoom-center-page.png"), () -> canvas.centerImage()));
 
-        // Zoom buttons
-        view.addAction(JIPipeDesktopToolBarAction.button("Zoom in", "Increases the zoom", JIPipe.RESOURCES.getIcon16("actions/magnifying-glass-plus.png"), this::increaseZoom));
-        view.addAction(JIPipeDesktopToolBarAction.indicator(zoomStatusButton));
-        view.addAction(JIPipeDesktopToolBarAction.button("Zoom out", "Decreases the zoom", JIPipe.RESOURCES.getIcon16("actions/magnifying-glass-minus.png"), this::decreaseZoom));
+        // Zoom control
+        view.addAction(JIPipeDesktopToolBarAction.zoomControl(zoomControl));
     }
 
-    private void createZoomMenu(JButton button) {
-        JPopupMenu zoomMenu = UIUtils.addPopupMenuToButton(button);
-        for (double zoom = 0.5; zoom <= 2; zoom += 0.25) {
-            JMenuItem changeZoomItem = new JMenuItem((int) (zoom * 100) + "%", JIPipe.RESOURCES.getIcon16("actions/zoom.png"));
-            double finalZoom = zoom;
-            changeZoomItem.addActionListener(e -> {
-                canvas.setZoom(finalZoom);
-                updateZoomStatus();
-            });
-            zoomMenu.add(changeZoomItem);
+    /**
+     * The binding of the view group's zoom control: reads and writes the canvas zoom,
+     * steps it with the viewer's dynamic-speed zoom methods, and carries the viewer's
+     * zoom menu rows.
+     */
+    private class ZoomControlBinding implements JIPipeDesktopZoomControlUI.Binding {
+
+        @Override
+        public double getZoom() {
+            return canvas.getZoom();
         }
-        zoomMenu.addSeparator();
-        JMenuItem changeZoomToItem = new JMenuItem("Set zoom value ...");
-        changeZoomToItem.addActionListener(e -> {
-            // String input (not inputInteger): the value carries a "%" suffix
-            JIPipeDesktopDialogs.inputText(this, "Input", "Please enter a new zoom value (in %)", (int) (canvas.getZoom() * 100) + "%")
-                    .ifPresent(zoomInput -> {
-                        String percentageString = zoomInput.replace("%", "");
-                        try {
-                            int percentage = Integer.parseInt(percentageString);
-                            canvas.setZoom(percentage / 100.0);
-                            updateZoomStatus();
-                        } catch (NumberFormatException ex) {
-                            ex.printStackTrace();
-                        }
-                    });
-        });
-        zoomMenu.add(changeZoomToItem);
+
+        @Override
+        public void setZoom(double zoom) {
+            canvas.setZoom(zoom);
+        }
+
+        @Override
+        public void zoomIn() {
+            increaseZoom();
+        }
+
+        @Override
+        public void zoomOut() {
+            decreaseZoom();
+        }
+
+        @Override
+        public String getStatusText() {
+            return (int) Math.round(canvas.getZoom() * 100) + "%";
+        }
+
+        @Override
+        public void populateMenu(JPopupMenu menu) {
+            for (double zoom = 0.5; zoom <= 2; zoom += 0.25) {
+                JMenuItem changeZoomItem = new JMenuItem((int) (zoom * 100) + "%", JIPipe.RESOURCES.getIcon16("actions/zoom.png"));
+                double finalZoom = zoom;
+                changeZoomItem.addActionListener(e -> canvas.setZoom(finalZoom));
+                menu.add(changeZoomItem);
+            }
+            menu.addSeparator();
+            JMenuItem changeZoomToItem = new JMenuItem("Set zoom value ...");
+            changeZoomToItem.addActionListener(e -> {
+                // String input (not inputInteger): the value carries a "%" suffix
+                JIPipeDesktopDialogs.inputText(JIPipeDesktopLegacyImageViewerPanel2D.this, "Input", "Please enter a new zoom value (in %)", (int) (canvas.getZoom() * 100) + "%")
+                        .ifPresent(zoomInput -> {
+                            String percentageString = zoomInput.replace("%", "");
+                            try {
+                                int percentage = Integer.parseInt(percentageString);
+                                canvas.setZoom(percentage / 100.0);
+                            } catch (NumberFormatException ex) {
+                                ex.printStackTrace();
+                            }
+                        });
+            });
+            menu.add(changeZoomToItem);
+        }
+
+        @Override
+        public void addZoomChangedListener(Runnable listener) {
+            canvas.getZoomChangedEventEmitter().subscribeLambda((emitter, event) -> listener.run());
+        }
     }
 
     private void buildExportToolBarGroup(JIPipeDesktopToolBar toolBar) {
@@ -713,10 +731,6 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
         }
     }
 
-    private void updateZoomStatus() {
-        zoomStatusButton.setText((int) Math.round(canvas.getZoom() * 100) + "%");
-    }
-
     /**
      * A dummy {@link ImageCanvas} that is needed by some visualization algorithms for magnification
      * It is updated by {@link ImageViewerPanelCanvas2D}
@@ -757,13 +771,11 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
     private void increaseZoom() {
         double modifier = calculateZoomModifier(1);
         canvas.setZoom(canvas.getZoom() * modifier);
-        updateZoomStatus();
     }
 
     private void decreaseZoom() {
         double modifier = calculateZoomModifier(-1);
         canvas.setZoom(canvas.getZoom() * modifier);
-        updateZoomStatus();
     }
 
     private void refreshSliders() {
@@ -1047,7 +1059,6 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
             double zoomy = canvasScrollPane.getViewport().getHeight() / (1.0 * image.getHeight());
             canvas.setZoom(Math.min(zoomx, zoomy));
             canvas.centerImage();
-            updateZoomStatus();
         }
     }
 

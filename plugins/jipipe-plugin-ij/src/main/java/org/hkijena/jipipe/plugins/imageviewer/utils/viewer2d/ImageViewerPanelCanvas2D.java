@@ -34,6 +34,7 @@ import java.awt.image.BufferedImageOp;
 public class ImageViewerPanelCanvas2D extends JPanel implements MouseListener, MouseMotionListener {
     private final JIPipeDesktopLegacyImageViewerPanel2D imageViewerPanel;
     private final ToolChangedEventEmitter toolChangedEventEmitter = new ToolChangedEventEmitter();
+    private final ZoomChangedEventEmitter zoomChangedEventEmitter = new ZoomChangedEventEmitter();
     private final PixelHoverEventEmitter pixelHoverEventEmitter = new PixelHoverEventEmitter();
     private final MouseClickedEventEmitter mouseClickedEventEmitter = new MouseClickedEventEmitter();
     private final MouseDraggedEventEmitter mouseDraggedEventEmitter = new MouseDraggedEventEmitter();
@@ -91,6 +92,10 @@ public class ImageViewerPanelCanvas2D extends JPanel implements MouseListener, M
 
     public ToolChangedEventEmitter getToolChangedEventEmitter() {
         return toolChangedEventEmitter;
+    }
+
+    public ZoomChangedEventEmitter getZoomChangedEventEmitter() {
+        return zoomChangedEventEmitter;
     }
 
     public PixelHoverEventEmitter getPixelHoverEventEmitter() {
@@ -234,6 +239,7 @@ public class ImageViewerPanelCanvas2D extends JPanel implements MouseListener, M
         repaint(50);
 
         moveBackIntoViewIfOutside();
+        zoomChangedEventEmitter.emit(new ZoomChangedEvent(this));
     }
 
     @Override
@@ -667,6 +673,31 @@ public class ImageViewerPanelCanvas2D extends JPanel implements MouseListener, M
         @Override
         protected void call(ToolChangedEventListener toolChangedEventListener, ToolChangedEvent event) {
             toolChangedEventListener.onImageViewerCanvasToolChanged(event);
+        }
+    }
+
+    public interface ZoomChangedEventListener {
+        void onImageViewerCanvasZoomChanged(ZoomChangedEvent zoomChangedEvent);
+    }
+
+    public static class ZoomChangedEvent extends AbstractJIPipeEvent {
+        private final ImageViewerPanelCanvas2D canvas;
+
+        public ZoomChangedEvent(ImageViewerPanelCanvas2D canvas) {
+            super(canvas);
+            this.canvas = canvas;
+        }
+
+        public ImageViewerPanelCanvas2D getCanvas() {
+            return canvas;
+        }
+    }
+
+    public static class ZoomChangedEventEmitter extends JIPipeEventEmitter<ZoomChangedEvent, ZoomChangedEventListener> {
+
+        @Override
+        protected void call(ZoomChangedEventListener zoomChangedEventListener, ZoomChangedEvent event) {
+            zoomChangedEventListener.onImageViewerCanvasZoomChanged(event);
         }
     }
 }

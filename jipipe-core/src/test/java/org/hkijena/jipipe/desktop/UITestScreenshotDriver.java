@@ -731,7 +731,7 @@ public final class UITestScreenshotDriver {
                 JIPipe.RESOURCES.getIcon16("actions/zoom.png"),
                 JIPipeGeneralDataApplicationSettings.getInstance().isGenerateResultPreviews(),
                 toggle -> JIPipeGeneralDataApplicationSettings.getInstance().setGenerateResultPreviews(toggle.isSelected())));
-        table.addAction(JIPipeDesktopToolBarAction.labeledControl("Size", new JIPipeDesktopDataPreviewControlUI()));
+        table.addAction(JIPipeDesktopToolBarAction.zoomControl(new JIPipeDesktopDataPreviewControlUI()));
 
         JIPipeDesktopDataTableToolBarGroups.buildExportMenu(toolBar, () -> {
             List<JMenuItem> items = new ArrayList<>();
