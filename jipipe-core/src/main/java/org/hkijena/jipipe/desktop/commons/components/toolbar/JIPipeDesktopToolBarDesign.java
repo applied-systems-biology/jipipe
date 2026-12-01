@@ -229,16 +229,23 @@ public interface JIPipeDesktopToolBarDesign {
         public void decorateGroupEntry(JIPipeDesktopToolBar toolBar, Component entry) {
             if (entry instanceof JPanel panel) {
                 // The expanded wrapper: a chip around the group's items. The zoom control
-                // hosted directly in this island group sheds its own control border and its
-                // opaque background: the chip is the border there, and the control's plain
-                // white panel background would otherwise show inside the chip (the mockup
-                // shows a uniform chip interior). The component's default border and
-                // background are untouched for every other host; the sharing constraint is
-                // the border's: no zoom control instance is shared between toolbars, so
-                // each adoption site constructs its own
+                // hosted directly in this island group sheds its own control border: the chip
+                // is the border there. The round-4 control border is createControlBorder()
+                // (the visible line, which the chip now supplies) plus an empty(2,3,2,3) inner
+                // padding; only the line is shed, the padding stays, because the control's
+                // inner buttons (zoom-out, status, zoom-in) rely on those insets for their
+                // spacing - dropping them leaves the status text colliding with the zoom-in
+                // button and the glyphs cramped. The control is also made non-opaque so its
+                // plain white panel background does not show inside the chip (the mockup
+                // shows a uniform chip interior); this is safe for the layout because every
+                // inner button is already non-opaque (the flat convention), so the panel's
+                // opacity only affects its own background paint. The component's default
+                // border and background are untouched for every other host; the sharing
+                // constraint is the border's: no zoom control instance is shared between
+                // toolbars, so each adoption site constructs its own
                 for (Component child : panel.getComponents()) {
                     if (child instanceof JIPipeDesktopZoomControlUI zoomControl) {
-                        zoomControl.setBorder(null);
+                        zoomControl.setBorder(BorderFactory.createEmptyBorder(2, 3, 2, 3));
                         zoomControl.setOpaque(false);
                     }
                 }
