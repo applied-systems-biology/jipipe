@@ -25,6 +25,7 @@ import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JPopupMenu;
+import javax.swing.JToggleButton;
 import java.awt.image.BufferedImage;
 
 import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
@@ -100,6 +101,33 @@ class JIPipeDesktopToolBarActionPresentationTest {
                 .getFirstComponent();
         assertEquals(25, b.getPreferredSize().height);
         assertTrue(b.getPreferredSize().width > 25);
+    }
+
+    @Test
+    void wrappedIconOnlyControlsJoinThe25x25Convention() {
+        JToggleButton toggle = new JToggleButton(JIPipe.RESOURCES.getIcon16("data-types/roi.png"));
+        JIPipeDesktopToolBarAction.toggle(toggle);
+        assertEquals(25, toggle.getPreferredSize().width);
+        assertEquals(25, toggle.getPreferredSize().height);
+        assertEquals(25, toggle.getMaximumSize().width);
+        assertEquals(25, toggle.getMaximumSize().height);
+    }
+
+    @Test
+    void wrappedTextBearingControlsKeepTheirNaturalWidth() {
+        JCheckBox check = new JCheckBox("Show guide lines", true);
+        JIPipeDesktopToolBarAction.checkBox(check);
+        assertTrue(check.getPreferredSize().width > 25);
+        JButton status = new JButton("25%");                       // the zoom status shape: text, no icon
+        JIPipeDesktopToolBarAction.indicator(status);
+        assertTrue(status.getMaximumSize().width > 25);            // not pinned to the 25x25 box
+    }
+
+    @Test
+    void groupSeparatorWidthMatchesTheSolverBudgetConstant() {
+        JComponent separator = JIPipeDesktopToolBar.createGroupSeparator();
+        assertEquals(JIPipeDesktopToolBar.GROUP_SEPARATOR_WIDTH, separator.getPreferredSize().width);
+        assertEquals(11, JIPipeDesktopToolBar.GROUP_SEPARATOR_WIDTH);
     }
 
     @Test

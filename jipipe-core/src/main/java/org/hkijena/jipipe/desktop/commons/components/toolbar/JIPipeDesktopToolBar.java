@@ -59,10 +59,18 @@ import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDeskto
 public class JIPipeDesktopToolBar extends JPanel {
 
     /**
-     * The width of the separator in front of every row entry (pure gap). Folded into the
-     * measured group widths so the solver's total matches the composed row.
+     * The horizontal margin the mockup gives the group separator on each side (the
+     * approved mockup's {@code margin: 0 5px}).
      */
-    private static final int GROUP_SEPARATOR_WIDTH = 1;
+    static final int SEPARATOR_MARGIN = 5;
+
+    /**
+     * The width of the group separator in front of every row entry: the 1 px line plus the
+     * mockup's margin on both sides. Folded into the measured group widths so the solver's
+     * total matches the composed row. Package-private: the presentation test pins the
+     * solver-budget/separator coupling through it.
+     */
+    static final int GROUP_SEPARATOR_WIDTH = 1 + 2 * SEPARATOR_MARGIN;
 
     /**
      * The fixed vertical padding above and below the row (pure gap). Together with the
@@ -553,9 +561,22 @@ public class JIPipeDesktopToolBar extends JPanel {
         getChevronButton().setToolTipText(String.format("%d more group(s)", count));
     }
 
-    private Component createGroupSeparator() {
-        JSeparator separator = new JSeparator(SwingConstants.VERTICAL);
-        separator.setBorder(BorderFactory.createEmptyBorder(4, 0, 4, 0));
+    /**
+     * Creates the group separator in front of every row entry: the 1 px vertical line (the
+     * theme's control border color) inset by the mockup's 5 px horizontal margin and a 4 px
+     * vertical inset, as a deterministic panel with a fixed width of
+     * {@link #GROUP_SEPARATOR_WIDTH}. The maximum height is unbounded so the INLINE BoxLayout
+     * row stretches it to the row height. Package-private: the presentation test pins the
+     * solver-budget/separator coupling through it.
+     *
+     * @return the separator
+     */
+    static JComponent createGroupSeparator() {
+        JPanel separator = new JPanel();
+        separator.setOpaque(false);
+        separator.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createEmptyBorder(4, SEPARATOR_MARGIN, 4, SEPARATOR_MARGIN),
+                BorderFactory.createMatteBorder(0, 1, 0, 0, UIUtils.getControlBorderColor())));
         separator.setPreferredSize(new Dimension(GROUP_SEPARATOR_WIDTH, 1));
         separator.setMaximumSize(new Dimension(GROUP_SEPARATOR_WIDTH, Integer.MAX_VALUE));
         return separator;

@@ -134,6 +134,8 @@ public class JIPipeDesktopZoomControlUI extends JPanel {
     }
 
     private void initialize() {
+        // Regains the old canvas zoom panel's grouped look: the control border plus a small padding
+        setBorder(BorderFactory.createCompoundBorder(UIUtils.createControlBorder(), BorderFactory.createEmptyBorder(2, 3, 2, 3)));
         setLayout(new BoxLayout(this, BoxLayout.X_AXIS));
 
         UIUtils.makeButtonFlat25x25(zoomOutButton);

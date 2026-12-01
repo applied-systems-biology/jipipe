@@ -442,6 +442,18 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     /**
      * Wraps a live control as a managed action: the label is read from the control and the
      * control is normalized to the standard height. The control keeps its own tooltip.
+     * <p>
+     * Icon-only buttons (an {@link AbstractButton} whose text is null or blank and whose
+     * icon is non-null) are instead fixed to the app's flat-button convention,
+     * {@link UIUtils#makeButtonFlatWithSize} at 25x25 with a 3 px border, exactly like the
+     * factory-created fixed buttons: they join the 25x25 convention so their selected and
+     * pressed highlights (painted as rounded rects of the button's size) match the
+     * 25x25 neighbors, and {@link #normalizeHeight(JComponent)} is skipped because they
+     * are already at the convention. Every other control keeps the normalized height only.
+     * The 25x25 box is set on the control, not on the wrapper: the expanded wrappers
+     * (the group wrapper panels filled by the toolbar's {@code fillExpandedWrapper}) are
+     * borderless BoxLayout panels that add the item components as-is, with no decoration
+     * around them, so the control itself defines its 25x25 footprint in the row.
      *
      * @param control the live control
      * @return the action item
@@ -450,8 +462,29 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
         JIPipeDesktopToolBarAction action = new JIPipeDesktopToolBarAction(control);
         action.label = controlLabel(control);
         control.getAccessibleContext().setAccessibleName(action.label);
-        normalizeHeight(control);
+        AbstractButton iconOnlyButton = asIconOnlyButton(control);
+        if (iconOnlyButton != null) {
+            UIUtils.makeButtonFlatWithSize(iconOnlyButton, 25, 3);
+        } else {
+            normalizeHeight(control);
+        }
         return action;
+    }
+
+    /**
+     * @param control the control to check
+     * @return the control as an icon-only button (an {@link AbstractButton} whose text is
+     * null or blank and whose icon is non-null: the shape that joins the 25x25
+     * flat-button convention in {@link #existingControl(JComponent)}), or null for every
+     * other control
+     */
+    private static AbstractButton asIconOnlyButton(JComponent control) {
+        if (control instanceof AbstractButton button
+                && (button.getText() == null || button.getText().isBlank())
+                && button.getIcon() != null) {
+            return button;
+        }
+        return null;
     }
 
     /**
