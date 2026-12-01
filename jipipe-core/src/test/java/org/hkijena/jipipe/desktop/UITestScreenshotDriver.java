@@ -286,7 +286,7 @@ public final class UITestScreenshotDriver {
     private static boolean hasCollapsedCacheButton(JIPipeDesktopToolBar toolBar) {
         boolean[] found = new boolean[1];
         try {
-            SwingUtilities.invokeAndWait(() -> found[0] = findButton(toolBar, "Cache") != null);
+            SwingUtilities.invokeAndWait(() -> found[0] = findButtonByTooltip(toolBar, "Cache") != null);
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
@@ -297,7 +297,7 @@ public final class UITestScreenshotDriver {
         boolean[] inDrawer = new boolean[1];
         try {
             SwingUtilities.invokeAndWait(() -> inDrawer[0] =
-                    findButton(toolBar, "Cache") == null && !containsComboBox(toolBar));
+                    findButtonByTooltip(toolBar, "Cache") == null && !containsComboBox(toolBar));
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
@@ -310,7 +310,7 @@ public final class UITestScreenshotDriver {
      */
     private static void openCollapsedMenuPopup(JFrame frame, JIPipeDesktopToolBar toolBar) throws Exception {
         SwingUtilities.invokeAndWait(() -> {
-            JButton button = findButton(toolBar, "Cache");
+            JButton button = findButtonByTooltip(toolBar, "Cache");
             if (button == null) {
                 throw new IllegalStateException("The Cache group is not collapsed");
             }
@@ -319,7 +319,7 @@ public final class UITestScreenshotDriver {
         });
         settle();
         SwingUtilities.invokeAndWait(() -> {
-            JPopupMenu popup = findVisiblePopupWithInvoker(frame, "Cache");
+            JPopupMenu popup = findVisiblePopupWithInvokerTooltip(frame, "Cache");
             if (popup == null) {
                 throw new IllegalStateException("The collapsed-menu popup did not open");
             }
@@ -488,8 +488,8 @@ public final class UITestScreenshotDriver {
      * (rows plus selection count) to stress the narrow width.
      */
     private static void runDataTableUIMode(Path outputDir) throws Exception {
-        // The UIs read the application settings singleton (the Size control and the toggle
-        // state), which requires the JIPipe runtime
+        // The UIs read the application settings singleton (the preview size zoom control and
+        // the toggle state), which requires the JIPipe runtime
         JIPipe.ensureInstance();
         JFrame[] frameHolder = new JFrame[1];
 
@@ -601,7 +601,7 @@ public final class UITestScreenshotDriver {
      * mirrors the UI's {@code buildToolBarGroups} exactly (same group IDs, tiers, labels,
      * tooltips, icons, and item types): the Export menu is built by the real shared helper
      * {@link JIPipeDesktopDataTableToolBarGroups#buildExportMenu}, the Enable previews toggle
-     * reads and writes the real application setting, and the Size control is the real
+     * reads and writes the real application setting, and the preview size zoom control is the real
      * component. Only the runnables are stubs (they would open file choosers and dialogs), and
      * the hosted search row below the toolbar is reproduced as-is.
      */
@@ -704,7 +704,7 @@ public final class UITestScreenshotDriver {
     /**
      * Composes the toolbar row of the result slot table UI like its
      * {@code buildToolBarGroups} does: the Data group (Open directory), the Table group
-     * (Fit columns, Compact columns, the Enable previews toggle, the Size control), and the
+     * (Fit columns, Compact columns, the Enable previews toggle, the preview size zoom control), and the
      * single Export menu built by the real shared helper. This is a harness: the runnables
      * are stubs because the real UI needs a data slot with a real storage path.
      */
@@ -1049,7 +1049,7 @@ public final class UITestScreenshotDriver {
         // open (raw/rendered rows)
         applySizeAndSettle(frameHolder[0], 1200, 700);
         SwingUtilities.invokeAndWait(() -> {
-            JButton exportButton = findButton(frameHolder[0], "Export");
+            JButton exportButton = findButtonByTooltip(frameHolder[0], "Export");
             if (exportButton == null) {
                 throw new IllegalStateException("The Export menu button is not on the row");
             }
@@ -1220,6 +1220,26 @@ public final class UITestScreenshotDriver {
     }
 
     /**
+     * Finds a button by its tooltip. The round-3 row buttons are icon-only (the label moved
+     * to the tooltip), so the collapsed-menu buttons of a toolbar are located by tooltip,
+     * like {@link #findChevron}.
+     */
+    private static JButton findButtonByTooltip(Container container, String tooltip) {
+        for (Component child : container.getComponents()) {
+            if (child instanceof JButton button && tooltip.equals(button.getToolTipText())) {
+                return button;
+            }
+            if (child instanceof Container nested) {
+                JButton result = findButtonByTooltip(nested, tooltip);
+                if (result != null) {
+                    return result;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
      * @return the chevron button (identified by its drawer-count tooltip), or null
      */
     private static JButton findChevron(Container container) {
@@ -1301,13 +1321,17 @@ public final class UITestScreenshotDriver {
         return null;
     }
 
-    private static JPopupMenu findVisiblePopupWithInvoker(JFrame frame, String invokerText) {
-        JPopupMenu popup = findVisiblePopupWithInvokerIn(frame, invokerText);
+    /**
+     * The collapsed-menu buttons of round-3 toolbars are icon-only (the group label is the
+     * tooltip), so the invoker is matched by tooltip text.
+     */
+    private static JPopupMenu findVisiblePopupWithInvokerTooltip(JFrame frame, String invokerTooltip) {
+        JPopupMenu popup = findVisiblePopupWithInvokerTooltipIn(frame, invokerTooltip);
         if (popup != null) {
             return popup;
         }
         for (Window window : Window.getWindows()) {
-            popup = findVisiblePopupWithInvokerIn(window, invokerText);
+            popup = findVisiblePopupWithInvokerTooltipIn(window, invokerTooltip);
             if (popup != null) {
                 return popup;
             }
@@ -1315,15 +1339,15 @@ public final class UITestScreenshotDriver {
         return null;
     }
 
-    private static JPopupMenu findVisiblePopupWithInvokerIn(Container container, String invokerText) {
+    private static JPopupMenu findVisiblePopupWithInvokerTooltipIn(Container container, String invokerTooltip) {
         for (Component child : container.getComponents()) {
             if (child instanceof JPopupMenu popup && popup.isVisible()
                     && popup.getInvoker() instanceof AbstractButton invoker
-                    && invokerText.equals(invoker.getText())) {
+                    && invokerTooltip.equals(invoker.getToolTipText())) {
                 return popup;
             }
             if (child instanceof Container nested) {
-                JPopupMenu result = findVisiblePopupWithInvokerIn(nested, invokerText);
+                JPopupMenu result = findVisiblePopupWithInvokerTooltipIn(nested, invokerTooltip);
                 if (result != null) {
                     return result;
                 }
