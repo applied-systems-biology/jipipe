@@ -160,7 +160,7 @@ public class JIPipeDedicatedGraphHistoryJournal implements JIPipeHistoryJournal 
     private void addSnapshot(Snapshot snapshot) {
         redoStack.clear();
         if (settings.getMaxEntries() > 0) {
-            while (undoStack.size() > settings.getMaxEntries()) {
+            while (undoStack.size() >= settings.getMaxEntries()) {
                 Snapshot removed = undoStack.remove(0);
                 if (currentSnapshot == removed) {
                     currentSnapshot = null;

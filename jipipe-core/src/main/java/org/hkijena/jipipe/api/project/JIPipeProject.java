@@ -146,6 +146,7 @@ public class JIPipeProject implements JIPipeValidatable {
     private Path temporaryBaseDirectory;
     private boolean isCleaningUp;
     private boolean isLoading;
+    private boolean deferCompartmentMaintenance;
     private Path projectFile;
     private String projectJIPipeVersion = JIPipe.getJIPipeVersion();
     private FileLocker temporaryBaseDirectoryLocker;
@@ -202,26 +203,56 @@ public class JIPipeProject implements JIPipeValidatable {
         }
 
         // Update the graph compartments
-        compartmentGraph.getGraphChangedEventEmitter().subscribe(event -> {
-            if (isCleaningUp) {
-                return;
-            }
-            if (isLoading) {
-                return;
-            }
-            if (event.getGraph() == compartmentGraph) {
-                for (JIPipeGraphNode algorithm : compartmentGraph.getGraphNodes()) {
-                    if (algorithm instanceof JIPipeProjectCompartment) {
-                        JIPipeProjectCompartment compartment = (JIPipeProjectCompartment) algorithm;
-                        if (!compartment.isInitialized()) {
-                            compartments.put(compartment.getProjectCompartmentUUID(), compartment);
-                            updateCompartmentOutputs(compartment);
-                        }
+        compartmentGraph.getGraphChangedEventEmitter().subscribe(this::onCompartmentGraphChanged);
+    }
+
+    /**
+     * Reacts to a change of the compartment graph: registers compartments that are not initialized
+     * yet, updates their outputs, and re-evaluates the compartment visibility in the project graph
+     *
+     * @param event the event
+     */
+    private void onCompartmentGraphChanged(JIPipeGraph.GraphChangedEvent event) {
+        if (isCleaningUp) {
+            return;
+        }
+        if (isLoading) {
+            return;
+        }
+        if (deferCompartmentMaintenance) {
+            return;
+        }
+        if (event.getGraph() == compartmentGraph) {
+            for (JIPipeGraphNode algorithm : compartmentGraph.getGraphNodes()) {
+                if (algorithm instanceof JIPipeProjectCompartment) {
+                    JIPipeProjectCompartment compartment = (JIPipeProjectCompartment) algorithm;
+                    if (!compartment.isInitialized()) {
+                        compartments.put(compartment.getProjectCompartmentUUID(), compartment);
+                        updateCompartmentOutputs(compartment);
                     }
                 }
-                updateCompartmentVisibility();
             }
-        });
+            updateCompartmentVisibility();
+        }
+    }
+
+    /**
+     * Runs the operation with the compartment graph maintenance deferred: the reaction to
+     * compartment graph changes (registering uninitialized compartments and updating the
+     * compartment visibility in the project graph) is skipped while the operation runs. Use this
+     * to change the compartment graph and the graph node memberships as one step, so the
+     * maintenance never evaluates an intermediate state; run
+     * {@link #rebuildCompartmentsFromGraph()} afterwards to bring the maintenance back in sync.
+     *
+     * @param operation the operation
+     */
+    public void runWithDeferredCompartmentMaintenance(Runnable operation) {
+        deferCompartmentMaintenance = true;
+        try {
+            operation.run();
+        } finally {
+            deferCompartmentMaintenance = false;
+        }
     }
 
     /**

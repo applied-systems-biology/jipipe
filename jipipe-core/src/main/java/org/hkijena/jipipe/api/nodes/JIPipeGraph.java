@@ -512,6 +512,28 @@ public class JIPipeGraph implements JIPipeValidatable, JIPipeFunctionallyCompara
     }
 
     /**
+     * Moves a node to another compartment by updating its compartment assignment in place:
+     * nothing is removed or re-inserted, so the node instance, its slots, and its connections are
+     * kept. Fails silently if the node UUID or the target compartment is unknown. Interim helper
+     * for the scoped history restore.
+     *
+     * @param nodeUuid    the node
+     * @param compartment the target compartment. Can be null (no compartment).
+     */
+    public void moveNodeToCompartment(UUID nodeUuid, UUID compartment) {
+        if (!nodeUUIDs.containsKey(nodeUuid)) {
+            return;
+        }
+        JIPipeProject project = getProject();
+        if (project != null && compartment != null
+                && project.getCompartmentGraph().getNodeByUUID(compartment) == null) {
+            return;
+        }
+        nodeCompartmentUUIDs.put(nodeUuid, compartment);
+        postChangedEvent();
+    }
+
+    /**
      * Removes a whole compartment from the graph.
      * Will fail silently if the ID does not exist
      *
