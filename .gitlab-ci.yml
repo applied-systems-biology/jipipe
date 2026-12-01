@@ -72,7 +72,11 @@ distribution_package:
   interruptible: true
   retry: 1
   script:
-    - mvn -B -ntp -DskipTests dependency:go-offline
+    # Cache warming only; the step1 build is the gate and resolves online. Non-fatal: go-offline
+    # also walks the remote 6.0.0-SNAPSHOT poms of this reactor (jipipe.hki-jena.de/mvn last
+    # deployed 2026-09), whose managed graph contains org.apache-extras.beanshell:bsh:2.1.0 -
+    # an artifact that no longer exists upstream (404 on Maven Central and imagej.public)
+    - mvn -B -ntp -DskipTests dependency:go-offline || echo "go-offline failed (remote snapshot poms reference the vanished bsh 2.1.0); the step1 build resolves the current reactor online"
     - git clone --depth 1 https://asb-git.hki-jena.de/RGerst/jipipe-distribution-files.git
     - cd jipipe-distribution-files
     # The embedding model bundle ships via git-lfs: the clone above already
@@ -526,7 +530,11 @@ feature_branch_package:
   interruptible: true
   retry: 1
   script:
-    - mvn -B -ntp -DskipTests dependency:go-offline
+    # Cache warming only; the step1 build is the gate and resolves online. Non-fatal: go-offline
+    # also walks the remote 6.0.0-SNAPSHOT poms of this reactor (jipipe.hki-jena.de/mvn last
+    # deployed 2026-09), whose managed graph contains org.apache-extras.beanshell:bsh:2.1.0 -
+    # an artifact that no longer exists upstream (404 on Maven Central and imagej.public)
+    - mvn -B -ntp -DskipTests dependency:go-offline || echo "go-offline failed (remote snapshot poms reference the vanished bsh 2.1.0); the step1 build resolves the current reactor online"
     - git clone --depth 1 https://asb-git.hki-jena.de/RGerst/jipipe-distribution-files.git
     - cd jipipe-distribution-files/scripts
     - ./step1-publish-snapshot-ci.sh "" "${CI_PIPELINE_IID}"

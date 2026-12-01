@@ -19,6 +19,8 @@ import org.hkijena.jipipe.utils.ThemeUtils;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.HierarchyEvent;
+import java.awt.event.HierarchyListener;
 
 public class JIPipeDesktopAnimatedIcon implements Icon, JIPipeApplicationSettingsServiceComponent.ChangedEventListener {
 
@@ -31,6 +33,19 @@ public class JIPipeDesktopAnimatedIcon implements Icon, JIPipeApplicationSetting
     private boolean reducedMotion;
     private boolean shouldAnimate = false;
 
+    /**
+     * Re-evaluates the timer whenever the parent enters or leaves the component hierarchy: a
+     * running timer keeps the parent reachable from the EDT's TimerQueue (the Timer holds this
+     * icon, the icon holds the parent), so a discarded badge would stay pinned until a tick
+     * happened to observe the change (#1421).
+     */
+    private final HierarchyListener parentWatcher = e -> {
+        long changeFlags = e.getChangeFlags();
+        if ((changeFlags & (HierarchyEvent.PARENT_CHANGED | HierarchyEvent.DISPLAYABILITY_CHANGED)) != 0) {
+            updateAnimationState();
+        }
+    };
+
     public JIPipeDesktopAnimatedIcon(Component parent, ImageIcon bottomIcon, ImageIcon topIcon, int delay, double opacityStep) {
         this.parent = parent;
         this.bottomIcon = bottomIcon;
@@ -39,6 +54,9 @@ public class JIPipeDesktopAnimatedIcon implements Icon, JIPipeApplicationSetting
         this.opacityStep = opacityStep;
         this.timer.setRepeats(true);
         this.timer.setCoalesce(false);
+        if (parent != null) {
+            parent.addHierarchyListener(parentWatcher);
+        }
         setReducedMotion(ThemeUtils.isReducedMotion());
         try {
             JIPipe.getSettings().getChangedEventEmitter().subscribeWeak(this);
@@ -52,7 +70,16 @@ public class JIPipeDesktopAnimatedIcon implements Icon, JIPipeApplicationSetting
     }
 
     public void setParent(Component parent) {
+        if (this.parent == parent) {
+            return;
+        }
+        if (this.parent != null) {
+            this.parent.removeHierarchyListener(parentWatcher);
+        }
         this.parent = parent;
+        if (parent != null) {
+            parent.addHierarchyListener(parentWatcher);
+        }
     }
 
     public ImageIcon getBottomIcon() {
@@ -85,9 +112,30 @@ public class JIPipeDesktopAnimatedIcon implements Icon, JIPipeApplicationSetting
             opacity = 0;
             opacityStep = -opacityStep;
         }
-        if (parent != null && parent.isDisplayable() && parent.isVisible()) {
+        if (parent == null || !parent.isDisplayable()) {
+            // The parent left the hierarchy (or was never in one): stop ticking instead of
+            // pinning the parent via the EDT's TimerQueue (the hierarchy listener restarts the
+            // timer if the parent is re-added)
+            timer.stop();
+            return;
+        }
+        if (parent.isVisible()) {
             parent.repaint();
             parent.getToolkit().sync();
+        }
+    }
+
+    /**
+     * Runs or stops the timer so it runs exactly when animation is wanted and the parent is
+     * displayable. Called by the hierarchy listener when the parent enters or leaves the
+     * component hierarchy; a stopped timer cannot retain the parent via the EDT's TimerQueue.
+     */
+    private void updateAnimationState() {
+        boolean shouldRun = shouldAnimate && !reducedMotion && parent != null && parent.isDisplayable();
+        if (shouldRun && !timer.isRunning()) {
+            timer.start();
+        } else if (!shouldRun && timer.isRunning()) {
+            timer.stop();
         }
     }
 

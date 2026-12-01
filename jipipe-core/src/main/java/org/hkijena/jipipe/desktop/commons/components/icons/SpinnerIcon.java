@@ -20,6 +20,7 @@ import org.hkijena.jipipe.utils.ThemeUtils;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.HierarchyEvent;
 import java.awt.geom.Line2D;
 import java.util.Arrays;
 
@@ -50,6 +51,18 @@ public class SpinnerIcon implements Icon, JIPipeApplicationSettingsServiceCompon
         this.timer = new Timer(ANIMATION_DELAY, e -> updateIcon());
         this.timer.setRepeats(true);
         this.timer.setCoalesce(false);
+        // Track the parent's hierarchy state: when the parent leaves the component hierarchy,
+        // the timer stops immediately. A running timer keeps the parent reachable from the EDT's
+        // TimerQueue (the Timer holds this icon, the icon holds the parent), so a discarded
+        // panel would stay pinned until the next tick observed the change (#1421)
+        if (parent != null) {
+            parent.addHierarchyListener(e -> {
+                long changeFlags = e.getChangeFlags();
+                if ((changeFlags & (HierarchyEvent.PARENT_CHANGED | HierarchyEvent.DISPLAYABILITY_CHANGED)) != 0) {
+                    updateAnimationState();
+                }
+            });
+        }
 
         final double rInner = getIconWidth() / 2.0 * 0.6;
         final double rOuter = getIconWidth() / 2.0 - 1.0;
@@ -118,6 +131,20 @@ public class SpinnerIcon implements Icon, JIPipeApplicationSettingsServiceCompon
             parent.repaint();
             parent.getToolkit().sync();
         } else {
+            timer.stop();
+        }
+    }
+
+    /**
+     * Runs or stops the timer so it runs exactly when animation is wanted and the parent is
+     * displayable. Called by the hierarchy listener when the parent enters or leaves the
+     * component hierarchy; a stopped timer cannot retain the parent via the EDT's TimerQueue.
+     */
+    private void updateAnimationState() {
+        boolean shouldRun = shouldAnimate && !reducedMotion && parent != null && parent.isDisplayable();
+        if (shouldRun && !timer.isRunning()) {
+            timer.start();
+        } else if (!shouldRun && timer.isRunning()) {
             timer.stop();
         }
     }
