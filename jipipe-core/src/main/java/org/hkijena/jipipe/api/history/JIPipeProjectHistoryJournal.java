@@ -14,10 +14,8 @@
 package org.hkijena.jipipe.api.history;
 
 import org.hkijena.jipipe.JIPipe;
-import org.hkijena.jipipe.api.DefaultJIPipeRunnable;
 import org.hkijena.jipipe.api.nodes.JIPipeGraph;
 import org.hkijena.jipipe.api.project.JIPipeProject;
-import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeHistoryJournalApplicationSettings;
 
 import javax.swing.*;
@@ -29,15 +27,13 @@ import java.util.UUID;
 public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
     private final HistoryChangedEventEmitter historyChangedEventEmitter = new HistoryChangedEventEmitter();
     private final JIPipeProject project;
-    private final JIPipeQueuedRunnableExecutor snapshotQueue;
     private final JIPipeHistoryJournalApplicationSettings settings;
     private final List<Snapshot> undoStack = new ArrayList<>();
     private final List<Snapshot> redoStack = new ArrayList<>();
     private Snapshot currentSnapshot;
 
-    public JIPipeProjectHistoryJournal(JIPipeProject project, JIPipeQueuedRunnableExecutor snapshotQueue) {
+    public JIPipeProjectHistoryJournal(JIPipeProject project) {
         this.project = project;
-        this.snapshotQueue = snapshotQueue;
         this.settings = JIPipeHistoryJournalApplicationSettings.getInstance();
     }
 
@@ -47,34 +43,14 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
 
     @Override
     public void snapshot(String name, String description, UUID compartment, Icon icon) {
-        if (settings.getMaxEntries() == 0) {
-            return;
-        }
-        snapshotQueue.cancelAll();
-        snapshotQueue.enqueue(new CreateSnapshotRun(this,
-                LocalDateTime.now(),
-                name,
-                description,
-                icon,
-                project.getGraph(),
-                project.getCompartmentGraph()));
-//        addSnapshot(new Snapshot(this,
-//                LocalDateTime.now(),
-//                name,
-//                description,
-//                icon,
-//                new JIPipeGraph(project.getGraph()),
-//                new JIPipeGraph(project.getCompartmentGraph())));
+        snapshotSync(name, description, compartment, icon);
     }
 
     /**
      * Captures the current project state synchronously: both graphs are deep-copied on the
-     * calling thread, so the entry holds exactly the state the caller sees. Callers that mutate
-     * the graph immediately after the snapshot need this: the asynchronous
-     * {@link #snapshot(String, String, UUID, Icon)} copies the graphs on a worker thread and
-     * races with the mutation that follows the call, so its entry can hold the post-mutation
-     * state. The stack bookkeeping and the change event are the same as the asynchronous
-     * capture's completion.
+     * calling thread, so the entry holds exactly the state the caller sees and exists when the
+     * call returns. Callers that mutate the graph immediately after the snapshot rely on this:
+     * the entry deterministically holds the pre-mutation state.
      */
     @Override
     public void snapshotSync(String name, String description, UUID compartment, Icon icon) {
@@ -272,55 +248,6 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
         @Override
         public LocalDateTime getCreationTime() {
             return creationTime;
-        }
-    }
-
-    private static class CreateSnapshotRun extends DefaultJIPipeRunnable {
-        private final JIPipeProjectHistoryJournal historyJournal;
-        private final LocalDateTime dateTime;
-        private final String name;
-        private final String description;
-        private final Icon icon;
-        private final JIPipeGraph graph;
-        private final JIPipeGraph compartmentGraph;
-
-        public CreateSnapshotRun(JIPipeProjectHistoryJournal historyJournal, LocalDateTime dateTime, String name, String description, Icon icon, JIPipeGraph graph, JIPipeGraph compartmentGraph) {
-            this.historyJournal = historyJournal;
-            this.dateTime = dateTime;
-            this.name = name;
-            this.description = description;
-            this.icon = icon;
-            this.graph = graph;
-            this.compartmentGraph = compartmentGraph;
-        }
-
-        @Override
-        public String getTaskLabel() {
-            return "Create snapshot " + name + " at " + dateTime;
-        }
-
-        @Override
-        public void run() {
-            // We try up to 5 times
-            for (int i = 0; i < 5; i++) {
-                try {
-                    JIPipeGraph graphCopy = new JIPipeGraph(graph);
-                    JIPipeGraph compartmentGraphCopy = new JIPipeGraph(compartmentGraph);
-
-                    SwingUtilities.invokeLater(() -> {
-                        historyJournal.addSnapshot(new Snapshot(historyJournal, dateTime, name, description, icon, graphCopy, compartmentGraphCopy));
-                    });
-
-                    break;
-                } catch (Exception ignored) {
-                }
-
-                try {
-                    Thread.sleep(50);
-                } catch (InterruptedException ignored) {
-                }
-            }
-
         }
     }
 }

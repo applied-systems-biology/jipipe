@@ -52,7 +52,6 @@ import org.hkijena.jipipe.api.project.io.JIPipeLegacyProjectWriter;
 import org.hkijena.jipipe.api.project.io.JIPipeProjectIOs;
 import org.hkijena.jipipe.api.project.jipx.JIPipeLocalProjectWorkspace;
 import org.hkijena.jipipe.api.project.jipx.JIPipeProjectWorkspace;
-import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
 import org.hkijena.jipipe.api.runtimepartitioning.JIPipeRuntimePartition;
 import org.hkijena.jipipe.api.runtimepartitioning.JIPipeRuntimePartitionConfiguration;
 import org.hkijena.jipipe.api.service.JIPipeService;
@@ -98,7 +97,6 @@ public class JIPipeProject implements JIPipeValidatable {
     private final BiMap<UUID, JIPipeProjectCompartment> compartments = HashBiMap.create();
     private final JIPipeLocalProjectMemoryCache cache;
     private final JIPipeProjectHistoryJournal historyJournal;
-    private final JIPipeQueuedRunnableExecutor snapshotQueue = new JIPipeQueuedRunnableExecutor("History");
     private final CompartmentAddedEventEmitter compartmentAddedEventEmitter = new CompartmentAddedEventEmitter();
     private final CompartmentRemovedEventEmitter compartmentRemovedEventEmitter = new CompartmentRemovedEventEmitter();
     private final JIPipeGraphNode.BaseDirectoryChangedEventEmitter baseDirectoryChangedEventEmitter = new JIPipeGraphNode.BaseDirectoryChangedEventEmitter();
@@ -158,7 +156,7 @@ public class JIPipeProject implements JIPipeValidatable {
      * A JIPipe project
      */
     public JIPipeProject() {
-        this.historyJournal = new JIPipeProjectHistoryJournal(this, snapshotQueue);
+        this.historyJournal = new JIPipeProjectHistoryJournal(this);
         this.cache = new JIPipeLocalProjectMemoryCache(this);
         this.metadata.setDescription(new HTMLText());
         this.graph.attach(JIPipeProject.class, this);
@@ -465,10 +463,6 @@ public class JIPipeProject implements JIPipeValidatable {
         } else {
             return null;
         }
-    }
-
-    public JIPipeQueuedRunnableExecutor getSnapshotQueue() {
-        return snapshotQueue;
     }
 
     /**

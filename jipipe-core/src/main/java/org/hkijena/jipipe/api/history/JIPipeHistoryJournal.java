@@ -42,11 +42,11 @@ public interface JIPipeHistoryJournal {
 
     /**
      * Creates a new snapshot in the history journal, capturing the current state synchronously on
-     * the calling thread. Callers that mutate the graph immediately after the snapshot need this:
-     * the asynchronous {@link #snapshot(String, String, UUID, Icon)} copies the graphs on a worker
-     * thread and races with the mutation that follows the call, so the entry can hold the
-     * post-mutation state. The default delegates to the asynchronous capture; implementations
-     * override this where the capture must not race.
+     * the calling thread: the entry holds exactly the state the caller sees and exists when the
+     * call returns. Callers that mutate the graph immediately after the snapshot need this, so
+     * the entry deterministically holds the pre-mutation state. The default delegates to
+     * {@link #snapshot(String, String, UUID, Icon)}; implementations override this where the
+     * plain capture does not already capture synchronously.
      *
      * @param name        the name of the snapshot
      * @param description the description of the snapshot
