@@ -15,8 +15,10 @@ package org.hkijena.jipipe.desktop.commons.components.toolbar;
 
 import org.junit.jupiter.api.Test;
 
+import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import java.awt.Color;
+import java.awt.Insets;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -36,26 +38,32 @@ class JIPipeDesktopToolBarDesignTest {
         JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
         assertSame(JIPipeDesktopToolBarDesign.Flat.INSTANCE, toolBar.getDesign());
         assertEquals(JIPipeDesktopToolBar.GROUP_SEPARATOR_WIDTH,
-                toolBar.getDesign().interGroupSpacing(JIPipeDesktopToolBar.Mode.INLINE));
+                toolBar.getDesign().interGroupSpacing());
         assertEquals(0, toolBar.getLeftPadding());
         assertEquals(0, toolBar.getRightPadding());
     }
 
     @Test
     void islandGapMatchesTheIslandInterGroupSpacingConstant() {
-        assertEquals(6, JIPipeDesktopToolBarDesign.Island.INSTANCE.interGroupSpacing(JIPipeDesktopToolBar.Mode.INLINE));
-        assertEquals(6, JIPipeDesktopToolBarDesign.Island.INSTANCE.interGroupSpacing(JIPipeDesktopToolBar.Mode.PANEL));
+        assertEquals(6, JIPipeDesktopToolBarDesign.Island.INSTANCE.interGroupSpacing());
         assertEquals(JIPipeDesktopToolBarDesign.Island.GAP,
-                JIPipeDesktopToolBarDesign.Island.INSTANCE.interGroupSpacing(JIPipeDesktopToolBar.Mode.INLINE));
+                JIPipeDesktopToolBarDesign.Island.INSTANCE.interGroupSpacing());
     }
 
     @Test
     void islandRowHeightIsDefinite() {
-        // 25 standard control height + 2 x (1 chip border + 3 chip padding) = 34 chip,
-        // plus the toolbar's 2 x 6 vertical padding = 46
-        int chipHeight = JIPipeDesktopToolBarAction.standardControlHeight()
-                + 2 * (JIPipeDesktopToolBarDesign.Island.BORDER + JIPipeDesktopToolBarDesign.Island.INNER_PADDING);
-        assertEquals(34, chipHeight);
+        // The per-side chip inset must equal the real chip border's geometry:
+        // RoundedLineBorder reports max(lineSize, cornerSize) = max(1, arc 5) = 5 per side
+        Insets chipBorderInsets = new org.hkijena.jipipe.utils.ui.RoundedLineBorder(Color.GRAY, JIPipeDesktopToolBarDesign.Island.BORDER, 5)
+                .getBorderInsets(new JPanel());
+        assertEquals(5, chipBorderInsets.top);
+        assertEquals(JIPipeDesktopToolBarDesign.Island.CHIP_INSET, chipBorderInsets.top);
+        // Chip = the measured standard control height plus the per-side inset (5 border +
+        // 3 inner padding = 8) on both sides: 41 at the app's 25 px standard. The toolbar
+        // row adds the 2 x 6 vertical padding
+        int chipInset = JIPipeDesktopToolBarDesign.Island.chipInset();
+        assertEquals(JIPipeDesktopToolBarDesign.Island.CHIP_INSET + JIPipeDesktopToolBarDesign.Island.INNER_PADDING, chipInset);
+        int chipHeight = JIPipeDesktopToolBarAction.standardControlHeight() + 2 * chipInset;
         JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
         toolBar.setDesign(JIPipeDesktopToolBarDesign.Island.INSTANCE);
         assertEquals(chipHeight + 2 * JIPipeDesktopToolBar.VERTICAL_PADDING, toolBar.getPreferredSize().height);

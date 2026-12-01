@@ -59,21 +59,21 @@ public interface JIPipeDesktopToolBarDesign {
     boolean isOpaque(JIPipeDesktopToolBar toolBar);
 
     /**
-     * @return the horizontal base border of the toolbar for the mode (the vertical padding,
-     * plus the island side paddings read from the toolbar's suppliers on every layout pass)
+     * @return the base border of the toolbar (the vertical padding, plus the island side
+     * paddings read from the toolbar's suppliers on every layout pass). The design is
+     * mode-independent: the border does not vary between the INLINE and the PANEL layout
      */
-    Border getBorder(JIPipeDesktopToolBar toolBar, JIPipeDesktopToolBar.Mode mode);
+    Border getBorder(JIPipeDesktopToolBar toolBar);
 
     /**
-     * @return the inter-group spacing the solver measurement folds into every group width for
-     * the mode: the flat separator width for both modes (the solver's INLINE budget and the
-     * PANEL row's separator entry), the island chip gap for both modes (the solver's INLINE
-     * budget and the PANEL row's gap entry)
+     * @return the inter-group spacing the solver measurement folds into every group width
+     * (the flat separator width, the island chip gap) and the value the PANEL wrap layout
+     * sizes its gap entries to. The design is mode-independent
      */
-    int interGroupSpacing(JIPipeDesktopToolBar.Mode mode);
+    int interGroupSpacing();
 
     /**
-     * @return the entry that separates row entries in the row for the mode: a fresh instance
+     * @return the entry that separates row entries in the row: a fresh instance
      * per gap (the flat separator line, the island gap strut). Always non-null for the two
      * built-in designs; the method may return null for a design that decorates the gaps
      * elsewhere
@@ -113,12 +113,12 @@ public interface JIPipeDesktopToolBarDesign {
         }
 
         @Override
-        public Border getBorder(JIPipeDesktopToolBar toolBar, JIPipeDesktopToolBar.Mode mode) {
+        public Border getBorder(JIPipeDesktopToolBar toolBar) {
             return BorderFactory.createEmptyBorder(JIPipeDesktopToolBar.VERTICAL_PADDING, 2, JIPipeDesktopToolBar.VERTICAL_PADDING, 2);
         }
 
         @Override
-        public int interGroupSpacing(JIPipeDesktopToolBar.Mode mode) {
+        public int interGroupSpacing() {
             return JIPipeDesktopToolBar.GROUP_SEPARATOR_WIDTH;
         }
 
@@ -158,11 +158,30 @@ public interface JIPipeDesktopToolBarDesign {
         static final int INNER_PADDING = 3;
 
         /**
+         * The per-side inset the chip border occupies: {@code RoundedLineBorder} reports
+         * {@code Math.max(lineSize, cornerSize)}, so the 1 px line with the arc 5 rounded
+         * corners reserves 5 px per side, not the 1 px line. The chip's definite height
+         * ({@link #chipInset()}) sources the per-side inset from this value, so the row
+         * height always matches the border's real geometry
+         */
+        static final int CHIP_INSET = Math.max(BORDER, 5);
+
+        /**
          * The gap between chips: the island's inter-group spacing (the flat 11 px separator's
          * island counterpart). Package-private: the design test pins the solver-budget/gap
          * coupling through it.
          */
         static final int GAP = 6;
+
+        /**
+         * @return the chip's per-side inset: the border's reserved space plus the inner
+         * padding, sourced from {@link #CHIP_INSET} so the definite height matches the
+         * border's real geometry (a chip around the 25 px standard control height is
+         * 25 + 2 x (5 + 3) = 41 px tall)
+         */
+        static int chipInset() {
+            return CHIP_INSET + INNER_PADDING;
+        }
 
         @Override
         public Color getBackground(JIPipeDesktopToolBar toolBar) {
@@ -175,7 +194,7 @@ public interface JIPipeDesktopToolBarDesign {
         }
 
         @Override
-        public Border getBorder(JIPipeDesktopToolBar toolBar, JIPipeDesktopToolBar.Mode mode) {
+        public Border getBorder(JIPipeDesktopToolBar toolBar) {
             // The side paddings are re-read from the suppliers on every layout pass; the
             // supplier change listener only forces a re-layout, it does not cache values
             return BorderFactory.createEmptyBorder(JIPipeDesktopToolBar.VERTICAL_PADDING,
@@ -183,7 +202,7 @@ public interface JIPipeDesktopToolBarDesign {
         }
 
         @Override
-        public int interGroupSpacing(JIPipeDesktopToolBar.Mode mode) {
+        public int interGroupSpacing() {
             return GAP;
         }
 

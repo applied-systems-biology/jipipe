@@ -170,7 +170,10 @@ public class JIPipeDesktopToolBar extends JPanel {
         }
         int rowHeight = JIPipeDesktopToolBarAction.standardControlHeight();
         if (design instanceof JIPipeDesktopToolBarDesign.Island) {
-            rowHeight += 2 * (JIPipeDesktopToolBarDesign.Island.BORDER + JIPipeDesktopToolBarDesign.Island.INNER_PADDING);
+            // The chip's per-side inset (border reserved space plus inner padding) comes
+            // from the island design's real border geometry, so the row height matches
+            // the chip's actual preferred height (25 + 2 x (5 + 3) = 41)
+            rowHeight += 2 * JIPipeDesktopToolBarDesign.Island.chipInset();
         }
         return new Dimension(preferred.width, rowHeight + 2 * VERTICAL_PADDING);
     }
@@ -352,15 +355,23 @@ public class JIPipeDesktopToolBar extends JPanel {
 
     /**
      * Reports that the island design's side paddings changed. The padding suppliers are
-     * re-read into the border immediately (the insets are the solver's available width
-     * source, so they reflect the current values even before the row re-layout runs), and
-     * the change listener is invoked on the EDT (deferred to the next event queue flush
-     * when already on the EDT), which re-lays out the row at the new width. Called by the
-     * host on divider drags and side visibility changes (the data viewer wires it to the
-     * dock panel's divider drag and side visibility events).
+     * re-read into the border (the insets are the solver's available width source, so they
+     * reflect the current values even before the row re-layout runs), on the EDT
+     * immediately or deferred, so the component state never mutates off-EDT. The change
+     * listener is invoked on the EDT (deferred to the next event queue flush when already
+     * on the EDT), which re-lays out the row at the new width. Called by the host on
+     * divider drags and side visibility changes (the data viewer wires it to the dock
+     * panel's divider drag and side visibility events).
      */
     public void notifyPaddingChanged() {
-        applyDesign();
+        // The design border re-applies the padding suppliers into the insets (the solver's
+        // available width source); deferred to the EDT when not on it, so the component
+        // state never mutates off-EDT
+        if (SwingUtilities.isEventDispatchThread()) {
+            applyDesign();
+        } else {
+            SwingUtilities.invokeLater(this::applyDesign);
+        }
         if (paddingChangedListener != null) {
             SwingUtilities.invokeLater(paddingChangedListener);
         }
@@ -375,7 +386,7 @@ public class JIPipeDesktopToolBar extends JPanel {
     private void applyDesign() {
         setOpaque(design.isOpaque(this));
         setBackground(design.getBackground(this));
-        setBorder(design.getBorder(this, mode));
+        setBorder(design.getBorder(this));
         rowPanel.setOpaque(false);
     }
 
@@ -472,7 +483,7 @@ public class JIPipeDesktopToolBar extends JPanel {
             // budget automatically (the decoration replaces the entry's border on every
             // pass, so repeated decoration never stacks)
             List<DegradableGroup> degradableGroups = new ArrayList<>();
-            int spacing = design.interGroupSpacing(mode);
+            int spacing = design.interGroupSpacing();
             for (int i = 0; i < visibleGroups.size(); i++) {
                 Group group = visibleGroups.get(i);
                 Component expandedEntry = getExpandedWrapper(group);
