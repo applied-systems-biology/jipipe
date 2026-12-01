@@ -489,3 +489,30 @@ rulings amend everything above, including rounds 2-4.
    bottom toolbar's preview state controls keep the Enable previews toggle and the zoom
    control, without the Size label in front of it (the control's tooltip "Preview size" names
    it).
+
+### UX rulings round 6 (2026-12-01, third eye pass; binding amendments)
+
+Source: the human partner's third eye pass (screenshot of the island main toolbar in the real
+app) plus the simplification order "just get rid of the dock-based spacing for now. Just
+regular padding". These rulings amend round-5 ruling 1 (the island design); everything else
+stands.
+
+1. **Regular fixed padding instead of dock-based spacing.** The island design's side paddings
+   are fixed regular padding (a design constant, default 8 px; eye-pass constant). The
+   supplier-with-listener API and the data viewer's dock-derived wiring are removed: no host
+   needs dynamic padding today, and the mechanism was the round's only source of stale or
+   zero paddings (the real window rendered without the left padding). Reintroduce a dynamic
+   supplier only if a host later needs one.
+
+2. **The chips are filled with the theme panel color (white).** The strip keeps the gray
+   window background (the dock-card surroundings), and every chip - expanded group and
+   collapsed menu button - is filled with the theme's panel color, the white the dock cards
+   show. Careful with the rounded rects: the chip fill is a plain rounded rectangle, and
+   nothing may paint outside it (a naive implementation tends to flow out at the edges).
+
+3. **Chips stretch to one consistent height.** Every chip (expanded wrapper and collapsed
+   menu button) stretches vertically to the strip's inner height, so all chips share one
+   height per row instead of their per-content preferred heights. The strip keeps its vertical
+   padding so the chips' rounded corners stay fully inside the strip: the stretch must never
+   push a rounded rect against or over the strip edge (the same "flows out" caution as above).
+   The chevron stays unboxed and vertically centered. Row height stays definite.
