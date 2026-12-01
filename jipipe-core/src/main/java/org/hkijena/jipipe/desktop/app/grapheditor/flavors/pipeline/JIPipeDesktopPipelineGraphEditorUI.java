@@ -297,7 +297,7 @@ public class JIPipeDesktopPipelineGraphEditorUI extends JIPipeDesktopGraphEditor
                 JIPipe.RESOURCES.getIcon24("actions/edit-undo-history.png"),
                 JIPipeDesktopDockPanel.PanelLocation.TopLeft,
                 false,
-                0, new JIPipeDesktopHistoryJournalUI(getHistoryJournal()));
+                0, new JIPipeDesktopHistoryJournalUI(getHistoryJournal(), this::getCompartment));
         getDockPanel().addDockPanel(JIPipeDesktopGraphEditorUI.DOCK_LOG,
                 "Log",
                 JIPipe.RESOURCES.getIcon24("actions/rabbitvcs-show_log.png"),

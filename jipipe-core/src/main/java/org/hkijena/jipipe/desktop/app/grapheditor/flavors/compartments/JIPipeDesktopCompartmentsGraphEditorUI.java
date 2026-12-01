@@ -15,6 +15,7 @@ package org.hkijena.jipipe.desktop.app.grapheditor.flavors.compartments;
 
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
+import org.hkijena.jipipe.api.history.JIPipeProjectHistoryJournal;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.settings.JIPipeSettingKey;
@@ -188,7 +189,7 @@ public class JIPipeDesktopCompartmentsGraphEditorUI extends JIPipeDesktopGraphEd
                 JIPipe.RESOURCES.getIcon24("actions/edit-undo-history.png"),
                 JIPipeDesktopDockPanel.PanelLocation.TopLeft,
                 false,
-                0, new JIPipeDesktopHistoryJournalUI(getHistoryJournal()));
+                0, new JIPipeDesktopHistoryJournalUI(getHistoryJournal(), () -> JIPipeProjectHistoryJournal.COMPARTMENTS_CONTEXT));
         getDockPanel().addDockPanel(JIPipeDesktopGraphEditorUI.DOCK_LOG,
                 "Log",
                 JIPipe.RESOURCES.getIcon24("actions/rabbitvcs-show_log.png"),

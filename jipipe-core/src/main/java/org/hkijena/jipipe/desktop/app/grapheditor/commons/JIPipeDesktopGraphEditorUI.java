@@ -1247,7 +1247,12 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
             if (getHistoryJournal().redo(getCompartment())) {
                 getDesktopWorkbench().sendStatusBarText("Redo successful");
             } else {
-                getDesktopWorkbench().sendStatusBarText("Redo unsuccessful");
+                String refusalReason = getHistoryJournal().getRefusalReason();
+                if (refusalReason != null) {
+                    getDesktopWorkbench().sendStatusBarText("Redo refused: " + refusalReason);
+                } else {
+                    getDesktopWorkbench().sendStatusBarText("Redo unsuccessful");
+                }
             }
             SwingUtilities.invokeLater(() -> {
                 scrollPane.getHorizontalScrollBar().setValue(scrollX);
@@ -1263,7 +1268,12 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
             if (getHistoryJournal().undo(getCompartment())) {
                 getDesktopWorkbench().sendStatusBarText("Undo successful");
             } else {
-                getDesktopWorkbench().sendStatusBarText("Undo unsuccessful");
+                String refusalReason = getHistoryJournal().getRefusalReason();
+                if (refusalReason != null) {
+                    getDesktopWorkbench().sendStatusBarText("Undo refused: " + refusalReason);
+                } else {
+                    getDesktopWorkbench().sendStatusBarText("Undo unsuccessful");
+                }
             }
             SwingUtilities.invokeLater(() -> {
                 scrollPane.getHorizontalScrollBar().setValue(scrollX);
