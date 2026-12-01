@@ -1366,6 +1366,24 @@ public class JIPipeDesktopGraphCanvasUI extends JLayeredPane implements JIPipeDe
     }
 
     /**
+     * Resolves the editing context a journal entry of this canvas is attributed to: the call
+     * site's compartment when it has one, otherwise the editing context of the containing
+     * editor. The compartments editor's call sites have no compartment (compartment nodes carry
+     * no membership and the editor displays none), so its entries resolve to the editor's
+     * context (the compartments sentinel) instead of being written unattributed, which would
+     * make them undoable nowhere.
+     *
+     * @param siteContext the compartment resolved at the call site. can be null.
+     * @return the entry's editing context. can be null when no editor supplies a context either.
+     */
+    private UUID journalContext(UUID siteContext) {
+        if (siteContext != null) {
+            return siteContext;
+        }
+        return graphEditorUI != null ? graphEditorUI.getEditingContext() : null;
+    }
+
+    /**
      * Connects the two slots
      *
      * @param source source slot
@@ -1377,7 +1395,7 @@ public class JIPipeDesktopGraphCanvasUI extends JLayeredPane implements JIPipeDe
             if (graph.getGraph().containsEdge(source, target))
                 return;
             if (getHistoryJournal() != null) {
-                getHistoryJournal().snapshotBeforeConnect(source, target, source.getNode().getCompartmentUUIDInParentGraph());
+                getHistoryJournal().snapshotBeforeConnect(source, target, journalContext(source.getNode().getCompartmentUUIDInParentGraph()));
             }
             getGraph().connect(source, target);
         } else {
@@ -1394,7 +1412,7 @@ public class JIPipeDesktopGraphCanvasUI extends JLayeredPane implements JIPipeDe
     public void disconnectSlot(JIPipeDataSlot source, JIPipeDataSlot target) {
         if (getGraph().getGraph().containsEdge(source, target)) {
             if (getHistoryJournal() != null) {
-                getHistoryJournal().snapshotBeforeDisconnect(source, target, compartmentUUID);
+                getHistoryJournal().snapshotBeforeDisconnect(source, target, journalContext(compartmentUUID));
             }
             getGraph().disconnect(source, target, true);
         }
@@ -1402,7 +1420,7 @@ public class JIPipeDesktopGraphCanvasUI extends JLayeredPane implements JIPipeDe
 
     public void disconnectAll(JIPipeDataSlot slot, Set<JIPipeDataSlot> otherSlots) {
         if (getHistoryJournal() != null) {
-            getHistoryJournal().snapshotBeforeDisconnectAll(slot, slot.getNode().getCompartmentUUIDInParentGraph());
+            getHistoryJournal().snapshotBeforeDisconnectAll(slot, journalContext(slot.getNode().getCompartmentUUIDInParentGraph()));
         }
         if (slot.isInput()) {
             for (JIPipeDataSlot sourceSlot : otherSlots) {

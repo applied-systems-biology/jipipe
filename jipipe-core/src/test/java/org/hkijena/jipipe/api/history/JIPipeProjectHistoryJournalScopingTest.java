@@ -172,6 +172,57 @@ public class JIPipeProjectHistoryJournalScopingTest {
         assertSame(a1, journal.getCurrentSnapshot(), "the current-position hint points at the restored entry");
     }
 
+    /**
+     * A go-to whose scoped restore is refused is atomic: the sibling entries of the context move
+     * between the stacks only after the restore succeeded, so a refused go-to leaves both stacks
+     * exactly as they were, the graphs untouched, and the next plain undo of the context targets
+     * the same newest entry as before the attempt.
+     */
+    @Test
+    void refusedGoToLeavesStacksAndGraphUntouched() {
+        JIPipeNodeInfo info = findInstantiableNodeInfoWithInputAndOutputSlot();
+        assumeTrue(info != null, "no instantiable node type with input and output slots found in this environment");
+        JIPipeProject project = new JIPipeProject();
+        JIPipeProjectCompartment compartmentA = project.addCompartment("A");
+        JIPipeProjectCompartment compartmentB = project.addCompartment("B");
+        UUID contextA = compartmentA.getProjectCompartmentUUID();
+        UUID contextB = compartmentB.getProjectCompartmentUUID();
+        JIPipeProjectHistoryJournal journal = (JIPipeProjectHistoryJournal) project.getHistoryJournal();
+
+        JIPipeGraphNode a1 = info.newInstance();
+        a1.setCustomName("A1");
+        UUID a1Uuid = project.getGraph().insertNode(a1, contextA);
+        JIPipeGraphNode b1 = info.newInstance();
+        b1.setCustomName("B1");
+        UUID b1Uuid = project.getGraph().insertNode(b1, contextB);
+        project.getGraph().connect(a1.getFirstOutputSlot(), b1.getFirstInputSlot());
+
+        journal.snapshot("Cross edge", "Entry in A", contextA, null);
+        JIPipeHistoryJournalSnapshot target = journal.getUndoSnapshot();
+        project.getGraph().disconnect(a1.getFirstOutputSlot(), b1.getFirstInputSlot(), true);
+        journal.snapshot("Add a2", "Newer entry in A", contextA, null);
+        JIPipeGraphNode a2 = info.newInstance();
+        UUID a2Uuid = project.getGraph().insertNode(a2, contextA);
+        journal.snapshot("Remove b1", "Entry in B", contextB, null);
+        project.getGraph().removeNode(project.getGraph().getNodeByUUID(b1Uuid), false);
+
+        assertFalse(journal.goToSnapshot(target, contextA),
+                "the go-to is refused: the restore needs the removed b1");
+        assertNotNull(journal.getRefusalReason(), "the refusal carries an explanation");
+        assertEquals(3, undoStackOf(journal).size(), "the refusal changes nothing on the undo stack");
+        assertEquals("Remove b1", undoStackOf(journal).get(2).getName(), "the newest entry stays on top");
+        assertTrue(redoStackOf(journal).isEmpty(), "the refusal changes nothing on the redo stack");
+        assertNotNull(project.getGraph().getNodeByUUID(a2Uuid), "the graphs are untouched: a2 is still there");
+        assertTrue(project.getGraph().getSlotEdges().isEmpty(),
+                "the graphs are untouched: no edge is re-created");
+
+        assertTrue(journal.undo(contextA), "the next plain undo still targets A's newest entry");
+        assertTrue(project.getGraph().getNodesWithinCompartment(contextA).stream()
+                        .noneMatch(n -> n.getUUIDInParentGraph().equals(a2Uuid)),
+                "the plain undo removed a2");
+        assertNotNull(project.getGraph().getNodeByUUID(a1Uuid), "a1 is untouched by the plain undo");
+    }
+
     @Test
     void undoWithUnknownContextRefuses() {
         JIPipeProject project = new JIPipeProject();
@@ -411,6 +462,41 @@ public class JIPipeProjectHistoryJournalScopingTest {
     }
 
     /**
+     * The scoped restore inserts duplicates of the journal's stored nodes, not the stored
+     * instances themselves: the live graph never aliases the entry's state, so edits made after
+     * an undo (into the node the restore inserted) cannot resurface on a later restore.
+     */
+    @Test
+    void scopedRestoreDoesNotAliasTheJournalState() {
+        JIPipeNodeInfo info = findInstantiableNodeInfoWithInputAndOutputSlot();
+        assumeTrue(info != null, "no instantiable node type with input and output slots found in this environment");
+        JIPipeProject project = new JIPipeProject();
+        JIPipeProjectCompartment compartment = project.addCompartment("A");
+        UUID context = compartment.getProjectCompartmentUUID();
+        JIPipeProjectHistoryJournal journal = (JIPipeProjectHistoryJournal) project.getHistoryJournal();
+
+        JIPipeGraphNode a1 = info.newInstance();
+        a1.setCustomName("A1-old");
+        UUID a1Uuid = project.getGraph().insertNode(a1, context);
+
+        journal.snapshot("Rename", "Entry in A", context, null);
+        project.getGraph().getNodeByUUID(a1Uuid).setCustomName("A1-new");
+
+        assertTrue(journal.undo(context), "undo restores the pre-entry name");
+        assertEquals("A1-old", project.getGraph().getNodeByUUID(a1Uuid).getName(), "the pre-entry name is back");
+
+        // The user edits the node the restore inserted
+        project.getGraph().getNodeByUUID(a1Uuid).setCustomName("A1-edited");
+
+        assertTrue(journal.redo(context), "redo re-applies the entry");
+        assertEquals("A1-new", project.getGraph().getNodeByUUID(a1Uuid).getName(), "the post-entry name is back");
+
+        assertTrue(journal.undo(context), "the second undo restores the pre-entry name again");
+        assertEquals("A1-old", project.getGraph().getNodeByUUID(a1Uuid).getName(),
+                "the edit made between undo and redo does not resurface");
+    }
+
+    /**
      * The scoped redo re-applies the entry's captured post-entry state to the compartment's
      * subgraph: the rename and the edge are back.
      */
@@ -526,6 +612,48 @@ public class JIPipeProjectHistoryJournalScopingTest {
         assertSame(a1, project.getGraph().getNodeByUUID(a1Uuid), "the node contents were not touched");
         assertEquals("A1", project.getGraph().getNodeByUUID(a1Uuid).getName(),
                 "a1's parameter values are unchanged");
+    }
+
+    /**
+     * The compartments-context undo refuses when a node was added into a compartment that the
+     * restore removes after the entry: the membership sync skips nodes the snapshot does not
+     * know, so restoring anyway would leave the node with a membership into the removed
+     * compartment and it would vanish from every editing context. The refusal changes nothing:
+     * the node stays present and visible, the compartment stays, and the stacks are unchanged.
+     */
+    @Test
+    void compartmentsUndoRefusesWhenNodesWereAddedIntoTheNewCompartment() {
+        JIPipeNodeInfo info = findInstantiableNodeInfoWithInputAndOutputSlot();
+        assumeTrue(info != null, "no instantiable node type with input and output slots found in this environment");
+        JIPipeProject project = new JIPipeProject();
+        JIPipeProjectCompartment compartmentA = project.addCompartment("A");
+        UUID contextA = compartmentA.getProjectCompartmentUUID();
+        JIPipeProjectHistoryJournal journal = (JIPipeProjectHistoryJournal) project.getHistoryJournal();
+
+        JIPipeGraphNode a1 = info.newInstance();
+        a1.setCustomName("A1");
+        project.getGraph().insertNode(a1, contextA);
+
+        journal.snapshot("Before C", "Entry in compartments", JIPipeProjectHistoryJournal.COMPARTMENTS_CONTEXT, null);
+        JIPipeProjectCompartment compartmentC = project.addCompartment("C");
+        UUID contextC = compartmentC.getProjectCompartmentUUID();
+        journal.snapshot("Add n", "Entry in C", contextC, null);
+        JIPipeGraphNode n = info.newInstance();
+        n.setCustomName("N");
+        UUID nUuid = project.getGraph().insertNode(n, contextC);
+
+        assertFalse(journal.undo(JIPipeProjectHistoryJournal.COMPARTMENTS_CONTEXT),
+                "the undo is refused: it would hide the node that was added into C afterwards");
+        assertEquals("undoing this would hide nodes that were added into compartment 'C' afterwards; undo those changes first",
+                journal.getRefusalReason(), "the refusal carries an explanation");
+        assertNotNull(project.getGraph().getNodeByUUID(nUuid), "n is still present");
+        assertEquals(contextC, project.getGraph().getCompartmentUUIDOf(project.getGraph().getNodeByUUID(nUuid)),
+                "n is still a member of C");
+        assertTrue(project.getGraph().getNodeByUUID(nUuid).isVisibleIn(contextC), "n is still visible in C");
+        assertTrue(project.getCompartments().values().stream().anyMatch(c -> "C".equals(c.getName())),
+                "C still exists");
+        assertEquals(2, undoStackOf(journal).size(), "the refusal changes nothing on the stacks");
+        assertTrue(redoStackOf(journal).isEmpty(), "the refusal changes nothing on the stacks");
     }
 
     /**

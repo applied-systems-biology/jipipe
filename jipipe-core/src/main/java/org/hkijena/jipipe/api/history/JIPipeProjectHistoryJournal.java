@@ -256,7 +256,9 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
      * every entry of the resolved context from the top of the undo stack down to and including
      * the target moves onto the redo stack, appended top-first, so the oldest of them becomes
      * the next redo of the context; entries of other contexts stay where they are. Redo
-     * direction: mirrored.
+     * direction: mirrored. The attempt is atomic: the target's restore runs first and the
+     * sibling entries move between the stacks only after the restore succeeded, so a refused
+     * go-to leaves both stacks and the graphs exactly as they were.
      *
      * @param snapshot the entry to restore
      * @param context  the acting context. can be null to use the entry's own attribution.
@@ -271,19 +273,24 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
         Snapshot target = (Snapshot) snapshot;
         UUID effectiveContext = context != null ? context : target.getCompartment();
         if (!Objects.equals(effectiveContext, target.getCompartment())) {
+            if (target.getCompartment() == null) {
+                return refuse("the entry has no editing context");
+            }
             return refuse("the entry belongs to a different editing context");
         }
         if (undoStack.contains(target)) {
-            // Undo direction: move every entry of the context from the top down to and including
-            // the target onto the redo stack. The post-entry state of each moved entry is captured
-            // synchronously, before the restore mutates the graphs.
+            // Undo direction: every entry of the context from the top down to and including the
+            // target moves onto the redo stack. The post-entry state of each moved entry is
+            // captured synchronously BEFORE the restore mutates the graphs (the redo of the
+            // moved entries re-applies the pre-go-to state), but the entries move only AFTER
+            // the restore succeeded, so a refused go-to leaves both stacks unchanged.
+            List<Snapshot> moved = new ArrayList<>();
             for (int i = undoStack.size() - 1; i >= 0; i--) {
                 Snapshot entry = undoStack.get(i);
                 boolean reachedTarget = entry == target;
                 if (Objects.equals(effectiveContext, entry.getCompartment())) {
-                    undoStack.remove(i);
                     entry.setAfterState(new JIPipeGraph(project.getGraph()), new JIPipeGraph(project.getCompartmentGraph()));
-                    redoStack.add(entry);
+                    moved.add(entry);
                 }
                 if (reachedTarget) {
                     break;
@@ -295,15 +302,19 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
                 }
                 return false;
             }
+            for (Snapshot entry : moved) {
+                undoStack.remove(entry);
+                redoStack.add(entry);
+            }
         } else if (redoStack.contains(target)) {
             // Redo direction: move every entry of the context from the top down to and including
-            // the target onto the undo stack
+            // the target onto the undo stack, after the restore succeeded
+            List<Snapshot> moved = new ArrayList<>();
             for (int i = redoStack.size() - 1; i >= 0; i--) {
                 Snapshot entry = redoStack.get(i);
                 boolean reachedTarget = entry == target;
                 if (Objects.equals(effectiveContext, entry.getCompartment())) {
-                    redoStack.remove(i);
-                    undoStack.add(entry);
+                    moved.add(entry);
                 }
                 if (reachedTarget) {
                     break;
@@ -314,6 +325,10 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
                     return refuse("the entry has no post-entry state to re-apply");
                 }
                 return false;
+            }
+            for (Snapshot entry : moved) {
+                redoStack.remove(entry);
+                undoStack.add(entry);
             }
         } else {
             return refuse("the entry is not part of the journal");
@@ -467,8 +482,9 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
 
         /**
          * Restores the subgraph of the given compartment from the pre-entry state: the nodes of
-         * the compartment are synced by UUID against the live graph (the snapshot instance
-         * replaces the live instance under the same UUID, so the node state rides along), and the
+         * the compartment are synced by UUID against the live graph (a duplicate of each stored
+         * node is inserted under the stored UUID, so the entry's state is never aliased by the
+         * live graph and later edits of the live node cannot leak into the journal), and the
          * edges with at least one endpoint in the compartment are synced from the compartment's
          * side. Nodes of other compartments are not touched. Fails without mutating anything when
          * the restore would need a cross-compartment neighbor that no longer exists in the live
@@ -500,7 +516,8 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
          * replaced with the snapshot's, the node memberships are synced, and the compartment list
          * is rebuilt. The contents of the project graph nodes are never touched. Fails without
          * mutating anything when a snapshot membership references a compartment that the snapshot
-         * itself does not contain.
+         * itself does not contain, or when a live node that the snapshot does not know references
+         * a compartment that the restore removes (undoing would hide it).
          *
          * @return if the compartment graph was restored
          */
@@ -547,15 +564,17 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
                 }
             }
 
-            // Node sync: the snapshot's compartment nodes replace the live ones under the same
-            // UUID (the node state rides along), and nodes the snapshot does not know are removed
+            // Node sync: a duplicate of every snapshot node of the compartment is inserted under
+            // the snapshot's UUID (the entry's stored state stays immutable: the live graph never
+            // aliases it, so edits made after the restore cannot resurface on a later restore),
+            // and nodes the snapshot does not know are removed
             for (JIPipeGraphNode snapshotNode : new ArrayList<>(snapshotGraph.getNodesWithinCompartment(compartment))) {
                 UUID uuid = snapshotGraph.getUUIDOf(snapshotNode);
                 JIPipeGraphNode liveNode = liveGraph.getNodeByUUID(uuid);
                 if (liveNode != null) {
                     liveGraph.removeNode(liveNode, false);
                 }
-                liveGraph.insertNode(uuid, snapshotNode, compartment);
+                liveGraph.insertNode(uuid, snapshotNode.getInfo().duplicate(snapshotNode), compartment);
             }
             for (JIPipeGraphNode liveNode : new ArrayList<>(liveGraph.getNodesWithinCompartment(compartment))) {
                 if (snapshotGraph.getNodeByUUID(liveGraph.getUUIDOf(liveNode)) == null) {
@@ -636,6 +655,23 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
                 UUID snapshotCompartment = snapshotGraph.getCompartmentUUIDOf(snapshotNode);
                 if (snapshotCompartment != null && snapshotCompartmentGraph.getNodeByUUID(snapshotCompartment) == null) {
                     return historyJournal.refuse("the change references a compartment that has since been removed");
+                }
+            }
+
+            // Refusal check: a live node that the snapshot does not know and whose compartment
+            // the restore removes would keep its membership into the removed compartment (the
+            // membership sync below skips nodes the snapshot does not know), so it would vanish
+            // from every editing context while the restore reports success
+            for (JIPipeGraphNode liveNode : liveGraph.getGraphNodes()) {
+                if (snapshotGraph.getNodeByUUID(liveGraph.getUUIDOf(liveNode)) != null) {
+                    continue;
+                }
+                UUID liveCompartment = liveGraph.getCompartmentUUIDOf(liveNode);
+                if (liveCompartment != null && snapshotCompartmentGraph.getNodeByUUID(liveCompartment) == null) {
+                    JIPipeGraphNode compartmentNode = project.getCompartmentGraph().getNodeByUUID(liveCompartment);
+                    String compartmentName = compartmentNode != null ? compartmentNode.getDisplayName() : liveCompartment.toString();
+                    return historyJournal.refuse("undoing this would hide nodes that were added into compartment '"
+                            + compartmentName + "' afterwards; undo those changes first");
                 }
             }
 

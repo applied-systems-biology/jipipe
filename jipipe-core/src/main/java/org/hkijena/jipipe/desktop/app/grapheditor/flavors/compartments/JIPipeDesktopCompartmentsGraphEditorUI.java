@@ -168,6 +168,16 @@ public class JIPipeDesktopCompartmentsGraphEditorUI extends JIPipeDesktopGraphEd
     }
 
     /**
+     * @return the session-scope compartments sentinel: this editor's journal actions and entries
+     * belong to the compartments editing context, not to a displayed compartment (there is none:
+     * the editor displays the compartment graph itself, whose nodes carry no membership)
+     */
+    @Override
+    public UUID getEditingContext() {
+        return JIPipeProjectHistoryJournal.COMPARTMENTS_CONTEXT;
+    }
+
+    /**
      * @return the AI assistant panel, or null when AI was disabled at build
      * time
      */
