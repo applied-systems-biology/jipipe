@@ -99,6 +99,16 @@ public class JIPipeDesktopToolBar extends JPanel {
      */
     private JIPipeDesktopToolBarDesign design = JIPipeDesktopToolBarDesign.Flat.INSTANCE;
     /**
+     * The island strip's composed inner height (round-6 ruling 3, self-correcting row
+     * height): the max of the decorated chips' preferred heights (the chip height, content
+     * plus the per-side inset), measured on the last INLINE compose pass.
+     * {@link #getPreferredSize()} prefers this over the static zoom-probe fallback, so a host
+     * control taller than the probe grows the row instead of clipping it; before the first
+     * compose pass (or after a design switch / clear) it is the -1 sentinel and the probe
+     * stands in. Touched only on the EDT (relayout writes it, setDesign and clear reset it)
+     */
+    private int composedInnerHeight = -1;
+    /**
      * The groups in insertion order. The map makes {@link #getOrCreateGroup(String, String, Tier)}
      * idempotent per ID and makes IDs reusable after {@link #clear()}.
      */
@@ -146,11 +156,14 @@ public class JIPipeDesktopToolBar extends JPanel {
 
     /**
      * Returns the definite preferred size of the toolbar. INLINE mode is one row as tall as
-     * the standard control height plus the vertical padding (the island design's chip height
-     * equals the standard control height plus the chip border and inner padding, so the row
-     * height stays definite per design); PANEL mode is the wrap layout's preferred height
-     * (which grows with the wrapped row count) plus the same padding. Row height never
-     * varies with the content.
+     * the standard control height plus the vertical padding (the flat design's row height);
+     * the island design's row is the tallest chip (content plus the chip's per-side inset)
+     * plus the same padding. The tallest chip's content is the composed inner height measured
+     * on the last INLINE compose pass (a host control taller than the static probe grows the
+     * row instead of clipping it), falling back to the static probe (the taller of the
+     * standard control and the island-shed zoom control) before the first compose pass. PANEL
+     * mode is the wrap layout's preferred height (which grows with the wrapped row count)
+     * plus the same padding. Row height never varies with the width.
      *
      * @return the preferred size
      */
@@ -162,19 +175,29 @@ public class JIPipeDesktopToolBar extends JPanel {
         }
         int rowHeight;
         if (design instanceof JIPipeDesktopToolBarDesign.Island) {
-            // The definite island row height is the tallest chip plus the 2 x vertical
-            // padding. The chip height is the managed control's height plus the chip's
-            // per-side inset (5 arc reserve + 3 padding); the zoom control is the tallest
-            // managed control in the data viewer (its round-4 border makes it taller than a
-            // 25 px button), so it defines the strip's inner height. Taking the max of the
-            // standard (button) and zoom chips keeps the row definite regardless of the
-            // measured LAF
-            rowHeight = Math.max(JIPipeDesktopToolBarAction.standardControlHeight(),
-                    islandZoomControlHeight()) + 2 * JIPipeDesktopToolBarDesign.Island.chipInset();
+            // The definite island row height is the tallest chip (content plus the chip's
+            // per-side inset) plus the 2 x vertical padding. Prefer the composed inner height
+            // (measured from the live chips on the last pass, so a control taller than the
+            // probe grows the row rather than clipping it); before the first compose pass the
+            // -1 sentinel stands in and the static probe (the taller of the standard control
+            // and the island-shed zoom control) defines the tallest chip
+            int innerHeight = composedInnerHeight >= 0 ? composedInnerHeight : islandProbeInnerHeight();
+            rowHeight = innerHeight;
         } else {
             rowHeight = JIPipeDesktopToolBarAction.standardControlHeight();
         }
         return new Dimension(preferred.width, rowHeight + 2 * VERTICAL_PADDING);
+    }
+
+    /**
+     * @return the island's tallest-chip inner height from the static probe: the taller of
+     * the standard control and the island-shed zoom control, plus the chip's per-side inset
+     * on both sides. The fallback {@link #getPreferredSize()} uses before the first compose
+     * pass; the composed inner height (measured from the live chips) supersedes it
+     */
+    static int islandProbeInnerHeight() {
+        return Math.max(JIPipeDesktopToolBarAction.standardControlHeight(), islandZoomControlHeight())
+                + 2 * JIPipeDesktopToolBarDesign.Island.chipInset();
     }
 
     // ==================================================================
@@ -257,6 +280,9 @@ public class JIPipeDesktopToolBar extends JPanel {
         groupsById.clear();
         expandedWrappers.clear();
         drawerGroups = List.of();
+        // The composed inner height belongs to the cleared row; reset to the sentinel so the
+        // next compose pass re-measures from the (new) entries rather than reusing a stale height
+        composedInnerHeight = -1;
     }
 
     // ==================================================================
@@ -292,6 +318,9 @@ public class JIPipeDesktopToolBar extends JPanel {
             return;
         }
         this.design = design;
+        // The composed inner height is specific to the island design and its current row;
+        // reset to the sentinel so the new design's first pass falls back to the probe
+        composedInnerHeight = -1;
         applyDesign();
         if (SwingUtilities.isEventDispatchThread()) {
             rebuild();
@@ -516,15 +545,23 @@ public class JIPipeDesktopToolBar extends JPanel {
                 }
             }
             // Attach the chevron to the row when at least one group is in the drawer. It
-            // joins the row unboxed (no chip) like any other 25x25 flat button; BoxLayout
-            // centers it vertically within the row (the chip height) via its default
-            // alignmentY, so it stays vertically centered next to the uniform chips
+            // joins the row unboxed (no chip) like any other 25x25 flat button; its maximum
+            // size is pinned to its preferred size (see getChevronButton), so BoxLayout
+            // centers it vertically within the row (the chip height) instead of stretching it,
+            // keeping it vertically centered next to the uniform chips
             boolean showChevron = !drawerGroups.isEmpty();
             if (showChevron) {
                 setChevronCount(drawerGroups.size());
                 rowPanel.add(getChevronButton());
             }
             getChevronButton().setVisible(showChevron);
+
+            // Store the compose-time inner height so the definite row height is
+            // self-correcting: a host control taller than the static probe grows the row
+            // instead of clipping it (island only; flat has no chips)
+            if (design instanceof JIPipeDesktopToolBarDesign.Island) {
+                composedInnerHeight = innerHeight;
+            }
 
             lastSolvedWidth = getWidth();
             revalidate();
@@ -651,6 +688,11 @@ public class JIPipeDesktopToolBar extends JPanel {
             }
             // The chevron joins the app's fixed 25x25 flat button convention
             UIUtils.makeButtonFlatWithSize(chevronButton, 25, 3);
+            // Pin the chevron's maximum size to its preferred size so BoxLayout can only
+            // center it vertically (a child with an unbounded max height gets stretched to
+            // the row height instead of centered). The centering is structural, not a
+            // coincidence of the 25x25 convention
+            chevronButton.setMaximumSize(chevronButton.getPreferredSize());
             JPopupMenu popupMenu = new JPopupMenu();
             popupMenu.addPopupMenuListener(createPopupListener(popupMenu,
                     () -> JIPipeDesktopToolBarMenus.fillDrawer(popupMenu, drawerGroups)));

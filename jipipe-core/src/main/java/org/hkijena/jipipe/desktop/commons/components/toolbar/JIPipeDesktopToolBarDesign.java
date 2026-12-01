@@ -206,6 +206,15 @@ public interface JIPipeDesktopToolBarDesign {
         static final int GAP = 6;
 
         /**
+         * The "no height pinned" sentinel for {@code innerHeight} in
+         * {@link #decorateGroupEntry(JIPipeDesktopToolBar, Component, int)}: the measure
+         * path decorates with this so the card keeps the entry's natural (per-content)
+         * height, and only the compose path pins the uniform strip height. Named so the
+         * compose-vs-measure call sites read unambiguously
+         */
+        static final int UNPINNED_HEIGHT = -1;
+
+        /**
          * The regular fixed side padding of the island strip (round-6 ruling 1): the eye-pass
          * 8 px, the same regular gap the dock cards sit in. Single-sourced here; the toolbar's
          * base border takes it on both sides and the solver's available width subtracts it
@@ -271,7 +280,9 @@ public interface JIPipeDesktopToolBarDesign {
 
         @Override
         public Component decorateGroupEntry(JIPipeDesktopToolBar toolBar, Component entry) {
-            return decorateGroupEntry(toolBar, entry, -1);
+            // Measure path: the height is unpinned, so the card keeps the entry's natural
+            // (per-content) height and the solver reads a stable width
+            return decorateGroupEntry(toolBar, entry, UNPINNED_HEIGHT);
         }
 
         @Override
@@ -307,11 +318,12 @@ public interface JIPipeDesktopToolBarDesign {
             JComponent content = (JComponent) entry;
             content.setBorder(null);
             JIPipeDesktopToolBarChipCard card = new JIPipeDesktopToolBarChipCard(content);
-            // Compose time only (innerHeight >= 0): the card takes the strip's inner height
-            // (preferred AND maximum), so every chip in a row shares one height (round-6
-            // ruling 3). The width is the entry's width plus the card's insets (the same the
-            // measurement phase budgets), so the solver's width stays stable
-            if (innerHeight >= 0) {
+            // Compose time only (innerHeight is a real height, not UNPINNED_HEIGHT): the card
+            // takes the strip's inner height (preferred AND maximum), so every chip in a row
+            // shares one height (round-6 ruling 3). The width is the entry's width plus the
+            // card's insets (the same the measurement phase budgets), so the solver's width
+            // stays stable
+            if (innerHeight != UNPINNED_HEIGHT) {
                 int width = content.getPreferredSize().width + 2 * chipInset();
                 Dimension size = new Dimension(width, innerHeight);
                 card.setPreferredSize(size);

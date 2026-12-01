@@ -25,11 +25,12 @@ import java.awt.*;
  * group's row entry and paints the chip - a white (theme panel color) rounded rect at the
  * chip's own geometry, with the theme border line around it.
  * <p>
- * The fill is painted in {@link #paintComponent(Graphics)} (the JComponent paint order is
- * paintComponent, then the children, then the border), so it sits BEHIND the entry's
- * controls and cannot cover them; the card stays non-opaque, so the strip's window background
- * shows through in the gaps. The fill is a rounded rect at the chip's arc (1 px inside the
- * border line), so it cannot bleed past the arc at the corners or flow out onto the strip.
+ * The fill is painted in {@link #paintComponent(Graphics)} (the first of JComponent's paint
+ * passes: paintComponent, then the border, then the children), so it sits BEHIND both the
+ * border line and the entry's controls and cannot cover them; the card stays non-opaque, so
+ * the strip's window background shows through in the gaps. The fill is a rounded rect at the
+ * chip's arc (1 px inside the border line), so it cannot bleed past the arc at the corners or
+ * flow out onto the strip.
  * The chip's border (the rounded line plus the inner padding) is carried on the card, so the
  * per-side inset is {@link JIPipeDesktopToolBarDesign.Island#chipInset()} and the row-height
  * and solver budget are unchanged from the round-5 chip border.
@@ -60,9 +61,10 @@ class JIPipeDesktopToolBarChipCard extends JPanel {
     @Override
     protected void paintComponent(Graphics g) {
         // The chip fill: a plain rounded rect at the chip's own geometry, in the theme panel
-        // color (white). Painted in paintComponent, so it is behind the entry's controls and
-        // behind the border line (paintBorder runs last). The 1 px inset keeps the fill
-        // inside the border line, so it cannot flow out past the chip
+        // color (white). Painted in paintComponent (the first paint pass, before the border
+        // and the children), so it sits behind both the border line and the entry's controls.
+        // The 1 px inset keeps the fill inside the border line, so it cannot flow out past
+        // the chip
         Graphics2D g2 = (Graphics2D) g.create();
         try {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);

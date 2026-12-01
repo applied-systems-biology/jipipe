@@ -167,7 +167,8 @@ class JIPipeDesktopToolBarDesignTest {
         tallEntry.setBorder(BorderFactory.createEmptyBorder(3, 3, 3, 3));
         tallEntry.setPreferredSize(new Dimension(30, 45));  // taller content than shortEntry
 
-        int innerHeight = 41;  // the strip's inner height (the zoom chip defines it)
+        int innerHeight = 41;  // a representative strip inner height (in the app the tallest
+                               // chip, the zoom chip, defines it); any value tests the stretch
         Component shortChip = JIPipeDesktopToolBarDesign.Island.INSTANCE.decorateGroupEntry(toolBar, shortEntry, innerHeight);
         Component tallChip = JIPipeDesktopToolBarDesign.Island.INSTANCE.decorateGroupEntry(toolBar, tallEntry, innerHeight);
 
