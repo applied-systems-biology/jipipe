@@ -18,6 +18,7 @@ import org.hkijena.jipipe.api.history.JIPipeHistoryJournalSnapshot;
 
 import javax.swing.*;
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 /**
  * A snapshot that indicates the current state. It is used inside UI classes.
@@ -41,6 +42,12 @@ public class JIPipeDesktopCurrentStateSnapshot implements JIPipeHistoryJournalSn
     @Override
     public Icon getIcon() {
         return JIPipe.RESOURCES.getIcon16("actions/help-info.png");
+    }
+
+    @Override
+    public UUID getCompartment() {
+        // The marker has no journal entry behind it and no context attribution
+        return null;
     }
 
     @Override

@@ -211,6 +211,12 @@ public class JIPipeDedicatedGraphHistoryJournal implements JIPipeHistoryJournal 
         }
 
         @Override
+        public UUID getCompartment() {
+            // The dedicated journal tracks a single graph: its entries have no context attribution
+            return null;
+        }
+
+        @Override
         public boolean restore() {
             historyJournal.getGraph().replaceWith(new JIPipeGraph(graph));
             return true;

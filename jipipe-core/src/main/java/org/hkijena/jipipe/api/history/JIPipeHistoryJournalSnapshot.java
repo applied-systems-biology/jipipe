@@ -15,6 +15,7 @@ package org.hkijena.jipipe.api.history;
 
 import javax.swing.*;
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 public interface JIPipeHistoryJournalSnapshot {
     LocalDateTime getCreationTime();
@@ -24,6 +25,17 @@ public interface JIPipeHistoryJournalSnapshot {
     String getDescription();
 
     Icon getIcon();
+
+    /**
+     * Gets the editing context the entry is attributed to: the compartment tab (or the
+     * compartments editor's session-scope sentinel) where the action was initiated. The context
+     * decides which undo/redo stack walk finds the entry. May be null for entries without an
+     * attribution (for example the single-graph entries of a dedicated graph journal); such
+     * entries are skipped by every context-scoped undo/redo.
+     *
+     * @return the context attribution, or null
+     */
+    UUID getCompartment();
 
     boolean restore();
 }

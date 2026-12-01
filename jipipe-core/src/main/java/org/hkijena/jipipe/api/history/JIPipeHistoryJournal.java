@@ -86,14 +86,16 @@ public interface JIPipeHistoryJournal {
     }
 
     /**
-     * Snapshot before cutting a compartment
+     * Snapshot before cutting a compartment. Attributed to
+     * {@link JIPipeProjectHistoryJournal#COMPARTMENTS_CONTEXT}: these helpers are issued from the
+     * compartments editor, whose context is the session-scope sentinel.
      *
      * @param compartment the compartment
      */
     default void snapshotBeforeCutCompartment(JIPipeProjectCompartment compartment) {
         snapshot("Cut compartment",
                 "Compartment '" + compartment.getName() + "'",
-                compartment.getProjectCompartmentUUID(),
+                JIPipeProjectHistoryJournal.COMPARTMENTS_CONTEXT,
                 JIPipe.RESOURCES.getIcon16("actions/edit-cut.png"));
     }
 
@@ -241,14 +243,16 @@ public interface JIPipeHistoryJournal {
     }
 
     /**
-     * Create a snapshot for adding a node
+     * Snapshot before adding a compartment. Attributed to
+     * {@link JIPipeProjectHistoryJournal#COMPARTMENTS_CONTEXT}: these helpers are issued from the
+     * compartments editor, whose context is the session-scope sentinel.
      *
      * @param compartment the compartment.
      */
     default void snapshotBeforeAddCompartment(String compartment) {
         snapshot("Add compartment",
                 "Added a compartment '" + compartment + "'.",
-                null,
+                JIPipeProjectHistoryJournal.COMPARTMENTS_CONTEXT,
                 JIPipe.RESOURCES.getIcon16("actions/list-add.png"));
     }
 
@@ -292,14 +296,17 @@ public interface JIPipeHistoryJournal {
     }
 
     /**
-     * Create a snapshot for removing a node
+     * Snapshot before removing a compartment. Attributed to
+     * {@link JIPipeProjectHistoryJournal#COMPARTMENTS_CONTEXT} instead of the removed
+     * compartment's UUID: the compartment ceases to exist, and the entry belongs to the
+     * compartments editor's session-scope sentinel context.
      *
      * @param compartment the node
      */
     default void snapshotBeforeRemoveCompartment(JIPipeProjectCompartment compartment) {
         snapshot("Remove compartment",
                 "Removed compartment '" + compartment.getName() + "' from the graph.",
-                compartment.getProjectCompartmentUUID(),
+                JIPipeProjectHistoryJournal.COMPARTMENTS_CONTEXT,
                 JIPipe.RESOURCES.getIcon16("actions/delete.png"));
     }
 
@@ -329,6 +336,19 @@ public interface JIPipeHistoryJournal {
             return goToSnapshot(snapshot, compartment);
         }
         return false;
+    }
+
+    /**
+     * Gets the human-readable explanation of the most recent refused undo, redo, or go-to
+     * attempt, for example "no changes to undo in this context". Implementations clear the
+     * reason at the start of every attempt and set it whenever the attempt returns false; a
+     * successful attempt leaves no reason.
+     *
+     * @return the refusal reason of the last refused attempt, or null if the last attempt
+     * succeeded or no attempt was made
+     */
+    default String getRefusalReason() {
+        return null;
     }
 
     /**
