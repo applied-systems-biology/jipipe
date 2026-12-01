@@ -347,6 +347,52 @@ icon-only scope (dock panel toolbars included) was confirmed by the human partne
    varies with content; controls are centered; PANEL mode applies the same standard to every
    wrapped row.
 
+### UX rulings round 3 (2026-12-01, work item feedback; binding amendments)
+
+Source: the human partner's feedback of 2026-12-01 with a screenshot of the running data viewer.
+These rulings amend everything above, including round 2.
+
+1. **Buttons at the app convention: 25x25 flat.** Every toolbar action button (button, toggle,
+   icon toggle, inline menu button, collapsed group button, chevron) renders at the fixed flat
+   25x25 size the rest of the app uses (`UIUtils.makeButtonFlat25x25` presentation: 3 px empty
+   border, fixed 25x25 preferred/min/max). The definite-height contract of round 2 stays: the
+   standard control height is measured from the reference set (which now contains 25x25
+   buttons), shorter controls are raised to it and centered, and the bar height is the standard
+   plus the vertical padding.
+
+2. **One menu presentation: icon plus dropdown caret.** All dropdown menus render identically,
+   regardless of whether they are inline menu buttons or collapsed menu-only groups: icon plus
+   dropdown caret, no label text inline. Collapsed group buttons switch from label text to the
+   group's menu icon (the first action in the group that carries a non-null icon; groups whose
+   actions have no icon fall back to the label text). The group label survives as the button
+   tooltip and in the popup rows, so nothing is lost. Confirmed by the human partner
+   (option A) on 2026-12-01.
+
+3. **Dedicated dropdown icon.** The new `actions/menu-drop-down.png` resource (16/24/32, dark
+   and light) replaces `actions/caret-down.png` everywhere the caret marks a dropdown arrow
+   (toolbar carets and composites, split buttons, popup triggers). Sites where caret-down means
+   "move down", "next", or a spinner decrement keep caret-down. Every usage is audited and the
+   classification is recorded in the implementation plan.
+
+4. **Dedicated zoom control (new managed control type).** The three ad-hoc zoom presentations
+   (the graph editor canvas panel with minus, percentage, and plus; the legacy image viewer's
+   zoom-in, status, and zoom-out trio; the data preview "Size" control of the results panel
+   tables) generalize into one reusable zoom control component with:
+   - a binding interface: read and set the zoom, zoom in and out, and a zoom-changed
+     notification so externally triggered zoom changes (shortcuts, wheel) update the status
+     text;
+   - a label text provider: the status text ("25%", "240 px");
+   - a menu content provider: the preset rows and the custom-value entry per surface.
+   The toolbar API gains a dedicated managed control type that renders the component inline,
+   mirrors the menu rows in popups (titled submenu like a combo box), and reports the live
+   label text as its popup and drawer label (the percentage changes at runtime, so the label
+   is read from the control, not snapshotted). Adoption: the legacy image viewer (the zoom
+   trio becomes one control; Fit and Center stay buttons), the results panel tables and the
+   data batch table (replacing the "Size" preview control), and the graph editor toolbar
+   (replacing the ad-hoc zoom panel). The Fluent 2 toolbar guidance (logical groupings,
+   dividers, overflow rows with icon and text, brief tooltips) describes the target the
+   toolbar already implements; drawer rows already carry icon plus text.
+
 ## What is left to the builder
 
 - Exact measuring implementation (preferred-size probes versus `FontMetrics`), the resize
