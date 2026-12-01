@@ -437,3 +437,55 @@ amend everything above, including rounds 2 and 3.
 - Tie-break order values per window where insertion order is not the natural order.
 - The wording of reworded automation texts (keep the meaning: where the toggle lives and what
   it does).
+
+### UX rulings round 5 (2026-12-01, second eye pass; binding amendments)
+
+Source: the human partner's second eye pass (two screenshots plus one approved mockup,
+`jipipe-dynamic-toolbar.png`) and two ruling answers given in the round-5 discussion. These
+rulings amend everything above, including rounds 2-4.
+
+1. **Toolbar designs.** The toolbar's visual presentation becomes a design, chosen per host and
+   independent of the layout mode (the INLINE solver and the PANEL wrap stay as they are). Two
+   designs:
+   - **Flat design** (the current look; the default): transparent toolbar that shows the host's
+     background, groups separated by the 11 px separator line. It stays for dock panel toolbars
+     and every panel-hosted toolbar ("the current one is perfect for panels").
+   - **Island design** (new; for main window toolbars): the toolbar paints the theme window
+     background (`ThemeUtils.getCurrentStyle().getWindowBackground()`); every group renders as
+     one rounded chip, a `RoundedLineBorder` in the theme border color (arc 5, the control
+     border's rounded line) around the group's items with a small inner padding; chips are
+     separated by a fixed gap instead of separator lines. A group that hosts a zoom control
+     directly does not also show the zoom control's own control border there (the chip is the
+     border; the component's default border is unchanged for every other host). The collapsed
+     group menu button and every other group representation render inside the same chip shape;
+     the drawer chevron stays unboxed. Left and right paddings (the approved mockup's
+     "Invis. Spacer" regions) come from a width supplier with a change listener: in the data
+     viewer they are derived from the dock panel's left/right column widths so the island row
+     spans the content area, hosts without docks hardcode them. The supplier is read on every
+     layout pass, and the listener covers changes that do not resize the toolbar (dock divider
+     drag). The solver's available width subtracts the paddings, and the solver's inter-group
+     budget input becomes design-specific (flat: the 11 px separator; island: the chip gap).
+     Row height stays definite, per design. The measurement reads the decorated wrappers, so
+     chip borders fold into the budget automatically.
+   - Adoption this round: the data viewer window's main toolbar. Every other host keeps the
+     flat design until ruled otherwise.
+
+2. **Dock panel toolbars collapse into one line.** The multi-row wrap of the legacy image
+   viewer's panel toolbars wastes space and reads badly. The plugins' panel toolbars switch
+   from PANEL mode (wrap) to INLINE (solver): one row. The plugins' primary tool/selection
+   groups are re-tiered to ANCHOR (never collapse; "selection tools stay visible"); every other
+   group degrades through the solver's usual steps (expanded, collapsed menu, drawer). PANEL
+   mode stays a mode of the component (its tests keep pinning it), but no dock panel toolbar
+   uses it anymore.
+
+3. **Icon centering in fixed-size buttons.** The "off-center toggled backgrounds" root cause is
+   the factory button layout, not the painter (the toggle UI's highlight painter was already
+   symmetric): `styleFlatButton` pins `SwingConstants.LEFT`, which shifts the 16 px icon left
+   of center inside the fixed 25x25 box, so the rounded highlight reads off-center around the
+   icon. Factory icon buttons center their content. Text-bearing buttons keep their natural
+   width, where the alignment has no visual effect.
+
+4. **The Size label goes.** The preview size control itself implies "size": the data table
+   bottom toolbar's preview state controls keep the Enable previews toggle and the zoom
+   control, without the Size label in front of it (the control's tooltip "Preview size" names
+   it).
