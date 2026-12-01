@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.desktop.commons.components.toolbar;
 
+import org.hkijena.jipipe.desktop.commons.components.zoom.JIPipeDesktopZoomControlUI;
+
 import javax.swing.*;
 import java.awt.*;
 import java.util.List;
@@ -28,10 +30,11 @@ import java.util.function.Consumer;
  * items with a popup become submenus with copied rows (nested submenus preserved), combo boxes
  * disassemble into submenus of selectable rows (one radio row per combo element, labelled and
  * iconized by the combo's own renderer so the popup mirrors the expanded combo; selecting a
- * row applies it to the live combo), and every other component item is added to the popup
- * as-is. The toolbar returns the as-is components to their expanded wrappers when the popup
- * closes. The live combo itself is never a child of a popup: its dropdown would float
- * detached from the menu.
+ * row applies it to the live combo), zoom controls mirror as submenus of the zoom menu's rows
+ * (titled by the control's tooltip; clicking a row runs the live menu row), and every other
+ * component item is added to the popup as-is. The toolbar returns the as-is components to
+ * their expanded wrappers when the popup closes. The live combo itself is never a child of a
+ * popup: its dropdown would float detached from the menu.
  * <p>
  * The collapsed popup of a menu-only group flattens an item's popup: an item that owns a
  * popup menu contributes the rows of that popup directly to the group popup (separators
@@ -116,6 +119,14 @@ final class JIPipeDesktopToolBarMenus {
             target.accept(menuItem);
         } else if (component instanceof JComboBox<?> comboBox) {
             target.accept(createComboBoxSubmenu(comboBox));
+        } else if (component instanceof JIPipeDesktopZoomControlUI zoomControl) {
+            // A zoom control mirrors like a combo: its own popup (the status button's zoom
+            // menu) would float detached from the mirrored popup, so the submenu holds
+            // copies of the zoom menu's rows and a row click runs the live row
+            JMenu subMenu = new JMenu(displayText(item, zoomControl));
+            subMenu.setToolTipText(zoomControl.getToolTipText());
+            copyRows(subMenu::add, zoomControl.getZoomMenu());
+            target.accept(subMenu);
         } else if (component != null) {
             // Other component items (spinners and similar) render as-is
             target.accept(component);
@@ -248,6 +259,23 @@ final class JIPipeDesktopToolBarMenus {
             }
         }
         return displayText(button);
+    }
+
+    /**
+     * @return the row text of a mirrored non-button component (for example a zoom control
+     * rendered as a submenu): the wrapper label of a managed action when it is non-blank,
+     * then the control's accessible name, then its tooltip (the same preference the wrap
+     * path uses, so the row titles from the control's tooltip)
+     */
+    private static String displayText(JIPipeDesktopToolBar.Item item, JComponent component) {
+        if (item instanceof JIPipeDesktopToolBarAction action) {
+            String label = action.getLabel();
+            if (label != null && !label.isBlank()) {
+                return label;
+            }
+        }
+        String text = JIPipeDesktopToolBarAction.controlLabel(component);
+        return text != null ? text : "";
     }
 
     private static boolean hasRows(JPopupMenu popupMenu) {

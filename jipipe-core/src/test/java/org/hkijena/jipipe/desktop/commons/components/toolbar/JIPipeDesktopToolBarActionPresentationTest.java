@@ -14,6 +14,7 @@
 package org.hkijena.jipipe.desktop.commons.components.toolbar;
 
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.desktop.commons.components.zoom.JIPipeDesktopZoomControlUI;
 import org.junit.jupiter.api.Test;
 
 import javax.swing.AbstractButton;
@@ -23,12 +24,14 @@ import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
+import javax.swing.JPopupMenu;
 import java.awt.image.BufferedImage;
 
 import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -72,6 +75,15 @@ class JIPipeDesktopToolBarActionPresentationTest {
     }
 
     @Test
+    void zoomControlWrapsTheLiveComponentAndTitlesFromTooltip() {
+        JIPipeDesktopZoomControlUI control = new JIPipeDesktopZoomControlUI(new FixedBinding());  // status "25%"
+        control.setToolTipText("Zoom");
+        JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.zoomControl(control);
+        assertSame(control, action.getFirstComponent());
+        assertEquals("Zoom", action.getLabel());  // blank text and accessible name, tooltip wins
+    }
+
+    @Test
     void iconButtonsAreFixed25x25() {
         JButton b = (JButton) JIPipeDesktopToolBarAction.button("Export",
                 "Exports the data", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), () -> { })
@@ -101,6 +113,40 @@ class JIPipeDesktopToolBarActionPresentationTest {
         assertNull(b.getText());
         assertEquals("Export", b.getToolTipText());
         assertNotNull(b.getIcon());
+    }
+
+    /**
+     * A fixed binding for the wrap-path test: the zoom stays at 25 percent and the status
+     * text is derived from it. The zoom menu stays empty (the presentation contracts do not
+     * read it).
+     */
+    private static class FixedBinding implements JIPipeDesktopZoomControlUI.Binding {
+
+        @Override
+        public double getZoom() {
+            return 0.25;
+        }
+
+        @Override
+        public void setZoom(double zoom) {
+        }
+
+        @Override
+        public void zoomIn() {
+        }
+
+        @Override
+        public void zoomOut() {
+        }
+
+        @Override
+        public String getStatusText() {
+            return "25%";
+        }
+
+        @Override
+        public void populateMenu(JPopupMenu menu) {
+        }
     }
 
     private static Icon testIcon16() {

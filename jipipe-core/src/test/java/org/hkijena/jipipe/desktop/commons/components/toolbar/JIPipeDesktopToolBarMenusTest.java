@@ -1,5 +1,6 @@
 package org.hkijena.jipipe.desktop.commons.components.toolbar;
 
+import org.hkijena.jipipe.desktop.commons.components.zoom.JIPipeDesktopZoomControlUI;
 import org.junit.jupiter.api.Test;
 
 import javax.swing.AbstractButton;
@@ -26,9 +27,10 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Tests the popup rendering of the adaptive toolbar: combo boxes must disassemble into
- * submenus of selectable rows (the live combo is never a popup child), other component
- * items keep the as-is rendering, and the collapsed popup of a menu-only group must
- * flatten the items' popups into the group popup instead of nested submenus.
+ * submenus of selectable rows (the live combo is never a popup child), a zoom control must
+ * mirror as a submenu of its zoom menu's rows (the live control is never a popup child),
+ * other component items keep the as-is rendering, and the collapsed popup of a menu-only
+ * group must flatten the items' popups into the group popup instead of nested submenus.
  */
 class JIPipeDesktopToolBarMenusTest {
 
@@ -205,6 +207,42 @@ class JIPipeDesktopToolBarMenusTest {
     }
 
     @Test
+    void zoomControlMirrorsAsTitledSubmenuWithBindingRows() {
+        RecordingZoomBinding binding = new RecordingZoomBinding();
+        JIPipeDesktopZoomControlUI control = new JIPipeDesktopZoomControlUI(binding);
+        control.setToolTipText("Zoom");
+
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+        JIPipeDesktopToolBar.Group group = toolBar.getOrCreateGroup("zoom", "Zoom", Tier.PRIMARY);
+        group.addAction(JIPipeDesktopToolBarAction.zoomControl(control));
+
+        JPopupMenu menu = new JPopupMenu();
+        JIPipeDesktopToolBarMenus.fillCollapsedMenu(menu, group);
+
+        // The live control is never a child of the popup: it mirrors as one submenu titled
+        // by the control's tooltip (the wrapper label is read from it)
+        assertEquals(1, menu.getComponentCount());
+        Component only = menu.getComponent(0);
+        assertNotSame(control, only);
+        assertInstanceOf(JMenu.class, only);
+        JMenu subMenu = (JMenu) only;
+        assertEquals("Zoom", subMenu.getText());
+
+        // The rows mirror the zoom menu's two preset rows; they are copies, not borrowed
+        assertEquals(2, subMenu.getPopupMenu().getComponentCount());
+        JMenuItem halfRow = (JMenuItem) subMenu.getPopupMenu().getComponent(0);
+        JMenuItem fullRow = (JMenuItem) subMenu.getPopupMenu().getComponent(1);
+        assertEquals("50%", halfRow.getText());
+        assertEquals("100%", fullRow.getText());
+        assertNotSame(binding.halfRow, halfRow);
+        assertNotSame(binding.fullRow, fullRow);
+
+        // Clicking a row runs the live menu row, which applies the zoom to the binding
+        fullRow.doClick();
+        assertEquals(1.0, binding.zoom, 1e-9);
+    }
+
+    @Test
     void menuOnlyPopupFlattensItemPopups() {
         // The menu button's popup holds menu rows like the real contributors' (the driver
         // and the export menu builders pass JMenuItems)
@@ -265,6 +303,61 @@ class JIPipeDesktopToolBarMenusTest {
         JButton b = group.getCollapsedMenuButton();
         assertEquals("Plain", b.getText());
         assertNotNull(b.getIcon());  // the dropdown caret
+    }
+
+    /**
+     * Records the binding interactions for the zoom mirroring test: the status text is
+     * derived from the mutable {@code zoom} field, and the menu holds two preset rows that
+     * apply their zoom to the binding.
+     */
+    private static class RecordingZoomBinding implements JIPipeDesktopZoomControlUI.Binding {
+        public double zoom = 0.25;
+        public Runnable changeListener;
+        public JMenuItem halfRow;
+        public JMenuItem fullRow;
+
+        @Override
+        public double getZoom() {
+            return zoom;
+        }
+
+        @Override
+        public void setZoom(double zoom) {
+            this.zoom = zoom;
+            if (changeListener != null) {
+                changeListener.run();
+            }
+        }
+
+        @Override
+        public void zoomIn() {
+            setZoom(Math.min(3.0, zoom + 0.25));
+        }
+
+        @Override
+        public void zoomOut() {
+            setZoom(Math.max(0.05, zoom - 0.25));
+        }
+
+        @Override
+        public String getStatusText() {
+            return (int) (zoom * 100) + "%";
+        }
+
+        @Override
+        public void addZoomChangedListener(Runnable listener) {
+            changeListener = listener;
+        }
+
+        @Override
+        public void populateMenu(JPopupMenu menu) {
+            halfRow = new JMenuItem("50%");
+            halfRow.addActionListener(e -> setZoom(0.5));
+            menu.add(halfRow);
+            fullRow = new JMenuItem("100%");
+            fullRow.addActionListener(e -> setZoom(1.0));
+            menu.add(fullRow);
+        }
     }
 
     private static Icon testIcon16() {

@@ -14,6 +14,7 @@
 package org.hkijena.jipipe.desktop.commons.components.toolbar;
 
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.desktop.commons.components.zoom.JIPipeDesktopZoomControlUI;
 import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
@@ -29,7 +30,8 @@ import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDeskto
  * <p>
  * The static factory methods create the managed types of the toolbar: a button, a button with
  * a popup menu, a toggle button, a check box, an icon-only toggle, a combo box, an indicator
- * (non-interactive status control), and a labelled control (an inline label plus one control).
+ * (non-interactive status control), a labelled control (an inline label plus one control),
+ * and a zoom control (a live {@link JIPipeDesktopZoomControlUI}).
  * Existing live controls are wrapped by their matching factory.
  * <p>
  * Every managed control participates in the standard control height
@@ -301,6 +303,20 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     }
 
     /**
+     * Wraps a live zoom control as a managed item. The control keeps its own tooltip and
+     * popup menu; the label is read from the control (the tooltip, since the control itself
+     * is a panel without text), so popup and drawer rows title from the tooltip. The popup
+     * rendering mirrors the control as a submenu of the zoom menu's rows
+     * ({@link JIPipeDesktopZoomControlUI#getZoomMenu()}).
+     *
+     * @param control the live zoom control
+     * @return the action item
+     */
+    public static JIPipeDesktopToolBarAction zoomControl(JIPipeDesktopZoomControlUI control) {
+        return existingControl(control);
+    }
+
+    /**
      * Wraps one control with an inline label that names the control (for example Size, FPS,
      * Mask color). The label stays visible inline: it names a control, not an action.
      *
@@ -441,9 +457,10 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     /**
      * @return the label of a live control: its text, then its accessible name when non-blank
      * (factory products carry their label there, so a re-wrapped icon-only control gets its
-     * short name back instead of its tooltip sentence), then its tooltip
+     * short name back instead of its tooltip sentence), then its tooltip. Package-private:
+     * also titles the mirrored row of a non-button control (the zoom control submenu).
      */
-    private static String controlLabel(JComponent control) {
+    static String controlLabel(JComponent control) {
         if (control instanceof AbstractButton button) {
             String text = button.getText();
             if (text != null && !text.isBlank()) {
