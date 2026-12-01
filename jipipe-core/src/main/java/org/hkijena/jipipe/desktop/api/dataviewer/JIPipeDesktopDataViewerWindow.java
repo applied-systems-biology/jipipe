@@ -34,6 +34,7 @@ import org.hkijena.jipipe.desktop.app.running.JIPipeDesktopRunExecuteUI;
 import org.hkijena.jipipe.desktop.app.running.queue.JIPipeDesktopCompactRunnableQueueButton;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarDesign;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver;
 import org.hkijena.jipipe.desktop.commons.components.window.JIPipeDesktopAlwaysOnTopToggle;
 import org.hkijena.jipipe.plugins.cef.JIPipeCefClientService;
@@ -84,6 +85,11 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
      * rebuilt in {@link #rebuildUI()}.
      */
     private final JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar();
+    /**
+     * The island toolbar design (work item #1400, round-5 ruling 1), installed on
+     * {@link #toolBar} in {@link #initialize()}.
+     */
+    private final JIPipeDesktopToolBarDesign.Island islandDesign = JIPipeDesktopToolBarDesign.Island.INSTANCE;
     /**
      * The content flex row: the toolbar at NORTH and the dock panel at CENTER. Attached to the
      * content pane's CENTER so the toolbar keeps the row slot where the ribbon was while the
@@ -204,6 +210,25 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         setContentPane(contentPane);
         dockPanel.setRightPanelWidth(350);
+        // The main toolbar adopts the island design (round-5 ruling 1): the island row spans
+        // the content area between the dock columns, so its side paddings derive from the
+        // dock's left/right column geometry. A side that is not showing contributes no
+        // padding: the supplier reads the dock's live geometry on every toolbar layout pass.
+        toolBar.setDesign(islandDesign);
+        toolBar.setLeftPaddingSupplier(() -> dockPanel.isLeftPanelVisible() ? dockPanel.getLeftPanelWidth() : 0);
+        toolBar.setRightPaddingSupplier(() -> dockPanel.isRightPanelVisible() ? dockPanel.getRightPanelWidth() : 0);
+        // The explicit change listener hook the ruling demands, smallest correct wiring:
+        // the toolbar spans the full window width, so a dock divider drag never changes
+        // the toolbar's own width and its layout pass would not re-read the padding
+        // suppliers (the dock's updateSizes() re-lays only the dock subtree). The dock
+        // saves its state (with the new column widths) on every drag movement, and that
+        // state-saved event is the public hook the re-read listens on. It also fires on
+        // ratio, panel placement, and activation changes where the supplier values do not
+        // change and the re-layout is idempotent. Side visibility changes (a dock toggled
+        // on or off) go through the dock's side visibility events to the same re-read
+        toolBar.setPaddingChangedListener(toolBar::rebuild);
+        dockPanel.getStateSavedEventEmitter().subscribeLambda((emitter, event) -> toolBar.notifyPaddingChanged());
+        dockPanel.getPanelSideVisibilityChangedEventEmitter().subscribeLambda((emitter, event) -> toolBar.notifyPaddingChanged());
         flexContent.add(toolBar, BorderLayout.NORTH);
         flexContent.add(dockPanel, BorderLayout.CENTER);
         contentPane.add(flexContent, BorderLayout.CENTER);

@@ -26,6 +26,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntSupplier;
 
 import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.DegradableGroup;
 import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.GroupState;
@@ -49,6 +50,13 @@ import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDeskto
  *     items are shown, wrapping onto additional rows when the row is too narrow (dock panel
  *     toolbars).</li>
  * </ul>
+ * <p>
+ * The visual presentation is a {@link JIPipeDesktopToolBarDesign} chosen per host and
+ * independent of the layout mode (round-5 ruling 1): the {@code Flat} design is the default
+ * and reproduces the pre-design rendering exactly, while the {@code Island} design paints
+ * the theme window background, renders every group as one rounded chip separated by a fixed
+ * gap, and takes its side paddings from the toolbar's padding suppliers
+ * ({@link #setLeftPaddingSupplier(IntSupplier)} and its change listener).
  * <p>
  * The managed types are the only way in: consumers add items exclusively through
  * {@link Group#addAction(JIPipeDesktopToolBarAction)} with items created by the static factories
@@ -75,14 +83,29 @@ public class JIPipeDesktopToolBar extends JPanel {
     /**
      * The fixed vertical padding above and below the row (pure gap). Together with the
      * standard control height it defines the definite height of every toolbar.
+     * Package-private: the design test pins the island row height through it.
      */
-    private static final int VERTICAL_PADDING = 6;
+    static final int VERTICAL_PADDING = 6;
 
     public enum Mode {
         INLINE, PANEL
     }
 
     private final Mode mode;
+    /**
+     * The visual presentation of the row (round-5 ruling 1). The flat design is the default;
+     * the island design is adopted per host through {@link #setDesign(JIPipeDesktopToolBarDesign)}.
+     */
+    private JIPipeDesktopToolBarDesign design = JIPipeDesktopToolBarDesign.Flat.INSTANCE;
+    /**
+     * The island design's side paddings (the mockup's "Invis. Spacer" regions), as suppliers
+     * that the toolbar re-reads on every layout pass. The change listener only forces a
+     * re-layout for changes that do not resize the toolbar (the dock divider drag). Defaults
+     * to zero.
+     */
+    private IntSupplier leftPaddingSupplier = () -> 0;
+    private IntSupplier rightPaddingSupplier = () -> 0;
+    private Runnable paddingChangedListener;
     /**
      * The groups in insertion order. The map makes {@link #getOrCreateGroup(String, String, Tier)}
      * idempotent per ID and makes IDs reusable after {@link #clear()}.
@@ -119,9 +142,6 @@ public class JIPipeDesktopToolBar extends JPanel {
 
     private void initialize() {
         setLayout(new BorderLayout());
-        setOpaque(false);
-        setBackground(UIManager.getColor("Panel.background"));
-        setBorder(BorderFactory.createEmptyBorder(VERTICAL_PADDING, 2, VERTICAL_PADDING, 2));
         if (mode == Mode.PANEL) {
             // Panel mode wraps: groups flow onto additional rows instead of clipping at
             // the dock panel's width (no silently hidden operations)
@@ -129,14 +149,16 @@ public class JIPipeDesktopToolBar extends JPanel {
         } else {
             rowPanel.setLayout(new BoxLayout(rowPanel, BoxLayout.X_AXIS));
         }
-        rowPanel.setOpaque(false);
+        applyDesign();
     }
 
     /**
      * Returns the definite preferred size of the toolbar. INLINE mode is one row as tall as
-     * the standard control height plus the vertical padding; PANEL mode is the wrap layout's
-     * preferred height (which grows with the wrapped row count) plus the same padding. Row
-     * height never varies with the content.
+     * the standard control height plus the vertical padding (the island design's chip height
+     * equals the standard control height plus the chip border and inner padding, so the row
+     * height stays definite per design); PANEL mode is the wrap layout's preferred height
+     * (which grows with the wrapped row count) plus the same padding. Row height never
+     * varies with the content.
      *
      * @return the preferred size
      */
@@ -146,7 +168,11 @@ public class JIPipeDesktopToolBar extends JPanel {
         if (mode == Mode.PANEL) {
             return new Dimension(preferred.width, rowPanel.getPreferredSize().height + 2 * VERTICAL_PADDING);
         }
-        return new Dimension(preferred.width, JIPipeDesktopToolBarAction.standardControlHeight() + 2 * VERTICAL_PADDING);
+        int rowHeight = JIPipeDesktopToolBarAction.standardControlHeight();
+        if (design instanceof JIPipeDesktopToolBarDesign.Island) {
+            rowHeight += 2 * (JIPipeDesktopToolBarDesign.Island.BORDER + JIPipeDesktopToolBarDesign.Island.INNER_PADDING);
+        }
+        return new Dimension(preferred.width, rowHeight + 2 * VERTICAL_PADDING);
     }
 
     // ==================================================================
@@ -232,6 +258,128 @@ public class JIPipeDesktopToolBar extends JPanel {
     }
 
     // ==================================================================
+    // Design (round-5 ruling 1)
+    // ==================================================================
+
+    /**
+     * @return the current visual design (flat by default)
+     */
+    public JIPipeDesktopToolBarDesign getDesign() {
+        return design;
+    }
+
+    /**
+     * Sets the visual presentation of the toolbar (round-5 ruling 1): the background and
+     * opacity, the inter-group spacing fed into the solver measurement and the PANEL row, the
+     * group container decoration, and the side paddings. The layout mode (INLINE solver,
+     * PANEL wrap) is unchanged. The flat design is the default and reproduces the pre-design
+     * rendering exactly, so every existing host is unaffected.
+     * <p>
+     * The component's visual properties are applied immediately. The row is recomposed with
+     * the new design on the EDT; when the design is set off the EDT (for example while the
+     * host is still wiring the toolbar up), the next {@link #rebuild()} composes the row
+     * with the new design. Switching designs on a populated toolbar follows the standard
+     * consumer lifecycle (clear, re-add groups and items, {@link #rebuild()}), because the
+     * flat and island presentations decorate the row entries differently (the island chip is
+     * the entry's border and is replaced, not unwrapped, on every pass).
+     *
+     * @param design the design; the island design for main window toolbars
+     */
+    public void setDesign(JIPipeDesktopToolBarDesign design) {
+        if (design == null || design == this.design) {
+            return;
+        }
+        this.design = design;
+        applyDesign();
+        if (SwingUtilities.isEventDispatchThread()) {
+            rebuild();
+        }
+    }
+
+    /**
+     * @return the current left side padding: for the island design, the value the left
+     * padding supplier yields now (re-read on every call, so every layout pass sees the
+     * supplier's current value); zero for the flat design, which has no side paddings
+     */
+    public int getLeftPadding() {
+        return design instanceof JIPipeDesktopToolBarDesign.Island ? leftPaddingSupplier.getAsInt() : 0;
+    }
+
+    /**
+     * @return the current right side padding, like {@link #getLeftPadding()}
+     */
+    public int getRightPadding() {
+        return design instanceof JIPipeDesktopToolBarDesign.Island ? rightPaddingSupplier.getAsInt() : 0;
+    }
+
+    /**
+     * Sets the island design's left padding supplier (a host with no dock columns hardcodes
+     * a constant here; the data viewer derives it from the dock panel's left column width).
+     * The border is re-applied immediately so the supplier's current value flows into the
+     * insets, and the supplier is re-read on every layout pass; a change is pushed through
+     * the change listener to cover updates that do not resize the toolbar (the dock
+     * divider drag).
+     *
+     * @param supplier the padding supplier
+     */
+    public void setLeftPaddingSupplier(IntSupplier supplier) {
+        this.leftPaddingSupplier = supplier == null ? () -> 0 : supplier;
+        applyDesign();
+    }
+
+    /**
+     * Sets the island design's right padding supplier, like {@link #setLeftPaddingSupplier(IntSupplier)}.
+     *
+     * @param supplier the padding supplier
+     */
+    public void setRightPaddingSupplier(IntSupplier supplier) {
+        this.rightPaddingSupplier = supplier == null ? () -> 0 : supplier;
+        applyDesign();
+    }
+
+    /**
+     * Sets the padding change listener of the island design: it is invoked (on the EDT)
+     * whenever the host reports a padding change, and it must re-layout the toolbar. The
+     * supplier is the source of truth (re-read on every layout pass); the listener only
+     * triggers the re-layout, so a host that reports a change that does not alter the
+     * supplier's value simply re-lays out to the same insets.
+     *
+     * @param listener the listener, or null for none
+     */
+    public void setPaddingChangedListener(Runnable listener) {
+        this.paddingChangedListener = listener;
+    }
+
+    /**
+     * Reports that the island design's side paddings changed. The padding suppliers are
+     * re-read into the border immediately (the insets are the solver's available width
+     * source, so they reflect the current values even before the row re-layout runs), and
+     * the change listener is invoked on the EDT (deferred to the next event queue flush
+     * when already on the EDT), which re-lays out the row at the new width. Called by the
+     * host on divider drags and side visibility changes (the data viewer wires it to the
+     * dock panel's divider drag and side visibility events).
+     */
+    public void notifyPaddingChanged() {
+        applyDesign();
+        if (paddingChangedListener != null) {
+            SwingUtilities.invokeLater(paddingChangedListener);
+        }
+    }
+
+    /**
+     * Applies the current design to the toolbar component: the background and opacity, the
+     * base border (the island border re-reads the padding suppliers), and the row panel's
+     * transparency. The layout mode (INLINE BoxLayout row, PANEL wrap layout) is set once in
+     * {@link #initialize()} and is not a design property.
+     */
+    private void applyDesign() {
+        setOpaque(design.isOpaque(this));
+        setBackground(design.getBackground(this));
+        setBorder(design.getBorder(this, mode));
+        rowPanel.setOpaque(false);
+    }
+
+    // ==================================================================
     // Layout
     // ==================================================================
 
@@ -245,6 +393,8 @@ public class JIPipeDesktopToolBar extends JPanel {
             throw new IllegalStateException("The toolbar must be rebuilt on the EDT");
         }
         closeOpenPopup();
+        // Re-read the design border (the island side paddings from the suppliers)
+        applyDesign();
         rowPanel.removeAll();
         if (rowPanel.getParent() != this) {
             add(rowPanel, BorderLayout.CENTER);
@@ -256,19 +406,25 @@ public class JIPipeDesktopToolBar extends JPanel {
             List<Group> visibleGroups = getVisibleGroups();
             // The wrap layout sizes every component at its preferred size, so the
             // separators are measured against the tallest group of the row instead of
-            // stretching like they do on the solver's BoxLayout row
+            // stretching like they do on the solver's BoxLayout row. Island decorates
+            // (chips) BEFORE the row height is measured, so the chip heights fold into
+            // the wrapped row's height
             List<Component> entries = new ArrayList<>(visibleGroups.size());
             int rowHeight = 0;
             for (Group group : visibleGroups) {
                 Component entry = getRowEntry(group);
+                design.decorateGroupEntry(this, entry);
                 entries.add(entry);
                 rowHeight = Math.max(rowHeight, entry.getPreferredSize().height);
             }
+            // One separator per gap: the flat separator stretches to the row height, the
+            // island gap strut does not. The separator entry is a factory product, so every
+            // gap gets its own instance (JPanel.add moves a second add of the same component)
             for (int i = 0; i < entries.size(); i++) {
                 if (i > 0) {
-                    Component separator = createGroupSeparator();
-                    separator.setPreferredSize(new Dimension(GROUP_SEPARATOR_WIDTH, rowHeight));
-                    rowPanel.add(separator);
+                    JComponent separatorEntry = design.createGroupSpacing(this);
+                    separatorEntry.setPreferredSize(new Dimension(separatorEntry.getPreferredSize().width, rowHeight));
+                    rowPanel.add(separatorEntry);
                 }
                 rowPanel.add(entries.get(i));
             }
@@ -301,16 +457,30 @@ public class JIPipeDesktopToolBar extends JPanel {
             // A relayout must not reparent a component that a popup is currently showing
             closeOpenPopup();
 
+            // Re-apply the design border: the island border re-reads the padding suppliers
+            // on every layout pass (the supplier is the source of truth; the change
+            // listener only forces this pass when a change did not resize the toolbar)
+            applyDesign();
+
             List<Group> visibleGroups = getVisibleGroups();
 
-            // Measure both presentations of every visible group. The separator line plus
-            // its mockup margins (between row entries) is folded into the measured width
-            // so the solver's total matches the composed row.
+            // Measure both presentations of every visible group. The design's inter-group
+            // spacing (the flat separator line plus its mockup margins, the island chip gap)
+            // is folded into the measured width so the solver's total matches the composed
+            // row. The island design decorates the entries (chips) BEFORE the measurement
+            // reads their preferred sizes, so the chip border and padding fold into the
+            // budget automatically (the decoration replaces the entry's border on every
+            // pass, so repeated decoration never stacks)
             List<DegradableGroup> degradableGroups = new ArrayList<>();
+            int spacing = design.interGroupSpacing(mode);
             for (int i = 0; i < visibleGroups.size(); i++) {
                 Group group = visibleGroups.get(i);
-                int expandedWidth = getExpandedWrapper(group).getPreferredSize().width + GROUP_SEPARATOR_WIDTH;
-                int collapsedWidth = group.getCollapsedMenuButton().getPreferredSize().width + GROUP_SEPARATOR_WIDTH;
+                Component expandedEntry = getExpandedWrapper(group);
+                design.decorateGroupEntry(this, expandedEntry);
+                int expandedWidth = expandedEntry.getPreferredSize().width + spacing;
+                JButton collapsedEntry = group.getCollapsedMenuButton();
+                design.decorateGroupEntry(this, collapsedEntry);
+                int collapsedWidth = collapsedEntry.getPreferredSize().width + spacing;
                 degradableGroups.add(new DegradableGroup(group.getTier(), i, expandedWidth, collapsedWidth, group.isMenuOnly()));
             }
 
@@ -345,14 +515,17 @@ public class JIPipeDesktopToolBar extends JPanel {
                 Group group = visibleGroups.get(i);
                 switch (states[i]) {
                     case EXPANDED -> {
+                        // One separator per gap: the flat separator is a fresh stretching
+                        // panel per gap, the island gap a fresh strut (JPanel.add moves a
+                        // second add of the same component, so each gap gets its own)
                         if (rowPanel.getComponentCount() > 0) {
-                            rowPanel.add(createGroupSeparator());
+                            rowPanel.add(design.createGroupSpacing(this));
                         }
                         rowPanel.add(getExpandedWrapper(group));
                     }
                     case COLLAPSED_MENU -> {
                         if (rowPanel.getComponentCount() > 0) {
-                            rowPanel.add(createGroupSeparator());
+                            rowPanel.add(design.createGroupSpacing(this));
                         }
                         rowPanel.add(getCollapsedButton(group));
                     }
@@ -562,11 +735,12 @@ public class JIPipeDesktopToolBar extends JPanel {
     }
 
     /**
-     * Creates the group separator between row entries: the 1 px vertical line (the
-     * theme's control border color) inset by the mockup's 5 px horizontal margin and a 4 px
-     * vertical inset, as a deterministic panel with a fixed width of
+     * Creates the group separator between row entries of the flat design: the 1 px vertical
+     * line (the theme's control border color) inset by the mockup's 5 px horizontal margin
+     * and a 4 px vertical inset, as a deterministic panel with a fixed width of
      * {@link #GROUP_SEPARATOR_WIDTH}. The maximum height is unbounded so the INLINE BoxLayout
-     * row stretches it to the row height. Package-private: the presentation test pins the
+     * row stretches it to the row height. One instance per gap (the toolbar row never adds
+     * the same component twice). Package-private: the presentation test pins the
      * solver-budget/separator coupling through it.
      *
      * @return the separator
