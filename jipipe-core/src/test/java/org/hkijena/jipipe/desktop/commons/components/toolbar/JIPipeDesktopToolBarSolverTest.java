@@ -106,7 +106,7 @@ class JIPipeDesktopToolBarSolverTest {
     }
 
     @Test
-    void deadEndReturnsSimulatedDrawerCountAndRevertsOutToExpanded() {
+    void deadEndRevertsToInitialStates() {
         List<DegradableGroup> list = List.of(
                 new DegradableGroup(Tier.ANCHOR, 0, 400, 400, false),
                 new DegradableGroup(Tier.PRIMARY, 0, 300, 110, false));

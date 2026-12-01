@@ -213,7 +213,6 @@ class JIPipeDesktopToolBarMenusTest {
         updateCache.addActionListener(e -> updateClicks.incrementAndGet());
         JMenuItem cacheIntermediate = new JMenuItem("Cache intermediate results");
         AtomicInteger siblingClicks = new AtomicInteger();
-        JButton sibling = new JButton("Refresh");
         JIPipeDesktopToolBarAction siblingAction =
                 JIPipeDesktopToolBarAction.button("Refresh slot", "Refreshes the slot", testIcon16(),
                         siblingClicks::incrementAndGet);
@@ -251,12 +250,21 @@ class JIPipeDesktopToolBarMenusTest {
         assertEquals("Cache intermediate results", secondRow.getText());
 
         // The sibling is a plain button: it renders as a mirrored row AFTER the flattened
-        // rows, labelled by the wrapper label of the managed action, not by the live
-        // button's text
+        // rows, labelled by the wrapper label of the managed action
         JMenuItem siblingRow = (JMenuItem) menu.getComponent(3);
         assertEquals("Refresh slot", siblingRow.getText());
         siblingRow.doClick();
         assertEquals(1, siblingClicks.get());
+    }
+
+    @Test
+    void collapsedGroupButtonFallsBackToLabelWithoutAnyIcon() {
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+        JIPipeDesktopToolBar.Group group = toolBar.getOrCreateGroup("plain", "Plain", Tier.PRIMARY, 0);
+        group.add(new JIPipeDesktopToolBar.Item(new JLabel("x")));  // no icon anywhere
+        JButton b = group.getCollapsedMenuButton();
+        assertEquals("Plain", b.getText());
+        assertNotNull(b.getIcon());  // the dropdown caret
     }
 
     private static Icon testIcon16() {

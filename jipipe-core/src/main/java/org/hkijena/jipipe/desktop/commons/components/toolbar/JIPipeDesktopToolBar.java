@@ -483,8 +483,8 @@ public class JIPipeDesktopToolBar extends JPanel {
             } else {
                 chevronButton.setText("...");
             }
-            chevronButton.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 2));
-            JIPipeDesktopToolBarAction.normalizeHeight(chevronButton);
+            // The chevron joins the app's fixed 25x25 flat button convention
+            UIUtils.makeButtonFlatWithSize(chevronButton, 25, 3);
             JPopupMenu popupMenu = new JPopupMenu();
             popupMenu.addPopupMenuListener(createPopupListener(popupMenu,
                     () -> JIPipeDesktopToolBarMenus.fillDrawer(popupMenu, drawerGroups)));
@@ -733,9 +733,10 @@ public class JIPipeDesktopToolBar extends JPanel {
         }
 
         /**
-         * Caches a reusable button that shows the collapsed-menu presentation (the group label
-         * plus a caret). The toolbar measures this button to decide how many groups fit the
-         * row; it is never displayed.
+         * Caches a reusable button that shows the collapsed-menu presentation: the unified
+         * icon plus dropdown caret, or the group label text plus caret when no item carries a
+         * base icon. The toolbar measures this button to decide how many groups fit the row;
+         * it is never displayed.
          *
          * @return the cached measurement button
          */
@@ -749,18 +750,41 @@ public class JIPipeDesktopToolBar extends JPanel {
         private JButton createCollapsedMenuButton() {
             JButton button = new JButton();
             button.setOpaque(false);
-            button.setText(label);
-            Icon caret = JIPipe.RESOURCES.getIcon16("actions/caret-down.png");
-            if (caret != null && caret.getIconWidth() > 0) {
-                button.setIcon(caret);
-                button.setHorizontalTextPosition(SwingConstants.LEFT);
-            } else {
-                button.setText(label + " \u25BE");
-            }
             button.setToolTipText(label);
-            button.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+            // The unified menu presentation: the group's first action icon plus the dropdown
+            // caret, no label text inline. The group label survives as the tooltip and in the
+            // popup rows.
+            Icon baseIcon = firstBaseIcon();
+            if (baseIcon != null) {
+                button.setIcon(JIPipeDesktopToolBarAction.withCaret(baseIcon));
+                button.setText(null);
+            } else {
+                // Text fallback: the group label with the dropdown caret to its left
+                button.setText(label);
+                Icon caret = JIPipe.RESOURCES.getIcon16("actions/menu-drop-down.png");
+                if (caret != null && caret.getIconWidth() > 0) {
+                    button.setIcon(caret);
+                    button.setHorizontalTextPosition(SwingConstants.LEFT);
+                } else {
+                    button.setText(label + " \u25BE");
+                }
+            }
+            button.setBorder(BorderFactory.createEmptyBorder(3, 3, 3, 3));
             JIPipeDesktopToolBarAction.normalizeHeight(button);
             return button;
+        }
+
+        /**
+         * @return the base icon of the group's first action item that carries one, or null when
+         * no item has a base icon (the collapsed button then falls back to the label text)
+         */
+        private Icon firstBaseIcon() {
+            for (Item item : items) {
+                if (item instanceof JIPipeDesktopToolBarAction action && action.getBaseIcon() != null) {
+                    return action.getBaseIcon();
+                }
+            }
+            return null;
         }
     }
 }

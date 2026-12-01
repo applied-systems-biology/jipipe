@@ -13,17 +13,22 @@
 
 package org.hkijena.jipipe.desktop.commons.components.toolbar;
 
+import org.hkijena.jipipe.JIPipe;
 import org.junit.jupiter.api.Test;
 
 import javax.swing.AbstractButton;
 import javax.swing.Icon;
 import javax.swing.ImageIcon;
+import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import java.awt.image.BufferedImage;
 
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -34,12 +39,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class JIPipeDesktopToolBarActionPresentationTest {
 
     @Test
-    void factoryProductsWithIconsAreNormalizedToTheStandardHeight() {
+    void iconButtonsAreFixed25AndTheStandardAccommodatesThem() {
+        // Icon-bearing buttons are fixed at the app's 25x25 flat convention; the standard
+        // control height (the row height source) must accommodate them, and the natural-width
+        // controls (combo) stay within the standard
         JIPipeDesktopToolBarAction button = JIPipeDesktopToolBarAction.button("Export", "Exports", testIcon16(), () -> { });
         JIPipeDesktopToolBarAction combo = JIPipeDesktopToolBarAction.comboBox(new JComboBox<String>());
         int standard = JIPipeDesktopToolBarAction.standardControlHeight();
+        assertEquals(25, ((JComponent) button.getFirstComponent()).getPreferredSize().height);
+        assertTrue(standard >= 25);
         assertTrue(standard >= ((JComponent) combo.getFirstComponent()).getPreferredSize().height);
-        assertEquals(standard, ((JComponent) button.getFirstComponent()).getPreferredSize().height);
     }
 
     @Test
@@ -60,6 +69,38 @@ class JIPipeDesktopToolBarActionPresentationTest {
     void checkBoxKeepsItsInlineLabel() {
         JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.checkBox("Measure on changes", "Tooltip", true, b -> { });
         assertEquals("Measure on changes", ((AbstractButton) action.getFirstComponent()).getText());
+    }
+
+    @Test
+    void iconButtonsAreFixed25x25() {
+        JButton b = (JButton) JIPipeDesktopToolBarAction.button("Export",
+                "Exports the data", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), () -> { })
+                .getFirstComponent();
+        assertEquals(25, b.getPreferredSize().width);
+        assertEquals(25, b.getPreferredSize().height);
+        assertEquals(25, b.getMaximumSize().height);
+    }
+
+    @Test
+    void menuButtonKeepsNaturalWidthAt25Height() {
+        JButton b = (JButton) JIPipeDesktopToolBarAction.menuButton("Export",
+                "Exports the data", JIPipe.RESOURCES.getIcon16("actions/document-export.png"))
+                .getFirstComponent();
+        assertEquals(25, b.getPreferredSize().height);
+        assertTrue(b.getPreferredSize().width > 25);
+    }
+
+    @Test
+    void collapsedGroupButtonPrefersFirstActionIcon() {
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+        JIPipeDesktopToolBar.Group group = toolBar.getOrCreateGroup("export", "Export", Tier.SECONDARY, 2);
+        group.setMenuOnly(true);
+        group.addAction(JIPipeDesktopToolBarAction.menuButton("Export",
+                "Exports the data", JIPipe.RESOURCES.getIcon16("actions/document-export.png")));
+        JButton b = group.getCollapsedMenuButton();
+        assertNull(b.getText());
+        assertEquals("Export", b.getToolTipText());
+        assertNotNull(b.getIcon());
     }
 
     private static Icon testIcon16() {

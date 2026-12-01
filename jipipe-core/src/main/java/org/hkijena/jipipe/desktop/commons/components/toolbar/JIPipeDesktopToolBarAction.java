@@ -18,7 +18,6 @@ import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
 import java.awt.*;
-import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -33,19 +32,22 @@ import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDeskto
  * (non-interactive status control), and a labelled control (an inline label plus one control).
  * Existing live controls are wrapped by their matching factory.
  * <p>
- * Every managed control is normalized to the standard control height
- * ({@link #standardControlHeight()}, measured, never assumed): controls shorter than the
- * standard are raised to it, and the row height is the standard plus the row's vertical
- * padding, so every toolbar row is uniform. Controls taller than the standard are not
- * expected because every managed type is in the reference set.
+ * Every managed control participates in the standard control height
+ * ({@link #standardControlHeight()}, measured, never assumed): the icon-bearing buttons are
+ * fixed to the app's flat-button convention (25x25, or 25 px tall at the natural width for the
+ * menu buttons), every other control shorter than the standard is raised to it, and the row
+ * height is the standard plus the row's vertical padding, so every toolbar row is uniform.
+ * Controls taller than the standard are not expected because every managed type is in the
+ * reference set.
  * <p>
  * Action buttons render icon-only on every surface; the label is carried as data on the
  * wrapper ({@link #getLabel()}) and appears only in menu mode (popup rows). An action created
  * with a null icon falls back to inline text.
  * <p>
  * The component-taking constructors are package-private: the managed factories above are the
- * only way to create an action, and every managed control is normalized to the standard
- * control height, so each toolbar row has a definite height.
+ * only way to create an action, and every managed control is either fixed to the flat-button
+ * convention or raised to the standard control height, so each toolbar row has a definite
+ * height.
  */
 public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
 
@@ -56,6 +58,14 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
      * the control's text or tooltip.
      */
     private String label;
+
+    /**
+     * The base icon of the action: the icon the button renders without the caret composite,
+     * carried as data for the unified menu presentation (the collapsed group button uses the
+     * first non-null base icon of its items). Null for controls without an icon (check boxes,
+     * existing-control wraps, labelled controls).
+     */
+    private Icon baseIcon;
 
     /**
      * Compares two groups by tier, then by order.
@@ -77,8 +87,9 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     }
 
     /**
-     * Wraps a single component. Package-private: use the managed factories above, which
-     * normalize the control to the standard control height.
+     * Wraps a single component. Package-private: use the managed factories above, which size
+     * the control to the standard control height (fixed to the flat-button convention, or
+     * raised to the standard).
      *
      * @param component the component
      */
@@ -88,7 +99,8 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
 
     /**
      * Wraps a single component with a popup menu. Package-private: use the managed factories
-     * above, which normalize the control to the standard control height.
+     * above, which size the control to the standard control height (fixed to the flat-button
+     * convention, or raised to the standard).
      *
      * @param component   the component
      * @param popupMenu   the popup menu
@@ -99,8 +111,9 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     }
 
     /**
-     * Wraps several components. Package-private: use the managed factories above, which
-     * normalize the controls to the standard control height.
+     * Wraps several components. Package-private: use the managed factories above, which size
+     * the controls to the standard control height (fixed to the flat-button convention, or
+     * raised to the standard).
      *
      * @param components the components
      */
@@ -117,6 +130,15 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     }
 
     /**
+     * @return the base icon of the action, or null for controls without an icon. The collapsed
+     * group button uses the first non-null base icon of its items for the unified menu
+     * presentation.
+     */
+    Icon getBaseIcon() {
+        return baseIcon;
+    }
+
+    /**
      * Creates a flat button that runs the given action. The button renders icon-only; the
      * label is carried as data. A null icon falls back to the inline label text.
      *
@@ -129,7 +151,7 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     public static JIPipeDesktopToolBarAction button(String label, String tooltip, Icon icon, Runnable action) {
         JButton button = styleFlatButton(new JButton(), label, tooltip, icon, SwingConstants.LEFT);
         button.addActionListener(e -> action.run());
-        return managed(label, button);
+        return icon != null ? managedFixed(label, button, icon) : managed(label, button);
     }
 
     /**
@@ -144,7 +166,11 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
      * @return the action item
      */
     public static JIPipeDesktopToolBarAction menuButton(String label, String tooltip, Icon icon, Component... menuItems) {
-        JButton button = styleFlatButton(new JButton(), label, tooltip, withCaret(icon), SwingConstants.LEFT);
+        // The icon presentation is a 25-px-high natural-width button (icon plus caret); a null
+        // icon falls back to the natural-width text presentation that normalizeHeight raises
+        JButton button = icon != null
+                ? styleMenuButton(new JButton(), label, tooltip, withCaret(icon), SwingConstants.LEFT)
+                : styleFlatButton(new JButton(), label, tooltip, null, SwingConstants.LEFT);
 
         JPopupMenu menu = UIUtils.addPopupMenuToButton(button);
         for (Component item : menuItems) {
@@ -154,7 +180,7 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
                 menu.add(item);
             }
         }
-        JIPipeDesktopToolBarAction action = managed(label, button);
+        JIPipeDesktopToolBarAction action = icon != null ? managedFixed(label, button, icon) : managed(label, button);
         action.setPopupMenu(menu);
         return action;
     }
@@ -174,7 +200,7 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
         JToggleButton button = styleFlatButton(new JToggleButton(), label, tooltip, icon, SwingConstants.LEFT);
         button.setSelected(selected);
         button.addActionListener(e -> action.accept(button));
-        return managed(label, button);
+        return icon != null ? managedFixed(label, button, icon) : managed(label, button);
     }
 
     /**
@@ -210,7 +236,7 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
         button.setSelected(selected);
         button.setIcon(icon);
         button.addActionListener(e -> action.accept(button));
-        return managed(null, button);
+        return managedFixed(null, button, icon);
     }
 
     /**
@@ -288,9 +314,13 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
 
     /**
      * Applies the standard flat small-button presentation to a button: non-opaque, tooltip,
-     * icon, text alignment, and the flat 2 px border. Icon-only rendering: the label is not
-     * set as text when an icon exists (the action wrapper carries it as data); a null icon
-     * falls back to the inline label text.
+     * icon, and text alignment. Icon-only rendering: the label is not set as text when an icon
+     * exists (the action wrapper carries it as data); a null icon falls back to the inline
+     * label text. Icon-bearing buttons are fixed 25x25 (the app's flat button convention,
+     * {@link UIUtils#makeButtonFlatWithSize}); buttons without an icon (the text fallback and
+     * check boxes) keep their natural width with a 3 px border, and
+     * {@link #normalizeHeight(JComponent)} raises their height to the standard in
+     * {@link #managed(String, JComponent, Icon)}.
      *
      * @param button              the button
      * @param label               the label
@@ -306,7 +336,36 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
         button.setText(icon != null ? null : label);
         button.setIcon(icon);
         button.setHorizontalAlignment(horizontalAlignment);
-        button.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+        if (icon != null) {
+            UIUtils.makeButtonFlatWithSize(button, 25, 3);
+        } else {
+            button.setBorder(BorderFactory.createEmptyBorder(3, 3, 3, 3));
+        }
+        return button;
+    }
+
+    /**
+     * Applies the unified menu-button presentation: the icon plus caret composite (or the
+     * inline label text with the caret for a null icon), a 3 px border, and a fixed 25 px
+     * height at the natural width. The icon plus caret composite is wider than 25, so the
+     * width is left natural (only the height is pinned); the fixed 25 px row height keeps the
+     * menu buttons aligned with the 25x25 icon buttons of the row.
+     *
+     * @param button              the button
+     * @param label               the label (not shown as text when an icon exists)
+     * @param tooltip             the tooltip
+     * @param icon                the icon plus caret composite, or null for the text fallback
+     * @param horizontalAlignment the text alignment
+     * @return the styled button
+     */
+    private static <T extends AbstractButton> T styleMenuButton(T button, String label, String tooltip, Icon icon, int horizontalAlignment) {
+        button.setOpaque(false);
+        button.setToolTipText(tooltip);
+        button.setText(icon != null ? null : label);
+        button.setIcon(icon);
+        button.setHorizontalAlignment(horizontalAlignment);
+        button.setBorder(BorderFactory.createEmptyBorder(3, 3, 3, 3));
+        button.setPreferredSize(new Dimension(button.getPreferredSize().width, 25));
         return button;
     }
 
@@ -319,13 +378,48 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
      * @return the action item
      */
     private static JIPipeDesktopToolBarAction managed(String label, JComponent control) {
+        return managed(label, control, null);
+    }
+
+    /**
+     * Finishes a managed action created by a factory: stores the label and the base icon as
+     * data and normalizes the control to the standard height.
+     *
+     * @param label    the label
+     * @param control  the created control
+     * @param baseIcon the base icon carried as data, or null for controls without an icon
+     * @return the action item
+     */
+    private static JIPipeDesktopToolBarAction managed(String label, JComponent control, Icon baseIcon) {
         JIPipeDesktopToolBarAction action = new JIPipeDesktopToolBarAction(control);
         action.label = label;
+        action.baseIcon = baseIcon;
         // The label doubles as the control's accessible name: wrapping an already managed
         // control again (a factory product handed into its existing-control factory) reads
         // the short name back instead of falling to the tooltip sentence
         control.getAccessibleContext().setAccessibleName(label);
         normalizeHeight(control);
+        return action;
+    }
+
+    /**
+     * Finishes a managed action whose control is already fixed to the app's flat-button
+     * convention (the icon-bearing buttons and icon toggle at 25x25, the menu buttons at a
+     * fixed 25 px height with their natural width): stores the label and base icon as data but
+     * does not raise the control to the standard height, which is only for the natural-height
+     * controls (the row height is the standard plus padding, and the fixed buttons are centered
+     * within it).
+     *
+     * @param label    the label
+     * @param control  the created control, already sized to the flat-button convention
+     * @param baseIcon the base icon carried as data, or null for controls without an icon
+     * @return the action item
+     */
+    private static JIPipeDesktopToolBarAction managedFixed(String label, JComponent control, Icon baseIcon) {
+        JIPipeDesktopToolBarAction action = new JIPipeDesktopToolBarAction(control);
+        action.label = label;
+        action.baseIcon = baseIcon;
+        control.getAccessibleContext().setAccessibleName(label);
         return action;
     }
 
@@ -364,20 +458,22 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     }
 
     /**
-     * Composes the menu button icon: the source icon with the small caret-down icon painted
-     * to its right (the 2 px gap is a pure gap). The composite is sized from the two icons
-     * only: its height is the maximum of both icon heights, and each icon is centered
-     * vertically. A null source icon yields null (the action falls back to its inline label
-     * text); a missing caret resource leaves the source icon unchanged.
+     * Composes the menu button icon: the source icon with the dropdown caret icon
+     * ({@code actions/menu-drop-down.png}) painted to its right (the 2 px gap is a pure gap).
+     * The composite is sized from the two icons only: its height is the maximum of both icon
+     * heights, and each icon is centered vertically. A null source icon yields null (the
+     * action falls back to its inline label text); a missing caret resource leaves the source
+     * icon unchanged. Package-private so the group's collapsed menu button reuses the same
+     * composite.
      *
      * @param icon the source icon
      * @return the composite icon, or null when there is no source icon
      */
-    private static Icon withCaret(Icon icon) {
+    static Icon withCaret(Icon icon) {
         if (icon == null) {
             return null;
         }
-        Icon caret = JIPipe.RESOURCES.getIcon16("actions/caret-down.png");
+        Icon caret = JIPipe.RESOURCES.getIcon16("actions/menu-drop-down.png");
         if (caret == null || caret.getIconWidth() <= 0) {
             return icon;
         }
@@ -431,21 +527,22 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     }
 
     private static int measureStandardControlHeight() {
-        Icon icon = new ImageIcon(new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB));
         List<JComponent> referenceSet = new ArrayList<>();
 
-        // The flat icon button of the row (the flat 2 px empty border)
-        referenceSet.add(styleFlatButton(new JButton(), null, null, icon, SwingConstants.LEFT));
+        // The flat icon button of the row (the app's fixed 25x25 flat button convention)
+        referenceSet.add(UIUtils.makeButtonFlatWithSize(new JButton(), 25, 3));
 
-        // A text-bearing collapsed-menu button (same presentation as the group's button)
+        // A text-bearing collapsed-menu button (same presentation as the group's button:
+        // natural width, 3 px border, dropdown caret)
         JButton collapsedMenuButton = new JButton();
         collapsedMenuButton.setOpaque(false);
         collapsedMenuButton.setText("Menu");
-        Icon caret = JIPipe.RESOURCES.getIcon16("actions/caret-down.png");
+        Icon caret = JIPipe.RESOURCES.getIcon16("actions/menu-drop-down.png");
         if (caret != null && caret.getIconWidth() > 0) {
             collapsedMenuButton.setIcon(caret);
+            collapsedMenuButton.setHorizontalTextPosition(SwingConstants.LEFT);
         }
-        collapsedMenuButton.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+        collapsedMenuButton.setBorder(BorderFactory.createEmptyBorder(3, 3, 3, 3));
         referenceSet.add(collapsedMenuButton);
 
         referenceSet.add(new JComboBox<String>());
