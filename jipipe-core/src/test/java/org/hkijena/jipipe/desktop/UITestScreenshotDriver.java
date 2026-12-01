@@ -1204,21 +1204,6 @@ public final class UITestScreenshotDriver {
     // Component tree helpers
     // ==================================================================
 
-    private static JButton findButton(Container container, String text) {
-        for (Component child : container.getComponents()) {
-            if (child instanceof JButton button && text.equals(button.getText())) {
-                return button;
-            }
-            if (child instanceof Container nested) {
-                JButton result = findButton(nested, text);
-                if (result != null) {
-                    return result;
-                }
-            }
-        }
-        return null;
-    }
-
     /**
      * Finds a button by its tooltip. The round-3 row buttons are icon-only (the label moved
      * to the tooltip), so the collapsed-menu buttons of a toolbar are located by tooltip,

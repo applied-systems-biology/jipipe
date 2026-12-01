@@ -395,10 +395,9 @@ These rulings amend everything above, including round 2.
 
    Implemented-contract notes (final review of round 3, 2026-12-01): the binding carries a
    default-null {@code getStatusTooltip()} slot for the status button (the graph editor
-   overrides it with its shortcut-aware tooltip), and a zoom control in a menu-only group
-   mirrors as a titled submenu (titled by the control's tooltip) in every popup path: the
-   "as-is" rendering for other component items was the earlier plan's prose, but mirroring
-   is the safer behavior (the zoom menu would otherwise float detached from the popup).
+   overrides it with its shortcut-aware tooltip), and when a group's zoom control is mirrored
+   into a collapsed-menu or drawer popup, it renders as a titled submenu (the control is
+   never reparented into the popup; its menu would otherwise float detached from the popup).
 
 ## What is left to the builder
 
