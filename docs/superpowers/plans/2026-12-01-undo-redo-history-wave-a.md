@@ -260,6 +260,7 @@ git commit -m "feat(#1420): restore is scoped to the acting compartment (P1)"
 - Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/desktop/app/history/JIPipeDesktopHistoryJournalUI.java` (ctor :28-33, buttons :44-69, snapshot :82-84)
 - Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/desktop/app/grapheditor/flavors/pipeline/JIPipeDesktopPipelineGraphEditorUI.java` (:300)
 - Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/desktop/app/grapheditor/flavors/compartments/JIPipeDesktopCompartmentsGraphEditorUI.java` (:191)
+- Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/desktop/app/grapheditor/commons/JIPipeDesktopGraphEditorUI.java` (undo :1259-1268, redo :1243-1252, for the refusal reasons of Step 2)
 
 **Interfaces:**
 - Consumes: Task 2's `COMPARTMENTS_CONTEXT` and context-aware `undo/redo/goToSnapshot`.
