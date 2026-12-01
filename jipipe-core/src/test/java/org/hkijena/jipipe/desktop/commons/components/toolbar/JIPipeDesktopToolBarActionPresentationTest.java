@@ -26,6 +26,7 @@ import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JPopupMenu;
 import javax.swing.JToggleButton;
+import javax.swing.SwingConstants;
 import java.awt.image.BufferedImage;
 
 import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
@@ -92,6 +93,15 @@ class JIPipeDesktopToolBarActionPresentationTest {
         assertEquals(25, b.getPreferredSize().width);
         assertEquals(25, b.getPreferredSize().height);
         assertEquals(25, b.getMaximumSize().height);
+    }
+
+    @Test
+    void factoryIconButtonsCenterTheirContent() {
+        Icon icon = JIPipe.RESOURCES.getIcon16("actions/zoom.png");
+        JToggleButton toggle = (JToggleButton) JIPipeDesktopToolBarAction.toggle("Display ROI", "tooltip", icon, false, b -> {}).getFirstComponent();
+        assertEquals(SwingConstants.CENTER, toggle.getHorizontalAlignment());
+        JButton button = (JButton) JIPipeDesktopToolBarAction.button("Export", "tooltip", icon, () -> {}).getFirstComponent();
+        assertEquals(SwingConstants.CENTER, button.getHorizontalAlignment());
     }
 
     @Test

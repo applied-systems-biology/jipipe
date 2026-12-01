@@ -317,7 +317,7 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     }
 
     /**
-     * Wraps one control with an inline label that names the control (for example Size, FPS,
+     * Wraps one control with an inline label that names the control (for example FPS,
      * Mask color). The label stays visible inline: it names a control, not an action.
      *
      * @param label   the label of the control
@@ -337,13 +337,19 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
      * check boxes) keep their natural width with a 3 px border, and
      * {@link #normalizeHeight(JComponent)} raises their height to the standard in
      * {@link #managed(String, JComponent, Icon)}.
+     * <p>
+     * Icon-bearing buttons center their content (the passed alignment still applies to
+     * text-bearing buttons, where it is visually irrelevant at natural width): centered icons
+     * in the fixed 25x25 box so the rounded selected/pressed highlight reads centered around
+     * the icon (round-5 ruling 3; the highlight painter was already symmetric).
      *
      * @param button              the button
      * @param label               the label
      * @param tooltip             the tooltip
      * @param icon                the icon
      * @param horizontalAlignment the text alignment; pass the button's current alignment to
-     *                            keep its natural alignment
+     *                            keep its natural alignment. Ignored when an icon is set,
+     *                            which centers the content instead
      * @return the styled button
      */
     private static <T extends AbstractButton> T styleFlatButton(T button, String label, String tooltip, Icon icon, int horizontalAlignment) {
@@ -351,7 +357,7 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
         button.setToolTipText(tooltip);
         button.setText(icon != null ? null : label);
         button.setIcon(icon);
-        button.setHorizontalAlignment(horizontalAlignment);
+        button.setHorizontalAlignment(icon != null ? SwingConstants.CENTER : horizontalAlignment);
         if (icon != null) {
             UIUtils.makeButtonFlatWithSize(button, 25, 3);
         } else {

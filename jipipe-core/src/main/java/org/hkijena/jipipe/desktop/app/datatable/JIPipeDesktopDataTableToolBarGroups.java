@@ -76,7 +76,7 @@ public class JIPipeDesktopDataTableToolBarGroups {
      * convention of the data viewer window (a plain row with the info label at the leading
      * edge and a flat control cluster at the trailing edge). The cluster holds the preview
      * state controls that moved here from the toolbar row: the Enable previews toggle and
-     * the Size control, with their exact previous behavior. The bottom toolbar is always
+     * the preview size control, with their exact previous behavior. The bottom toolbar is always
      * visible with the table: it is a status bar, not an adaptive row.
      *
      * @param infoLabel           the row count label: owned and updated by the caller
@@ -101,9 +101,9 @@ public class JIPipeDesktopDataTableToolBarGroups {
 
     /**
      * Creates the preview state controls of the bottom toolbar: the Enable previews toggle
-     * followed by the Size control. Both keep their exact behavior from their time in the
-     * toolbar row: the toggle reads and writes the generate-cache-previews setting and runs
-     * the follow-up action, and the Size control edits the preview-size setting.
+     * followed by the preview size control. Both keep their exact behavior from their time in
+     * the toolbar row: the toggle reads and writes the generate-cache-previews setting and
+     * runs the follow-up action, and the preview size control edits the preview-size setting.
      *
      * @param afterPreviewsChange runs after the previews setting was toggled (e.g. reload the table)
      * @return the controls as one component
@@ -242,12 +242,13 @@ public class JIPipeDesktopDataTableToolBarGroups {
     }
 
     /**
-     * Returns the Size control row: the label in front of the preview size control. Part of
-     * the preview state controls of the bottom toolbar ({@link #createPreviewStateControls}).
+     * Returns the preview size control. Part of the preview state controls of the bottom
+     * toolbar ({@link #createPreviewStateControls}); the control's tooltip ("Preview size")
+     * names it.
      *
      * @return the component
      */
     public static Component createSizeControl() {
-        return UIUtils.boxHorizontal(new JLabel("Size"), new JIPipeDesktopDataPreviewControlUI());
+        return new JIPipeDesktopDataPreviewControlUI();
     }
 }
