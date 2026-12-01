@@ -393,6 +393,13 @@ These rulings amend everything above, including round 2.
    dividers, overflow rows with icon and text, brief tooltips) describes the target the
    toolbar already implements; drawer rows already carry icon plus text.
 
+   Implemented-contract notes (final review of round 3, 2026-12-01): the binding carries a
+   default-null {@code getStatusTooltip()} slot for the status button (the graph editor
+   overrides it with its shortcut-aware tooltip), and a zoom control in a menu-only group
+   mirrors as a titled submenu (titled by the control's tooltip) in every popup path: the
+   "as-is" rendering for other component items was the earlier plan's prose, but mirroring
+   is the safer behavior (the zoom menu would otherwise float detached from the popup).
+
 ## What is left to the builder
 
 - Exact measuring implementation (preferred-size probes versus `FontMetrics`), the resize

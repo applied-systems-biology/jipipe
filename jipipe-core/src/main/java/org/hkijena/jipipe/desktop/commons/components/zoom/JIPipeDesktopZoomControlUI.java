@@ -40,8 +40,9 @@ public class JIPipeDesktopZoomControlUI extends JPanel {
         double getZoom();
 
         /**
-         * Sets the zoom level. Implementations that fire their zoom-changed
-         * listener as a result must do so, so the status text follows.
+         * Sets the zoom level. Implementations that change the zoom outside the control
+         * (shortcuts, wheel) must invoke the listener registered via
+         * {@link #addZoomChangedListener} so the status text refreshes.
          *
          * @param zoom the new zoom level
          */
