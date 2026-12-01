@@ -247,6 +247,9 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
         add(viewerPanel, BorderLayout.CENTER);
 
         zoomControl = new JIPipeDesktopZoomControlUI(new ZoomControlBinding());
+        // The label the toolbar reads from the control: titles the mirrored submenu rows when
+        // the View group collapses or draws, and populates the accessible name
+        zoomControl.setToolTipText("Zoom");
     }
 
     public boolean isComposite() {
@@ -455,6 +458,12 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
         @Override
         public void addZoomChangedListener(Runnable listener) {
             canvas.getZoomChangedEventEmitter().subscribeLambda((emitter, event) -> listener.run());
+        }
+
+        @Override
+        public String getStatusTooltip() {
+            // Parity with the status button the zoom control replaced
+            return "The status of the zoom";
         }
     }
 
