@@ -15,7 +15,6 @@ package org.hkijena.jipipe.desktop.commons.components.toolbar;
 
 import org.hkijena.jipipe.desktop.commons.components.zoom.JIPipeDesktopZoomControlUI;
 import org.hkijena.jipipe.utils.ThemeUtils;
-import org.hkijena.jipipe.utils.ui.RoundedLineBorder;
 
 import javax.swing.*;
 import javax.swing.border.Border;
@@ -81,15 +80,34 @@ public interface JIPipeDesktopToolBarDesign {
     JComponent createGroupSpacing(JIPipeDesktopToolBar toolBar);
 
     /**
-     * Decorates the row entry of a group for the current design (the island chip around the
-     * group's presentation). Flat is a no-op. Island decorates BEFORE the measurement reads
-     * the entry's preferred size, so the chip's border and padding fold into the solver budget
-     * automatically. The drawer chevron is not a group and stays unboxed.
+     * Decorates the row entry of a group for the current design and returns the row component
+     * to add (flat: the entry itself, the island: the chip card around the entry). Island
+     * decorates BEFORE the measurement reads the component's preferred size, so the chip's
+     * border and padding fold into the solver budget automatically. The drawer chevron is not
+     * a group and stays unboxed. The entry's preferred width is preserved by the decoration
+     * (the chip's width is the entry's width plus the chip insets); the height is left at the
+     * entry's preferred value so the strip's inner height can be measured from the decorated
+     * entries before compose time sets the uniform height.
      *
      * @param toolBar the toolbar
      * @param entry   the row entry (the expanded wrapper or the collapsed menu button)
+     * @return the row component to add (the entry, or the island's chip card around it)
      */
-    void decorateGroupEntry(JIPipeDesktopToolBar toolBar, Component entry);
+    Component decorateGroupEntry(JIPipeDesktopToolBar toolBar, Component entry);
+
+    /**
+     * Like {@link #decorateGroupEntry(JIPipeDesktopToolBar, Component)}, but sets the
+     * decorated component's height (preferred and maximum) to the strip's inner height so
+     * every chip in a row shares one height (round-6 ruling 3). Called at compose time,
+     * after the solver has read the entries' preferred widths (the width stays stable);
+     * flat returns the entry unchanged (the row stretches it as before).
+     *
+     * @param toolBar   the toolbar
+     * @param entry     the row entry
+     * @param innerHeight the strip's inner height (the max of the decorated entries' preferred heights)
+     * @return the row component to add, with its height set to {@code innerHeight}
+     */
+    Component decorateGroupEntry(JIPipeDesktopToolBar toolBar, Component entry, int innerHeight);
 
     /**
      * The flat design: the current default presentation (round-5 ruling 1). Transparent toolbar
@@ -128,8 +146,15 @@ public interface JIPipeDesktopToolBarDesign {
         }
 
         @Override
-        public void decorateGroupEntry(JIPipeDesktopToolBar toolBar, Component entry) {
+        public Component decorateGroupEntry(JIPipeDesktopToolBar toolBar, Component entry) {
             // The flat design renders the row entries as-is
+            return entry;
+        }
+
+        @Override
+        public Component decorateGroupEntry(JIPipeDesktopToolBar toolBar, Component entry, int innerHeight) {
+            // The flat design has no chip to stretch: the row stretches its entries as before
+            return entry;
         }
     }
 
@@ -181,6 +206,15 @@ public interface JIPipeDesktopToolBarDesign {
         static final int GAP = 6;
 
         /**
+         * The regular fixed side padding of the island strip (round-6 ruling 1): the eye-pass
+         * 8 px, the same regular gap the dock cards sit in. Single-sourced here; the toolbar's
+         * base border takes it on both sides and the solver's available width subtracts it
+         * exactly once per side. The round-5 dock-derived supplier API was removed because no
+         * host needs dynamic padding and it was the source of the stale/zero paddings
+         */
+        static final int SIDE_PADDING = 8;
+
+        /**
          * @return the chip's per-side inset: the border's reserved space plus the inner
          * padding, sourced from {@link #CHIP_INSET} so the definite height matches the
          * border's real geometry (a chip around the 25 px standard control height is
@@ -188,6 +222,15 @@ public interface JIPipeDesktopToolBarDesign {
          */
         static int chipInset() {
             return CHIP_INSET + INNER_PADDING;
+        }
+
+        /**
+         * @return the chip's fill: the theme panel color (the white the dock cards show).
+         * Painted as a rounded rect at the chip's own geometry, behind the content; the strip
+         * keeps the window background, so the chips read as white cards on the gray strip
+         */
+        static Color chipFillColor() {
+            return ThemeUtils.getCurrentStyle().getPanelBackground();
         }
 
         @Override
@@ -202,10 +245,11 @@ public interface JIPipeDesktopToolBarDesign {
 
         @Override
         public Border getBorder(JIPipeDesktopToolBar toolBar) {
-            // The side paddings are re-read from the suppliers on every layout pass; the
-            // supplier change listener only forces a re-layout, it does not cache values
+            // The fixed regular side padding (round-6 ruling 1): the strip's "Invis. Spacer"
+            // regions on both sides. The solver's available width (getWidth minus the
+            // insets) subtracts it exactly once per side
             return BorderFactory.createEmptyBorder(JIPipeDesktopToolBar.VERTICAL_PADDING,
-                    toolBar.getLeftPadding(), JIPipeDesktopToolBar.VERTICAL_PADDING, toolBar.getRightPadding());
+                    SIDE_PADDING, JIPipeDesktopToolBar.VERTICAL_PADDING, SIDE_PADDING);
         }
 
         @Override
@@ -226,23 +270,24 @@ public interface JIPipeDesktopToolBarDesign {
         }
 
         @Override
-        public void decorateGroupEntry(JIPipeDesktopToolBar toolBar, Component entry) {
+        public Component decorateGroupEntry(JIPipeDesktopToolBar toolBar, Component entry) {
+            return decorateGroupEntry(toolBar, entry, -1);
+        }
+
+        @Override
+        public Component decorateGroupEntry(JIPipeDesktopToolBar toolBar, Component entry, int innerHeight) {
+            // The zoom control hosted directly in this island group sheds its own control
+            // border: the chip is the border there. The round-4 control border is
+            // createControlBorder() (the visible line, which the chip now supplies) plus an
+            // empty(2,3,2,3) inner padding; only the line is shed, the padding stays, because
+            // the control's inner buttons (zoom-out, status, zoom-in) rely on those insets for
+            // their spacing. The setOpaque(false) shed is still required: the chip now paints
+            // its white fill behind the control in the card's paintComponent, but the control's
+            // own opaque white panel background would paint on top of the card's fill and cover
+            // it (leaving a plain white box instead of a chip). The control's default border
+            // and background are untouched for every other host; the sharing constraint is the
+            // border's: no zoom control instance is shared between toolbars
             if (entry instanceof JPanel panel) {
-                // The expanded wrapper: a chip around the group's items. The zoom control
-                // hosted directly in this island group sheds its own control border: the chip
-                // is the border there. The round-4 control border is createControlBorder()
-                // (the visible line, which the chip now supplies) plus an empty(2,3,2,3) inner
-                // padding; only the line is shed, the padding stays, because the control's
-                // inner buttons (zoom-out, status, zoom-in) rely on those insets for their
-                // spacing - dropping them leaves the status text colliding with the zoom-in
-                // button and the glyphs cramped. The control is also made non-opaque so its
-                // plain white panel background does not show inside the chip (the mockup
-                // shows a uniform chip interior); this is safe for the layout because every
-                // inner button is already non-opaque (the flat convention), so the panel's
-                // opacity only affects its own background paint. The component's default
-                // border and background are untouched for every other host; the sharing
-                // constraint is the border's: no zoom control instance is shared between
-                // toolbars, so each adoption site constructs its own
                 for (Component child : panel.getComponents()) {
                     if (child instanceof JIPipeDesktopZoomControlUI zoomControl) {
                         zoomControl.setBorder(BorderFactory.createEmptyBorder(2, 3, 2, 3));
@@ -250,27 +295,25 @@ public interface JIPipeDesktopToolBarDesign {
                     }
                 }
             }
-            // The chip is the group's own border, not a wrapper: both presentations (the
-            // expanded wrapper and the collapsed menu button, cached or fresh) are the row
-            // entries. The chip replaces the entry's previous border on every decoration,
-            // so the cached expanded wrapper (re-decorated on every layout pass) does not
-            // stack a chip around the chip, and the collapsed button's own 3 px border is
-            // replaced by the chip's inner padding (the mockup chip: border plus padding,
-            // no double padding)
-            if (entry instanceof JComponent component) {
-                component.setBorder(createChipBorder());
+            // The entry becomes the chip card's content. The card (BorderLayout.CENTER)
+            // stretches the content to the card interior, so every chip's content shares the
+            // card's height. The entry's own 3 px border is dropped: the card supplies the
+            // chip's border and inner padding, so the button's border would double the
+            // padding inside the chip
+            JComponent content = (JComponent) entry;
+            content.setBorder(null);
+            JIPipeDesktopToolBarChipCard card = new JIPipeDesktopToolBarChipCard(content);
+            // Compose time only (innerHeight >= 0): the card takes the strip's inner height
+            // (preferred AND maximum), so every chip in a row shares one height (round-6
+            // ruling 3). The width is the entry's width plus the card's insets (the same the
+            // measurement phase budgets), so the solver's width stays stable
+            if (innerHeight >= 0) {
+                int width = content.getPreferredSize().width + 2 * chipInset();
+                Dimension size = new Dimension(width, innerHeight);
+                card.setPreferredSize(size);
+                card.setMaximumSize(size);
             }
-        }
-
-        /**
-         * @return the chip border: a 1 px rounded line in the theme border color (arc
-         * {@value #CORNER_SIZE}, the control border's rounded line) plus the 3 px inner
-         * padding
-         */
-        private Border createChipBorder() {
-            return BorderFactory.createCompoundBorder(
-                    new RoundedLineBorder(ThemeUtils.getCurrentStyle().getBorderColor(), BORDER, CORNER_SIZE),
-                    BorderFactory.createEmptyBorder(INNER_PADDING, INNER_PADDING, INNER_PADDING, INNER_PADDING));
+            return card;
         }
     }
 }

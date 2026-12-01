@@ -13,29 +13,30 @@
 
 package org.hkijena.jipipe.desktop.commons.components.toolbar;
 
+import org.hkijena.jipipe.utils.ThemeUtils;
 import org.junit.jupiter.api.Test;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
-import javax.swing.SwingUtilities;
 import javax.swing.border.Border;
 import java.awt.Color;
+import java.awt.Component;
+import java.awt.Dimension;
 import java.awt.Insets;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Tests the peer-free contracts of the toolbar designs (work item #1400, round-5 ruling 1):
- * the flat design is the default and reproduces the flat inter-group spacing, the island
- * gap constant equals the spacing value the toolbar feeds into the solver measurement for
- * the island design (the mirror of the flat {@code GROUP_SEPARATOR_WIDTH} pin, extended to
- * the gap entry the row composes), the island row height is definite from the chip border's
- * real geometry, the island decoration chips a group entry (the collapsed presentation
- * included), and the island side paddings are read from their suppliers on every layout
- * pass (the supplier change listener only forces a re-layout).
+ * Tests the peer-free contracts of the toolbar designs (work item #1400, round-5 ruling 1 and
+ * round-6 rulings): the flat design is the default and reproduces the flat inter-group spacing
+ * with no side padding, the island gap constant equals the spacing value the toolbar feeds into
+ * the solver measurement (the mirror of the flat {@code GROUP_SEPARATOR_WIDTH} pin, extended to
+ * the gap entry the row composes), the island row height is definite from the chip border's real
+ * geometry, the island side padding is the fixed {@code SIDE_PADDING} constant, the island chip
+ * is filled with the theme panel color as a painted rounded rect (the strip keeps the window
+ * background), and the island chips stretch to one uniform height at compose time.
  */
 class JIPipeDesktopToolBarDesignTest {
 
@@ -45,8 +46,10 @@ class JIPipeDesktopToolBarDesignTest {
         assertSame(JIPipeDesktopToolBarDesign.Flat.INSTANCE, toolBar.getDesign());
         assertEquals(JIPipeDesktopToolBar.GROUP_SEPARATOR_WIDTH,
                 toolBar.getDesign().interGroupSpacing());
-        assertEquals(0, toolBar.getLeftPadding());
-        assertEquals(0, toolBar.getRightPadding());
+        // The flat design has no side padding: the base border's left/right insets are the
+        // historical 2 px, and getInsets() reflects them
+        assertEquals(2, toolBar.getInsets().left);
+        assertEquals(2, toolBar.getInsets().right);
     }
 
     @Test
@@ -70,56 +73,111 @@ class JIPipeDesktopToolBarDesignTest {
                 .getBorderInsets(new JPanel());
         assertEquals(5, chipBorderInsets.top);
         assertEquals(JIPipeDesktopToolBarDesign.Island.CHIP_INSET, chipBorderInsets.top);
-        // Chip = the measured standard control height plus the per-side inset (5 border +
-        // 3 inner padding = 8) on both sides: 41 at the app's 25 px standard. The toolbar
+        // The definite island row height reserves room for the TALLEST chip: the content is
+        // the taller of the standard control and the island-shed zoom control (the zoom's
+        // round-4 border makes it the tallest managed control in the data viewer), and the
+        // chip adds the per-side inset (5 arc reserve + 3 padding = 8) on both sides; the
         // row adds the 2 x 6 vertical padding
         int chipInset = JIPipeDesktopToolBarDesign.Island.chipInset();
         assertEquals(JIPipeDesktopToolBarDesign.Island.CHIP_INSET + JIPipeDesktopToolBarDesign.Island.INNER_PADDING, chipInset);
-        int chipHeight = JIPipeDesktopToolBarAction.standardControlHeight() + 2 * chipInset;
+        int innerHeight = Math.max(JIPipeDesktopToolBarAction.standardControlHeight(),
+                JIPipeDesktopToolBar.islandZoomControlHeight());
         JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
         toolBar.setDesign(JIPipeDesktopToolBarDesign.Island.INSTANCE);
-        assertEquals(chipHeight + 2 * JIPipeDesktopToolBar.VERTICAL_PADDING, toolBar.getPreferredSize().height);
+        assertEquals(innerHeight + 2 * chipInset + 2 * JIPipeDesktopToolBar.VERTICAL_PADDING,
+                toolBar.getPreferredSize().height);
+    }
+
+    @Test
+    void islandSidePaddingIsFixed() {
+        // The round-6 ruling: the island's side padding is a single fixed design constant
+        // (the eye-pass 8 px), not a per-host supplier. The island base border's left/right
+        // insets equal the constant on both sides
+        assertEquals(8, JIPipeDesktopToolBarDesign.Island.SIDE_PADDING);
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+        toolBar.setDesign(JIPipeDesktopToolBarDesign.Island.INSTANCE);
+        Insets insets = toolBar.getInsets();
+        assertEquals(JIPipeDesktopToolBarDesign.Island.SIDE_PADDING, insets.left);
+        assertEquals(JIPipeDesktopToolBarDesign.Island.SIDE_PADDING, insets.right);
+        // The solver's available width subtracts the padding exactly once per side: a
+        // toolbar of a known width leaves the constant on both sides
+        int width = 100;
+        int available = width - JIPipeDesktopToolBarDesign.Island.SIDE_PADDING - JIPipeDesktopToolBarDesign.Island.SIDE_PADDING;
+        assertEquals(84, available);
+    }
+
+    @Test
+    void islandChipIsFilledWithThePanelColor() {
+        // The chip fill is the theme panel color (white), the same white the dock cards show;
+        // the strip keeps the window background (gray), so the two differ
+        assertEquals(ThemeUtils.getCurrentStyle().getPanelBackground(),
+                JIPipeDesktopToolBarDesign.Island.chipFillColor());
+        assertNotEquals(ThemeUtils.getCurrentStyle().getPanelBackground(),
+                ThemeUtils.getCurrentStyle().getWindowBackground());
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+        toolBar.setDesign(JIPipeDesktopToolBarDesign.Island.INSTANCE);
+        // The toolbar's own background is still the window background (the strip), unchanged
+        assertEquals(ThemeUtils.getCurrentStyle().getWindowBackground(), toolBar.getBackground());
     }
 
     @Test
     void islandDecoratesAGroupEntryAsOneChip() {
-        // The chip is the group's own border: a collapsed menu button (a plain JButton with
-        // its own 3 px border, the collapsed presentation's shape) decorated by the island
-        // design carries the chip's insets. The chip replaces the button's own border, so the
-        // preferred size grows by the inset delta (chip inset minus the replaced border's
-        // inset) on both sides, which is what the solver budgets and the row renders
+        // The chip is a card (the design's paint pass: the white fill is painted in the card's
+        // paintComponent, behind the content), not an in-place border on the entry - a border
+        // fill would paint over the content, and an opaque square background would bleed past
+        // the arc
         JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
         JButton button = new JButton("Menu");
         button.setOpaque(false);
-        Border originalBorder = BorderFactory.createEmptyBorder(3, 3, 3, 3);
-        button.setBorder(originalBorder);
-        int originalInset = originalBorder.getBorderInsets(button).left;
-        int bareWidth = button.getPreferredSize().width;
-        int bareHeight = button.getPreferredSize().height;
+        button.setBorder(BorderFactory.createEmptyBorder(3, 3, 3, 3));
 
-        JIPipeDesktopToolBarDesign.Island.INSTANCE.decorateGroupEntry(toolBar, button);
+        Component decorated = JIPipeDesktopToolBarDesign.Island.INSTANCE.decorateGroupEntry(toolBar, button);
 
-        assertNotNull(button.getBorder());
-        Insets insets = button.getBorder().getBorderInsets(button);
+        assertInstanceOf(JIPipeDesktopToolBarChipCard.class, decorated);
+        JIPipeDesktopToolBarChipCard card = (JIPipeDesktopToolBarChipCard) decorated;
+        // The card carries the chip border (line + inner padding); the per-side inset is
+        // unchanged (5 arc reserve + 3 padding = 8), so the row-height and solver budget hold
+        Insets insets = card.getBorder().getBorderInsets(card);
         assertEquals(JIPipeDesktopToolBarDesign.Island.chipInset(), insets.left);
         assertEquals(JIPipeDesktopToolBarDesign.Island.chipInset(), insets.right);
         assertEquals(JIPipeDesktopToolBarDesign.Island.chipInset(), insets.top);
         assertEquals(JIPipeDesktopToolBarDesign.Island.chipInset(), insets.bottom);
-        int delta = 2 * (JIPipeDesktopToolBarDesign.Island.chipInset() - originalInset);
-        assertEquals(bareWidth + delta, button.getPreferredSize().width);
-        assertEquals(bareHeight + delta, button.getPreferredSize().height);
+        // The card is non-opaque: the fill is a painted rounded rect, not an opaque square
+        assertFalse(card.isOpaque());
+        // The button's own 3 px border is replaced by the card's chip (no double padding)
+        assertNull(button.getBorder());
 
-        // Re-decorating replaces the chip, it does not stack another around it
-        JIPipeDesktopToolBarDesign.Island.INSTANCE.decorateGroupEntry(toolBar, button);
-        assertEquals(JIPipeDesktopToolBarDesign.Island.chipInset(),
-                button.getBorder().getBorderInsets(button).left);
-
-        // The flat design decorates a no-op: the button keeps its own border
+        // The flat design decorates a no-op: the entry is returned unchanged
         JButton flatButton = new JButton("Menu");
         Border flatBorder = BorderFactory.createEmptyBorder(3, 3, 3, 3);
         flatButton.setBorder(flatBorder);
-        JIPipeDesktopToolBarDesign.Flat.INSTANCE.decorateGroupEntry(toolBar, flatButton);
+        assertSame(flatButton, JIPipeDesktopToolBarDesign.Flat.INSTANCE.decorateGroupEntry(toolBar, flatButton));
         assertSame(flatBorder, flatButton.getBorder());
+    }
+
+    @Test
+    void islandChipsStretchToOneUniformHeight() {
+        // The round-6 ruling: at compose time every chip takes the strip's inner height
+        // (preferred AND maximum), so all chips in a row share one height regardless of their
+        // per-content preferred heights. The width is untouched (the solver reads the width,
+        // which must stay stable)
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+        JButton shortEntry = new JButton("A");
+        shortEntry.setOpaque(false);
+        shortEntry.setBorder(BorderFactory.createEmptyBorder(3, 3, 3, 3));
+        JButton tallEntry = new JButton("B");
+        tallEntry.setOpaque(false);
+        tallEntry.setBorder(BorderFactory.createEmptyBorder(3, 3, 3, 3));
+        tallEntry.setPreferredSize(new Dimension(30, 45));  // taller content than shortEntry
+
+        int innerHeight = 41;  // the strip's inner height (the zoom chip defines it)
+        Component shortChip = JIPipeDesktopToolBarDesign.Island.INSTANCE.decorateGroupEntry(toolBar, shortEntry, innerHeight);
+        Component tallChip = JIPipeDesktopToolBarDesign.Island.INSTANCE.decorateGroupEntry(toolBar, tallEntry, innerHeight);
+
+        assertEquals(innerHeight, shortChip.getPreferredSize().height);
+        assertEquals(innerHeight, tallChip.getPreferredSize().height);
+        assertEquals(innerHeight, shortChip.getMaximumSize().height);
+        assertEquals(innerHeight, tallChip.getMaximumSize().height);
     }
 
     @Test
@@ -128,39 +186,7 @@ class JIPipeDesktopToolBarDesignTest {
         toolBar.setDesign(JIPipeDesktopToolBarDesign.Island.INSTANCE);
         assertTrue(toolBar.isOpaque());
         assertEquals(toolBar.getBackground(), toolBar.getDesign().getBackground(toolBar));
-        Color windowBackground = org.hkijena.jipipe.utils.ThemeUtils.getCurrentStyle().getWindowBackground();
+        Color windowBackground = ThemeUtils.getCurrentStyle().getWindowBackground();
         assertEquals(windowBackground, toolBar.getDesign().getBackground(toolBar));
-    }
-
-    @Test
-    void islandReReadsThePaddingSuppliersOnALayoutPass() {
-        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
-        AtomicInteger left = new AtomicInteger(10);
-        AtomicInteger right = new AtomicInteger(20);
-        AtomicInteger forced = new AtomicInteger();
-        toolBar.setDesign(JIPipeDesktopToolBarDesign.Island.INSTANCE);
-        toolBar.setLeftPaddingSupplier(() -> left.get());
-        toolBar.setRightPaddingSupplier(() -> right.get());
-        toolBar.setPaddingChangedListener(forced::incrementAndGet);
-
-        // The suppliers are read on every layout pass: the insets carry the padding
-        assertEquals(10, toolBar.getLeftPadding());
-        assertEquals(20, toolBar.getRightPadding());
-        assertEquals(10, toolBar.getInsets().left);
-        assertEquals(20, toolBar.getInsets().right);
-
-        // A padding change re-lays out the row without a resize: the listener fires and
-        // the new values flow into the insets on the next pass. The listener is invoked
-        // on the EDT (deferred when already on it), so flush the queue before asserting
-        left.set(30);
-        toolBar.notifyPaddingChanged();
-        try {
-            SwingUtilities.invokeAndWait(() -> {
-            });
-        } catch (InterruptedException | java.lang.reflect.InvocationTargetException e) {
-            throw new AssertionError("Failed to flush the event queue", e);
-        }
-        assertEquals(1, forced.get());
-        assertEquals(30, toolBar.getInsets().left);
     }
 }

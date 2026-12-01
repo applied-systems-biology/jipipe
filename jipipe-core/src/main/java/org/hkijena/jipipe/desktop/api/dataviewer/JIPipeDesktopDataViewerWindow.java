@@ -86,14 +86,6 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
      */
     private final JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar();
     /**
-     * The listener that re-lays out the toolbar when the dock's state (divider drag) or a
-     * dock side visibility changes (work item #1400, round-5 ruling 1): the island row's
-     * side paddings derive from the dock's column widths. A named object (not a lambda) so
-     * {@link #dispose()} can unsubscribe it from the dock's emitters.
-     */
-    private final JIPipeDesktopDockPanel.StateSavedEventListener toolbarPaddingDockStateListener = this::onToolbarPaddingDockStateSaved;
-    private final JIPipeDesktopDockPanel.PanelSideVisibilityChangedEventListener toolbarPaddingDockSideListener = this::onToolbarPaddingDockSideVisibilityChanged;
-    /**
      * The content flex row: the toolbar at NORTH and the dock panel at CENTER. Attached to the
      * content pane's CENTER so the toolbar keeps the row slot where the ribbon was while the
      * dock panel fills the remaining window height.
@@ -213,27 +205,11 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         setContentPane(contentPane);
         dockPanel.setRightPanelWidth(350);
-        // The main toolbar adopts the island design (round-5 ruling 1): the island row spans
-        // the content area between the dock columns, so its side paddings derive from the
-        // dock's left/right column geometry. A side that is not showing contributes no
-        // padding: the supplier reads the dock's live geometry on every toolbar layout pass.
+        // The main toolbar adopts the island design (round-5 ruling 1): the island strip
+        // paints the window background and renders every group as one white-filled chip.
+        // The round-6 ruling replaced the dock-derived side paddings with the design's fixed
+        // SIDE_PADDING, so no per-host padding wiring is needed here
         toolBar.setDesign(JIPipeDesktopToolBarDesign.Island.INSTANCE);
-        toolBar.setLeftPaddingSupplier(() -> dockPanel.isLeftPanelVisible() ? dockPanel.getLeftPanelWidth() : 0);
-        toolBar.setRightPaddingSupplier(() -> dockPanel.isRightPanelVisible() ? dockPanel.getRightPanelWidth() : 0);
-        // The explicit change listener hook the ruling demands, smallest correct wiring:
-        // the toolbar spans the full window width, so a dock divider drag never changes
-        // the toolbar's own width and its layout pass would not re-read the padding
-        // suppliers (the dock's updateSizes() re-lays only the dock subtree). The dock
-        // saves its state (with the new column widths) on every drag movement, and that
-        // state-saved event is the public hook the re-read listens on. It also fires on
-        // ratio, panel placement, and activation changes where the supplier values do not
-        // change and the re-layout is idempotent. Side visibility changes (a dock toggled
-        // on or off) go through the dock's side visibility events to the same re-read. The
-        // subscriptions use named listener objects (not lambdas: the dock's emitter cannot
-        // match lambdas for unsubscription), so dispose() can detach them
-        toolBar.setPaddingChangedListener(toolBar::rebuild);
-        dockPanel.getStateSavedEventEmitter().subscribe(toolbarPaddingDockStateListener);
-        dockPanel.getPanelSideVisibilityChangedEventEmitter().subscribe(toolbarPaddingDockSideListener);
         flexContent.add(toolBar, BorderLayout.NORTH);
         flexContent.add(dockPanel, BorderLayout.CENTER);
         contentPane.add(flexContent, BorderLayout.CENTER);
@@ -835,32 +811,7 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
         super.dispose();
         destroyCurrentViewer();
         destroyCurrentDataBrowser();
-        // Detach the island toolbar's padding subscriptions from the dock's
-        // emitters (work item #1400, round-5 ruling 1), so a dock state save or
-        // side visibility change after the window is gone cannot push a re-layout
-        // into a disposed toolbar
-        dockPanel.getStateSavedEventEmitter().unsubscribe(toolbarPaddingDockStateListener);
-        dockPanel.getPanelSideVisibilityChangedEventEmitter().unsubscribe(toolbarPaddingDockSideListener);
         workbench.getProject().getCache().getModifiedEventEmitter().unsubscribe(this);
-    }
-
-    /**
-     * The island toolbar's padding re-read on the dock's state save (work item #1400,
-     * round-5 ruling 1): the dock saves its state (with the new column widths) on every
-     * divider drag movement, but the toolbar spans the full window width and so is never
-     * resized by the drag, which would not re-read the padding suppliers without this hook.
-     */
-    private void onToolbarPaddingDockStateSaved(JIPipeDesktopDockPanel.StateSavedEvent event) {
-        toolBar.notifyPaddingChanged();
-    }
-
-    /**
-     * The island toolbar's padding re-read on a dock side visibility change (work item
-     * #1400, round-5 ruling 1): a side that is no longer showing contributes no padding,
-     * so the island row re-lays out at the supplier's new value.
-     */
-    private void onToolbarPaddingDockSideVisibilityChanged(JIPipeDesktopDockPanel.PanelSideVisibilityChangedEvent event) {
-        toolBar.notifyPaddingChanged();
     }
 
     @Override
