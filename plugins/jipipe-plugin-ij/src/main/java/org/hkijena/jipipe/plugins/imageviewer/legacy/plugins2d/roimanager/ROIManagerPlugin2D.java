@@ -396,8 +396,8 @@ public class ROIManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D {
 
     @Override
     public void buildPanelToolBar(JIPipeDesktopToolBar toolBar) {
-        // Select group
-        JIPipeDesktopToolBar.Group selectGroup = toolBar.getOrCreateGroup("roi2d.select", "Select", Tier.PRIMARY, 0);
+        // Select group: ANCHOR so the selection tools stay visible (round-5 ruling 2)
+        JIPipeDesktopToolBar.Group selectGroup = toolBar.getOrCreateGroup("roi2d.select", "Select", Tier.ANCHOR, 0);
         JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("roi2d.modify", "Modify", Tier.PRIMARY, 1);
         JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("roi2d.measure", "Measure", Tier.PRIMARY, 2);
         {

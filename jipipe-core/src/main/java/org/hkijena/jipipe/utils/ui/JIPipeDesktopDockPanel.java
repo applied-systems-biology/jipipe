@@ -1272,10 +1272,12 @@ public class JIPipeDesktopDockPanel extends JPanel implements JIPipeDesktopSplit
      * directly above the panel's component whenever the panel is displayed
      * ({@link #wrapWithPanelToolBar}); the rendering assembles on the next display update, so
      * callers set the toolbar when they build the panel (panels are typically registered
-     * before they are displayed). Callers create the toolbar with
-     * {@code new JIPipeDesktopToolBar(Mode.PANEL)}: the dock renders it as it is and adds no
-     * collapsing behavior of its own (PANEL mode already lays the groups out left to right
-     * without the solver). The entry survives the re-registration of a panel with the same
+     * before they are displayed). Callers create the toolbar in INLINE mode
+     * ({@code new JIPipeDesktopToolBar(Mode.INLINE)}): the dock renders it as one row and adds
+     * no collapsing behavior of its own (the INLINE solver already degrades the groups by tier
+     * when the row is too narrow: expanded to collapsed menu to drawer). PANEL mode stays
+     * available as a wrap mode of the component, but no dock panel toolbar uses it (round-5
+     * ruling 2). The entry survives the re-registration of a panel with the same
      * ID ({@link #addDockPanel(String, String, Icon, PanelLocation, boolean, int, JComponent)}
      * replaces the Panel object) and is dropped by the bulk removals
      * ({@link #removeDockPanelsIf(Predicate)}, {@link #removeAllPanels()}).

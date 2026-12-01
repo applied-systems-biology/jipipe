@@ -626,8 +626,8 @@ public class MaskDrawerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D i
 
     @Override
     public void buildPanelToolBar(JIPipeDesktopToolBar toolBar) {
-        // Tools
-        JIPipeDesktopToolBar.Group toolsGroup = toolBar.getOrCreateGroup("mask.tools", "Tools", Tier.PRIMARY, 10);
+        // Tools group: ANCHOR so the drawing tools stay visible (round-5 ruling 2)
+        JIPipeDesktopToolBar.Group toolsGroup = toolBar.getOrCreateGroup("mask.tools", "Tools", Tier.ANCHOR, 10);
 
         // Add tools into the toolbar
         for (MaskDrawer2DTool tool : registeredTools) {
