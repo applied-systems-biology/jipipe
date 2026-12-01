@@ -977,6 +977,11 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
         }
 
         @Override
+        public String getStatusTooltip() {
+            return TooltipUtils.createTooltipWithShortcutText("Change zoom", "Reset zoom", shortcutVariantsText(JIPipeShortcutActions.EDITOR_ZOOM_RESET.id()));
+        }
+
+        @Override
         public void addZoomChangedListener(Runnable listener) {
             canvasUI.getZoomChangedEventEmitter().subscribeLambda((emitter, event) -> listener.run());
         }

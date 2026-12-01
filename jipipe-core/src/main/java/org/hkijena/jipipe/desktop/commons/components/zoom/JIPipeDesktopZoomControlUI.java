@@ -85,9 +85,17 @@ public class JIPipeDesktopZoomControlUI extends JPanel {
         }
 
         /**
+         * @return the tooltip of the status button; null for none
+         */
+        default String getStatusTooltip() {
+            return null;
+        }
+
+        /**
          * Registers a listener that is called whenever the zoom changes,
          * including changes triggered outside of this control. The control
-         * uses it to re-read {@link #getStatusText()}.
+         * uses it to re-read {@link #getStatusText()}. The listener is
+         * invoked on the EDT.
          *
          * @param listener the listener
          */
@@ -133,6 +141,7 @@ public class JIPipeDesktopZoomControlUI extends JPanel {
         add(zoomOutButton);
 
         UIUtils.makeButtonBorderlessWithoutMargin(zoomStatusButton);
+        zoomStatusButton.setToolTipText(binding.getStatusTooltip());
         add(zoomStatusButton);
 
         UIUtils.makeButtonFlat25x25(zoomInButton);
