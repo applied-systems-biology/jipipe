@@ -33,15 +33,15 @@ import java.awt.Dimension;
  *     11 px separator, island: the chip gap) and the PANEL row's separator or gap entry,</li>
  *     <li>the group container decoration applied to the row entries (flat: none, island: one
  *     chip per group, the drawer chevron stays unboxed), and</li>
- *     <li>the side paddings (flat: none, island: from the toolbar's padding suppliers).</li>
+ *     <li>the side paddings (flat: none, island: the fixed {@code SIDE_PADDING} constant).</li>
  * </ul>
  * <p>
  * The flat design is the default and reproduces the pre-design rendering exactly, so every
  * existing host and test is unchanged. Island is the main-window design (rounded chips on the
  * window background, adopted by the data viewer window's main toolbar this round).
  * <p>
- * The singleton instances are stateless: the per-toolbar state (the island side paddings) lives
- * on the toolbar itself.
+ * The singleton instances are stateless and carry only fixed design constants (the island's
+ * {@code SIDE_PADDING}, chip geometry, and gap), so they are shared freely across toolbars.
  */
 public interface JIPipeDesktopToolBarDesign {
 
@@ -58,9 +58,9 @@ public interface JIPipeDesktopToolBarDesign {
     boolean isOpaque(JIPipeDesktopToolBar toolBar);
 
     /**
-     * @return the base border of the toolbar (the vertical padding, plus the island side
-     * paddings read from the toolbar's suppliers on every layout pass). The design is
-     * mode-independent: the border does not vary between the INLINE and the PANEL layout
+     * @return the base border of the toolbar (the vertical padding, plus the island's fixed
+     * {@code SIDE_PADDING} on both sides). The design is mode-independent: the border does not
+     * vary between the INLINE and the PANEL layout
      */
     Border getBorder(JIPipeDesktopToolBar toolBar);
 
@@ -163,8 +163,8 @@ public interface JIPipeDesktopToolBarDesign {
      * theme window background and every group renders as one chip, a rounded line in the theme
      * border color around the group's items with a small inner padding, separated by a fixed
      * gap instead of separator lines. The drawer chevron stays unboxed. The side paddings
-     * (the approved mockup's "Invis. Spacer" regions) come from the toolbar's padding
-     * suppliers, so a host can span the content area between its dock columns.
+     * (the approved mockup's "Invis. Spacer" regions) are the fixed {@link #SIDE_PADDING}
+     * constant (round-6 ruling 1): a regular gap on both sides, not dock-derived.
      * <p>
      * All constants are convention and mockup values, never text-derived.
      */
@@ -279,14 +279,18 @@ public interface JIPipeDesktopToolBarDesign {
             // The zoom control hosted directly in this island group sheds its own control
             // border: the chip is the border there. The round-4 control border is
             // createControlBorder() (the visible line, which the chip now supplies) plus an
-            // empty(2,3,2,3) inner padding; only the line is shed, the padding stays, because
-            // the control's inner buttons (zoom-out, status, zoom-in) rely on those insets for
-            // their spacing. The setOpaque(false) shed is still required: the chip now paints
-            // its white fill behind the control in the card's paintComponent, but the control's
-            // own opaque white panel background would paint on top of the card's fill and cover
-            // it (leaving a plain white box instead of a chip). The control's default border
-            // and background are untouched for every other host; the sharing constraint is the
-            // border's: no zoom control instance is shared between toolbars
+            // empty(2,3,2,3) inner padding; the setBorder(empty(2,3,2,3)) half replaces the
+            // line with just the padding, because the line itself must go (or it would be a
+            // doubled border line around the chip), and the inner buttons (zoom-out, status,
+            // zoom-in) rely on the padding's insets for their spacing. The setOpaque(false)
+            // half is redundant for the default theme: the control's panel background is the
+            // same theme panel color the card paints, and its bounds lie strictly inside the
+            // card's inner padding, so it cannot reach the border line or the rounded
+            // corners. It is kept defensively: a host-set control background or a diverging
+            // LAF default would otherwise paint a plain box around the control inside the
+            // chip. The control's default border and background are untouched for every other
+            // host; the sharing constraint is the border's: no zoom control instance is shared
+            // between toolbars
             if (entry instanceof JPanel panel) {
                 for (Component child : panel.getComponents()) {
                     if (child instanceof JIPipeDesktopZoomControlUI zoomControl) {

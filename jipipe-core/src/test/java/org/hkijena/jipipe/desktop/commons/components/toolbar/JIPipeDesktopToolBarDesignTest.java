@@ -99,11 +99,8 @@ class JIPipeDesktopToolBarDesignTest {
         Insets insets = toolBar.getInsets();
         assertEquals(JIPipeDesktopToolBarDesign.Island.SIDE_PADDING, insets.left);
         assertEquals(JIPipeDesktopToolBarDesign.Island.SIDE_PADDING, insets.right);
-        // The solver's available width subtracts the padding exactly once per side: a
-        // toolbar of a known width leaves the constant on both sides
-        int width = 100;
-        int available = width - JIPipeDesktopToolBarDesign.Island.SIDE_PADDING - JIPipeDesktopToolBarDesign.Island.SIDE_PADDING;
-        assertEquals(84, available);
+        // getAvailableWidth() is getWidth minus the insets, so the solver's available width
+        // subtracts the padding exactly once per side
     }
 
     @Test
@@ -178,6 +175,16 @@ class JIPipeDesktopToolBarDesignTest {
         assertEquals(innerHeight, tallChip.getPreferredSize().height);
         assertEquals(innerHeight, shortChip.getMaximumSize().height);
         assertEquals(innerHeight, tallChip.getMaximumSize().height);
+        // The load-bearing solver contract: the height pinning must not change the width.
+        // After decoration the entry's own border is dropped, and the chip's width is the
+        // entry's (borderless) preferred width plus the chip's per-side inset on both sides
+        // - the same value the measurement phase budgets, so the solver sees a stable width
+        assertEquals(shortEntry.getPreferredSize().width
+                        + 2 * JIPipeDesktopToolBarDesign.Island.chipInset(),
+                shortChip.getPreferredSize().width);
+        assertEquals(tallEntry.getPreferredSize().width
+                        + 2 * JIPipeDesktopToolBarDesign.Island.chipInset(),
+                tallChip.getPreferredSize().width);
     }
 
     @Test

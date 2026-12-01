@@ -361,7 +361,7 @@ public class JIPipeDesktopToolBar extends JPanel {
             throw new IllegalStateException("The toolbar must be rebuilt on the EDT");
         }
         closeOpenPopup();
-        // Re-read the design border (the island side paddings from the suppliers)
+        // Re-read the design border (the island's fixed SIDE_PADDING)
         applyDesign();
         rowPanel.removeAll();
         if (rowPanel.getParent() != this) {
@@ -428,9 +428,8 @@ public class JIPipeDesktopToolBar extends JPanel {
             // A relayout must not reparent a component that a popup is currently showing
             closeOpenPopup();
 
-            // Re-apply the design border: the island border re-reads the padding suppliers
-            // on every layout pass (the supplier is the source of truth; the change
-            // listener only forces this pass when a change did not resize the toolbar)
+            // Re-apply the design border (the island's fixed SIDE_PADDING, applied on every
+            // layout pass so the border stays current)
             applyDesign();
 
             List<Group> visibleGroups = getVisibleGroups();
