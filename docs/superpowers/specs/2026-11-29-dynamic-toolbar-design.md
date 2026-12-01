@@ -399,6 +399,35 @@ These rulings amend everything above, including round 2.
    into a collapsed-menu or drawer popup, it renders as a titled submenu (the control is
    never reparented into the popup; its menu would otherwise float detached from the popup).
 
+### UX rulings round 4 (2026-12-01, eye-pass feedback; binding amendments)
+
+Source: the human partner's eye-pass feedback of 2026-12-01 (two screenshots). These rulings
+amend everything above, including rounds 2 and 3.
+
+1. **Wrapped existing icon-only buttons join the 25x25 convention.** Round 3 fixed the size of
+   factory-created buttons, but the existing-control wrap path (for example `toggle(existing)`,
+   `indicator(existing)`) kept the live control's old, smaller size - so toolbar toggles were
+   ~20 px wide, their selected-state highlight painted as a small rounded square, and the
+   pressed-state highlight of the 25x25 neighbors looked inconsistent. The wrap path applies the
+   same fixed flat sizing (25x25, 3 px border) to wrapped icon-only buttons (blank text, icon
+   present). Text-bearing controls and check boxes keep their natural width with height-only
+   normalization. Pressed and toggled states already paint the identical rounded rect
+   (the theme's toggle UI routes both states through one painter); with equal button sizes the
+   highlights are identical too.
+
+2. **The zoom control regains its border.** The old canvas zoom panel grouped `[-] status [+]`
+   inside the app's control border; the reusable component dropped it. The component itself
+   carries `UIUtils.createControlBorder()` plus a small inner padding (2 px vertical, 3 px
+   horizontal), so every adoption surface (graph editor toolbar, legacy viewer, result panel
+   tables, data batch table) shows the grouped look.
+
+3. **Separator padding per the approved mockup.** The mockup spaces the group separator
+   `margin: 0 5px` (11 px total); the implementation shipped a bare 1 px line with no padding
+   (INLINE) and only the wrap-layout 4 px gaps (PANEL), which reads cramped. The separator
+   carries a 5 px horizontal and 4 px vertical empty border, and the solver budget's separator
+   constant becomes 11 (1 px line + 2 x 5 px) so width budgeting stays exact. PANEL wrap-layout
+   gaps are unchanged.
+
 ## What is left to the builder
 
 - Exact measuring implementation (preferred-size probes versus `FontMetrics`), the resize
