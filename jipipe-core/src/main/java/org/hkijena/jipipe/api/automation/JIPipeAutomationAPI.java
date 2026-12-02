@@ -31,6 +31,7 @@ import org.hkijena.jipipe.api.automation.placement.PlacementValidator;
 import org.hkijena.jipipe.api.automation.placement.PlacementViewAccess;
 import org.hkijena.jipipe.api.automation.placement.PlacementViews;
 import org.hkijena.jipipe.api.automation.operations.AutomationOperationUtils;
+import org.hkijena.jipipe.api.automation.operations.InfoOperations;
 import org.hkijena.jipipe.api.compartments.algorithms.IOInterfaceAlgorithm;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartmentOutput;
@@ -222,9 +223,14 @@ public final class JIPipeAutomationAPI {
             ObjectNode rendered = renderParameterValue(access);
             if (includeDocs) {
                 String name = access.getName();
-                String description = access.getDescription();
                 rendered.put("name", name != null && !name.isBlank() ? name : "");
-                rendered.put("description", description != null && !description.isBlank() ? description : "");
+                // The same description get_node_docs reports: the parameter's
+                // own docs followed by the parameter TYPE's contract (for
+                // example the annotation-name types' plain-name rule). The
+                // type contract is what states the value form; a contract
+                // that only one operation reports is a contract the agent
+                // does not read (#1425).
+                rendered.put("description", InfoOperations.parameterTypeDocs(access));
                 rendered.put("important", access.isImportant());
             }
             params.set(key, rendered);

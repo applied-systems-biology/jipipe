@@ -244,7 +244,7 @@ public class InfoOperations {
      * for these parameters, and without it the agent-facing docs describe
      * WHAT the parameter is for but not HOW to write its value.
      */
-    private static String parameterTypeDocs(JIPipeParameterAccess access) {
+    public static String parameterTypeDocs(JIPipeParameterAccess access) {
         StringBuilder builder = new StringBuilder(parameterDescriptionToText(access.getDescription()));
         String typeDocs = findParameterTypeDocs(access.getFieldClass());
         if (!StringUtils.isNullOrEmpty(typeDocs)) {

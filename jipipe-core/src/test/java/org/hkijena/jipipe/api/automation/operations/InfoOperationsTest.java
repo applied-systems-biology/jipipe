@@ -23,10 +23,20 @@ import org.hkijena.jipipe.api.automation.AutomationContext;
 import org.hkijena.jipipe.api.automation.AutomationOperationRegistry;
 import org.hkijena.jipipe.api.automation.InstrumentationEventBus;
 import org.hkijena.jipipe.api.automation.InstrumentationJobManager;
+import org.hkijena.jipipe.api.automation.JIPipeAutomationAPI;
+import org.hkijena.jipipe.api.data.JIPipeData;
+import org.hkijena.jipipe.api.nodes.AddJIPipeInputSlot;
+import org.hkijena.jipipe.api.nodes.AddJIPipeOutputSlot;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
+import org.hkijena.jipipe.api.nodes.JIPipeGraphNodeRunContext;
+import org.hkijena.jipipe.api.nodes.algorithm.JIPipeSimpleIteratingAlgorithm;
+import org.hkijena.jipipe.api.nodes.iterationstep.JIPipeIterationContext;
+import org.hkijena.jipipe.api.nodes.iterationstep.JIPipeSingleIterationStep;
+import org.hkijena.jipipe.api.parameters.JIPipeParameter;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterTree;
 import org.hkijena.jipipe.api.project.JIPipeProject;
+import org.hkijena.jipipe.JIPipeMutableDependency;
 import org.hkijena.jipipe.plugins.parameters.library.primitives.optional.OptionalDataAnnotationNameParameter;
 import org.hkijena.jipipe.plugins.parameters.library.primitives.optional.OptionalTextAnnotationNameParameter;
 import org.junit.jupiter.api.BeforeAll;
@@ -47,9 +57,51 @@ public class InfoOperationsTest {
 
     private static final ObjectMapper mapper = new ObjectMapper();
 
+    /**
+     * A minimal node whose parameter is an {@link OptionalTextAnnotationNameParameter}:
+     * the same parameter type the hyperstack splitter's target-dimension-annotation
+     * uses (the #1425 failure).
+     */
+    @AddJIPipeInputSlot(value = JIPipeData.class, name = "Input", create = true)
+    @AddJIPipeOutputSlot(value = JIPipeData.class, name = "Output", create = true)
+    public static class AnnotationNameDocsNode extends JIPipeSimpleIteratingAlgorithm {
+        private OptionalTextAnnotationNameParameter annotationName = new OptionalTextAnnotationNameParameter();
+
+        public AnnotationNameDocsNode(JIPipeNodeInfo info) {
+            super(info);
+        }
+
+        public AnnotationNameDocsNode(AnnotationNameDocsNode other) {
+            super(other);
+        }
+
+        @Override
+        protected void runIteration(JIPipeSingleIterationStep iterationStep, JIPipeIterationContext iterationContext,
+                                    JIPipeGraphNodeRunContext runContext, JIPipeProgressInfo progressInfo) {
+            iterationStep.addOutputData(getFirstOutputSlot(), iterationStep.getInputData(getFirstInputSlot(), JIPipeData.class, progressInfo), progressInfo);
+        }
+
+        @JIPipeParameter("annotation-name")
+        public OptionalTextAnnotationNameParameter getAnnotationName() {
+            return annotationName;
+        }
+
+        @JIPipeParameter("annotation-name")
+        public void setAnnotationName(OptionalTextAnnotationNameParameter annotationName) {
+            this.annotationName = annotationName;
+        }
+    }
+
+    private static final String ANNOTATION_NAME_DOCS_NODE_ID = "test-annotation-name-docs-node";
+
     @BeforeAll
     static void ensureJIPipe() {
         JIPipe.ensureInstance();
+        if (!JIPipe.getNodes().hasNodeInfoWithId(ANNOTATION_NAME_DOCS_NODE_ID)) {
+            JIPipe.getNodes().register(
+                    new org.hkijena.jipipe.api.nodes.infos.JIPipeJavaNodeInfo(ANNOTATION_NAME_DOCS_NODE_ID, AnnotationNameDocsNode.class),
+                    new JIPipeMutableDependency("annotation-name-docs-test", "1.0.0", "annotation-name-docs-test"));
+        }
     }
 
     private static AutomationContext createContext(JIPipeProject project) {
@@ -240,6 +292,61 @@ public class InfoOperationsTest {
         assertNotNull(dataDocs, "the data annotation-name type must carry a type contract");
         assertTrue(dataDocs.toLowerCase().contains("not an expression"),
                 "the data contract must also state the value form: " + dataDocs);
+    }
+
+    /**
+     * The end-to-end check for the contract above: get_node_docs is what the
+     * agent actually reads, and it must carry the annotation-name type
+     * contract in the parameter's description - not only in the helper the
+     * previous test pins. This is the exact parameter type of the hyperstack
+     * splitter's target-dimension-annotation (the #1425 failure).
+     */
+    @Test
+    void getNodeDocsCarriesTheAnnotationNameTypeContractToTheAgent() {
+        ObjectNode params = mapper.createObjectNode();
+        params.put("node-id", ANNOTATION_NAME_DOCS_NODE_ID);
+        JsonNode result = new InfoOperations.GetNodeDocs().execute(createContext(null), params);
+
+        assertFalse(result.has("error"), "a registered node id must not produce an error");
+        JsonNode parameter = null;
+        for (JsonNode entry : result.get("parameters")) {
+            if ("annotation-name".equals(entry.get("key").asText())) {
+                parameter = entry;
+                break;
+            }
+        }
+        assertNotNull(parameter, "the node must document the annotation-name parameter");
+        String description = parameter.get("description").asText();
+        assertTrue(description.contains("not an expression"),
+                "the agent-facing description must state the value form: " + description);
+        assertTrue(description.contains("annotation name"),
+                "the agent-facing description must name what the value is: " + description);
+        assertTrue(description.contains("quote"),
+                "the agent-facing description must warn about quotes: " + description);
+    }
+
+    /**
+     * query_node is the agent's first stop (the read-before-you-edit rule),
+     * and its include-docs flag must carry the same type contract that
+     * get_node_docs carries: a contract that only appears in a second
+     * operation the agent must know to call is a contract the agent does not
+     * read.
+     */
+    @Test
+    void queryNodeWithDocsCarriesTheAnnotationNameTypeContract() {
+        JIPipeProject project = new JIPipeProject();
+        JIPipeGraphNode node = JIPipe.createNode(ANNOTATION_NAME_DOCS_NODE_ID);
+        project.getGraph().insertNode(node, null);
+        AutomationContext ctx = createContext(project);
+
+        JsonNode result = JIPipeAutomationAPI.queryNode(ctx, project.getGraph().getAliasIdOf(node), true);
+
+        JsonNode parameter = result.get("parameters").get("annotation-name");
+        assertNotNull(parameter, "the node must report the annotation-name parameter");
+        assertTrue(parameter.has("description"), "include-docs must add the description field");
+        String description = parameter.get("description").asText();
+        assertTrue(description.contains("not an expression"),
+                "query_node's include-docs must carry the type contract: " + description);
     }
 
     /**
