@@ -332,8 +332,13 @@ public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2
 
         modifyGroup.addAction(JIPipeDesktopToolBarAction.button("Delete", "Deletes the selected tracks", JIPipe.RESOURCES.getIcon16("actions/delete.png"), () -> removeSelectedTracks(false)));
 
-        measureGroup.addAction(JIPipeDesktopToolBarAction.button("Measure edges", "Measures the tracks and displays the results as table", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureSelectedEdges));
-        measureGroup.addAction(JIPipeDesktopToolBarAction.button("Measure tracks", "Measures the tracks and displays the results as table", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureSelectedTracks));
+        // One menu button (the established menuButton pattern): the two measure variants
+        // share the measureGroup label, the items keep their individual tooltips
+        measureGroup.addAction(JIPipeDesktopToolBarAction.menuButton("Measure",
+                "Measures the selected tracks or their edges and displays the results as table",
+                JIPipe.RESOURCES.getIcon16("actions/kruler-west.png"),
+                UIUtils.createMenuItem("Measure edges", "Measures the edges and displays the results as table", null, this::measureSelectedEdges),
+                UIUtils.createMenuItem("Measure tracks", "Measures the tracks and displays the results as table", null, this::measureSelectedTracks)));
 
         JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("tracks.view", "View", Tier.PRIMARY, 3);
 

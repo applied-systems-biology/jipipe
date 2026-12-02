@@ -142,7 +142,7 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
     public JIPipeDesktopDataViewerWindow(JIPipeDesktopWorkbench workbench) {
         this.workbench = workbench;
         this.cefClientService = new JIPipeCefClientService(this);
-        this.toggleAutoRefreshFromCache = JIPipeDesktopToolBarAction.toggle("Auto-refresh", "If enabled, automatically update the displayed data when the cache changes", JIPipe.RESOURCES.getIcon16("actions/view-refresh.png"), true, (button) -> {
+        this.toggleAutoRefreshFromCache = JIPipeDesktopToolBarAction.toggle("Auto-refresh", "If enabled, automatically update the displayed data when the cache changes", JIPipe.RESOURCES.getIcon16("actions/quickopen.png"), true, (button) -> {
             if (button.isSelected()) {
                 refreshFromLocalCache();
             }

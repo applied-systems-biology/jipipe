@@ -568,6 +568,15 @@ icons across dialogs (edit, copy, export, delete), and same-function reuse acros
 to file tooltips read "Exports ROI to a file"; their commands export spots and tracks,
 respectively. The tooltips are corrected to name their own data type (the ROI manager keeps
 its ROI wording, Filaments keeps its filaments wording).
+
+4. **Verification re-run findings (2026-12-02, human rulings):** the audit re-run after the
+   approved fixes caught two further conflicts of the same class, ruled by the human partner:
+   - Data viewer window, Cache group: the "Auto-refresh" toggle becomes
+     `actions/quickopen.png`; "Refresh" keeps `actions/view-refresh.png`.
+   - Tracks manager, Measure group: "Measure edges" and "Measure tracks" are replaced by
+     one menu button with `actions/kruler-west.png` (the established menuButton pattern),
+     containing the two items with their existing actions and tooltips; the "Measure edges"
+     tooltip (which read "Measures the tracks...") is corrected to name edges.
 3. **Table editor From/To ImageJ amendment (human ruling):** the two adjacent buttons are
    replaced by one menu-only "Import/Export" group, the established pattern of the cache
    browser's and mask drawer's import/export menus: item "From ImageJ" with
