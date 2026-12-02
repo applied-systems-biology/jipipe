@@ -210,7 +210,7 @@ public class ROIManagerPlugin3D extends JIPipeDesktopLegacyImageViewerPlugin2D {
 
         // List group
         JIPipeDesktopToolBar.Group listGroup = toolBar.getOrCreateGroup("roi3d.list", "List", Tier.PRIMARY, 1);
-        listGroup.addAction(JIPipeDesktopToolBarAction.toggle("Only selection", "Show only ROI that are selected", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), filterListOnlySelected, (toggle) -> {
+        listGroup.addAction(JIPipeDesktopToolBarAction.toggle("Only selection", "Show only ROI that are selected", JIPipe.RESOURCES.getIcon16("actions/object-select.png"), filterListOnlySelected, (toggle) -> {
             filterListOnlySelected = toggle.isSelected();
             updateListModel();
         }));
@@ -222,7 +222,7 @@ public class ROIManagerPlugin3D extends JIPipeDesktopLegacyImageViewerPlugin2D {
 
         selectionGroup.addAction(JIPipeDesktopToolBarAction.button("Select all", "Selects all ROI", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
         selectionGroup.addAction(JIPipeDesktopToolBarAction.button("Clear selection", "Deselects all ROI", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
-        selectionGroup.addAction(JIPipeDesktopToolBarAction.button("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::invertSelection));
+        selectionGroup.addAction(JIPipeDesktopToolBarAction.button("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-invert.png"), this::invertSelection));
 
         modifyGroup.addAction(JIPipeDesktopToolBarAction.button("Delete", "Deletes the selected ROI", JIPipe.RESOURCES.getIcon16("actions/delete.png"), this::removeSelectedROIs));
 
@@ -261,7 +261,7 @@ public class ROIManagerPlugin3D extends JIPipeDesktopLegacyImageViewerPlugin2D {
             importExportGroup.setMenuOnly(true);
 
             importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports ROI from a *.roi or *.zip file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importROIsFromFile));
-            importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a *.zip file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportROIsToFile));
+            importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a *.zip file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportROIsToFile));
         }
     }
 

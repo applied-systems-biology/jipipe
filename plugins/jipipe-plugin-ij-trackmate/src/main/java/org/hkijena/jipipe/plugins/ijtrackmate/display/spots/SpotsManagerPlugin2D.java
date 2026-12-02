@@ -112,7 +112,7 @@ public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D
 
         generalGroup.addAction(JIPipeDesktopToolBarAction.button("Select all", "Selects all spots", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
         generalGroup.addAction(JIPipeDesktopToolBarAction.button("Clear selection", "Deselects all spots", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
-        generalGroup.addAction(JIPipeDesktopToolBarAction.button("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::invertSelection));
+        generalGroup.addAction(JIPipeDesktopToolBarAction.button("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-invert.png"), this::invertSelection));
 
         modifyGroup.addAction(JIPipeDesktopToolBarAction.button("Delete", "Deletes the selected spots", JIPipe.RESOURCES.getIcon16("actions/delete.png"), () -> removeSelectedSpots(false)));
 
@@ -143,7 +143,7 @@ public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D
             colorButton.setPopupMenu(colorByMenu);
         }
 
-        JIPipeDesktopToolBarAction labelButton = JIPipeDesktopToolBarAction.button("Set label to ...", "Allows to change how spots are labeled", JIPipe.RESOURCES.getIcon16("actions/colors-rgb.png"), () -> {
+        JIPipeDesktopToolBarAction labelButton = JIPipeDesktopToolBarAction.button("Set label to ...", "Allows to change how spots are labeled", JIPipe.RESOURCES.getIcon16("actions/draw-text.png"), () -> {
         });
         viewGroup.addAction(labelButton);
         {
@@ -177,7 +177,7 @@ public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D
         fileGroup.setMenuOnly(true);
 
         fileGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports spots from a file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importSpotsFromFile));
-        fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportSpotsToFile));
+        fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportSpotsToFile));
     }
 
     @Override

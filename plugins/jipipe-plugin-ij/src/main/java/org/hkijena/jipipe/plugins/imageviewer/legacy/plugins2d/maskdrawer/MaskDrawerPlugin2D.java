@@ -653,7 +653,7 @@ public class MaskDrawerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D i
 
         // Modify menu
         JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("mask.modify", "Modify", Tier.PRIMARY, 13);
-        modifyGroup.addAction(JIPipeDesktopToolBarAction.menuButton("Process ...", "Apply a morphological operation", JIPipe.RESOURCES.getIcon16("actions/configure.png"),
+        modifyGroup.addAction(JIPipeDesktopToolBarAction.menuButton("Process ...", "Apply a morphological operation", JIPipe.RESOURCES.getIcon16("actions/morphology.png"),
                 UIUtils.createMenuItem("Invert", "Inverts the mask", JIPipe.RESOURCES.getIcon16("actions/object-inverse.png"), this::applyInvert),
                 null,
                 UIUtils.createMenuItem("Watershed", "Applies a distance transform watershed", JIPipe.RESOURCES.getIcon16("actions/object-tweak-randomize.png"), this::applyWatershed),

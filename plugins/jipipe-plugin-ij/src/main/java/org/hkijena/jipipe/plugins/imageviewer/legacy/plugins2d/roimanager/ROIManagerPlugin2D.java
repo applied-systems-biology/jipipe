@@ -409,7 +409,7 @@ public class ROIManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D {
 
             selectGroup.addAction(JIPipeDesktopToolBarAction.button("Select all", "Selects all ROI", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
             selectGroup.addAction(JIPipeDesktopToolBarAction.button("Clear selection", "Deselects all ROI", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
-            selectGroup.addAction(JIPipeDesktopToolBarAction.button("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::invertSelection));
+            selectGroup.addAction(JIPipeDesktopToolBarAction.button("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-invert.png"), this::invertSelection));
 
             modifyGroup.addAction(JIPipeDesktopToolBarAction.button("Delete", "Deletes the selected ROI", JIPipe.RESOURCES.getIcon16("actions/delete.png"), () -> removeSelectedROIs(false)));
 
@@ -455,7 +455,7 @@ public class ROIManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D {
                 filterListHideInvisible = toggle.isSelected();
                 updateListModel();
             }));
-            listGroup.addAction(JIPipeDesktopToolBarAction.toggle("Only selection", "Show only ROI that are selected", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), filterListOnlySelected, (toggle) -> {
+            listGroup.addAction(JIPipeDesktopToolBarAction.toggle("Only selection", "Show only ROI that are selected", JIPipe.RESOURCES.getIcon16("actions/object-select.png"), filterListOnlySelected, (toggle) -> {
                 filterListOnlySelected = toggle.isSelected();
                 updateListModel();
             }));
@@ -489,7 +489,7 @@ public class ROIManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D {
             importExportGroup.addAction(JIPipeDesktopToolBarAction.button("To ROI Manager", "Exports the ROI into the ImageJ ROI manager", JIPipe.RESOURCES.getIcon16("apps/imagej2.png"), this::exportROIsToManager));
 
             importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports ROI from a *.roi or *.zip file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importROIsFromFile));
-            importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a *.zip file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportROIsToFile));
+            importExportGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a *.zip file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportROIsToFile));
         }
     }
 

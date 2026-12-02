@@ -328,7 +328,7 @@ public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2
 
         selectGroup.addAction(JIPipeDesktopToolBarAction.button("Select all", "Selects all tracks", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
         selectGroup.addAction(JIPipeDesktopToolBarAction.button("Clear selection", "Deselects all tracks", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
-        selectGroup.addAction(JIPipeDesktopToolBarAction.button("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::invertSelection));
+        selectGroup.addAction(JIPipeDesktopToolBarAction.button("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-invert.png"), this::invertSelection));
 
         modifyGroup.addAction(JIPipeDesktopToolBarAction.button("Delete", "Deletes the selected tracks", JIPipe.RESOURCES.getIcon16("actions/delete.png"), () -> removeSelectedTracks(false)));
 
@@ -395,7 +395,7 @@ public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2
         fileGroup.setMenuOnly(true);
 
         fileGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports tracks from a file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importTracksFromFile));
-        fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportTracksToFile));
+        fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportTracksToFile));
 
         JIPipeDesktopToolBar.Group toolsGroup = toolBar.getOrCreateGroup("tracks.tools", "Tools", Tier.PRIMARY, 5);
         toolsGroup.addAction(JIPipeDesktopToolBarAction.button("Track scheme", "Displays the track scheme", TrackMatePlugin.RESOURCES.getIcon16("trackscheme.png"), this::openTrackScheme));

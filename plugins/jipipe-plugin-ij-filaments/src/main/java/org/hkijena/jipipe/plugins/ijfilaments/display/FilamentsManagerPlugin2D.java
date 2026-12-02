@@ -106,7 +106,7 @@ public class FilamentsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlug
 
         generalGroup.addAction(JIPipeDesktopToolBarAction.button("Select all", "Selects all filaments", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
         generalGroup.addAction(JIPipeDesktopToolBarAction.button("Clear selection", "Deselects all filaments", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
-        generalGroup.addAction(JIPipeDesktopToolBarAction.button("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::invertSelection));
+        generalGroup.addAction(JIPipeDesktopToolBarAction.button("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-invert.png"), this::invertSelection));
 
         modifyGroup.addAction(JIPipeDesktopToolBarAction.button("Delete", "Deletes the selected filaments", JIPipe.RESOURCES.getIcon16("actions/delete.png"), () -> removeSelectedSpots(false)));
 
@@ -122,7 +122,7 @@ public class FilamentsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlug
         JIPipeDesktopToolBar.Group fileGroup = toolBar.getOrCreateGroup("filaments.import-export", "Import/Export", Tier.PRIMARY, 4);
         fileGroup.setMenuOnly(true);
         fileGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports filaments from a file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importFilamentsFromFile));
-        fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports filaments to a file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportFilamentsToFile));
+        fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports filaments to a file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportFilamentsToFile));
     }
 
     @Override
