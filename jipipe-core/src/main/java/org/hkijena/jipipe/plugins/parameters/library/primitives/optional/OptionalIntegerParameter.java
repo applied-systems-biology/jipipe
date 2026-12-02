@@ -13,11 +13,14 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.primitives.optional;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import org.hkijena.jipipe.plugins.parameters.api.optional.JIPipeOptionalParameter;
 
 /**
  * Optional {@link Integer}
  */
+@AddJIPipeDocumentationDescription(description = "The content is a plain integer, e.g. 5.")
 public class OptionalIntegerParameter extends JIPipeOptionalParameter<Integer> {
 
     /**

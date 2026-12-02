@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.references;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -35,6 +37,7 @@ import java.util.Objects;
  */
 @JsonSerialize(using = ImageJDataExporterRef.Serializer.class)
 @JsonDeserialize(using = ImageJDataExporterRef.Deserializer.class)
+@AddJIPipeDocumentationDescription(description = "The project-file reference of the ImageJ data exporter operation (its id).")
 public class ImageJDataExporterRef implements JIPipeValidatable {
 
     private String id;

@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.ijtrackmate.parameters;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationContext;
@@ -29,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 
 @JsonDeserialize(using = EdgeFeature.Deserializer.class)
+@AddJIPipeDocumentationDescription(description = "A TrackMate edge feature key as registered by TrackMate, e.g. EDGE_TIME.")
 public class EdgeFeature extends DynamicStringEnumParameter {
 
     public static final List<String> ALLOWED_VALUES = new ArrayList<>();

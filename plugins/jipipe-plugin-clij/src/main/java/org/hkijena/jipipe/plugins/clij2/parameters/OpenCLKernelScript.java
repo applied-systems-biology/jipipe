@@ -13,12 +13,15 @@
 
 package org.hkijena.jipipe.plugins.clij2.parameters;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import org.hkijena.jipipe.plugins.parameters.api.scripts.JIPipeScriptParameter;
 import org.scijava.script.ScriptLanguage;
 
 /**
  * A OpenCL kernel script
  */
+@AddJIPipeDocumentationDescription(description = "The project-file JSON {\"code\": \"<kernel source>\"}.")
 public class OpenCLKernelScript extends JIPipeScriptParameter {
 
     /**

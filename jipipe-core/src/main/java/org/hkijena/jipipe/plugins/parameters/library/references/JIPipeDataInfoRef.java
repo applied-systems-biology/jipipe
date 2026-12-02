@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.references;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -35,6 +37,7 @@ import java.util.Objects;
  */
 @JsonSerialize(using = JIPipeDataInfoRef.Serializer.class)
 @JsonDeserialize(using = JIPipeDataInfoRef.Deserializer.class)
+@AddJIPipeDocumentationDescription(description = "A registered data type id, e.g. jipipe:image; unknown ids are refused when the value is set.")
 public class JIPipeDataInfoRef implements JIPipeValidatable {
 
     private JIPipeDataInfo info;

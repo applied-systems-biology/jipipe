@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.ijtrackmate.parameters;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationContext;
@@ -29,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 
 @JsonDeserialize(using = SpotFeature.Deserializer.class)
+@AddJIPipeDocumentationDescription(description = "A TrackMate spot feature key as registered by TrackMate, e.g. AREA.")
 public class SpotFeature extends DynamicStringEnumParameter {
 
     public static final List<String> ALLOWED_VALUES = new ArrayList<>();

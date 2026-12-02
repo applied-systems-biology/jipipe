@@ -13,9 +13,12 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.ranges;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.annotation.JsonGetter;
 import com.fasterxml.jackson.annotation.JsonSetter;
 
+@AddJIPipeDocumentationDescription(description = "The project-file JSON {\"min\": int, \"max\": int}.")
 public class IntNumberRangeParameter extends NumberRangeParameter {
 
     public IntNumberRangeParameter() {

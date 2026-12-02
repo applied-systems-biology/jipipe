@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.table;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.annotation.JsonGetter;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -41,6 +43,7 @@ import java.util.function.Supplier;
  */
 @JsonSerialize(using = ParameterTable.Serializer.class)
 @JsonDeserialize(using = ParameterTable.Deserializer.class)
+@AddJIPipeDocumentationDescription(description = "The parameter table as the project-file JSON (columns and rows); edit it in the desktop UI.")
 public class ParameterTable implements TableModel {
     private final ModelChangedEventEmitter modelChangedEventEmitter = new ModelChangedEventEmitter();
     private List<ParameterColumn> columns = new ArrayList<>();

@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.ijweka.parameters;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -31,6 +33,7 @@ import java.io.IOException;
  */
 @JsonSerialize(using = WekaClassifierParameter.Serializer.class)
 @JsonDeserialize(using = WekaClassifierParameter.Deserializer.class)
+@AddJIPipeDocumentationDescription(description = "A Weka classifier, serialized in the project file (serialized-base64); load and train it in the desktop UI.")
 public class WekaClassifierParameter {
     private Classifier classifier;
 

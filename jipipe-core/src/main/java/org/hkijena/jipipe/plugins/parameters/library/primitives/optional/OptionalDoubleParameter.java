@@ -13,11 +13,14 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.primitives.optional;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import org.hkijena.jipipe.plugins.parameters.api.optional.JIPipeOptionalParameter;
 
 /**
  * Optional {@link Double}
  */
+@AddJIPipeDocumentationDescription(description = "The content is a plain decimal number, e.g. 1.5.")
 public class OptionalDoubleParameter extends JIPipeOptionalParameter<Double> {
 
     /**

@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.primitives;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import org.hkijena.jipipe.plugins.parameters.api.options.DynamicSetParameterSettings;
 import org.hkijena.jipipe.plugins.parameters.api.options.JIPipeDynamicSetParameter;
 
@@ -24,6 +26,7 @@ import java.util.Set;
  * items. Alternatively, use allowedValues to supply items.
  * allowedValues is preferred. If allowedValues is null, you have to use {@link DynamicSetParameterSettings}.
  */
+@AddJIPipeDocumentationDescription(description = "A JSON array of the allowed item names; unknown items are refused when the value is set.")
 public class DynamicStringSetParameter extends JIPipeDynamicSetParameter<String> {
     public DynamicStringSetParameter() {
     }

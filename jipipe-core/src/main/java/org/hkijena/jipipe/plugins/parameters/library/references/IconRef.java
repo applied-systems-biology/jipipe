@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.references;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -24,6 +26,7 @@ import java.io.IOException;
 
 @JsonSerialize(using = IconRef.Serializer.class)
 @JsonDeserialize(using = IconRef.Deserializer.class)
+@AddJIPipeDocumentationDescription(description = "The project-file icon name; managed by the desktop UI.")
 public class IconRef {
     private String iconName;
 

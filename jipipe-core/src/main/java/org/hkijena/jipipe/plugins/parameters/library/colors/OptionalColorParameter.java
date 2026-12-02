@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.colors;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import org.hkijena.jipipe.plugins.parameters.api.optional.JIPipeOptionalParameter;
 
 import java.awt.*;
@@ -20,6 +22,7 @@ import java.awt.*;
 /**
  * Optional {@link Color}
  */
+@AddJIPipeDocumentationDescription(description = "The content is a hex color #RRGGBB or #RRGGBBAA, e.g. #FF0000.")
 public class OptionalColorParameter extends JIPipeOptionalParameter<Color> {
 
     /**

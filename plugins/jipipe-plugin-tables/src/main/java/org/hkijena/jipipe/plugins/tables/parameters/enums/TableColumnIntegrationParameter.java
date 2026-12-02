@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.tables.parameters.enums;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.annotation.JsonGetter;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonSetter;
@@ -32,6 +34,7 @@ import java.util.stream.Collectors;
  * Enum-like parameter that allows the selection of a {@link SummarizingColumnOperation}.
  * Contains JIPipeTableRegistry.ColumnOperationEntry
  */
+@AddJIPipeDocumentationDescription(description = "One of the registered integration modes (get_node_docs lists the accepted items); the value is the item name.")
 public class TableColumnIntegrationParameter extends JIPipeDynamicEnumParameter<Object> {
 
     /**

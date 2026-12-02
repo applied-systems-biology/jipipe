@@ -13,9 +13,12 @@
 
 package org.hkijena.jipipe.plugins.r.parameters;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import org.hkijena.jipipe.plugins.parameters.api.scripts.JIPipeScriptParameter;
 import org.scijava.script.ScriptLanguage;
 
+@AddJIPipeDocumentationDescription(description = "The project-file JSON {\"code\": \"<script text>\"}.")
 public class RScriptParameter extends JIPipeScriptParameter {
 
     public RScriptParameter() {

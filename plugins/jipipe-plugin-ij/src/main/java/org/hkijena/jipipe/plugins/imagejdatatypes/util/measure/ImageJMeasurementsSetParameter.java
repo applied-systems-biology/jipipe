@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.imagejdatatypes.util.measure;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import ij.plugin.filter.Analyzer;
 import org.hkijena.jipipe.plugins.parameters.api.options.JIPipeDynamicSetParameter;
 
@@ -24,6 +26,7 @@ import java.util.Set;
  * A {@link JIPipeDynamicSetParameter} that contains image statistics measurements.
  * Contains {@link ImageJMeasurement} items
  */
+@AddJIPipeDocumentationDescription(description = "A JSON array of the allowed measurement names, e.g. [\"Area\", \"Mean\"]; get_node_docs lists the allowed items, unknown items are refused.")
 public class ImageJMeasurementsSetParameter extends JIPipeDynamicSetParameter<ImageJMeasurement> {
 
     public static final String ALL_DESCRIPTIONS = "<p><strong>Area</strong><br/><br/>Measures ROI areas. Area of selection in square pixels. Area is in calibrated units if available. They are stored as 'Area'.</p>" +

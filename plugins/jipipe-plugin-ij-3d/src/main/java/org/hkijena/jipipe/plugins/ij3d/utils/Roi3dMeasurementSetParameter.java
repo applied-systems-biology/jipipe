@@ -13,12 +13,15 @@
 
 package org.hkijena.jipipe.plugins.ij3d.utils;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import org.hkijena.jipipe.plugins.parameters.api.options.JIPipeDynamicSetParameter;
 
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 
+@AddJIPipeDocumentationDescription(description = "A JSON array of the allowed 3D measurement names; get_node_docs lists the allowed items, unknown items are refused.")
 public class Roi3dMeasurementSetParameter extends JIPipeDynamicSetParameter<Roi3dMeasurement> {
     public Roi3dMeasurementSetParameter() {
         super(new HashSet<>(Arrays.asList(Roi3dMeasurement.values())));

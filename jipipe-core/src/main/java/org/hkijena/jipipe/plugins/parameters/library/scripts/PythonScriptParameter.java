@@ -13,12 +13,15 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.scripts;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import org.hkijena.jipipe.plugins.parameters.api.scripts.JIPipeScriptParameter;
 import org.scijava.script.ScriptLanguage;
 
 /**
  * Encapsulates ImageJ macro code to be detected by the parameter system
  */
+@AddJIPipeDocumentationDescription(description = "The project-file JSON {\"code\": \"<script text>\"}.")
 public class PythonScriptParameter extends JIPipeScriptParameter {
     public PythonScriptParameter() {
         super();

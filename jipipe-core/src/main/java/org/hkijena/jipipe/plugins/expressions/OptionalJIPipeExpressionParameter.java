@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.expressions;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationContext;
@@ -26,6 +28,7 @@ import org.hkijena.jipipe.utils.json.JsonUtils;
 import java.io.IOException;
 
 @JsonDeserialize(using = OptionalJIPipeExpressionParameter.Deserializer.class)
+@AddJIPipeDocumentationDescription(description = "The content is a JIPipe expression string, e.g. Area > 20; the expression syntax is checked when the value is set.")
 public class OptionalJIPipeExpressionParameter extends JIPipeOptionalParameter<JIPipeExpressionParameter> {
 
     public OptionalJIPipeExpressionParameter() {

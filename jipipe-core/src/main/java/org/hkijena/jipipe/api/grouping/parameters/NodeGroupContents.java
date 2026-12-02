@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.api.grouping.parameters;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -31,6 +33,7 @@ import java.io.IOException;
 
 @JsonSerialize(using = NodeGroupContents.Serializer.class)
 @JsonDeserialize(using = NodeGroupContents.Deserializer.class)
+@AddJIPipeDocumentationDescription(description = "The wrapped graph of a node group; managed by the desktop UI.")
 public class NodeGroupContents implements JIPipeFunctionallyComparable {
     private JIPipeNodeGroup parent;
     private JIPipeGraph wrappedGraph;
