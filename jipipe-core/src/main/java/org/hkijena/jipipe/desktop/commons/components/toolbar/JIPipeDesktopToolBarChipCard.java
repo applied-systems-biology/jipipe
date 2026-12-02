@@ -23,7 +23,9 @@ import java.awt.*;
 /**
  * The island chip card (work item #1400, round-6 ruling 2): a non-opaque card that holds a
  * group's row entry and paints the chip - a white (theme panel color) rounded rect at the
- * chip's own geometry, with the theme border line around it.
+ * chip's own geometry. Per the round-6 item-4 eye-pass amendment, the border line also uses
+ * the theme panel color: the chip reads as a borderless white card against the strip's
+ * window background.
  * <p>
  * The fill is painted in {@link #paintComponent(Graphics)} (the first of JComponent's paint
  * passes: paintComponent, then the border, then the children), so it sits BEHIND both the
@@ -45,9 +47,10 @@ class JIPipeDesktopToolBarChipCard extends JPanel {
     }
 
     /**
-     * @return the chip border: the 1 px rounded line in the theme border color (arc
-     * {@link JIPipeDesktopToolBarDesign.Island#CORNER_SIZE}) plus the inner padding, so the
-     * per-side inset is the island's {@link JIPipeDesktopToolBarDesign.Island#chipInset()}
+     * @return the chip border: the 1 px rounded line in the theme panel color (the round-6
+     * item-4 eye-pass amendment; arc {@link JIPipeDesktopToolBarDesign.Island#CORNER_SIZE})
+     * plus the inner padding, so the per-side inset is the island's
+     * {@link JIPipeDesktopToolBarDesign.Island#chipInset()}
      */
     private static Border createChipBorder() {
         return BorderFactory.createCompoundBorder(
