@@ -584,3 +584,29 @@ its ROI wording, Filaments keeps its filaments wording).
      containing the two items with their existing actions and tooltips; the "Measure edges"
      tooltip (which read "Measures the tracks...") is corrected to name edges.
 
+### UX rulings round 8 (2026-12-02, popup titles; binding)
+
+Source: the human partner's order - the menus opened from dropdown buttons should carry a
+title "like in the overflow menu - more consistent and user sees what the commands are
+grouped by". Approved via question: the full scope, button menus titled by the button's
+label.
+
+1. **Every popup opened from a toolbar dropdown button carries a title header in the
+   overflow menu's section-header style** (the bold label of the drawer's
+   createSectionHeader):
+   - Group menus (menu-only groups and groups degraded to their collapsed menu button):
+     the title is the group's label.
+   - Button menus (any toolbar action whose popup is shown: menuButton actions and plain
+     buttons with an attached popup): the title is the action's label. For icon-only
+     buttons the popup title is the only place the button's name exists.
+2. **The header is a plain bold label, not a selectable item**, inserted as the first
+   component of the popup at show time, with an idempotent guard so per-show refills of the
+   popup content stay clean (the header is re-inserted after a refill by the show-time
+   check). Callers keep building their popups exactly as they do; the injection lives in
+   the toolbar layer.
+3. **Already-titled surfaces stay as they are:** the drawer keeps its per-group section
+   headers; the combo-box and zoom submenus inside mirrored popups keep their existing
+   titles; nested submenus are JMenus with their own visible titles and get no extra
+   header.
+
+
