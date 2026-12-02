@@ -36,6 +36,18 @@ import org.hkijena.jipipe.plugins.parameters.api.collections.JIPipeListParameter
 import org.hkijena.jipipe.plugins.parameters.library.primitives.optional.OptionalIntegerRange;
 import org.hkijena.jipipe.plugins.parameters.library.primitives.optional.OptionalTextAnnotationNameParameter;
 import org.hkijena.jipipe.plugins.parameters.library.primitives.ranges.IntegerRange;
+import org.hkijena.jipipe.plugins.parameters.library.ranges.FloatNumberRangeParameter;
+import org.hkijena.jipipe.plugins.parameters.library.ranges.IntNumberRangeParameter;
+import org.hkijena.jipipe.plugins.parameters.library.scripts.PythonScriptParameter;
+import org.hkijena.jipipe.api.runtimepartitioning.RuntimePartitionReferenceParameter;
+import org.hkijena.jipipe.plugins.parameters.api.options.JIPipeDynamicSetParameter;
+import org.hkijena.jipipe.plugins.parameters.library.colors.OptionalColorParameter;
+import org.hkijena.jipipe.plugins.parameters.library.primitives.JIPipeFontFamilySizeStyleParameter;
+import org.hkijena.jipipe.plugins.parameters.library.primitives.optional.OptionalTextAnnotationNameParameter;
+import org.hkijena.jipipe.plugins.parameters.library.quantities.OptionalQuantity;
+import org.hkijena.jipipe.plugins.parameters.library.primitives.vectors.Vector2dParameter;
+import org.hkijena.jipipe.plugins.parameters.library.quantities.Quantity;
+import org.hkijena.jipipe.plugins.parameters.library.references.JIPipeDataInfoRef;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -87,12 +99,29 @@ class SetParameterValueConversionTest {
         }
     }
 
+    /** A concrete dynamic set with a fixed allowed set: the measurement-set shape. */
+    public static class TestItemSet extends JIPipeDynamicSetParameter<String> {
+        public TestItemSet() {
+            setAllowedValues(new java.util.HashSet<>(java.util.List.of("Alpha", "Beta")));
+        }
+    }
+
     public static class ConversionSettings extends AbstractJIPipeParameterCollection {
         private DisplayEnum enumValue = DisplayEnum.FirstValue;
         private DisplayEnumList enumList = new DisplayEnumList();
         private StringList stringList = new StringList();
         private OptionalTextAnnotationNameParameter optionalAnnotation = new OptionalTextAnnotationNameParameter();
         private OptionalIntegerRange optionalRange = new OptionalIntegerRange();
+        private IntNumberRangeParameter intNumberRange = new IntNumberRangeParameter();
+        private FloatNumberRangeParameter floatNumberRange = new FloatNumberRangeParameter();
+        private Vector2dParameter vector2d = new Vector2dParameter();
+        private JIPipeDataInfoRef dataInfoRef = new JIPipeDataInfoRef();
+        private PythonScriptParameter pythonScript = new PythonScriptParameter();
+        private RuntimePartitionReferenceParameter partitionReference = new RuntimePartitionReferenceParameter();
+        private JIPipeFontFamilySizeStyleParameter fontFamilySizeStyle = new JIPipeFontFamilySizeStyleParameter();
+        private TestItemSet itemSet = new TestItemSet();
+        private OptionalColorParameter optionalColor = new OptionalColorParameter();
+        private OptionalQuantity optionalQuantity = new OptionalQuantity();
 
         @JIPipeParameter("matching-method")
         public DisplayEnum getEnumValue() {
@@ -142,6 +171,106 @@ class SetParameterValueConversionTest {
         @JIPipeParameter("optional-range")
         public void setOptionalRange(OptionalIntegerRange optionalRange) {
             this.optionalRange = optionalRange;
+        }
+
+        @JIPipeParameter("int-number-range")
+        public IntNumberRangeParameter getIntNumberRange() {
+            return intNumberRange;
+        }
+
+        @JIPipeParameter("int-number-range")
+        public void setIntNumberRange(IntNumberRangeParameter intNumberRange) {
+            this.intNumberRange = intNumberRange;
+        }
+
+        @JIPipeParameter("float-number-range")
+        public FloatNumberRangeParameter getFloatNumberRange() {
+            return floatNumberRange;
+        }
+
+        @JIPipeParameter("float-number-range")
+        public void setFloatNumberRange(FloatNumberRangeParameter floatNumberRange) {
+            this.floatNumberRange = floatNumberRange;
+        }
+
+        @JIPipeParameter("vector-2d")
+        public Vector2dParameter getVector2d() {
+            return vector2d;
+        }
+
+        @JIPipeParameter("vector-2d")
+        public void setVector2d(Vector2dParameter vector2d) {
+            this.vector2d = vector2d;
+        }
+
+        @JIPipeParameter("data-info-ref")
+        public JIPipeDataInfoRef getDataInfoRef() {
+            return dataInfoRef;
+        }
+
+        @JIPipeParameter("data-info-ref")
+        public void setDataInfoRef(JIPipeDataInfoRef dataInfoRef) {
+            this.dataInfoRef = dataInfoRef;
+        }
+
+        @JIPipeParameter("python-script")
+        public PythonScriptParameter getPythonScript() {
+            return pythonScript;
+        }
+
+        @JIPipeParameter("python-script")
+        public void setPythonScript(PythonScriptParameter pythonScript) {
+            this.pythonScript = pythonScript;
+        }
+
+        @JIPipeParameter("partition-reference")
+        public RuntimePartitionReferenceParameter getPartitionReference() {
+            return partitionReference;
+        }
+
+        @JIPipeParameter("partition-reference")
+        public void setPartitionReference(RuntimePartitionReferenceParameter partitionReference) {
+            this.partitionReference = partitionReference;
+        }
+
+        @JIPipeParameter("font")
+        public JIPipeFontFamilySizeStyleParameter getFontFamilySizeStyle() {
+            return fontFamilySizeStyle;
+        }
+
+        @JIPipeParameter("font")
+        public void setFontFamilySizeStyle(JIPipeFontFamilySizeStyleParameter fontFamilySizeStyle) {
+            this.fontFamilySizeStyle = fontFamilySizeStyle;
+        }
+
+        @JIPipeParameter("item-set")
+        public TestItemSet getItemSet() {
+            return itemSet;
+        }
+
+        @JIPipeParameter("item-set")
+        public void setItemSet(TestItemSet itemSet) {
+            this.itemSet = itemSet;
+        }
+
+        @JIPipeParameter("optional-color")
+        public OptionalColorParameter getOptionalColor() {
+            return optionalColor;
+        }
+
+        @JIPipeParameter("optional-color")
+        public void setOptionalColor(OptionalColorParameter optionalColor) {
+            this.optionalColor = optionalColor;
+        }
+
+        @JIPipeParameter("optional-quantity")
+        public OptionalQuantity getOptionalQuantity() {
+            return optionalQuantity;
+        }
+
+        @JIPipeParameter("optional-quantity")
+        public void setOptionalQuantity(OptionalQuantity optionalQuantity) {
+            this.optionalQuantity = optionalQuantity;
         }
     }
 
@@ -420,5 +549,133 @@ class SetParameterValueConversionTest {
         assertTrue(message.contains("abc"), "the error must repeat the value: " + message);
         assertTrue(message.contains("[from]-[to]"),
                 "the error must state the range format so an agent can retry: " + message);
+    }
+
+    /**
+     * The #1425 audit's functional gaps: parameter types with NO accepted
+     * set_parameter encoding at all. Each contract below pins the encoding
+     * the audit documented, so the agent-facing value forms stay true.
+     */
+    @Test
+    void intNumberRangeAcceptsTheMinMaxJson() {
+        JIPipeGraphNode node = createNode();
+        setParameter(node, "settings/int-number-range", "{\"min\": 0, \"max\": 10}");
+
+        IntNumberRangeParameter stored = ((ConversionTestNode) node).getSettings().getIntNumberRange();
+        assertEquals(0, stored.getMin(), "the stored minimum");
+        assertEquals(10, stored.getMax(), "the stored maximum");
+    }
+
+    @Test
+    void floatNumberRangeAcceptsTheMinMaxJson() {
+        JIPipeGraphNode node = createNode();
+        setParameter(node, "settings/float-number-range", "{\"min\": 0.5, \"max\": 2.0}");
+
+        FloatNumberRangeParameter stored = ((ConversionTestNode) node).getSettings().getFloatNumberRange();
+        assertEquals(0.5f, stored.getMin(), 1e-6, "the stored minimum");
+        assertEquals(2.0f, stored.getMax(), 1e-6, "the stored maximum");
+    }
+
+    @Test
+    void numberRangeRejectsGarbageWithTheJsonHint() {
+        JIPipeGraphNode node = createNode();
+        IllegalArgumentException error = expectFailure(node, "settings/int-number-range", "abc");
+        assertTrue(error.getMessage().contains("min"), "the error must state the JSON encoding: "
+                + error.getMessage());
+    }
+
+    @Test
+    void vector2dAcceptsTheXYJson() {
+        JIPipeGraphNode node = createNode();
+        setParameter(node, "settings/vector-2d", "{\"x\": 1.5, \"y\": -2.0}");
+
+        Vector2dParameter stored = ((ConversionTestNode) node).getSettings().getVector2d();
+        assertEquals(1.5, stored.getX(), 1e-9, "the stored x");
+        assertEquals(-2.0, stored.getY(), 1e-9, "the stored y");
+    }
+
+    @Test
+    void dataInfoRefAcceptsARegisteredDataTypeId() {
+        JIPipeGraphNode node = createNode();
+        setParameter(node, "settings/data-info-ref", "jipipe:data");
+
+        JIPipeDataInfoRef stored = ((ConversionTestNode) node).getSettings().getDataInfoRef();
+        assertEquals("jipipe:data", stored.getInfo().getId(), "the referenced data type");
+    }
+
+    @Test
+    void dataInfoRefRejectsAnUnknownDataTypeId() {
+        JIPipeGraphNode node = createNode();
+        IllegalArgumentException error = expectFailure(node, "settings/data-info-ref", "no-such-data-type");
+        assertTrue(error.getMessage().toLowerCase().contains("data type"),
+                "the error must say what the value must be: " + error.getMessage());
+    }
+
+    @Test
+    void pythonScriptAcceptsTheCodeJson() {
+        JIPipeGraphNode node = createNode();
+        setParameter(node, "settings/python-script", "{\"code\": \"print(1)\"}");
+
+        assertEquals("print(1)", ((ConversionTestNode) node).getSettings().getPythonScript().getCode(),
+                "the stored script code");
+    }
+
+    @Test
+    void partitionReferenceAcceptsTheIndexJson() {
+        JIPipeGraphNode node = createNode();
+        setParameter(node, "settings/partition-reference", "{\"index\": 2}");
+
+        assertEquals(2, ((ConversionTestNode) node).getSettings().getPartitionReference().getIndex(),
+                "the referenced partition index");
+    }
+
+    @Test
+    void fontFamilySizeStyleAcceptsTheProjectFileJson() {
+        JIPipeGraphNode node = createNode();
+        setParameter(node, "settings/font", "{\"family\": \"Arial\", \"size\": 12, \"style\": 1}");
+
+        JIPipeFontFamilySizeStyleParameter stored = ((ConversionTestNode) node).getSettings().getFontFamilySizeStyle();
+        assertEquals("Arial", stored.getFamily(), "the stored family");
+        assertEquals(12, stored.getSize(), "the stored size");
+        assertEquals(1, stored.getStyle(), "the stored style flags");
+    }
+
+    @Test
+    void dynamicSetAcceptsAnArrayOfAllowedItemNames() {
+        JIPipeGraphNode node = createNode();
+        setParameter(node, "settings/item-set", "[\"alpha\"]");
+
+        var stored = ((ConversionTestNode) node).getSettings().getItemSet();
+        assertEquals(java.util.Set.of("Alpha"), stored.getValues(),
+                "item names match the allowed values case-insensitively");
+    }
+
+    @Test
+    void dynamicSetRejectsUnknownItemNamesWithTheAllowedList() {
+        JIPipeGraphNode node = createNode();
+        IllegalArgumentException error = expectFailure(node, "settings/item-set", "[\"Alpha\", \"Gamma\"]");
+        String message = error.getMessage();
+        assertTrue(message.contains("Gamma"), "the error must repeat the unknown item: " + message);
+        assertTrue(message.contains("Alpha"), "the error must list the allowed items: " + message);
+    }
+
+    @Test
+    void optionalColorAcceptsTheHexContent() {
+        JIPipeGraphNode node = createNode();
+        setParameter(node, "settings/optional-color", "#FF0000");
+
+        OptionalColorParameter stored = ((ConversionTestNode) node).getSettings().getOptionalColor();
+        assertTrue(stored.isEnabled(), "the plain value must enable the optional parameter");
+        assertEquals(java.awt.Color.RED, stored.getContent(), "the stored color");
+    }
+
+    @Test
+    void optionalQuantityAcceptsTheValueUnitContent() {
+        JIPipeGraphNode node = createNode();
+        setParameter(node, "settings/optional-quantity", "5 px");
+
+        OptionalQuantity stored = ((ConversionTestNode) node).getSettings().getOptionalQuantity();
+        assertTrue(stored.isEnabled(), "the plain value must enable the optional parameter");
+        assertEquals(new Quantity(5.0, "px"), stored.getContent(), "the stored quantity");
     }
 }

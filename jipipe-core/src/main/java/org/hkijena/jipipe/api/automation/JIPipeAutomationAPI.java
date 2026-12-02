@@ -52,6 +52,14 @@ import org.hkijena.jipipe.api.project.JIPipeProjectMetadata;
 import org.hkijena.jipipe.api.project.JIPipeProjectUserPaths;
 import org.hkijena.jipipe.plugins.parameters.library.primitives.optional.OptionalTextAnnotationNameParameter;
 import org.hkijena.jipipe.plugins.parameters.library.primitives.ranges.IntegerRange;
+import org.hkijena.jipipe.plugins.parameters.library.ranges.NumberRangeParameter;
+import org.hkijena.jipipe.plugins.parameters.library.primitives.vectors.Vector2dParameter;
+import org.hkijena.jipipe.plugins.parameters.library.primitives.vectors.Vector2iParameter;
+import org.hkijena.jipipe.plugins.parameters.library.primitives.JIPipeFontFamilySizeStyleColorParameter;
+import org.hkijena.jipipe.plugins.parameters.library.primitives.JIPipeFontFamilySizeStyleParameter;
+import org.hkijena.jipipe.plugins.parameters.api.scripts.JIPipeScriptParameter;
+import org.hkijena.jipipe.plugins.parameters.library.references.JIPipeDataInfoRef;
+import org.hkijena.jipipe.api.runtimepartitioning.RuntimePartitionReferenceParameter;
 import org.hkijena.jipipe.api.automation.AutomationRunQueue;
 import org.hkijena.jipipe.api.environments.JIPipeEnvironment;
 import org.hkijena.jipipe.api.environments.JIPipeEnvironmentConfigurationCache;
@@ -93,6 +101,21 @@ public final class JIPipeAutomationAPI {
             org.slf4j.LoggerFactory.getLogger(JIPipeAutomationAPI.class);
 
     private static final ObjectMapper mapper = new ObjectMapper();
+
+    /**
+     * The parameter classes whose set_parameter encoding is the project-file
+     * JSON object read through the class's own Jackson bindings (vectors,
+     * runtime partition references, fonts, and script parameters). An
+     * explicit allowlist keeps the converter fail-closed: anything not listed
+     * here or handled by a dedicated branch is refused instead of guessed.
+     */
+    private static final Set<Class<?>> JSON_COMPOSITE_CLASSES = Set.of(
+            Vector2dParameter.class,
+            Vector2iParameter.class,
+            RuntimePartitionReferenceParameter.class,
+            JIPipeFontFamilySizeStyleParameter.class,
+            JIPipeFontFamilySizeStyleColorParameter.class,
+            JIPipeScriptParameter.class);
 
     private JIPipeAutomationAPI() {
     }
@@ -2277,7 +2300,14 @@ public final class JIPipeAutomationAPI {
      * with huge parameter trees.
      */
     public static String summarizeParameterKeys(java.util.Collection<String> keys) {
-        List<String> sorted = keys.stream().sorted().toList();
+        // Custom (non-infrastructure) keys first: the discovery aid exists so
+        // an agent that typed the wrong key finds the right one - the
+        // jipipe:*/jipipe-ui:* infrastructure keys are noise for that purpose
+        // and would push the custom keys past the cap (#1425 follow-up).
+        List<String> custom = keys.stream().filter(k -> !k.startsWith("jipipe:") && !k.startsWith("jipipe-ui:")).sorted().toList();
+        List<String> infrastructure = keys.stream().filter(k -> k.startsWith("jipipe:") || k.startsWith("jipipe-ui:")).sorted().toList();
+        List<String> sorted = new ArrayList<>(custom);
+        sorted.addAll(infrastructure);
         int cap = 30;
         StringJoiner joiner = new StringJoiner(", ");
         for (int i = 0; i < Math.min(sorted.size(), cap); i++) {
@@ -3180,6 +3210,42 @@ public final class JIPipeAutomationAPI {
                         + "[from]-[to] (both inclusive, negative values in parentheses), e.g. 0-5;(-1)-10");
             }
             return new IntegerRange(value);
+        }
+        if (NumberRangeParameter.class.isAssignableFrom(fieldClass)) {
+            // The min/max number range family (IntNumberRangeParameter,
+            // FloatNumberRangeParameter): the project-file JSON {min, max}.
+            // The #1425 audit found no accepted encoding at all for this
+            // family - the same failure class as the IntegerRange one.
+            try {
+                return mapper.readValue(value.trim(), fieldClass);
+            } catch (JsonProcessingException e) {
+                throw new IllegalArgumentException("Invalid number range '" + value
+                        + "': expected the project-file JSON {\"min\": number, \"max\": number} ("
+                        + e.getOriginalMessage() + ")");
+            }
+        }
+        if (fieldClass == JIPipeDataInfoRef.class) {
+            // The project file serializes the reference as the plain data
+            // type id; refuse unknown ids so a typo surfaces at the
+            // set_parameter call, not as a run failure.
+            String id = value.trim();
+            if (!JIPipe.getDataTypes().hasDatatypeWithId(id)) {
+                throw new IllegalArgumentException("Unknown data type id '" + value
+                        + "'. Expected a registered data type id, e.g. 'jipipe:image' (list the ids with the data type registry).");
+            }
+            return new JIPipeDataInfoRef(id);
+        }
+        if (JSON_COMPOSITE_CLASSES.stream().anyMatch(c -> c.isAssignableFrom(fieldClass))) {
+            // Vectors, runtime partition references, fonts, and script
+            // parameters: the project-file JSON encoding, read through the
+            // classes' own Jackson bindings.
+            try {
+                return mapper.readValue(value.trim(), fieldClass);
+            } catch (JsonProcessingException e) {
+                throw new IllegalArgumentException("Invalid value '" + value + "' for " + fieldClass.getSimpleName()
+                        + ": expected the project-file JSON encoding (the parameter's type contract states the exact form) ("
+                        + e.getOriginalMessage() + ")");
+            }
         }
         if (List.class.isAssignableFrom(fieldClass)) {
             return parseListValue(value, fieldClass);
