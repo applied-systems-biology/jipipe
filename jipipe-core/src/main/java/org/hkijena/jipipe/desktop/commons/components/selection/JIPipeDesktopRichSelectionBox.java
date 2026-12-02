@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.desktop.commons.components.selection;
 
+import org.hkijena.jipipe.utils.StringUtils;
+
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -146,6 +148,20 @@ public class JIPipeDesktopRichSelectionBox extends JButton {
      * The options of the last (or current) popup open.
      */
     private List<Option<?>> currentOptions = List.of();
+    /**
+     * When non-null, the button shows only this icon - no text in any
+     * selection state - and its tooltip stays the base label. Used where
+     * the surrounding layout has no room for the label (#1424). {@code
+     * null} (the default) restores the text display.
+     */
+    private Icon iconOnly;
+    /**
+     * Cap for the button's preferred width; {@code 0} (the default) means
+     * unbounded. A display text that would exceed the space left for it is
+     * limited with an ellipsis, so the button cannot push its neighbors out
+     * of a narrow row (#1424).
+     */
+    private int maxComponentWidth;
 
     /**
      * Creates a rich selection box (single-pane list mode).
@@ -341,6 +357,36 @@ public class JIPipeDesktopRichSelectionBox extends JButton {
      */
     public void setCountOnly(boolean countOnly) {
         this.countOnly = countOnly;
+        updateText();
+    }
+
+    /**
+     * Makes the button show only the given icon - no text in any selection
+     * state - with the base label as its tooltip (the popup's behavior is
+     * unchanged). Use this where the surrounding layout has no room for the
+     * label (#1424). Pass {@code null} to restore the text display.
+     *
+     * @param icon the icon, or null to restore the text display
+     */
+    public void setIconOnly(Icon icon) {
+        this.iconOnly = icon;
+        updateText();
+    }
+
+    /**
+     * Caps the button's preferred width at the given pixel width: a display
+     * text that would exceed the space left for it (the cap minus the
+     * button's insets and the shown icon and its gap, measured against the
+     * real font) is limited with an ellipsis (see {@link
+     * org.hkijena.jipipe.utils.StringUtils#limitWithEllipsis(String, int,
+     * FontMetrics)}). The full text remains reachable as the tooltip where
+     * no option description exists. {@code 0} (the default) means unbounded
+     * (#1424).
+     *
+     * @param maxComponentWidth the maximum component width, or 0 for unbounded
+     */
+    public void setMaxComponentWidth(int maxComponentWidth) {
+        this.maxComponentWidth = maxComponentWidth;
         updateText();
     }
 
@@ -719,29 +765,35 @@ public class JIPipeDesktopRichSelectionBox extends JButton {
     }
 
     private void updateText() {
+        if (iconOnly != null) {
+            setText("");
+            setIcon(iconOnly);
+            setToolTipText(baseLabel);
+            return;
+        }
         if (countOnly) {
-            if (selectedValues.isEmpty()) {
-                setText(baseLabel);
-                setFont(baseFont);
-            } else {
-                setText(selectedValues.size() + " selected");
-                setFont(baseFont.deriveFont(Font.BOLD));
-            }
             setIcon(null);
+            if (selectedValues.isEmpty()) {
+                setFont(baseFont);
+                setText(fitToMaxWidth(baseLabel));
+            } else {
+                setFont(baseFont.deriveFont(Font.BOLD));
+                setText(fitToMaxWidth(selectedValues.size() + " selected"));
+            }
             return;
         }
         if (selectedValues.isEmpty()) {
-            setText(baseLabel);
-            setFont(baseFont);
             setIcon(null);
+            setFont(baseFont);
+            setText(fitToMaxWidth(baseLabel));
             return;
         }
         if (summaryLabel != null) {
             // Compact: "Data (3)" / "Tags (7)" - the button width stays
             // bounded no matter how many options are selected.
-            setText(summaryLabel + " (" + selectedValues.size() + ")");
-            setFont(baseFont.deriveFont(Font.BOLD));
             setIcon(null);
+            setFont(baseFont.deriveFont(Font.BOLD));
+            setText(fitToMaxWidth(summaryLabel + " (" + selectedValues.size() + ")"));
             return;
         }
         if (selectedValues.size() == 1) {
@@ -749,10 +801,10 @@ public class JIPipeDesktopRichSelectionBox extends JButton {
             // and icon on the button, not the raw value.
             Option<?> option = optionsByValue.get(selectedValues.iterator().next());
             if (option != null) {
-                setText(option.getDisplayText());
+                setFont(baseFont);
                 setIcon(option.getIcon());
                 setToolTipText(option.getTooltip() != null ? option.getTooltip() : option.getDisplayText());
-                setFont(baseFont);
+                setText(fitToMaxWidth(option.getDisplayText()));
                 return;
             }
         }
@@ -770,9 +822,35 @@ public class JIPipeDesktopRichSelectionBox extends JButton {
             sb.append(option != null ? option.getDisplayText() : String.valueOf(value));
             shown++;
         }
-        setText(sb.toString());
         setIcon(null);
         setFont(baseFont.deriveFont(Font.BOLD));
+        setText(fitToMaxWidth(sb.toString()));
+    }
+
+    /**
+     * Limits a display text at the configured maximum component width: the
+     * space left for the text (the cap minus the button's insets and the
+     * shown icon and its gap) is measured against the real font, and an
+     * oversized text is cut with an ellipsis ({@link
+     * org.hkijena.jipipe.utils.StringUtils#limitWithEllipsis(String, int,
+     * FontMetrics)}, which never returns more than the input). A no-op
+     * without a cap ({@code 0}, the default).
+     *
+     * @param text the text to display
+     * @return the text, limited to fit the cap
+     */
+    private String fitToMaxWidth(String text) {
+        if (maxComponentWidth <= 0 || text == null || text.isEmpty()) {
+            return text;
+        }
+        Insets insets = getInsets();
+        Icon icon = getIcon();
+        int reserved = insets.left + insets.right;
+        if (icon != null) {
+            reserved += icon.getIconWidth() + getIconTextGap();
+        }
+        return StringUtils.limitWithEllipsis(text, maxComponentWidth - reserved,
+                getFontMetrics(getFont()));
     }
 
     // ------------------------------------------------------------------
