@@ -145,11 +145,13 @@ class KdbRelevanceGoldenTest {
             new GoldenQuery("concept-annotation-management",
                     "rename annotations folder",
                     Set.of(patternKey("import-split-annotate"), patternKey("common-workflow-outline"),
-                            conceptKey("annotations-and-batch-processing"), patternKey("measurement"),
+                            conceptKey("annotations-and-batch-processing"),
+                            conceptKey("building-in-stages"), patternKey("measurement"),
                             patternKey("high-content-screening")),
                     LEXICAL_AND_RELATION,
                     "Concept phrase: annotation management vocabulary hits import-split-annotate, "
-                            + "common-workflow-outline, and the annotations-and-batch-processing concept, "
+                            + "common-workflow-outline, the annotations-and-batch-processing concept, and "
+                            + "the building-in-stages concept (it states the annotation layer as stage 0), "
                             + "high-content-screening follows, and measurement as its declared crossRef"),
             new GoldenQuery("error-rename-annotation",
                     "error:rename-annotation",

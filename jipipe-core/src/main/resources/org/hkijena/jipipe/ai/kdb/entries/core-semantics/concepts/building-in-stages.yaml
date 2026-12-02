@@ -1,0 +1,55 @@
+kind: concept
+title: "Building pipelines in stages"
+aliases:
+  - staged building
+  - build order
+  - data management first
+  - stage verification
+  - incremental building
+slots:
+  nodes:
+    - project-user-directory
+    - import-file-list
+    - import-folder-list
+    - path-to-annotation-simple
+    - import-imagej-bioformats
+prerequisites:
+  - core-semantics/concepts/annotations-and-batch-processing
+body: |
+  Build a pipeline the way a test suite is written: the data management first, one
+  stage at a time, each stage verified before the next one is built.
+
+  Stage 0 is the data management: the file sources (import-file-list, import-folder-list,
+  project-user-directory for portable project-relative paths), the imports, and the
+  annotation layer. Decide BEFORE building any processing node which annotation
+  identifies each item at every branch point (usually the file name via
+  path-to-annotation-simple, or the import node's title annotation). Then run the stage
+  and verify it with query_data: the row count matches the input files, and every row
+  carries the annotations you decided on, with the expected values. A processing stage
+  built on missing or wrongly named annotations is the "nothing matched" failure class;
+  fixing the annotation layer after ten consumer nodes exist means rebuilding all of them.
+
+  Each further stage is one workflow task (project to 2D, segment, measure, overlay,
+  plot). Before running it, state what its output must look like: the expected row count
+  (N input items give N outputs on every branch) and the annotations that must survive.
+  Run the chain's last node with run_node, query_data the output, and compare against
+  what you stated. If the stage does not match, fix it here; never build past a stage
+  whose output is wrong, because every later stage inherits the problem.
+
+  Probe before committing to expensive runs: limit the batch
+  (jipipe:data-batch-generation/limit, for example 0-2) and use a small input file,
+  verify the stage on the probe, then raise or remove the limit. Nodes with several
+  input slots need every branch checked: an empty branch (for example a model file
+  list whose file-names were never set) pairs with nothing, and the run produces no
+  batches.
+
+  Cleanup comes after a stage is verified, not at the end: arrange_nodes the
+  compartment, name the nodes for the workflow task they perform, and create_note for
+  decisions. A layout fix after ten more nodes is ten times harder to check.
+
+  The final gate before declaring a build done: every stage verified (row counts and
+  annotations), the visual check exists (overlay, plot; numbers without a view are not
+  validation), and the project is saved.
+sourceRefs:
+  - "https://applied-systems-biology.github.io/JIPipe-Documentation/annotations.html"
+  - "https://applied-systems-biology.github.io/JIPipe-Documentation/batch-processing.html"

@@ -57,6 +57,14 @@ body: |
   symptom, not a plot problem. Verify counts after a run: N input images must give N
   overlays and N count rows before a result is declared done.
 
+  Splitting and rebuilding a hyperstack is an annotation-name contract between two
+  nodes: the hyperstack splitter writes ONE annotation whose name you choose (the
+  convention is #-prefixed, for example #Frame, so the default column matching routes
+  it), and the merge node's slice-t-location expression must evaluate exactly that
+  annotation (plain series: slice-t-location #Frame with slice-c-location 0 and
+  slice-z-location 0; the defaults C, T, Z require annotations with those exact names,
+  which usually do not exist, and every slice then lands in the same location).
+
   Plot grouping follows the same rule: the tables that arrive together in one iteration
   step (matched #-annotation values) become the series of one plot, tables with
   different annotation values become separate plots (N per-image tables give N
