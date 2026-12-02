@@ -57,6 +57,8 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.awt.*;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 
@@ -83,7 +85,9 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
     private final JToolBar chatToolBar;
     private final JPanel permissionCardSlot = new JPanel(new BorderLayout());
     /** The input row: attach and commands on the left, mode/model and send on the right. */
-    private final JPanel sessionControlsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+    private final JPanel sessionControlsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, SESSION_CONTROLS_GAP, 0));
+    /** The gap between the session controls (the session panel's FlowLayout gap). */
+    private static final int SESSION_CONTROLS_GAP = 4;
     /** The attach (+) action: picks files whose paths become inline entities. */
     private final JButton attachButton;
     /**
@@ -145,6 +149,10 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         this.commandsBox = new JIPipeDesktopRichSelectionBox("Commands", false,
                 this::commandOptions, this::commandPicked);
         UIUtils.makeButtonFlat(commandsBox);
+        // The icon replaces the text: the input row must not grow with a
+        // second long-text control (the model name is the flexible one)
+        // (#1424). The label stays as the tooltip.
+        commandsBox.setIconOnly(JIPipe.RESOURCES.getIcon16("actions/new-command-alarm.png"));
         this.modeBox = new JIPipeDesktopRichSelectionBox("Mode", false,
                 this::modeOptions, this::modePicked);
         UIUtils.makeButtonFlat(modeBox);
@@ -294,9 +302,66 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         chatToolBar.add(sendButton);
         chatPanel.add(chatToolBar, BorderLayout.SOUTH);
 
+        // The session selectors yield before the send button can be pushed
+        // out of the visible row: whenever the toolbar's size changes, the
+        // selectors' width cap is recomputed from the actually available
+        // space and their text is limited with an ellipsis to fit (#1424).
+        chatToolBar.addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                updateSessionControlsMaxWidth();
+            }
+        });
+
         add(chatPanel, BorderLayout.SOUTH);
 
         installAttachmentDragAndDrop();
+    }
+
+    /**
+     * Caps the session selectors' width at the space the toolbar actually
+     * has: the toolbar is a horizontal BoxLayout row and its children cannot
+     * shrink below their preferred size (a button reports minimum =
+     * preferred), so a long mode/model name would otherwise push the stop
+     * and send buttons out of the visible row. The available width - the
+     * toolbar minus every other visible child, measured, not assumed - is
+     * split evenly between the visible selectors, which limit their text
+     * with an ellipsis to fit. A no-op before the first layout (the width is
+     * unknown). Must be called on the EDT.
+     */
+    private void updateSessionControlsMaxWidth() {
+        int toolbarWidth = chatToolBar.getWidth();
+        if (toolbarWidth <= 0) {
+            return;
+        }
+        // The selectors' contribution to the session panel's preferred width
+        // (the FlowLayout adds one gap per visible child).
+        int selectorsPreferred = 0;
+        int visibleSelectors = 0;
+        if (modeBox.isVisible()) {
+            selectorsPreferred += modeBox.getPreferredSize().width + SESSION_CONTROLS_GAP;
+            ++visibleSelectors;
+        }
+        if (modelBox.isVisible()) {
+            selectorsPreferred += modelBox.getPreferredSize().width + SESSION_CONTROLS_GAP;
+            ++visibleSelectors;
+        }
+        // Everything else: the session panel's remaining children (attach,
+        // commands, usage label) and the toolbar's other visible children
+        // (external components, the glue, stop, send).
+        int other = sessionControlsPanel.getPreferredSize().width - selectorsPreferred;
+        for (Component component : chatToolBar.getComponents()) {
+            if (component != sessionControlsPanel && component.isVisible()) {
+                other += component.getPreferredSize().width;
+            }
+        }
+        Insets insets = chatToolBar.getInsets();
+        int available = toolbarWidth - other - insets.left - insets.right;
+        // 1 = the smallest meaningful cap (the text floors at the ellipsis);
+        // 0 = unbounded, used while no selector is visible.
+        int cap = visibleSelectors > 0 ? Math.max(1, available / visibleSelectors) : 0;
+        modeBox.setMaxComponentWidth(cap);
+        modelBox.setMaxComponentWidth(cap);
     }
 
     /**
@@ -666,6 +731,7 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         usageLabel.repaint();
         sessionControlsPanel.revalidate();
         sessionControlsPanel.repaint();
+        updateSessionControlsMaxWidth();
     }
 
     /**
@@ -888,6 +954,8 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
         // end of the transcript while the agent works (or the session is
         // still opening); a null supplier removes it.
         chatLogUI.setWorkingSupplier(busy ? () -> workingLabel() : null);
+        // The stop button's visibility changes the toolbar's fixed part.
+        updateSessionControlsMaxWidth();
     }
 
     /** @return the working row's label. */
@@ -923,6 +991,8 @@ public class JIPipeDesktopAcpChatUI extends JIPipeDesktopWorkbenchPanel {
             }
         }
         chatToolBar.add(component, insertIndex);
+        // The new component enlarges the toolbar's fixed part.
+        updateSessionControlsMaxWidth();
     }
 
     @Override
