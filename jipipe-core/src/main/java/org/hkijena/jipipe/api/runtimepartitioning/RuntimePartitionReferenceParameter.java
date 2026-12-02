@@ -13,11 +13,14 @@
 
 package org.hkijena.jipipe.api.runtimepartitioning;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.annotation.JsonGetter;
 import com.fasterxml.jackson.annotation.JsonSetter;
 
 import java.util.Objects;
 
+@AddJIPipeDocumentationDescription(description = "The project-file JSON {\"index\": int} where index is the referenced runtime partition.")
 public class RuntimePartitionReferenceParameter {
     private int index = 0;
 

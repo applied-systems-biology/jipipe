@@ -225,7 +225,7 @@ public class QueryOperations {
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
                 .string("node-id", "The node id as used by query_graph (alias id or UUID)").required()
-                .bool("include-docs", "Add documentation metadata to every entry of parameters: the name, description, and important flag from the parameter definition").defaultsTo(false)
+                .bool("include-docs", "Add documentation metadata to every entry of parameters: the name, description (the parameter definition's docs followed by the parameter type's own contract, e.g. the annotation-name types' plain-name rule), and important flag").defaultsTo(false)
                 .build();
 
         @Override

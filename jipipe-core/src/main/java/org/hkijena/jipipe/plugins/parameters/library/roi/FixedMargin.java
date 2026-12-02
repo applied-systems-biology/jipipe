@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.roi;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.annotation.JsonGetter;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import org.hkijena.jipipe.api.SetJIPipeDocumentation;
@@ -28,6 +30,7 @@ import java.util.Set;
 /**
  * Related to {@link Margin}, but with fixed-size objects
  */
+@AddJIPipeDocumentationDescription(description = "A parameter collection with the sub-parameters left, top, right, bottom, and anchor; set them via their full storage paths, e.g. '<collection-key>/left'.")
 public class FixedMargin extends AbstractJIPipeParameterCollection {
     public static final int PARAM_LEFT = 1;
     public static final int PARAM_TOP = 2;

@@ -13,9 +13,12 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.primitives.optional;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import org.hkijena.jipipe.plugins.parameters.api.optional.JIPipeOptionalParameter;
 import org.hkijena.jipipe.plugins.parameters.library.primitives.ranges.IntegerRange;
 
+@AddJIPipeDocumentationDescription(description = "The content is a range in the project-file text form, e.g. 0-9 or 0-5;(-1)-10.")
 public class OptionalIntegerRange extends JIPipeOptionalParameter<IntegerRange> {
     public OptionalIntegerRange() {
         super(IntegerRange.class);

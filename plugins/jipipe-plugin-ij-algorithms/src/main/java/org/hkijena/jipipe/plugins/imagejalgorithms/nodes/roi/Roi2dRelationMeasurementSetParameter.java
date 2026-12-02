@@ -13,11 +13,14 @@
 
 package org.hkijena.jipipe.plugins.imagejalgorithms.nodes.roi;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import org.hkijena.jipipe.plugins.parameters.api.options.JIPipeDynamicSetParameter;
 
 import java.util.Arrays;
 import java.util.Set;
 
+@AddJIPipeDocumentationDescription(description = "A JSON array of the allowed 2D relation measurement names; get_node_docs lists the allowed items, unknown items are refused.")
 public class Roi2dRelationMeasurementSetParameter extends JIPipeDynamicSetParameter<Roi2dRelationMeasurement> {
     public Roi2dRelationMeasurementSetParameter() {
         initialize();

@@ -13,11 +13,14 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.colors;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import org.hkijena.jipipe.plugins.parameters.api.optional.JIPipeOptionalParameter;
 
 /**
  * Optional {@link ColorMap}
  */
+@AddJIPipeDocumentationDescription(description = "The content is a color map name (a registered name of the ColorMap enum), e.g. Viridis.")
 public class OptionalColorMapParameter extends JIPipeOptionalParameter<ColorMap> {
 
     /**

@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.processes;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.annotation.JsonGetter;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import org.apache.commons.lang3.SystemUtils;
@@ -44,6 +46,7 @@ import java.nio.file.Paths;
 import java.util.HashSet;
 import java.util.Set;
 
+@AddJIPipeDocumentationDescription(description = "The process environment (executable paths per OS, arguments, work directory); manage it via the environment settings in the desktop UI.")
 public class ProcessEnvironment extends JIPipeEnvironment {
 
     private JIPipeExpressionParameter arguments = new JIPipeExpressionParameter("ARRAY()");

@@ -13,8 +13,11 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.primitives.vectors;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import org.hkijena.jipipe.plugins.parameters.api.optional.JIPipeOptionalParameter;
 
+@AddJIPipeDocumentationDescription(description = "The content is the project-file JSON {\"x\": int, \"y\": int}.")
 public class OptionalVector2iParameter extends JIPipeOptionalParameter<Vector2iParameter> {
     public OptionalVector2iParameter() {
         super(Vector2iParameter.class);

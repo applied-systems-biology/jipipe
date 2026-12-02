@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.quantities;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.annotation.JsonGetter;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import org.apache.commons.lang3.math.NumberUtils;
@@ -26,6 +28,7 @@ import java.util.regex.Pattern;
 /**
  * A double with a unit
  */
+@AddJIPipeDocumentationDescription(description = "Write the value as '<value> <unit>' where the unit is optional, e.g. 5 px or 2.5 mm.")
 public class Quantity {
 
     /**

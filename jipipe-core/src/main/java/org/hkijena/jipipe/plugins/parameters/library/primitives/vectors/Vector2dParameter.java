@@ -13,9 +13,12 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.primitives.vectors;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.annotation.JsonGetter;
 import com.fasterxml.jackson.annotation.JsonSetter;
 
+@AddJIPipeDocumentationDescription(description = "The project-file JSON {\"x\": number, \"y\": number}.")
 public class Vector2dParameter implements Vector2Parameter {
     private double x;
     private double y;

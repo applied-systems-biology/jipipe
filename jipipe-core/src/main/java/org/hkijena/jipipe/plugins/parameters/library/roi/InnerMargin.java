@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.roi;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.annotation.JsonGetter;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import org.hkijena.jipipe.api.SetJIPipeDocumentation;
@@ -23,6 +25,7 @@ import org.hkijena.jipipe.plugins.expressions.NumericFunctionExpression;
 /**
  * Related to {@link Margin}, but with fixed-size objects
  */
+@AddJIPipeDocumentationDescription(description = "A parameter collection with the sub-parameters left, top, right, and bottom (each a numeric expression); set them via their full storage paths, e.g. '<collection-key>/left'.")
 public class InnerMargin extends AbstractJIPipeParameterCollection {
     private NumericFunctionExpression left = new NumericFunctionExpression();
     private NumericFunctionExpression top = new NumericFunctionExpression();

@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.primitives;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.annotation.JsonGetter;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -35,6 +37,7 @@ import java.util.Objects;
  * {@link #styleNameToFlags(String)}, {@link #legacyColor(JsonNode)}), which
  * the other family members call.
  */
+@AddJIPipeDocumentationDescription(description = "The project-file JSON {\"family\": \"...\", \"size\": int, \"style\": int} where style is the java.awt.Font flag combination.")
 public class JIPipeFontFamilySizeStyleParameter implements JIPipeFontValue, JIPipeFontStyleCapable {
 
     private String family = defaultFamily();

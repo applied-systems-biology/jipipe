@@ -13,8 +13,11 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.references;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import org.hkijena.jipipe.plugins.parameters.api.optional.JIPipeOptionalParameter;
 
+@AddJIPipeDocumentationDescription(description = "The content is a registered data type id, e.g. jipipe:image.")
 public class OptionalDataInfoRefParameter extends JIPipeOptionalParameter<JIPipeDataInfoRef> {
     public OptionalDataInfoRefParameter() {
         super(JIPipeDataInfoRef.class);

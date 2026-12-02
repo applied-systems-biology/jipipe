@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.api.grouping.parameters;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.annotation.JsonGetter;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
@@ -34,6 +36,7 @@ import java.util.*;
  * Contains a list of {@link GraphNodeParameterReferenceGroup} and {@link GraphNodeParameterCollectionReference}
  * Stores references to parameters within an {@link JIPipeGraph}
  */
+@AddJIPipeDocumentationDescription(description = "The group collection of a graph node's parameter references; managed by the desktop UI.")
 public class GraphNodeParameterReferenceGroupCollection extends AbstractJIPipeParameterCollection implements JIPipeValidatable, ParameterReferencesChangedEventListener {
 
     private final ParameterReferencesChangedEventEmitter parameterReferencesChangedEventEmitter = new ParameterReferencesChangedEventEmitter();

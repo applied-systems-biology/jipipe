@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.roi;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.annotation.JsonGetter;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import org.hkijena.jipipe.api.SetJIPipeDocumentation;
@@ -29,6 +31,7 @@ import java.util.Set;
  * Parameter that allows users to define a rectangle ROI.
  * Users can define a rectangle the classical way (x, y, width, height), but also other ways.
  */
+@AddJIPipeDocumentationDescription(description = "A parameter collection with the sub-parameters left, top, right, and bottom (each a numeric expression); set them via their full storage paths, e.g. '<collection-key>/left'.")
 public class Margin extends AbstractJIPipeParameterCollection {
     public static final int PARAM_LEFT = 1;
     public static final int PARAM_TOP = 2;

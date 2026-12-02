@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.images;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -29,6 +31,7 @@ import java.util.Objects;
 
 @JsonSerialize(using = ImageParameter.Serializer.class)
 @JsonDeserialize(using = ImageParameter.Deserializer.class)
+@AddJIPipeDocumentationDescription(description = "An image, project-file serialized as base64 PNG in the data field; set it in the desktop UI.")
 public class ImageParameter {
 
     private BufferedImage image;

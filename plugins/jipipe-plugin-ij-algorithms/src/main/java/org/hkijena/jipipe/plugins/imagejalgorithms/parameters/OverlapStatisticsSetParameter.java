@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.imagejalgorithms.parameters;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import org.hkijena.jipipe.plugins.imagejdatatypes.util.measure.ImageJMeasurement;
 import org.hkijena.jipipe.plugins.parameters.api.options.JIPipeDynamicSetParameter;
 
@@ -24,6 +26,7 @@ import java.util.Set;
  * A {@link JIPipeDynamicSetParameter} that contains image statistics measurements.
  * Contains {@link ImageJMeasurement} items
  */
+@AddJIPipeDocumentationDescription(description = "A JSON array of the allowed overlap statistics names; get_node_docs lists the allowed items, unknown items are refused.")
 public class OverlapStatisticsSetParameter extends JIPipeDynamicSetParameter<OverlapStatistics> {
     public OverlapStatisticsSetParameter() {
         super(new HashSet<>(Arrays.asList(OverlapStatistics.values())));

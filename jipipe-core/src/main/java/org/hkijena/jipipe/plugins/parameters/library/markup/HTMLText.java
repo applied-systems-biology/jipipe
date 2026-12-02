@@ -13,6 +13,8 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.markup;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
+
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -28,6 +30,7 @@ import java.util.Objects;
 
 @JsonDeserialize(using = HTMLText.Deserializer.class)
 @JsonSerialize(using = HTMLText.Serializer.class)
+@AddJIPipeDocumentationDescription(description = "Formatted HTML, e.g. <p><b>bold</b></p>; plain text is accepted and rendered literally.")
 public class HTMLText {
 
     public static final HTMLText EMPTY = new HTMLText();

@@ -1,6 +1,8 @@
 package org.hkijena.jipipe.api.automation.operations;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.hkijena.jipipe.api.automation.AutomationContext;
 import org.hkijena.jipipe.api.automation.JIPipeAutomationAPI;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
@@ -9,6 +11,7 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWindow;
 import org.hkijena.jipipe.plugins.expressions.DefaultExpressionParameter;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionEvaluator;
 import org.hkijena.jipipe.plugins.parameters.api.enums.JIPipeDynamicEnumParameter;
+import org.hkijena.jipipe.plugins.parameters.api.options.JIPipeDynamicSetParameter;
 import org.hkijena.jipipe.plugins.parameters.api.pairs.JIPipePairParameter;
 import org.hkijena.jipipe.plugins.parameters.library.quantities.Quantity;
 import org.hkijena.jipipe.utils.ColorUtils;
@@ -196,7 +199,82 @@ public final class AutomationOperationUtils {
         if (JIPipeDynamicEnumParameter.class.isAssignableFrom(fieldClass)) {
             return parseDynamicEnumParameter(value, fieldClass);
         }
+        if (JIPipeDynamicSetParameter.class.isAssignableFrom(fieldClass)) {
+            return parseDynamicSetParameter(value, fieldClass);
+        }
         return null;
+    }
+
+    /**
+     * Parses a dynamic set parameter (the {@link JIPipeDynamicSetParameter}
+     * family, for example the ImageJ measurement sets): a JSON array of the
+     * allowed item names (a bare item is a one-element array), matched
+     * case-insensitively against the freshly created instance's allowed
+     * values. Unknown items are refused with the allowed list - the fail-closed
+     * contract of every other set_parameter encoding. An empty array selects
+     * nothing (the set's own semantics).
+     *
+     * @param value      the raw parameter value
+     * @param fieldClass the dynamic set type
+     * @return the set parameter instance
+     * @throws IllegalArgumentException when an item is not an allowed value
+     */
+    private static Object parseDynamicSetParameter(String value, Class<?> fieldClass) {
+        JIPipeDynamicSetParameter<?> parameter;
+        try {
+            var constructor = fieldClass.getDeclaredConstructor();
+            constructor.setAccessible(true);
+            parameter = (JIPipeDynamicSetParameter<?>) constructor.newInstance();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalArgumentException("Cannot create an instance of the dynamic set type "
+                    + fieldClass.getName() + ": " + e);
+        }
+        String trimmed = value == null ? "" : value.trim();
+        List<String> names = new ArrayList<>();
+        if (trimmed.startsWith("[")) {
+            JsonNode array;
+            try {
+                array = new ObjectMapper().readTree(trimmed);
+            } catch (JsonProcessingException e) {
+                throw new IllegalArgumentException("Invalid set value '" + value
+                        + "': expected a JSON array of the allowed item names (" + e.getMessage() + ")");
+            }
+            if (!array.isArray()) {
+                throw new IllegalArgumentException("Invalid set value '" + value
+                        + "': expected a JSON array of the allowed item names");
+            }
+            for (JsonNode item : array) {
+                names.add(item.asText());
+            }
+        } else if (!trimmed.isEmpty()) {
+            names.add(trimmed);
+        }
+        java.util.Set<?> allowed = parameter.getAllowedValues();
+        java.util.Set<Object> selected = new java.util.LinkedHashSet<>();
+        for (String name : names) {
+            Object match = null;
+            for (Object candidate : allowed) {
+                if (String.valueOf(candidate).equalsIgnoreCase(name)
+                        || (candidate instanceof Enum<?> enumConstant && enumConstant.name().equalsIgnoreCase(name))) {
+                    match = candidate;
+                    break;
+                }
+            }
+            if (match == null) {
+                String allowedNames = allowed.stream().map(String::valueOf).sorted()
+                        .reduce((a, b) -> a + ", " + b).orElse("");
+                throw new IllegalArgumentException("Unknown set item '" + name
+                        + "'. Allowed items: " + allowedNames);
+            }
+            selected.add(match);
+        }
+        return setDynamicSetValues(parameter, selected);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static Object setDynamicSetValues(JIPipeDynamicSetParameter<?> parameter, java.util.Set<Object> values) {
+        ((JIPipeDynamicSetParameter) parameter).setValues(values);
+        return parameter;
     }
 
     /**
