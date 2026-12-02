@@ -395,7 +395,7 @@ public class TracksManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2
         fileGroup.setMenuOnly(true);
 
         fileGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports tracks from a file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importTracksFromFile));
-        fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportTracksToFile));
+        fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports tracks to a file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportTracksToFile));
 
         JIPipeDesktopToolBar.Group toolsGroup = toolBar.getOrCreateGroup("tracks.tools", "Tools", Tier.PRIMARY, 5);
         toolsGroup.addAction(JIPipeDesktopToolBarAction.button("Track scheme", "Displays the track scheme", TrackMatePlugin.RESOURCES.getIcon16("trackscheme.png"), this::openTrackScheme));

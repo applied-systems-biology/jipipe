@@ -177,7 +177,7 @@ public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D
         fileGroup.setMenuOnly(true);
 
         fileGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports spots from a file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importSpotsFromFile));
-        fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports ROI to a file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportSpotsToFile));
+        fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports spots to a file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportSpotsToFile));
     }
 
     @Override

@@ -547,8 +547,9 @@ icons across dialogs (edit, copy, export, delete), and same-function reuse acros
      to file joins the same icon (same function, same icon across windows).
    - Table editor Columns group: New string column becomes draw-text.png; New numeric
      column becomes format-number-percent.png.
-   - Spots and Tracks managers View group: Color by ... keeps colors-rgb.png; Set label
-     to ... becomes draw-text.png.
+   - Spots manager View group: Color by ... keeps colors-rgb.png; Set label to ...
+     becomes draw-text.png. (Tracks has no Set label to button; its View group keeps
+     Color by ... unchanged.)
    - ROI 2D and ROI 3D managers: Select all keeps edit-select-all.png; the "Only
      selection" list filter becomes object-select.png.
    - Project workbench cache browser: Clear all keeps clear-brush.png; Clear outdated
@@ -558,8 +559,15 @@ icons across dialogs (edit, copy, export, delete), and same-function reuse acros
    - DotSlideshow: the slide radios drop the xfce-wm-unstick/xfce-wm-stick icons and use
      the default radio presentation.
 2. **Node registration icons fixed (copy-paste errors):** ij1-labels-merge-labels-to-thickness
-   and ij1-labels-merge-labels-to-bins become merge.png (were split.png);
-   ij1-labels-remove-border-labels becomes delete.png (was merge.png).
+   and ij1-labels-merge-labels-to-bins become merge.png (were insert-math-expression.png);
+   ij1-labels-remove-border-labels becomes delete.png (was filter.png). The pre-change values
+   were corrected during implementation: the multi-line registration calls made the sweep
+   audit misattribute the icons.
+
+**Eye-pass finding (2026-12-02, copy-paste residue):** the Spots and Tracks managers' Export
+to file tooltips read "Exports ROI to a file"; their commands export spots and tracks,
+respectively. The tooltips are corrected to name their own data type (the ROI manager keeps
+its ROI wording, Filaments keeps its filaments wording).
 3. **Table editor From/To ImageJ amendment (human ruling):** the two adjacent buttons are
    replaced by one menu-only "Import/Export" group, the established pattern of the cache
    browser's and mask drawer's import/export menus: item "From ImageJ" with
