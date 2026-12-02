@@ -19,6 +19,7 @@ import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.Container;
 import java.awt.event.HierarchyEvent;
 import java.awt.event.HierarchyListener;
 import java.util.ArrayList;
@@ -143,43 +144,89 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     }
 
     /**
-     * The client-property key that carries the popup's title header (the bold label built in
-     * the drawer's section-header style). Storing the {@link JLabel} reference makes the
-     * show-time guard per-popup: it reuses the header when the title is unchanged, and a host
-     * that refills the popup content (removing the header) gets exactly one header re-inserted
-     * ahead of the fresh rows.
+     * The client-property mark set on an injected title header (the bold label built in the
+     * drawer's section-header style). It is what {@link #isTitleHeader(Component)} (and the
+     * row mirroring in {@link JIPipeDesktopToolBarMenus}) uses to identify the header, so the
+     * show-time stale-header removal and the mirroring never treat it as a host-placed label
+     * or row (and never copy it, which would double the title of a mirrored submenu).
      */
-    static final String TITLE_HEADER_PROPERTY = "jipipe.toolbar.action.titleHeader";
+    static final String TITLE_HEADER_MARK = "jipipe.toolbar.action.titleHeader";
 
     /**
-     * Attaches a popup menu to the action and registers the show-time title hook once per
-     * popup. When the popup is shown, the hook ensures it leads with the action's label
-     * header (the drawer's section-header style), idempotently and surviving a host that
-     * refills the popup on every show. Re-attaching the same popup is a no-op for the hook.
-     * A null popup detaches it.
+     * The show-time title hook this action has registered on its popup, or null when no popup
+     * is attached. Kept so {@link #setPopupMenu} can detach the hook it owns on a re-attach or
+     * a null detach (M1), and so the re-attach guard can key the hook on the action (M2).
+     */
+    private TitleHook hook;
+
+    /**
+     * Attaches a popup menu to the action and registers the show-time title hook for it. When
+     * the popup is shown, the hook ensures it leads with the action's label header (the
+     * drawer's section-header style), idempotently and surviving a host that refills the popup
+     * on every show. The hook is keyed on the action: re-attaching the same popup for the same
+     * action is a no-op, while a popup that carries another action's hook has that hook
+     * replaced (a reused popup must title with the new action's label, not the old one's). A
+     * null popup detaches it: the hook is removed from the previously attached popup and the
+     * title header this action was fronting there is taken down.
      *
      * @param popupMenu the popup menu, or null to detach
      */
     @Override
     public void setPopupMenu(JPopupMenu popupMenu) {
         super.setPopupMenu(popupMenu);
+        // Detach the hook this action currently owns, if any: a null detaches it, and a new
+        // popup replaces the old one. The old popup drops this action's hook and the title
+        // header this action was fronting, so it stops being titled by this action.
+        if (hook != null) {
+            JPopupMenu owned = hook.popupMenu;
+            owned.removeHierarchyListener(hook);
+            removeTitleHeaders(owned);
+            hook = null;
+        }
         if (popupMenu == null) {
             return;
         }
+        // A popup reused from another action must not keep the other action's hook (it would
+        // title with the wrong label): drop the foreign hook and its header
         for (HierarchyListener listener : popupMenu.getHierarchyListeners()) {
             if (listener instanceof TitleHook) {
-                return; // the hook is already registered for this popup
+                popupMenu.removeHierarchyListener(listener);
             }
         }
-        popupMenu.addHierarchyListener(new TitleHook(this, popupMenu));
+        removeTitleHeaders(popupMenu);
+        hook = new TitleHook(this, popupMenu);
+        popupMenu.addHierarchyListener(hook);
     }
 
     /**
-     * Ensures the popup leads with the action's label header, inserting it at index 0 when it
-     * is not already there. This is the show-time step of the title hook. An action without a
-     * label leaves the popup bare (no empty header). Idempotent - a re-show with the header
-     * already leading is a no-op - and refill-safe - a host that removed the header while
-     * refilling the rows gets exactly one header back, ahead of the fresh rows.
+     * Removes every injected title header (a component marked with {@link #TITLE_HEADER_MARK})
+     * from the popup. Used on detach and when taking over a popup another action titled, so a
+     * released popup does not keep showing the former action's title.
+     *
+     * @param popupMenu the popup to strip
+     */
+    private static void removeTitleHeaders(JPopupMenu popupMenu) {
+        for (int i = 0; i < popupMenu.getComponentCount(); i++) {
+            Component child = popupMenu.getComponent(i);
+            if (isTitleHeader(child)) {
+                popupMenu.remove(i);
+                i--;
+            }
+        }
+    }
+
+    /**
+     * Ensures the popup leads with a fresh header carrying the action's label, then repacks
+     * the popup so the header fits inside its bounds. This is the show-time step of the title
+     * hook. An action without a label leaves the popup bare (no empty header). Idempotent - a
+     * re-show removes the prior header and rebuilds a single fresh one, never duplicating -
+     * and refill-safe - a host that removed the header while refilling the rows gets exactly
+     * one header back, ahead of the fresh rows.
+     *
+     * The header is rebuilt fresh on every show (not cached): the label is immutable on the
+     * action, so rebuilding is trivial, and it keeps the font metrics current across a
+     * look-and-feel or theme switch (the drawer rebuilds per fill and stays fresh, so the
+     * button menu does too).
      *
      * @param action    the action owning the popup (its label titles the header)
      * @param popupMenu the popup to title
@@ -189,19 +236,50 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
         if (title == null || title.isBlank()) {
             return; // an icon-only action has no label, so no title header
         }
-        JLabel header = (JLabel) popupMenu.getClientProperty(TITLE_HEADER_PROPERTY);
-        if (header == null) {
-            // The label is immutable on the action, so the header is built once and reused
-            header = JIPipeDesktopToolBarMenus.createTitleHeader(title);
-            popupMenu.putClientProperty(TITLE_HEADER_PROPERTY, header);
-        }
-        if (popupMenu.getComponentCount() > 0 && popupMenu.getComponent(0) == header) {
-            return; // already the leading component
-        }
-        // A host refill removed the header (or a relayout moved it): re-front it. The remove
-        // is a no-op in the common case where the refill already took it out
-        popupMenu.remove(header);
+        JLabel header = JIPipeDesktopToolBarMenus.createTitleHeader(title);
+        header.putClientProperty(TITLE_HEADER_MARK, Boolean.TRUE);
+        // Drop the header from a prior show (a host refill has usually taken it out already,
+        // so this is a no-op in the common case), then front the fresh one
+        removeTitleHeaders(popupMenu);
         popupMenu.add(header, 0);
+        // The popup packed its container before the header was inserted, so it is one header
+        // height too short and the last row paints outside its bounds. Repack the visible
+        // container (and, for a heavyweight popup, its window) so the popup never opens
+        // shorter than its content - on first show, on re-shows, and on refilling hosts
+        repackPopupAfterHeaderInsert(popupMenu);
+    }
+
+    /**
+     * @param component the candidate
+     * @return whether the component is a title header injected by this mechanism (marked with
+     * the {@link #TITLE_HEADER_MARK} client property), so the stale-header removal and the row
+     * mirroring never treat it as a host-placed label or row
+     */
+    static boolean isTitleHeader(Component component) {
+        return component instanceof JComponent jComponent
+                && Boolean.TRUE.equals(jComponent.getClientProperty(TITLE_HEADER_MARK));
+    }
+
+    /**
+     * Repacks the popup's visible container after the title header was inserted at show time.
+     * The JDK popup paths (lightweight, heavy, medium) pack the container before the contents
+     * become showing, so the show-time header is added after the pack and the popup is one
+     * header height too short. Resizing the lightweight content's parent container to its
+     * preferred size fixes the lightweight and medium popups, which are containers inside the
+     * invoker window; a heavyweight popup is a standalone {@code Window.Type.POPUP} whose own
+     * size is set to its preferred size (guarded so an app frame is never touched).
+     *
+     * @param popupMenu the popup that was just titled
+     */
+    static void repackPopupAfterHeaderInsert(JPopupMenu popupMenu) {
+        Container parent = popupMenu.getParent();
+        if (parent != null) {
+            parent.setSize(parent.getPreferredSize());
+        }
+        Window window = SwingUtilities.getWindowAncestor(popupMenu);
+        if (window != null && window.getType() == Window.Type.POPUP) {
+            window.setSize(window.getPreferredSize());
+        }
     }
 
     /**
@@ -214,8 +292,8 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
      * superseded by the header that follows.
      */
     private static final class TitleHook implements HierarchyListener {
-        private final JIPipeDesktopToolBarAction action;
-        private final JPopupMenu popupMenu;
+        final JIPipeDesktopToolBarAction action;
+        final JPopupMenu popupMenu;
 
         TitleHook(JIPipeDesktopToolBarAction action, JPopupMenu popupMenu) {
             this.action = action;
@@ -404,7 +482,14 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
      * @return the action item
      */
     public static JIPipeDesktopToolBarAction zoomControl(JIPipeDesktopZoomControlUI control) {
-        return existingControl(control);
+        JIPipeDesktopToolBarAction action = existingControl(control);
+        // The zoom control's own dropdown (the status button's zoom menu) is a toolbar
+        // dropdown popup like any button menu, so route it through the title seam: the action
+        // labels it (read from the control's tooltip) and the show-time hook titles it. The
+        // collapsed/drawer mirroring of the control is unaffected: it mirrors the zoom menu's
+        // rows into its own submenu, which the mirroring skips the injected title header of.
+        action.setPopupMenu(control.getZoomMenu());
+        return action;
     }
 
     /**

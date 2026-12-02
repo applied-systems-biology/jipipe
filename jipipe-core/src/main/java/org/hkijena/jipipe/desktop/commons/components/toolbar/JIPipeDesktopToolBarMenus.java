@@ -192,9 +192,11 @@ final class JIPipeDesktopToolBarMenus {
      * the submenu (or flattens) by the same action label, so copying it would double the title.
      */
     private static void copyRows(Consumer<Component> target, JPopupMenu source) {
-        Component titleHeader = (Component) source.getClientProperty(JIPipeDesktopToolBarAction.TITLE_HEADER_PROPERTY);
         for (Component child : source.getComponents()) {
-            if (child == titleHeader) {
+            // The injected title header is skipped (it is marked, not a row): the mirroring
+            // already titles the submenu (or flattens) by the same action label, so copying
+            // the header would double the title
+            if (JIPipeDesktopToolBarAction.isTitleHeader(child)) {
                 continue;
             }
             copyRow(target, child);
@@ -296,9 +298,8 @@ final class JIPipeDesktopToolBarMenus {
         if (popupMenu == null) {
             return false;
         }
-        Component titleHeader = (Component) popupMenu.getClientProperty(JIPipeDesktopToolBarAction.TITLE_HEADER_PROPERTY);
         for (Component child : popupMenu.getComponents()) {
-            if (child != titleHeader) {
+            if (!JIPipeDesktopToolBarAction.isTitleHeader(child)) {
                 return true;
             }
         }

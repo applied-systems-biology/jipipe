@@ -599,6 +599,10 @@ label.
    - Button menus (any toolbar action whose popup is shown: menuButton actions and plain
      buttons with an attached popup): the title is the action's label. For icon-only
      buttons the popup title is the only place the button's name exists.
+   - Composite controls' own dropdowns route through the same seam as any button menu: the
+     zoom control's zoom menu (the status button's dropdown) is attached to the zoomControl
+     action's popup, so it is titled by the action's label (read from the control's
+     tooltip) like a menuButton.
 2. **The header is a plain bold label, not a selectable item**, inserted as the first
    component of the popup at show time, with an idempotent guard so per-show refills of the
    popup content stay clean (the header is re-inserted after a refill by the show-time
@@ -608,5 +612,11 @@ label.
    headers; the combo-box and zoom submenus inside mirrored popups keep their existing
    titles; nested submenus are JMenus with their own visible titles and get no extra
    header.
+4. **The popup is repacked when the header is inserted at show time**, so the header is
+   inside the popup's bounds: the popup never opens shorter than its content, on first
+   show, on re-shows, and on hosts that refill the popup every show. (The JDK popup paths
+   pack the container before the contents become showing, so without a repack after the
+   show-time insert the popup opens one header-height too short and its last row paints
+   outside the bounds.)
 
 

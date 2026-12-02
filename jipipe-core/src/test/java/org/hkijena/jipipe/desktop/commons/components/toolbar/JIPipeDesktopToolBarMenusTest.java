@@ -493,11 +493,79 @@ class JIPipeDesktopToolBarMenusTest {
 
         // A plain button carries no popup until one is attached; attaching registers the
         // show-time hook once, and a repeat attach of the same popup is idempotent
-        assertEquals(0, popup.getHierarchyListeners().length);
+        assertEquals(0, countTitleHooks(popup));
         action.setPopupMenu(popup);
-        assertEquals(1, popup.getHierarchyListeners().length);
+        assertEquals(1, countTitleHooks(popup));
         action.setPopupMenu(popup);
-        assertEquals(1, popup.getHierarchyListeners().length);
+        assertEquals(1, countTitleHooks(popup));
+    }
+
+    @Test
+    void reattachingAPopupForAnotherActionReplacesTheForeignHook() {
+        // A popup first titled by action A, then reused for action B: the hook is keyed on the
+        // action, so B's attach must drop A's hook and B's label must title the popup, not A's
+        JIPipeDesktopToolBarAction a = JIPipeDesktopToolBarAction.button("Action A", "tooltip",
+                testIcon16(), () -> { });
+        JIPipeDesktopToolBarAction b = JIPipeDesktopToolBarAction.button("Action B", "tooltip",
+                testIcon16(), () -> { });
+        JPopupMenu popup = new JPopupMenu();
+        popup.add(new JMenuItem("Row"));
+
+        a.setPopupMenu(popup);
+        assertEquals(1, countTitleHooks(popup));
+        ensureTitleHeader(a, popup);
+        assertEquals("Action A", ((JLabel) popup.getComponent(0)).getText());
+
+        // Reuse the popup for action B: A's hook is replaced, B titles it with its own label
+        b.setPopupMenu(popup);
+        assertEquals(1, countTitleHooks(popup));
+        ensureTitleHeader(b, popup);
+        assertEquals("Action B", ((JLabel) popup.getComponent(0)).getText());
+        assertEquals(1, countLabels(popup));
+    }
+
+    @Test
+    void detachingRemovesTheHookAndTheFrontedHeader() {
+        // A null popup detaches: the hook is removed from the previously attached popup and
+        // the title header the action was fronting there is taken down
+        JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.button("Export", "Exports",
+                testIcon16(), () -> { });
+        JPopupMenu popup = new JPopupMenu();
+        popup.add(new JMenuItem("Row"));
+
+        action.setPopupMenu(popup);
+        assertEquals(1, countTitleHooks(popup));
+        ensureTitleHeader(action, popup);
+        assertEquals("Export", ((JLabel) popup.getComponent(0)).getText());
+        assertEquals(1, countLabels(popup));
+
+        action.setPopupMenu(null);
+        assertNull(action.getPopupMenu());
+        assertEquals(0, countTitleHooks(popup));
+        assertEquals(0, countLabels(popup), "detaching takes the fronted header down");
+        assertInstanceOf(JMenuItem.class, popup.getComponent(0));
+    }
+
+    @Test
+    void zoomControlRoutesItsZoomMenuThroughTheTitleSeam() {
+        // The zoom control's own dropdown is a toolbar dropdown popup: the factory routes the
+        // zoom menu through the title seam, so it carries the show-time hook and is titled by
+        // the action's label (read from the control's tooltip).
+        RecordingZoomBinding binding = new RecordingZoomBinding();
+        JIPipeDesktopZoomControlUI control = new JIPipeDesktopZoomControlUI(binding);
+        control.setToolTipText("Zoom");
+        JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.zoomControl(control);
+
+        // The action's popup is the control's zoom menu, and the label is non-empty
+        assertSame(control.getZoomMenu(), action.getPopupMenu());
+        assertNotNull(action.getLabel());
+        assertFalse(action.getLabel().isBlank());
+        assertEquals(1, countTitleHooks(action.getPopupMenu()));
+
+        // Showing the zoom menu titles it with the action's label
+        JPopupMenu zoomMenu = action.getPopupMenu();
+        ensureTitleHeader(action, zoomMenu);
+        assertEquals(action.getLabel(), ((JLabel) zoomMenu.getComponent(0)).getText());
     }
 
     /**
@@ -512,6 +580,16 @@ class JIPipeDesktopToolBarMenusTest {
             }
         }
         return count;
+    }
+
+    /**
+     * @param menu the popup
+     * @return the number of hierarchy listeners on the popup. The title hook is the only
+     * hierarchy listener these tests attach (no test popup carries another), so this counts
+     * the registered title hooks.
+     */
+    private static int countTitleHooks(JPopupMenu menu) {
+        return menu.getHierarchyListeners().length;
     }
 
     /**
