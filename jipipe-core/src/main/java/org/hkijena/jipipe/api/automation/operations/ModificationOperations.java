@@ -443,13 +443,15 @@ public class ModificationOperations {
         public String getDescription() {
             return "Set a parameter on a node. The response carries the effective value after conversion - verify it matches your intent."
                     + " Optional parameters (query_node shows '[Disabled]') take a plain content value (enables it)"
-                    + " or the JSON {\"enabled\": bool, \"value\"|\"content\": ...}";
+                    + " or the JSON {\"enabled\": bool, \"value\"|\"content\": ...}"
+                    + " Annotation names are plain strings: surrounding quotes are stripped and reported as a warning."
+                    + " Integer ranges take the project-file text form, e.g. 0-9 or 0-5;(-1)-10.";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
                 .string("node-id", "The node id as used by query_graph (alias id or UUID)").required()
                 .string("key", "Parameter key as reported by query_node or get_node_docs (sub-parameters need their full path, e.g. 'collection/parameter')").required()
-                .string("value", "New value as text, converted to the parameter type: numbers, booleans, enum names, paths, JSON arrays for list parameters, JSON objects for pair parameters, and optional parameters (query_node shows '[Disabled]') take a plain content value (enables it, e.g. 'Image') or the JSON {\"enabled\": bool, \"value\"|\"content\": ...}. HTML text parameters (for example the node description 'jipipe:node:description') take formatted HTML; plain text is accepted and rendered literally. The response carries the effective value after conversion - verify it matches your intent.").required()
+                .string("value", "New value as text, converted to the parameter type: numbers, booleans, enum names, paths, integer ranges in the project-file text form (e.g. 0-9 or 0-5;(-1)-10), JSON arrays for list parameters, JSON objects for pair parameters, and optional parameters (query_node shows '[Disabled]') take a plain content value (enables it, e.g. 'Image') or the JSON {\"enabled\": bool, \"value\"|\"content\": ...}. Annotation-name parameters take the name as a plain string: surrounding quotes are stripped and reported as a warning. HTML text parameters (for example the node description 'jipipe:node:description') take formatted HTML; plain text is accepted and rendered literally. The response carries the effective value after conversion - verify it matches your intent.").required()
                 .build();
 
         @Override

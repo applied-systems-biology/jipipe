@@ -49,6 +49,8 @@ import org.hkijena.jipipe.api.parameters.JIPipeParameterTree;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.project.JIPipeProjectMetadata;
 import org.hkijena.jipipe.api.project.JIPipeProjectUserPaths;
+import org.hkijena.jipipe.plugins.parameters.library.primitives.optional.OptionalTextAnnotationNameParameter;
+import org.hkijena.jipipe.plugins.parameters.library.primitives.ranges.IntegerRange;
 import org.hkijena.jipipe.api.automation.AutomationRunQueue;
 import org.hkijena.jipipe.api.environments.JIPipeEnvironment;
 import org.hkijena.jipipe.api.environments.JIPipeEnvironmentConfigurationCache;
@@ -2147,7 +2149,11 @@ public final class JIPipeAutomationAPI {
                     + " (sub-parameters need their full path, e.g. 'collection/parameter'): "
                     + summarizeParameterKeys(JIPipeParameterTree.getParameters(node).keySet()));
         }
-        Object converted = convertParameterValue(value, access.getFieldClass());
+        String adjustedValue = adjustAnnotationNameValue(value, access.getFieldClass());
+        String quoteWarning = adjustedValue.equals(value) ? null
+                : "Removed surrounding quotes from the annotation name (they would have become part of the name). "
+                        + "Annotation names are plain strings: pass them without quotes.";
+        Object converted = convertParameterValue(adjustedValue, access.getFieldClass());
         // The note resize guard: a canvas note's declared size parameters change
         // its occupied rect, so the protocol refuses (thrown) a resize whose
         // resized rect would overlap ANOTHER note (only other notes block:
@@ -2159,8 +2165,71 @@ public final class JIPipeAutomationAPI {
         }
         snapshotAgentHistory(ctx, "set_parameter", "Set '" + key + "' of node '" + nodeId + "'");
         access.set(converted);
-        ctx.getEventBus().publish(new ParameterChangedEvent(ctx.getProjectId(), nodeId, key, value));
-        return renderParameterValue(access);
+        ctx.getEventBus().publish(new ParameterChangedEvent(ctx.getProjectId(), nodeId, key, adjustedValue));
+        ObjectNode parameter = renderParameterValue(access);
+        if (quoteWarning != null) {
+            parameter.put("warning", quoteWarning);
+        }
+        return parameter;
+    }
+
+    /**
+     * The annotation-name guard of set_parameter (#1425): an agent set the
+     * hyperstack splitter's target-dimension-annotation to the value
+     * '"Frame"' - with literal double quotes, likely over-generalizing the
+     * plot-column quoting rule - the quotes became part of the annotation
+     * NAME, no downstream node could reference the annotation, and the
+     * per-frame data management matched nothing. An annotation name is a
+     * plain string, so for annotation-name parameters one matching pair of
+     * surrounding single/double quotes is stripped - from a plain value and
+     * from the content member of the project-file JSON form - and the caller
+     * is told about the change through the returned warning (null when the
+     * value was kept verbatim). Invalid JSON is left to the converter, which
+     * reports it properly.
+     *
+     * @param value      the raw parameter value
+     * @param fieldClass the parameter's field class
+     * @return the adjusted value, or the original when nothing was stripped
+     */
+    static String adjustAnnotationNameValue(String value, Class<?> fieldClass) {
+        if (value == null || !OptionalTextAnnotationNameParameter.class.isAssignableFrom(fieldClass)) {
+            return value;
+        }
+        String trimmed = value.trim();
+        if (trimmed.startsWith("{")) {
+            try {
+                JsonNode root = mapper.readTree(trimmed);
+                if (!root.isObject()) return value;
+                String member = root.has("content") ? "content" : (root.has("value") ? "value" : null);
+                if (member == null) return value;
+                JsonNode content = root.get(member);
+                if (!content.isTextual()) return value;
+                String stripped = stripQuotePair(content.asText());
+                if (stripped.equals(content.asText())) return value;
+                ((ObjectNode) root).put(member, stripped);
+                return mapper.writeValueAsString(root);
+            } catch (JsonProcessingException e) {
+                return value;
+            }
+        }
+        String stripped = stripQuotePair(trimmed);
+        return stripped.equals(value) ? value : stripped;
+    }
+
+    /**
+     * Strips ONE matching pair of surrounding quotes (' or ") and the
+     * surrounding whitespace around it; any other text is returned as-is.
+     */
+    private static String stripQuotePair(String text) {
+        String trimmed = text.trim();
+        if (trimmed.length() >= 2) {
+            char first = trimmed.charAt(0);
+            char last = trimmed.charAt(trimmed.length() - 1);
+            if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
+                return trimmed.substring(1, trimmed.length() - 1);
+            }
+        }
+        return text;
     }
 
     /**
@@ -3091,6 +3160,20 @@ public final class JIPipeAutomationAPI {
         }
         if (Path.class.isAssignableFrom(fieldClass)) {
             return Path.of(value);
+        }
+        if (IntegerRange.class.isAssignableFrom(fieldClass)) {
+            // The range text form is what the project file itself stores
+            // ("0-9"); the Paul_Kerstin agent session (#1425) could not set a
+            // batch limit with "0-1", so it skipped its 2-frame sanity run and
+            // started the full run instead.
+            try {
+                IntegerRange.getIntegersFromRangeString(value);
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Invalid integer range '" + value + "': " + e.getMessage()
+                        + ". The format is [range];[range];... with [range] either a single integer or "
+                        + "[from]-[to] (both inclusive, negative values in parentheses), e.g. 0-5;(-1)-10");
+            }
+            return new IntegerRange(value);
         }
         if (List.class.isAssignableFrom(fieldClass)) {
             return parseListValue(value, fieldClass);

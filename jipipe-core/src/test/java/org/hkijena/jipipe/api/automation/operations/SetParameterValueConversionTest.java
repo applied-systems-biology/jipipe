@@ -33,7 +33,9 @@ import org.hkijena.jipipe.api.parameters.JIPipeParameter;
 import org.hkijena.jipipe.api.nodes.JIPipeTextAnnotationMatchingMethod;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.plugins.parameters.api.collections.JIPipeListParameter;
+import org.hkijena.jipipe.plugins.parameters.library.primitives.optional.OptionalIntegerRange;
 import org.hkijena.jipipe.plugins.parameters.library.primitives.optional.OptionalTextAnnotationNameParameter;
+import org.hkijena.jipipe.plugins.parameters.library.primitives.ranges.IntegerRange;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -90,6 +92,7 @@ class SetParameterValueConversionTest {
         private DisplayEnumList enumList = new DisplayEnumList();
         private StringList stringList = new StringList();
         private OptionalTextAnnotationNameParameter optionalAnnotation = new OptionalTextAnnotationNameParameter();
+        private OptionalIntegerRange optionalRange = new OptionalIntegerRange();
 
         @JIPipeParameter("matching-method")
         public DisplayEnum getEnumValue() {
@@ -129,6 +132,16 @@ class SetParameterValueConversionTest {
         @JIPipeParameter("optional-annotation")
         public void setOptionalAnnotation(OptionalTextAnnotationNameParameter optionalAnnotation) {
             this.optionalAnnotation = optionalAnnotation;
+        }
+
+        @JIPipeParameter("optional-range")
+        public OptionalIntegerRange getOptionalRange() {
+            return optionalRange;
+        }
+
+        @JIPipeParameter("optional-range")
+        public void setOptionalRange(OptionalIntegerRange optionalRange) {
+            this.optionalRange = optionalRange;
         }
     }
 
@@ -310,5 +323,102 @@ class SetParameterValueConversionTest {
                 ((ConversionTestNode) node).getSettings().getOptionalAnnotation();
         assertFalse(stored.isEnabled(), "the JSON form sets the enabled flag verbatim");
         assertEquals("Image", stored.getContent(), "'value' is accepted as the content alias");
+    }
+
+    /**
+     * The Paul_Kerstin agent session (#1425): the agent set the hyperstack
+     * splitter's target-dimension-annotation to the value '"Frame"' - with
+     * literal double quotes, likely over-generalizing the plot-column quoting
+     * rule. The quotes became part of the annotation NAME, no downstream node
+     * could reference the annotation, and the whole per-frame data management
+     * matched nothing. An annotation name is a plain string: surrounding
+     * quotes are stripped and reported.
+     */
+    @Test
+    void annotationNamePlainValueStripsSurroundingDoubleQuotes() {
+        JIPipeGraphNode node = createNode();
+        setParameter(node, "settings/optional-annotation", "\"Frame\"");
+
+        OptionalTextAnnotationNameParameter stored =
+                ((ConversionTestNode) node).getSettings().getOptionalAnnotation();
+        assertTrue(stored.isEnabled(), "the plain value must enable the optional parameter");
+        assertEquals("Frame", stored.getContent(),
+                "surrounding double quotes must not become part of the annotation name");
+    }
+
+    @Test
+    void annotationNamePlainValueStripsSurroundingSingleQuotes() {
+        JIPipeGraphNode node = createNode();
+        setParameter(node, "settings/optional-annotation", "'Frame'");
+
+        OptionalTextAnnotationNameParameter stored =
+                ((ConversionTestNode) node).getSettings().getOptionalAnnotation();
+        assertEquals("Frame", stored.getContent(),
+                "surrounding single quotes must not become part of the annotation name");
+    }
+
+    /**
+     * The response must say WHAT happened: the operation contract says the
+     * response carries the effective value, and the stripping is a change of
+     * the agent's literal input, so the response names it in a warning.
+     */
+    @Test
+    void annotationNameQuoteStrippingAddsAWarningToTheResponse() {
+        JIPipeGraphNode node = createNode();
+        JsonNode response = setParameter(node, "settings/optional-annotation", "\"Frame\"");
+
+        assertTrue(response.has("warning") && !response.get("warning").isNull(),
+                "the response must carry a warning when quotes were stripped: " + response);
+        assertTrue(response.get("warning").asText().toLowerCase().contains("quote"),
+                "the warning must mention the quotes: " + response);
+    }
+
+    @Test
+    void annotationNameValueWithoutQuotesWarnsNothing() {
+        JIPipeGraphNode node = createNode();
+        JsonNode response = setParameter(node, "settings/optional-annotation", "Frame");
+
+        assertFalse(response.has("warning"),
+                "a verbatim value must not produce a warning: " + response);
+    }
+
+    @Test
+    void annotationNameJsonFormStripsQuotesFromTheContent() {
+        JIPipeGraphNode node = createNode();
+        setParameter(node, "settings/optional-annotation", "{\"enabled\": true, \"content\": \"\\\"Frame\\\"\"}");
+
+        OptionalTextAnnotationNameParameter stored =
+                ((ConversionTestNode) node).getSettings().getOptionalAnnotation();
+        assertEquals("Frame", stored.getContent(),
+                "the JSON form's content must not carry literal quotes either");
+    }
+
+    /**
+     * The same agent session tried to limit the Cellpose test run to two
+     * frames with "0-1" - the batch limit is an OptionalIntegerRange, and the
+     * range text form (the exact form the project file itself stores) was
+     * refused, so the agent skipped its sanity run and started the full
+     * 361-frame GPU run instead.
+     */
+    @Test
+    void optionalIntegerRangeAcceptsTheRangeTextForm() {
+        JIPipeGraphNode node = createNode();
+        setParameter(node, "settings/optional-range", "0-1");
+
+        OptionalIntegerRange stored = ((ConversionTestNode) node).getSettings().getOptionalRange();
+        assertTrue(stored.isEnabled(), "the plain value must enable the optional parameter");
+        assertEquals(List.of(0, 1),
+                IntegerRange.getIntegersFromRangeString(stored.getContent().getValue()),
+                "the stored range must be the requested frames");
+    }
+
+    @Test
+    void optionalIntegerRangeRejectsGarbageWithTheFormatHint() {
+        JIPipeGraphNode node = createNode();
+        IllegalArgumentException error = expectFailure(node, "settings/optional-range", "abc");
+        String message = error.getMessage();
+        assertTrue(message.contains("abc"), "the error must repeat the value: " + message);
+        assertTrue(message.contains("[from]-[to]"),
+                "the error must state the range format so an agent can retry: " + message);
     }
 }
