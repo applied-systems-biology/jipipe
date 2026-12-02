@@ -51,7 +51,7 @@ class JIPipeDesktopToolBarChipCard extends JPanel {
      */
     private static Border createChipBorder() {
         return BorderFactory.createCompoundBorder(
-                new RoundedLineBorder(ThemeUtils.getCurrentStyle().getBorderColor(),
+                new RoundedLineBorder(ThemeUtils.getCurrentStyle().getPanelBackground(),
                         JIPipeDesktopToolBarDesign.Island.BORDER, JIPipeDesktopToolBarDesign.Island.CORNER_SIZE),
                 BorderFactory.createEmptyBorder(
                         JIPipeDesktopToolBarDesign.Island.INNER_PADDING, JIPipeDesktopToolBarDesign.Island.INNER_PADDING,

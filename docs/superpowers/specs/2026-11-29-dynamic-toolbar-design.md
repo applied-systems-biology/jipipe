@@ -516,3 +516,54 @@ stands.
    padding so the chips' rounded corners stay fully inside the strip: the stretch must never
    push a rounded rect against or over the strip edge (the same "flows out" caution as above).
    The chevron stays unboxed and vertically centered. Row height stays definite.
+
+4. **Eye-pass amendment (2026-12-02): the chip border line uses the panel color.** The chip
+   border line color changes from the theme border color to the theme panel color, the same
+   color the chip fill uses: the chip reads as a borderless white card instead of an outlined
+   one. Made by the human partner during the eye pass of the running app and confirmed as
+   binding.
+
+### UX rulings round 7 (2026-12-02, icon de-duplication sweep; binding)
+
+Source: the human partner's order to "sweep uses for same icons for different functions"
+(screenshot: the data table toolbar's Fit columns and Compact columns sharing
+zoom-fit-width.png), the codebase-wide audit (3,225 static icon references across 4,811 Java
+files; 420 icons used more than once), and the human partner's visual approval of the
+proposed replacements (before/after mockups). Classes deliberately left unchanged: node
+family icons shared by design (all threshold nodes share one icon, and so on), generic CRUD
+icons across dialogs (edit, copy, export, delete), and same-function reuse across windows
+(the five Measure buttons sharing statistics.png).
+
+1. **Icon-only controls that sit side by side must be distinguishable.** The approved
+   replacements:
+   - Data table toolbar (shared builder installToolBarGroups, the two result table UI
+     copies, and the screenshot driver): Fit columns keeps zoom-fit-width.png; Compact
+     columns becomes view-compact.png.
+   - Selection groups of the ROI 2D, ROI 3D, Spots, Tracks and Filaments managers: Clear
+     selection keeps edit-select-none.png; Invert selection becomes
+     edit-select-invert.png.
+   - Import/Export groups of the same five managers: Save settings keeps filesave.png;
+     Export to file becomes document-export.png. MeasurementDrawerPlugin2D's lone Export
+     to file joins the same icon (same function, same icon across windows).
+   - Table editor Columns group: New string column becomes draw-text.png; New numeric
+     column becomes format-number-percent.png.
+   - Spots and Tracks managers View group: Color by ... keeps colors-rgb.png; Set label
+     to ... becomes draw-text.png.
+   - ROI 2D and ROI 3D managers: Select all keeps edit-select-all.png; the "Only
+     selection" list filter becomes object-select.png.
+   - Project workbench cache browser: Clear all keeps clear-brush.png; Clear outdated
+     becomes document-open-recent.png (matches the node cache browser).
+   - Mask drawer Modify group: Process ... becomes morphology.png. configure.png stays
+     the Settings icon everywhere.
+   - DotSlideshow: the slide radios drop the xfce-wm-unstick/xfce-wm-stick icons and use
+     the default radio presentation.
+2. **Node registration icons fixed (copy-paste errors):** ij1-labels-merge-labels-to-thickness
+   and ij1-labels-merge-labels-to-bins become merge.png (were split.png);
+   ij1-labels-remove-border-labels becomes delete.png (was merge.png).
+3. **Table editor From/To ImageJ amendment (human ruling):** the two adjacent buttons are
+   replaced by one menu-only "Import/Export" group, the established pattern of the cache
+   browser's and mask drawer's import/export menus: item "From ImageJ" with
+   document-import.png and item "To ImageJ" with document-export.png; the collapsed menu
+   button shows the first item's icon plus caret (the established menu-only presentation).
+
+
