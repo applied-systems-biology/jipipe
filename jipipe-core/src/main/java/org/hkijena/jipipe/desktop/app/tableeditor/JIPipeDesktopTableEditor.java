@@ -159,7 +159,8 @@ public class JIPipeDesktopTableEditor extends JIPipeDesktopWorkbenchPanel {
      * for the editor's own toolbar, and by the data viewer viewers that embed the editor inside
      * the data viewer window: there the groups join the window's toolbar row. The {@code file}
      * group stays its own group in both hosts: the Excel-like family's file handling (Open, Save,
-     * Clone, From/To ImageJ) is never merged into a host's export menu.
+     * Clone) is never merged into a host's export menu. The ImageJ import/export lives in its own
+     * menu-only {@code import-export} group.
      *
      * @param toolBar the toolbar that receives the groups
      */
@@ -202,9 +203,9 @@ public class JIPipeDesktopTableEditor extends JIPipeDesktopWorkbenchPanel {
     private void initializeColumnsToolBarGroups(JIPipeDesktopToolBar toolBar) {
         JIPipeDesktopToolBar.Group columns = toolBar.getOrCreateGroup("columns", "Columns", Tier.PRIMARY, 3);
         columns.addAction(JIPipeDesktopToolBarAction.button("New string column", "Adds a new string column",
-                JIPipe.RESOURCES.getIcon16("actions/edit-table-insert-column-right.png"), () -> addColumn(true)));
+                JIPipe.RESOURCES.getIcon16("actions/draw-text.png"), () -> addColumn(true)));
         columns.addAction(JIPipeDesktopToolBarAction.button("New numeric column", "Adds a new numeric column",
-                JIPipe.RESOURCES.getIcon16("actions/edit-table-insert-column-right.png"), () -> addColumn(false)));
+                JIPipe.RESOURCES.getIcon16("actions/format-number-percent.png"), () -> addColumn(false)));
         columns.addAction(JIPipeDesktopToolBarAction.button("Duplicate", "Duplicates the selected columns",
                 JIPipe.RESOURCES.getIcon16("actions/edit-duplicate.png"), this::copyColumn));
         columns.addAction(JIPipeDesktopToolBarAction.button("Delete", "Deletes the selected columns",
@@ -262,10 +263,16 @@ public class JIPipeDesktopTableEditor extends JIPipeDesktopWorkbenchPanel {
                 JIPipe.RESOURCES.getIcon16("actions/document-save.png"), this::exportTableToFile));
         file.addAction(JIPipeDesktopToolBarAction.button("Clone", "Creates a copy of the table in a new window",
                 JIPipe.RESOURCES.getIcon16("actions/entry-clone.png"), this::cloneTableToNewWindow));
-        file.addAction(JIPipeDesktopToolBarAction.button("From ImageJ", "Imports a table from ImageJ",
-                JIPipe.RESOURCES.getIcon16("apps/imagej.png"), this::importTableFromImageJ));
-        file.addAction(JIPipeDesktopToolBarAction.button("To ImageJ", "Exports the table to ImageJ",
-                JIPipe.RESOURCES.getIcon16("apps/imagej.png"), this::exportTableToImageJ));
+
+        // ImageJ import/export as a menu-only group (the established pattern of the cache
+        // browser's and mask drawer's Import/Export menus): the collapsed menu button shows the
+        // first item's icon plus caret
+        JIPipeDesktopToolBar.Group importExport = toolBar.getOrCreateGroup("import-export", "Import/Export", Tier.SECONDARY, 2);
+        importExport.setMenuOnly(true);
+        importExport.addAction(JIPipeDesktopToolBarAction.button("From ImageJ", "Imports a table from ImageJ",
+                JIPipe.RESOURCES.getIcon16("actions/document-import.png"), this::importTableFromImageJ));
+        importExport.addAction(JIPipeDesktopToolBarAction.button("To ImageJ", "Exports the table to ImageJ",
+                JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportTableToImageJ));
     }
 
     private void exportTableToImageJ() {
