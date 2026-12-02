@@ -13,6 +13,7 @@
 
 package org.hkijena.jipipe.plugins.parameters.library.primitives.optional;
 
+import org.hkijena.jipipe.api.AddJIPipeDocumentationDescription;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.annotation.JIPipeTextAnnotation;
 import org.hkijena.jipipe.api.validation.JIPipeValidatable;
@@ -27,6 +28,10 @@ import java.util.Collection;
 /**
  * Parameter used for creating annotations
  */
+@AddJIPipeDocumentationDescription(description = "The plain annotation name that new annotations receive: not an expression, and " +
+        "quotation marks are not part of the syntax (a quoted string would become an annotation name that starts " +
+        "and ends with a quote character). set_parameter strips an accidental pair of surrounding quotes and " +
+        "reports it as a warning.")
 @StringParameterSettings(monospace = true, icon = "data-types/annotation.png")
 public class OptionalTextAnnotationNameParameter extends OptionalStringParameter implements JIPipeValidatable {
     public OptionalTextAnnotationNameParameter() {

@@ -27,6 +27,8 @@ import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterTree;
 import org.hkijena.jipipe.api.project.JIPipeProject;
+import org.hkijena.jipipe.plugins.parameters.library.primitives.optional.OptionalDataAnnotationNameParameter;
+import org.hkijena.jipipe.plugins.parameters.library.primitives.optional.OptionalTextAnnotationNameParameter;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -211,6 +213,33 @@ public class InfoOperationsTest {
                 "the documented class carries its own contract");
         assertNull(InfoOperations.findParameterTypeDocs(Object.class),
                 "no contract anywhere in the chain: null");
+    }
+
+    /**
+     * The #1425 follow-up: the agent set the hyperstack splitter's
+     * target-dimension-annotation to '"Frame"' - with literal quotes -
+     * because nothing told it the value form, while other annotation-working
+     * parameters (plot columns, slice locations) ARE expressions with their
+     * own quoting rules. get_node_docs appends the parameter TYPE's own
+     * contract to every parameter description, so the annotation-name
+     * parameter types must carry a contract that states the plain-name rule;
+     * an agent that looks up the type then reads the value form.
+     */
+    @Test
+    void annotationNameParameterTypesCarryAValueFormContract() {
+        String textDocs = InfoOperations.findParameterTypeDocs(OptionalTextAnnotationNameParameter.class);
+        assertNotNull(textDocs, "the text annotation-name type must carry a type contract");
+        assertTrue(textDocs.toLowerCase().contains("annotation name"),
+                "the contract must name what the value is: " + textDocs);
+        assertTrue(textDocs.toLowerCase().contains("not an expression"),
+                "the contract must state that the name is not an expression: " + textDocs);
+        assertTrue(textDocs.toLowerCase().contains("quote"),
+                "the contract must warn about quotes: " + textDocs);
+
+        String dataDocs = InfoOperations.findParameterTypeDocs(OptionalDataAnnotationNameParameter.class);
+        assertNotNull(dataDocs, "the data annotation-name type must carry a type contract");
+        assertTrue(dataDocs.toLowerCase().contains("not an expression"),
+                "the data contract must also state the value form: " + dataDocs);
     }
 
     /**
