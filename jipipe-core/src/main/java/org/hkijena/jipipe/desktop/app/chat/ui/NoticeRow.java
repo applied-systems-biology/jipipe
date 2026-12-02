@@ -147,11 +147,14 @@ public class NoticeRow extends JPanel implements ChatRowRenderer {
      * sized for measurement. A width below 2 means "not laid out yet": the
      * area's own preferred size stands until the first layout re-measures it.
      * <p>
-     * The method ends with a {@code revalidate()} of the row: the resize
-     * event that triggered this re-measure lands AFTER the layout pass that
-     * changed the width, so the row's own preferred-size cache is stale
-     * until invalidated (without the revalidate, a narrowed row clips its
-     * last lines and a widened row keeps a blank band).
+     * The method ends with a layout pass mark of the row (see
+     * {@link JIPipeDesktopAcpChatLogUI#markRowForLayout}): the resize event
+     * that triggered this re-measure lands AFTER the layout pass that changed
+     * the width, so the row's own preferred-size cache is stale until
+     * invalidated (without it, a narrowed row clips its last lines and a
+     * widened row keeps a blank band). The row itself is invalidated, not
+     * only revalidated, so a pending add or remove cannot swallow the
+     * re-layout (#1423).
      *
      * @param area the pinned area
      */
@@ -170,7 +173,7 @@ public class NoticeRow extends JPanel implements ChatRowRenderer {
             area.setPreferredSize(new Dimension(width, height));
             area.measuredWidth = width;
         }
-        revalidate();
+        JIPipeDesktopAcpChatLogUI.markRowForLayout(this);
     }
 
     /**
