@@ -8,6 +8,7 @@ import javax.swing.DefaultComboBoxModel;
 import javax.swing.Icon;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
+import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComboBox;
 import javax.swing.JMenu;
 import javax.swing.JMenuItem;
@@ -17,6 +18,8 @@ import javax.swing.JRadioButtonMenuItem;
 import javax.swing.JSeparator;
 import java.awt.Component;
 import java.awt.Graphics;
+import java.awt.event.HierarchyEvent;
+import java.awt.event.HierarchyListener;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
@@ -51,9 +54,11 @@ class JIPipeDesktopToolBarMenusTest {
             assertNotSame(combo, child);
         }
 
-        // Exactly one submenu holding one selectable row per combo element
-        assertEquals(1, menu.getComponentCount());
-        Component only = menu.getComponent(0);
+        // The group label header, then exactly one submenu holding one selectable row per
+        // combo element
+        assertGroupHeader(menu, "Cache");
+        assertEquals(2, menu.getComponentCount());
+        Component only = menu.getComponent(1);
         assertInstanceOf(JMenu.class, only);
         JMenu subMenu = (JMenu) only;
         assertEquals(3, subMenu.getPopupMenu().getComponentCount());
@@ -110,7 +115,9 @@ class JIPipeDesktopToolBarMenusTest {
         JPopupMenu menu = new JPopupMenu();
         JIPipeDesktopToolBarMenus.fillCollapsedMenu(menu, group);
 
-        JMenu subMenu = (JMenu) menu.getComponent(0);
+        // The group label header leads; the combo submenu is the first row after it
+        assertGroupHeader(menu, "Cache");
+        JMenu subMenu = (JMenu) menu.getComponent(1);
         List<JRadioButtonMenuItem> rows = rowsOf(subMenu);
 
         // The rows show the renderer's text (what the expanded combo shows), not the
@@ -192,17 +199,18 @@ class JIPipeDesktopToolBarMenusTest {
         JPopupMenu menu = new JPopupMenu();
         JIPipeDesktopToolBarMenus.fillCollapsedMenu(menu, group);
 
-        // Both live components are rendered, neither as-is
-        assertEquals(2, menu.getComponentCount());
+        // The group label header leads; both live components are rendered after it, neither as-is
+        assertGroupHeader(menu, "Mixed");
+        assertEquals(3, menu.getComponentCount());
         for (Component child : menu.getComponents()) {
             assertNotSame(combo, child);
             assertNotSame(button, child);
         }
-        assertInstanceOf(JMenu.class, menu.getComponent(0));
-        assertInstanceOf(JMenuItem.class, menu.getComponent(1));
+        assertInstanceOf(JMenu.class, menu.getComponent(1));
+        assertInstanceOf(JMenuItem.class, menu.getComponent(2));
 
         // The button row mirrors the live button: one click per row click
-        ((JMenuItem) menu.getComponent(1)).doClick();
+        ((JMenuItem) menu.getComponent(2)).doClick();
         assertEquals(1, clicks.get());
     }
 
@@ -219,10 +227,11 @@ class JIPipeDesktopToolBarMenusTest {
         JPopupMenu menu = new JPopupMenu();
         JIPipeDesktopToolBarMenus.fillCollapsedMenu(menu, group);
 
-        // The live control is never a child of the popup: it mirrors as one submenu titled
-        // by the control's tooltip (the wrapper label is read from it)
-        assertEquals(1, menu.getComponentCount());
-        Component only = menu.getComponent(0);
+        // The group label header leads; the live control is never a child of the popup: it
+        // mirrors as one submenu titled by the control's tooltip (the wrapper label is read from it)
+        assertGroupHeader(menu, "Zoom");
+        assertEquals(2, menu.getComponentCount());
+        Component only = menu.getComponent(1);
         assertNotSame(control, only);
         assertInstanceOf(JMenu.class, only);
         JMenu subMenu = (JMenu) only;
@@ -274,12 +283,14 @@ class JIPipeDesktopToolBarMenusTest {
             assertNotSame(cacheIntermediate, child, "the live popup rows must be mirrored, not borrowed");
         }
 
-        // Two rows, the separator between them, then the sibling's mirrored row
-        assertEquals(4, menu.getComponentCount());
-        JMenuItem firstRow = (JMenuItem) menu.getComponent(0);
-        assertInstanceOf(JSeparator.class, menu.getComponent(1));
-        JMenuItem secondRow = (JMenuItem) menu.getComponent(2);
-        assertInstanceOf(JMenuItem.class, menu.getComponent(3));
+        // The group label header leads, then two rows, the separator between them, then the
+        // sibling's mirrored row
+        assertGroupHeader(menu, "Cache");
+        assertEquals(5, menu.getComponentCount());
+        JMenuItem firstRow = (JMenuItem) menu.getComponent(1);
+        assertInstanceOf(JSeparator.class, menu.getComponent(2));
+        JMenuItem secondRow = (JMenuItem) menu.getComponent(3);
+        assertInstanceOf(JMenuItem.class, menu.getComponent(4));
 
         // The rows mirror the live popup rows: clicking them runs the live rows
         assertEquals("Update cache", firstRow.getText());
@@ -289,7 +300,7 @@ class JIPipeDesktopToolBarMenusTest {
 
         // The sibling is a plain button: it renders as a mirrored row AFTER the flattened
         // rows, labelled by the wrapper label of the managed action
-        JMenuItem siblingRow = (JMenuItem) menu.getComponent(3);
+        JMenuItem siblingRow = (JMenuItem) menu.getComponent(4);
         assertEquals("Refresh slot", siblingRow.getText());
         siblingRow.doClick();
         assertEquals(1, siblingClicks.get());
@@ -303,6 +314,221 @@ class JIPipeDesktopToolBarMenusTest {
         JButton b = group.getCollapsedMenuButton();
         assertEquals("Plain", b.getText());
         assertNotNull(b.getIcon());  // the dropdown caret
+    }
+
+    @Test
+    void collapsedMenuLeadsWithTheGroupLabelHeader() {
+        // A group of a plain button and a toggle: the collapsed popup leads with the group
+        // label header, then the mirrored rows. The header is present exactly once.
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+        JIPipeDesktopToolBar.Group group = toolBar.getOrCreateGroup("edit", "Edit", Tier.PRIMARY, 0);
+        group.addAction(JIPipeDesktopToolBarAction.button("Do it", "Does it", testIcon16(), () -> { }));
+        group.addAction(JIPipeDesktopToolBarAction.toggle("Flag", "Flags", testIcon16(), false, b -> { }));
+
+        JPopupMenu menu = new JPopupMenu();
+        JIPipeDesktopToolBarMenus.fillCollapsedMenu(menu, group);
+
+        // Header first, then the two mirrored rows
+        assertGroupHeader(menu, "Edit");
+        assertEquals(3, menu.getComponentCount());
+        assertInstanceOf(JMenuItem.class, menu.getComponent(1));
+        assertInstanceOf(JCheckBoxMenuItem.class, menu.getComponent(2));
+        // Exactly one header (no duplicate)
+        assertEquals(1, countLabels(menu));
+    }
+
+    @Test
+    void collapsedMenuOfAnEmptyGroupShowsHeaderThenTheNoItemsFallback() {
+        // An empty group: the header is still first, then the disabled "No items" fallback.
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+        JIPipeDesktopToolBar.Group group = toolBar.getOrCreateGroup("empty", "Empty", Tier.PRIMARY, 0);
+
+        JPopupMenu menu = new JPopupMenu();
+        JIPipeDesktopToolBarMenus.fillCollapsedMenu(menu, group);
+
+        assertGroupHeader(menu, "Empty");
+        assertEquals(2, menu.getComponentCount());
+        JMenuItem fallback = (JMenuItem) menu.getComponent(1);
+        assertEquals("No items", fallback.getText());
+        assertFalse(fallback.isEnabled());
+    }
+
+    @Test
+    void drawerStillLeadsEachGroupWithItsSectionHeader() {
+        // Round-8 rule 3: the drawer keeps its per-group section headers (unchanged). The
+        // single-group drawer leads with the group label header, then the group's rows.
+        JComboBox<String> combo = new JComboBox<>(new String[] {"A", "B"});
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+        JIPipeDesktopToolBar.Group group = toolBar.getOrCreateGroup("cache", "Cache", Tier.PRIMARY);
+        group.add(new JIPipeDesktopToolBar.Item(combo));
+
+        JPopupMenu menu = new JPopupMenu();
+        JIPipeDesktopToolBarMenus.fillDrawer(menu, List.of(group));
+
+        assertGroupHeader(menu, "Cache");
+        assertEquals(2, menu.getComponentCount());
+        assertInstanceOf(JMenu.class, menu.getComponent(1));
+    }
+
+    // ==================================================================
+    // Button-menu title (round 8): an action's popup leads with the action's
+    // label header when it is shown. Injected by the show-time hook that
+    // setPopupMenu registers once per popup; verified peer-free by driving
+    // that registered hook with a showing hierarchy event (the hook is what
+    // the real show path fires, after every refill and before paint).
+    // ==================================================================
+
+    @Test
+    void buttonMenuTitleLeadsWithTheActionLabelHeader() {
+        JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.menuButton("Export", "Exports",
+                testIcon16(), new JMenuItem("As files"), new JMenuItem("As ZIP"));
+        JPopupMenu popup = action.getPopupMenu();
+        assertEquals("Export", action.getLabel());
+        // setPopupMenu registers the show-time hook once per popup
+        assertEquals(1, popup.getHierarchyListeners().length);
+
+        ensureTitleHeader(action, popup);
+        Component first = popup.getComponent(0);
+        assertInstanceOf(JLabel.class, first);
+        assertEquals("Export", ((JLabel) first).getText());
+        // The header leads, the action's rows follow, and there is exactly one header
+        assertEquals(3, popup.getComponentCount());
+        assertEquals(1, countLabels(popup));
+        // The hook is order-independent: running it again (a re-show) never duplicates
+        ensureTitleHeader(action, popup);
+        assertEquals(1, countLabels(popup));
+        assertEquals("Export", ((JLabel) popup.getComponent(0)).getText());
+    }
+
+    @Test
+    void buttonMenuTitleSurvivesAHostRefill() {
+        JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.menuButton("Apply", "Applies",
+                testIcon16(), new JMenuItem("Old A"), new JMenuItem("Old B"));
+        JPopupMenu popup = action.getPopupMenu();
+
+        ensureTitleHeader(action, popup);
+        assertEquals("Apply", ((JLabel) popup.getComponent(0)).getText());
+
+        // A host that refills its popup on every show (removeAll + re-add the rows) wipes
+        // the header; the next show re-inserts exactly one header ahead of the fresh rows
+        popup.removeAll();
+        popup.add(new JMenuItem("New A"));
+        popup.add(new JMenuItem("New B"));
+        ensureTitleHeader(action, popup);
+
+        assertEquals(3, popup.getComponentCount());
+        assertEquals("Apply", ((JLabel) popup.getComponent(0)).getText());
+        assertEquals("New A", ((JMenuItem) popup.getComponent(1)).getText());
+        assertEquals("New B", ((JMenuItem) popup.getComponent(2)).getText());
+        assertEquals(1, countLabels(popup));
+    }
+
+    @Test
+    void buttonMenuTitleDoesNotDuplicateAcrossShows() {
+        JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.menuButton("Do it", "Does it",
+                testIcon16(), new JMenuItem("Row"));
+        JPopupMenu popup = action.getPopupMenu();
+
+        // Several shows in a row: the header is re-ensured each time but never duplicated
+        for (int show = 0; show < 3; show++) {
+            ensureTitleHeader(action, popup);
+            assertEquals(2, popup.getComponentCount());
+            assertEquals(1, countLabels(popup));
+            assertEquals("Do it", ((JLabel) popup.getComponent(0)).getText());
+        }
+    }
+
+    @Test
+    void actionWithoutALabelAddsNoButtonMenuTitleHeader() {
+        // An icon-only action has a null label: no title header is built (the popup stays
+        // bare rather than showing an empty bold header)
+        JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.iconToggle("Only icon",
+                testIcon16(), false, b -> { });
+        assertNull(action.getLabel());
+        JPopupMenu popup = new JPopupMenu();
+        popup.add(new JMenuItem("Row"));
+        action.setPopupMenu(popup);
+
+        ensureTitleHeader(action, popup);
+        assertEquals(1, popup.getComponentCount());
+        assertEquals(0, countLabels(popup));
+        assertInstanceOf(JMenuItem.class, popup.getComponent(0));
+    }
+
+    @Test
+    void mirroringAButtonPopupSkipsItsInjectedTitleHeader() {
+        // A titled action popup that has already been shown carries its title header at
+        // index 0. When the group mirrors that popup (a menu-only group flattens it), the
+        // header must not be copied as a row: the mirrored submenu is already titled by the
+        // same action label, so copying the header would double the title.
+        JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.menuButton("Apply", "Applies",
+                testIcon16(), new JMenuItem("A"), new JMenuItem("B"));
+        JPopupMenu popup = action.getPopupMenu();
+        ensureTitleHeader(action, popup);
+        assertEquals(3, popup.getComponentCount());
+        assertEquals("Apply", ((JLabel) popup.getComponent(0)).getText());
+
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+        JIPipeDesktopToolBar.Group group = toolBar.getOrCreateGroup("ops", "Ops", Tier.PRIMARY);
+        group.setMenuOnly(true);
+        group.addAction(action);
+
+        JPopupMenu menu = new JPopupMenu();
+        JIPipeDesktopToolBarMenus.fillCollapsedMenu(menu, group);
+
+        // Group header, then the two flattened rows - no second "Apply" label
+        assertGroupHeader(menu, "Ops");
+        assertEquals(3, menu.getComponentCount());
+        assertEquals("A", ((JMenuItem) menu.getComponent(1)).getText());
+        assertEquals("B", ((JMenuItem) menu.getComponent(2)).getText());
+        assertEquals(1, countLabels(menu), "the injected title header must not be mirrored");
+    }
+
+    @Test
+    void setPopupMenuRegistersTheShowTimeHookOnce() {
+        JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.button("Export", "Exports",
+                testIcon16(), () -> { });
+        JPopupMenu popup = new JPopupMenu();
+        popup.add(new JMenuItem("Row"));
+
+        // A plain button carries no popup until one is attached; attaching registers the
+        // show-time hook once, and a repeat attach of the same popup is idempotent
+        assertEquals(0, popup.getHierarchyListeners().length);
+        action.setPopupMenu(popup);
+        assertEquals(1, popup.getHierarchyListeners().length);
+        action.setPopupMenu(popup);
+        assertEquals(1, popup.getHierarchyListeners().length);
+    }
+
+    /**
+     * @param menu the popup
+     * @return the number of label components it holds (for header-uniqueness assertions)
+     */
+    private static int countLabels(JPopupMenu menu) {
+        int count = 0;
+        for (Component child : menu.getComponents()) {
+            if (child instanceof JLabel) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Invokes the action's show-time hook the way the real show path does: with a
+     * SHOWING_CHANGED hierarchy event on the popup (the peer sends it after every
+     * willBecomeVisible refill and before paint). Peer-free: no display, no realize.
+     *
+     * @param action the action that owns the popup
+     * @param popup  the popup to show
+     */
+    private static void ensureTitleHeader(JIPipeDesktopToolBarAction action, JPopupMenu popup) {
+        HierarchyListener[] listeners = popup.getHierarchyListeners();
+        for (HierarchyListener listener : listeners) {
+            HierarchyEvent showing = new HierarchyEvent(popup, HierarchyEvent.HIERARCHY_CHANGED,
+                    popup, null, HierarchyEvent.SHOWING_CHANGED);
+            listener.hierarchyChanged(showing);
+        }
     }
 
     /**
@@ -374,5 +600,20 @@ class JIPipeDesktopToolBarMenusTest {
             rows.add((JRadioButtonMenuItem) child);
         }
         return rows;
+    }
+
+    /**
+     * Asserts that the collapsed popup leads with the group's section header: the first
+     * component is a bold, non-selectable label carrying the group label (the drawer's
+     * section-header style; non-selectable because a popup selects only menu items).
+     */
+    private static void assertGroupHeader(JPopupMenu menu, String groupLabel) {
+        // A JLabel is a non-selectable display (a popup selects only menu items), so the
+        // label type is what makes the header non-selectable
+        Component first = menu.getComponent(0);
+        assertInstanceOf(JLabel.class, first);
+        JLabel header = (JLabel) first;
+        assertEquals(groupLabel, header.getText());
+        assertTrue(header.getFont().isBold(), "the section header is bold");
     }
 }

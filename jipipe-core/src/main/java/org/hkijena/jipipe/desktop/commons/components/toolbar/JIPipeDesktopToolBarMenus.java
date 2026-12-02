@@ -46,17 +46,20 @@ final class JIPipeDesktopToolBarMenus {
     }
 
     /**
-     * Fills the collapsed-menu popup of a group: one row per component of the group's items.
-     * For a menu-only group the rows of an item's popup menu are flattened directly into the
-     * group popup (separators preserved) instead of a nested submenu.
+     * Fills the collapsed-menu popup of a group: the group label as a section header first,
+     * then one row per component of the group's items. For a menu-only group the rows of an
+     * item's popup menu are flattened directly into the group popup (separators preserved)
+     * instead of a nested submenu. The header is inserted even for an empty group, so the
+     * "No items" fallback still follows a titled popup.
      *
      * @param menu  the popup of the collapsed-menu button
      * @param group the group
      */
     static void fillCollapsedMenu(JPopupMenu menu, JIPipeDesktopToolBar.Group group) {
         menu.removeAll();
+        menu.add(createSectionHeader(group));
         addGroupRows(menu::add, group, group.isMenuOnly());
-        if (menu.getComponentCount() == 0) {
+        if (menu.getComponentCount() == 1) {
             menu.add(disabledItem("No items"));
         }
     }
@@ -184,10 +187,16 @@ final class JIPipeDesktopToolBarMenus {
     /**
      * Copies the rows of a live popup menu into a target container, keeping separators and
      * nested submenus and mirroring toggles. The live popup keeps its rows: the copies click
-     * through to the live rows.
+     * through to the live rows. The title header of a button popup is skipped: it is an
+     * action-title label injected into the action's own popup, and the mirroring already titles
+     * the submenu (or flattens) by the same action label, so copying it would double the title.
      */
     private static void copyRows(Consumer<Component> target, JPopupMenu source) {
+        Component titleHeader = (Component) source.getClientProperty(JIPipeDesktopToolBarAction.TITLE_HEADER_PROPERTY);
         for (Component child : source.getComponents()) {
+            if (child == titleHeader) {
+                continue;
+            }
             copyRow(target, child);
         }
     }
@@ -278,12 +287,39 @@ final class JIPipeDesktopToolBarMenus {
         return text != null ? text : "";
     }
 
+    /**
+     * @return whether the popup carries any real row, ignoring the injected title header (a
+     * popup that has only its title header - one that was shown and holds no rows - still
+     * mirrors as a plain button row, not an empty submenu)
+     */
     private static boolean hasRows(JPopupMenu popupMenu) {
-        return popupMenu != null && popupMenu.getComponentCount() > 0;
+        if (popupMenu == null) {
+            return false;
+        }
+        Component titleHeader = (Component) popupMenu.getClientProperty(JIPipeDesktopToolBarAction.TITLE_HEADER_PROPERTY);
+        for (Component child : popupMenu.getComponents()) {
+            if (child != titleHeader) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Component createSectionHeader(JIPipeDesktopToolBar.Group group) {
-        JLabel header = new JLabel(group.getLabel());
+        return createTitleHeader(group.getLabel());
+    }
+
+    /**
+     * Builds a popup title header in the drawer's section-header style: a bold, non-selectable
+     * label (a plain display, not a menu item) with the drawer's exact insets. Shared by the
+     * drawer's per-group headers, the collapsed-menu group header, and the action's button-menu
+     * title, so every toolbar popup title renders identically.
+     *
+     * @param title the header text (a group label or an action label)
+     * @return the header label
+     */
+    static JLabel createTitleHeader(String title) {
+        JLabel header = new JLabel(title);
         header.setFont(header.getFont().deriveFont(Font.BOLD));
         header.setBorder(BorderFactory.createEmptyBorder(6, 12, 2, 12));
         header.setAlignmentX(Component.LEFT_ALIGNMENT);
