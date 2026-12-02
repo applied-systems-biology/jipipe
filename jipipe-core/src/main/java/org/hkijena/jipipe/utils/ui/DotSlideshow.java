@@ -73,8 +73,6 @@ public class DotSlideshow extends JPanel {
         bottomPanel.add(previousButton);
         for (String key : slideOrder) {
             JRadioButton radioButton = new JRadioButton("");
-            radioButton.setIcon(JIPipe.RESOURCES.getIcon16("actions/xfce-wm-unstick.png"));
-            radioButton.setSelectedIcon(JIPipe.RESOURCES.getIcon16("actions/xfce-wm-stick.png"));
             radioButton.setOpaque(false);
             buttonGroup.add(radioButton);
             radioButton.addActionListener(e -> {

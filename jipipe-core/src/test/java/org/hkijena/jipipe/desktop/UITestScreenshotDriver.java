@@ -724,7 +724,7 @@ public final class UITestScreenshotDriver {
                 }));
         table.addAction(JIPipeDesktopToolBarAction.button("Compact columns",
                 "Auto-size columns to the default size",
-                JIPipe.RESOURCES.getIcon16("actions/zoom-fit-width.png"), () -> {
+                JIPipe.RESOURCES.getIcon16("actions/view-compact.png"), () -> {
                 }));
         table.addAction(JIPipeDesktopToolBarAction.toggle("Enable previews",
                 "Allows to toggle previews on and off",

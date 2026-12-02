@@ -185,7 +185,7 @@ public class JIPipeDesktopMergedResultDataSlotTableUI extends JIPipeDesktopProje
                 JIPipe.RESOURCES.getIcon16("actions/zoom-fit-width.png"), table::packAll));
         tableGroup.addAction(JIPipeDesktopToolBarAction.button("Compact columns",
                 "Auto-size columns to the default size",
-                JIPipe.RESOURCES.getIcon16("actions/zoom-fit-width.png"), () -> UIUtils.packDataTable(table)));
+                JIPipe.RESOURCES.getIcon16("actions/view-compact.png"), () -> UIUtils.packDataTable(table)));
 
         // Preview band (no bottom toolbar in this UI)
         tableGroup.addAction(JIPipeDesktopToolBarAction.toggle("Enable previews",

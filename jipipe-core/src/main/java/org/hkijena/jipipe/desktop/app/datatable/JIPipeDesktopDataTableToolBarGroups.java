@@ -68,7 +68,7 @@ public class JIPipeDesktopDataTableToolBarGroups {
                 JIPipe.RESOURCES.getIcon16("actions/zoom-fit-width.png"), fitColumns));
         table.addAction(JIPipeDesktopToolBarAction.button("Compact columns",
                 "Auto-size columns to the default size",
-                JIPipe.RESOURCES.getIcon16("actions/zoom-fit-width.png"), compactColumns));
+                JIPipe.RESOURCES.getIcon16("actions/view-compact.png"), compactColumns));
     }
 
     /**
