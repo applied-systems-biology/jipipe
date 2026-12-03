@@ -113,6 +113,9 @@ public class AutomationOperationsSchemaTest {
             // Skill discovery operations (#1376)
             "list_skills",
             "load_skill",
+            // Project initialization operations (#1427)
+            "list_supported_agents",
+            "initialize_project",
             // Data operations
             "describe_data",
             "export_data",
