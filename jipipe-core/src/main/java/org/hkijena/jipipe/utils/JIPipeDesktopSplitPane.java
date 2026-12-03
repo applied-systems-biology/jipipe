@@ -105,10 +105,6 @@ public class JIPipeDesktopSplitPane extends JSplitPane {
         try {
             updating = true;
             setDividerLocation(ratio.apply(getMaximumDividerLocation()));
-            // TEMPORARY DIAGNOSTIC (work item 1432, dock size): log which ratio is applied. Remove before merge.
-            System.err.println("[dock-size] applyRatio pane=" + System.identityHashCode(this)
-                    + " ratio=" + (ratio instanceof FixedRatio fixed ? fixed.getRatio() : ratio)
-                    + " dividerLocation=" + getDividerLocation());
         } finally {
             updating = false;
         }
@@ -156,24 +152,24 @@ public class JIPipeDesktopSplitPane extends JSplitPane {
         }
 
         public void setRatio(double ratio) {
-            // TEMPORARY DIAGNOSTIC (work item 1432, dock size): log every ratio writer with
-            // its call stack. Remove before merge.
-            if (this.ratio != ratio) {
-                System.err.println("[dock-size] FixedRatio.setRatio " + this.ratio + " -> " + ratio);
-                for (StackTraceElement element : new Throwable().getStackTrace()) {
-                    if (element.getClassName().startsWith("org.hkijena") || element.getClassName().startsWith("javax.swing")) {
-                        System.err.println("[dock-size]   at " + element);
-                    }
-                }
-            }
             this.ratio = ratio;
         }
 
         @Override
         public void onUpdated(JIPipeDesktopSplitPane splitPane, int dividerLocation) {
             if (canUpdate) {
-                ratio = Math.max(0.01, Math.min(0.99, 1.0 * dividerLocation / splitPane.getMaximumDividerLocation()));
-//                System.out.println("New ratio is " + ratio);
+                // The ratio must be proportional over the same base the re-application
+                // uses: applyRatio() hands the fraction to
+                // JSplitPane.setDividerLocation(double), which multiplies by the size
+                // minus the divider width. The former absorption divided by
+                // getMaximumDividerLocation() instead (the size minus the BOTTOM
+                // component's minimum), so every re-apply drifted the divider by that
+                // minimum - the log dock shrank back toward its pre-drag size on every
+                // open/close cycle (owner report 2026-12-04, work item 1432).
+                int size = splitPane.getOrientation() == JSplitPane.VERTICAL_SPLIT
+                        ? splitPane.getHeight() - splitPane.getDividerSize()
+                        : splitPane.getWidth() - splitPane.getDividerSize();
+                ratio = Math.max(0.01, Math.min(0.99, 1.0 * dividerLocation / Math.max(1, size)));
             }
         }
     }
@@ -230,17 +226,7 @@ public class JIPipeDesktopSplitPane extends JSplitPane {
 
             JIPipeDesktopSplitPane splitPane = (JIPipeDesktopSplitPane) getSplitPane();
             if (!splitPane.updating) {
-                // TEMPORARY DIAGNOSTIC (work item 1432, dock size): log the absorption result.
-                // Remove before merge.
-                double before = splitPane.ratio instanceof FixedRatio fixed ? fixed.getRatio() : Double.NaN;
-                int dividerLocation = splitPane.getDividerLocation();
                 splitPane.ratio.onUpdated(splitPane, splitPane.getDividerLocation());
-                double after = splitPane.ratio instanceof FixedRatio fixed ? fixed.getRatio() : Double.NaN;
-                System.err.println("[dock-size] drag finish pane=" + System.identityHashCode(splitPane)
-                        + " param=" + location + " dividerLocation=" + dividerLocation
-                        + " max=" + splitPane.getMaximumDividerLocation()
-                        + " ratioClass=" + splitPane.ratio.getClass().getSimpleName()
-                        + " ratio " + before + " -> " + after);
                 splitPane.ratioUpdatedEventEmitter.emit(new RatioUpdatedEvent(splitPane, splitPane.ratio));
             }
         }

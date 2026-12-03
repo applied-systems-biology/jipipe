@@ -384,13 +384,6 @@ public class JIPipeDesktopDockPanel extends JPanel implements JIPipeDesktopSplit
     public void updateSizes() {
 
         int availableWidth = layeredPane.getWidth();
-        // TEMPORARY DIAGNOSTIC (work item 1432, dock size): the per-resize re-apply, the
-        // prime suspect for the reopened divider. Remove before merge.
-        System.err.println("[dock-size] updateSizes pane=" + System.identityHashCode(this)
-                + " size=" + getWidth() + "x" + getHeight()
-                + " mainDivider=" + mainSplitPane.getDividerLocation()
-                + " mainMax=" + mainSplitPane.getMaximumDividerLocation()
-                + " mainRatio=" + ((JIPipeDesktopSplitPane.FixedRatio) mainSplitPane.getRatio()).getRatio());
 
         int leftMarginLeft = 0;
         int leftMarginTop = 0;
@@ -737,10 +730,6 @@ public class JIPipeDesktopDockPanel extends JPanel implements JIPipeDesktopSplit
     }
 
     private void activatePanel(Panel panel, boolean saveState) {
-        // TEMPORARY DIAGNOSTIC (work item 1432, dock size): log dock activation with the live
-        // ratio. Remove before merge.
-        System.err.println("[dock-size] activatePanel id=" + panel.getId() + " mainRatio="
-                + ((JIPipeDesktopSplitPane.FixedRatio) mainSplitPane.getRatio()).getRatio());
         if (panel.getLocation() != null) {
             pausedStandIns.remove(panel.getLocation().getPinSide());
         }
@@ -918,16 +907,6 @@ public class JIPipeDesktopDockPanel extends JPanel implements JIPipeDesktopSplit
     }
 
     public void restoreState(State state) {
-        // TEMPORARY DIAGNOSTIC (work item 1432, dock size): log restore calls with the
-        // incoming ratio and the call stack. Remove before merge.
-        System.err.println("[dock-size] DockPanel.restoreState mainPane=" + System.identityHashCode(mainSplitPane)
-                + " ratio=" + state.getMainSplitPaneRatio()
-                + " logVisible=" + state.getVisibilities().get("LOG_v2"));
-        for (StackTraceElement element : new Throwable().getStackTrace()) {
-            if (element.getClassName().startsWith("org.hkijena")) {
-                System.err.println("[dock-size]   at " + element);
-            }
-        }
         for (Panel panel : panels.values()) {
             boolean visible = state.getVisibilities().getOrDefault(panel.getId(), panel.isVisible());
             PanelLocation location = state.getLocations().getOrDefault(panel.getId(), panel.getLocation());
