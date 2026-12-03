@@ -522,11 +522,20 @@ public final class JIPipeGraphDiffer {
     /**
      * Applies a project delta to a live project: the compartment-graph delta first, then the
      * project-graph delta, so compartment memberships of the project-graph changes always
-     * reference a compartment the live compartment graph holds. Any apply whose
-     * compartment-graph delta is non-empty, or whose project-graph delta changes any node's
-     * compartment, runs inside {@link JIPipeProject#runWithDeferredCompartmentMaintenance(Runnable)}
-     * and calls {@link JIPipeProject#rebuildCompartmentsFromGraph()} afterwards, so the
-     * compartment visibility maintenance never evaluates the intermediate state.
+     * reference a compartment the live compartment graph holds. A delta that holds no change
+     * in either graph is a no-op and touches nothing.
+     * <p>
+     * Every non-empty apply runs inside {@link JIPipeProject#runWithDeferredCompartmentMaintenance(Runnable)}
+     * and calls {@link JIPipeProject#rebuildCompartmentsFromGraph()} afterwards. Deferring
+     * means the compartment visibility reaction never evaluates the intermediate state where
+     * one graph is already applied and the other is not, and the rebuild re-syncs the
+     * project's compartment caches (the registered compartment list and each compartment's
+     * output-node map) with the compartment graph. The rebuild is idempotent for a state whose
+     * maintenance is already consistent, and the delta targets are historical live states, so
+     * the cost is interactive-scale; correctness beats the micro-optimization of skipping the
+     * cycle when no compartment is touched, because a content-only project-graph change (for
+     * example a compartment output node's exported-slot configuration) would otherwise leave
+     * the output-node caches stale.
      *
      * @param project the project to apply the delta to
      * @param delta   the delta to apply
@@ -534,17 +543,14 @@ public final class JIPipeGraphDiffer {
      *                inverse (the before-states)
      */
     public static void applyToProject(JIPipeProject project, JIPipeProjectDelta delta, boolean forward) {
-        boolean compartmentChanges = !delta.getCompartmentGraph().isEmpty();
-        boolean nodeCompartmentChanges = nodeCompartmentChanges(delta.getGraph());
-        if (compartmentChanges || nodeCompartmentChanges) {
-            project.runWithDeferredCompartmentMaintenance(() -> {
-                applyToGraph(project.getCompartmentGraph(), delta.getCompartmentGraph(), forward);
-                applyToGraph(project.getGraph(), delta.getGraph(), forward);
-            });
-            project.rebuildCompartmentsFromGraph();
-        } else {
-            applyToGraph(project.getGraph(), delta.getGraph(), forward);
+        if (delta.isEmpty()) {
+            return;
         }
+        project.runWithDeferredCompartmentMaintenance(() -> {
+            applyToGraph(project.getCompartmentGraph(), delta.getCompartmentGraph(), forward);
+            applyToGraph(project.getGraph(), delta.getGraph(), forward);
+        });
+        project.rebuildCompartmentsFromGraph();
     }
 
     /**
@@ -727,11 +733,14 @@ public final class JIPipeGraphDiffer {
      * Applies an edge change symmetrically in both directions: the record of the target
      * state (after forward, before inverse) decides. A non-null record means the edge is
      * present in the target state: the connection is established with the stored
-     * user-can-disconnect flag if it is not there yet, and the stored metadata is
-     * restored (so an edge whose only change is its flag or metadata is brought to the
-     * target state in place). A null record means the edge is absent in the target
-     * state: it is disconnected (a no-op if it is not there). The slots are resolved by
-     * name through the endpoint nodes' slot maps (the edgesFromJson precedent).
+     * user-can-disconnect flag if it is not there yet (the flag is applied only when the
+     * connection is created; an edge that already exists keeps its live flag, and a flag-only
+     * change cannot arise in the first place, because the flag is not part of the serialized
+     * edge metadata the diff compares), and the stored metadata is restored in place (so an
+     * edge whose only change is its metadata is brought to the target state). A null record
+     * means the edge is absent in the target state: it is disconnected (a no-op if it is not
+     * there). The slots are resolved by name through the endpoint nodes' slot maps (the
+     * edgesFromJson precedent).
      */
     private static void applyEdge(JIPipeGraph graph, JIPipeGraphElementChange change, boolean forward,
                                   JIPipeValidationReportContext context, JIPipeValidationReport issues) {
@@ -739,6 +748,12 @@ public final class JIPipeGraphDiffer {
         String[] endpoints = parseEdgeKey(change.getKey());
         JIPipeGraphNode sourceNode = graph.getNodeByUUID(UUID.fromString(endpoints[0]));
         JIPipeGraphNode targetNode = graph.getNodeByUUID(UUID.fromString(endpoints[2]));
+        if (sourceNode == null || targetNode == null) {
+            context.warning()
+                    .title("Unable to resolve the endpoint nodes of edge '" + change.getKey() + "'. Skipping it.")
+                    .report(issues);
+            return;
+        }
         JIPipeDataSlot source = sourceNode.getOutputSlotMap().get(endpoints[1]);
         JIPipeDataSlot target = targetNode.getInputSlotMap().get(endpoints[3]);
         if (source == null || target == null) {
@@ -942,39 +957,5 @@ public final class JIPipeGraphDiffer {
         ObjectNode copy = (ObjectNode) tree.deepCopy();
         copy.remove(field);
         return copy;
-    }
-
-    /**
-     * True if the project-graph delta changes the compartment of any of its nodes: a
-     * Changed node whose stored trees differ in the {@code jipipe:graph-compartment} field,
-     * or an Added node (the compartment the after-JSON or before-JSON assigns differs from
-     * no compartment in the live graph - conservatively, any Added node whose stored tree
-     * carries a non-default compartment).
-     */
-    private static boolean nodeCompartmentChanges(JIPipeGraphDelta delta) {
-        for (JIPipeGraphElementChange change : delta.getNodeChanges()) {
-            switch (change.getType()) {
-                case Changed:
-                    if (!Objects.equals(storedCompartmentOf(change.getBefore()), storedCompartmentOf(change.getAfter()))) {
-                        return true;
-                    }
-                    break;
-                case Added:
-                    JsonNode addedTree = change.getBefore() != null ? change.getBefore() : change.getAfter();
-                    if (storedCompartmentOf(addedTree) != null) {
-                        return true;
-                    }
-                    break;
-                case Removed:
-                    JsonNode removedTree = change.getAfter() != null ? change.getAfter() : change.getBefore();
-                    if (storedCompartmentOf(removedTree) != null) {
-                        return true;
-                    }
-                    break;
-                default:
-                    break;
-            }
-        }
-        return false;
     }
 }

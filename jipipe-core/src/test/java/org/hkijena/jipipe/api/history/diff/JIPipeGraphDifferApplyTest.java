@@ -451,14 +451,32 @@ public class JIPipeGraphDifferApplyTest {
         JIPipeGraphNode renamed = graph.getNodeByUUID(f.a1Uuid);
         assertNotSame(f.a1, renamed, "a content change replaces the instance");
         assertEquals("A1-renamed", renamed.getName());
+        assertEdgeSurvives(graph, edgeKey, "the forward apply");
+
+        // The inverse direction replaces the node again (back to the before state), and the
+        // unchanged edge must be re-established a second time. A content change is applied by
+        // deserializing a fresh instance in both directions (the identity contract applies to
+        // removals, not renames), so the inverse node is a new instance with the before name
+        JIPipeGraphDiffer.applyToGraph(graph, delta, false);
+        JIPipeGraphNode restored = graph.getNodeByUUID(f.a1Uuid);
+        assertNotSame(f.a1, restored, "the inverse apply deserializes a fresh instance");
+        assertEquals("A1", restored.getName());
+        assertEdgeSurvives(graph, edgeKey, "the inverse apply");
+    }
+
+    /**
+     * Asserts that the graph holds exactly one edge and that it is the edge with the given
+     * identity key: the unchanged edge of a replaced node survived the apply.
+     */
+    private static void assertEdgeSurvives(JIPipeGraph graph, String edgeKey, String direction) {
         assertEquals(1, graph.getSlotEdges().size(),
-                "the unchanged edge of the replaced node survives the apply");
+                "the unchanged edge of the replaced node survives " + direction);
         JIPipeDataSlot survivingSource = graph.getSlotEdges().iterator().next().getKey();
         JIPipeDataSlot survivingTarget = graph.getSlotEdges().iterator().next().getValue();
         assertEquals(edgeKey, JIPipeGraphState.edgeKey(graph.getUUIDOf(survivingSource.getNode()),
                 survivingSource.getName(), graph.getUUIDOf(survivingTarget.getNode()),
                 survivingTarget.getName()),
-                "the surviving edge is the same identity key as before the apply");
+                "the surviving edge is the same identity key as before " + direction);
     }
 
     @Test
@@ -487,5 +505,43 @@ public class JIPipeGraphDifferApplyTest {
         assertEquals(alias, graph.getAliasIdOf(restored), "the alias is restored after re-insertion");
         assertEquals(Set.of(f.contextB), new HashSet<>(graph.getVisibleCompartmentUUIDsOf(restored)),
                 "the visibility set is restored after re-insertion");
+    }
+
+    @Test
+    void applyToProjectAlwaysRunsTheCompartmentMaintenanceRebuild() {
+        Fixture f = fixtureWithTwoNodes();
+        JIPipeProject project = f.project;
+
+        // Put the project into a state where the compartments map is out of sync with the
+        // compartment graph: a compartment node is inserted directly, bypassing the
+        // project's registration. The insertion runs with maintenance deferred so the
+        // compartment-graph change listener does not auto-register it. The compartment
+        // graph holds it, but the project's map does not
+        JIPipeProjectCompartment stray = JIPipe.createNode("jipipe:project-compartment");
+        stray.setCustomName("Stray");
+        project.runWithDeferredCompartmentMaintenance(
+                () -> project.getCompartmentGraph().insertNode(stray));
+        UUID strayUuid = stray.getProjectCompartmentUUID();
+        assertNotNull(project.getCompartmentGraph().getNodeByUUID(strayUuid),
+                "precondition: the compartment graph holds the directly-inserted compartment");
+        assertFalse(project.getCompartments().containsKey(strayUuid),
+                "precondition: the directly-inserted compartment is not in the project's map");
+
+        // A content-only project-graph delta (a rename) touches no compartment, so under the
+        // old wrap condition no maintenance would run. Under the ruling, applyToProject
+        // always rebuilds, which re-syncs the map with the compartment graph
+        JIPipeGraphState before = JIPipeGraphState.capture(project.getGraph());
+        f.a1.setCustomName("A1-renamed");
+        JIPipeGraphState after = JIPipeGraphState.capture(project.getGraph());
+        JIPipeGraphDelta graphDelta = JIPipeGraphDiffer.diff(before, after);
+        assertEquals(1, graphDelta.getNodeChanges().size(), "the rename is the only change");
+        assertTrue(graphDelta.getEdgeChanges().isEmpty(), "the rename has no edge change");
+        JIPipeProjectDelta delta = new JIPipeProjectDelta(
+                graphDelta, new JIPipeGraphDelta(List.of(), List.of()));
+
+        JIPipeGraphDiffer.applyToProject(project, delta, true);
+
+        assertTrue(project.getCompartments().containsKey(strayUuid),
+                "the rebuild ran: the directly-inserted compartment is now registered in the map");
     }
 }
