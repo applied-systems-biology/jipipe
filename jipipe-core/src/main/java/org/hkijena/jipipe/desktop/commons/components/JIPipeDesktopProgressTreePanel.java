@@ -186,6 +186,14 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     private final JIPipeDesktopProgressTreeRowRenderer pinnedRenderer;
     private final SpinnerIcon pinnedSpinner;
     private final JPanel pinnedStripPanel = new JPanel(new BorderLayout());
+    /**
+     * The inputs of the last {@link #updateCenterVisibility} application (EDT-only): the
+     * non-dirty tick path re-applies the visibility from this cache when the display mode
+     * changed, so a mode change in one panel converges in every open panel within one refresh
+     * tick even while no records arrive.
+     */
+    private boolean lastStripHasRows;
+    private JIPipeProgressDisplayMode lastAppliedDisplayMode;
 
     // --- Footer ---
     private final SpinnerIcon footerSpinner;
@@ -601,12 +609,11 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
 
     /**
      * Applies the Show log checkbox's state to the list's visibility (both the constructor-time
-     * programmatic restore and user clicks go through this path).
+     * programmatic restore and user clicks go through this path). Delegates to the single
+     * visibility writer with the cached strip state (the strip's own inputs did not change).
      */
     private void updateShowLogVisibility() {
-        listScrollPane.setVisible(isLogListVisible(displayMode(), runActive, showLogCheckBox.isSelected()));
-        revalidate();
-        repaint();
+        updateCenterVisibility(lastStripHasRows);
     }
 
     /**
@@ -619,16 +626,30 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     }
 
     /**
-     * Applies the display mode (work item 1432) to the center area: the pinned zone's and the
-     * log list's visibility per {@link #isPinnedZoneVisible} / {@link #isLogListVisible}.
+     * The single writer of the center area's visibility (work item 1432): the pinned zone's and
+     * the log list's visibility per {@link #isPinnedZoneVisible} / {@link #isLogListVisible}.
+     * Caches its inputs for {@link #applyModeIfChanged}.
      *
      * @param stripHasRows whether the current pinned row list is non-empty
      */
     private void updateCenterVisibility(boolean stripHasRows) {
+        lastStripHasRows = stripHasRows;
+        lastAppliedDisplayMode = displayMode();
         pinnedStripPanel.setVisible(isPinnedZoneVisible(displayMode(), runActive, stripHasRows));
         listScrollPane.setVisible(isLogListVisible(displayMode(), runActive, showLogCheckBox.isSelected()));
         revalidate();
         repaint();
+    }
+
+    /**
+     * Re-applies the center visibility when the display mode changed since the last application
+     * (the per-tick convergence: a mode change in another open panel lands here even while no
+     * records arrive and the tick is not dirty).
+     */
+    private void applyModeIfChanged() {
+        if (displayMode() != lastAppliedDisplayMode) {
+            updateCenterVisibility(lastStripHasRows);
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -784,6 +805,7 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         backgroundExecutor.shutdownNow();
         rowSpinner.stop();
         footerSpinner.stop();
+        pinnedSpinner.stop();
     }
 
     // -------------------------------------------------------------------------
@@ -1005,6 +1027,9 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         if (s != null) {
             scheduleVirtualChunkLoads(s);
         }
+        // The display mode is read per tick (no event plumbing): a mode change in another open
+        // panel must converge here within one tick even while no records arrive
+        applyModeIfChanged();
         if (!dirty) {
             return;
         }
@@ -1023,13 +1048,6 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         updateDetailControls();
     }
 
-    /**
-     * Rebuilds the flat row list from the store's node index (in-memory {@code getNode} reads only).
-     * The root node renders as a row only when it holds visible records (R33): non-graph runs
-     * keep their narration root row, while graph runs (V3-1: a recordless root, narration in the
-     * "Pipeline setup"/"Pipeline finished" phase rows) show their node and phase rows directly at
-     * the top level with no "Pipeline run" grouping row.
-     */
     /**
      * The pinned-row selection of the progress pinning zone (work item 1432): the RUNNING nodes
      * that pass the same visibility rules the tree rows use (partitions are squashed away, a
@@ -1572,6 +1590,13 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         nodeIndexDeltas.clear();
     }
 
+    /**
+     * Rebuilds the flat row list from the store's node index (in-memory {@code getNode} reads only).
+     * The root node renders as a row only when it holds visible records (R33): non-graph runs
+     * keep their narration root row, while graph runs (V3-1: a recordless root, narration in the
+     * "Pipeline setup"/"Pipeline finished" phase rows) show their node and phase rows directly at
+     * the top level with no "Pipeline run" grouping row.
+     */
     private void updateTreeModel(JIPipeProgressLog s) {
         List<JIPipeDesktopProgressTreeRowRenderer.Row> rows = new ArrayList<>();
         rowPositions.clear();
@@ -2995,9 +3020,11 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         if (running) {
             rowSpinner.start();
             footerSpinner.start();
+            pinnedSpinner.start();
         } else {
             rowSpinner.stop();
             footerSpinner.stop();
+            pinnedSpinner.stop();
         }
     }
 
