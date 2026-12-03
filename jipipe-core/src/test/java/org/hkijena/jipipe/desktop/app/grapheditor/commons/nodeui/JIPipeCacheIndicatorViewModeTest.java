@@ -19,6 +19,10 @@ import org.hkijena.jipipe.plugins.settings.application.JIPipeGraphEditorUIApplic
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.awt.Canvas;
+import java.awt.Font;
+import java.awt.FontMetrics;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -72,5 +76,72 @@ class JIPipeCacheIndicatorViewModeTest {
         assertEquals(JIPipeCacheIndicatorViewMode.CompactCount,
                 JIPipeGraphEditorUIApplicationSettings.getInstance().getCacheIndicatorViewMode(),
                 "compact count is the new default mode");
+    }
+
+    private static FontMetrics fontMetrics() {
+        return new Canvas().getFontMetrics(new Font(Font.DIALOG, Font.PLAIN, 10));
+    }
+
+    @Test
+    void iconModeKeepsTheCurrentFixedZone() {
+        assertEquals(22, JIPipeDesktopGraphNodeUI.outputIndicatorZoneNativeWidth(
+                fontMetrics(), JIPipeCacheIndicatorViewMode.Icon, null));
+        assertEquals(22, JIPipeDesktopGraphNodeUI.outputIndicatorZoneNativeWidth(
+                fontMetrics(), JIPipeCacheIndicatorViewMode.Icon, 921));
+    }
+
+    /**
+     * The compact zone is pre-sized: identical for every count, so nodes
+     * never resize based on the count.
+     */
+    @Test
+    void compactModeZoneIsIndependentOfTheCount() {
+        FontMetrics fm = fontMetrics();
+        int reference = JIPipeDesktopGraphNodeUI.outputIndicatorZoneNativeWidth(
+                fm, JIPipeCacheIndicatorViewMode.CompactCount, null);
+        for (int count : new int[]{0, 1, 921, 1300, 999999, Integer.MAX_VALUE}) {
+            assertEquals(reference, JIPipeDesktopGraphNodeUI.outputIndicatorZoneNativeWidth(
+                    fm, JIPipeCacheIndicatorViewMode.CompactCount, count),
+                    "the compact zone must not depend on the count");
+        }
+    }
+
+    /**
+     * Sizing contract: the badge is right-aligned with minimum space to the
+     * slot name. The slot geometry gives a label-to-badge gap of
+     * zone - badgeWidth - 3, so zone - badgeWidth >= 7 guarantees a gap of at
+     * least 4px for every count.
+     */
+    @Test
+    void zoneGuaranteesMinimumSpaceToTheSlotName() {
+        FontMetrics fm = fontMetrics();
+        for (JIPipeCacheIndicatorViewMode mode : JIPipeCacheIndicatorViewMode.values()) {
+            for (Integer count : new Integer[]{null, 0, 9, 921, 1300, 999999, Integer.MAX_VALUE}) {
+                int zone = JIPipeDesktopGraphNodeUI.outputIndicatorZoneNativeWidth(fm, mode, count);
+                assertTrue(zone >= 22, "the zone must be at least the legacy icon zone");
+                if (mode == JIPipeCacheIndicatorViewMode.Icon) {
+                    continue;
+                }
+                String label = count == null ? "0"
+                        : (mode == JIPipeCacheIndicatorViewMode.CompactCount
+                                ? JIPipeCacheIndicatorViewMode.formatCompactCount(count)
+                                : Integer.toString(count));
+                int badgeWidth = JIPipeDesktopGraphNodeUI.cacheBadgeNativeWidth(fm, label);
+                assertTrue(zone - badgeWidth >= 7,
+                        "the zone must reserve the badge width plus the minimum gap");
+            }
+        }
+    }
+
+    @Test
+    void exactModeZoneAdaptsToTheCount() {
+        FontMetrics fm = fontMetrics();
+        assertEquals(22, JIPipeDesktopGraphNodeUI.outputIndicatorZoneNativeWidth(
+                fm, JIPipeCacheIndicatorViewMode.ExactCount, null));
+        int small = JIPipeDesktopGraphNodeUI.outputIndicatorZoneNativeWidth(
+                fm, JIPipeCacheIndicatorViewMode.ExactCount, 9);
+        int large = JIPipeDesktopGraphNodeUI.outputIndicatorZoneNativeWidth(
+                fm, JIPipeCacheIndicatorViewMode.ExactCount, 1234567);
+        assertTrue(large > small, "the exact zone must grow for longer counts");
     }
 }
