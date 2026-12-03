@@ -97,6 +97,17 @@ public class JIPipeDesktopModernMetalTheme extends DefaultMetalTheme {
         return toResource(style.getTextForeground());
     }
 
+    /**
+     * The detail-mark color of controls (Metal paints combo arrow heads, spinner arrows, and
+     * similar details with it). The default derives from the darkened primary color, which is
+     * unreadable on the dark styles' near-black control backgrounds (owner report 2026-12-03:
+     * a black combo arrow); the muted text color is the intended readable detail tone.
+     */
+    @Override
+    public ColorUIResource getControlInfo() {
+        return toResource(style.getTextMuted());
+    }
+
     @Override
     public ColorUIResource getWindowBackground() {
         return toResource(style.getWindowBackground());

@@ -626,6 +626,7 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         // Apply the initial visibility: the host applies the restored RUN_QUEUE_SHOW_LOG setting
         // via setShowLogSelected BEFORE this line (a programmatic setSelected fires no ActionEvent,
         // so the visibility must not rely on the action listener alone)
+        updateDetailControls();
         updateShowLogVisibility();
     }
 
@@ -2874,6 +2875,20 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         boolean anyExpanded = store != null && !expandedNodeIds.isEmpty();
         detailAutoscrollButton.setEnabled(anyExpanded);
         detailGoToEndButton.setEnabled(anyExpanded);
+        // Metal skips its button gradient for disabled controls and paints the raw background,
+        // which the dark styles' near-black button background turns into an unreadable black
+        // pill (owner report 2026-12-03): a disabled control blends into the header with muted
+        // text, an enabled one keeps the LAF look (the UIResource background re-arms the
+        // gradient)
+        var style = ThemeUtils.getCurrentStyle();
+        detailAutoscrollButton.setBackground(anyExpanded
+                ? UIManager.getColor("ToggleButton.background")
+                : style.getPanelBackground());
+        detailAutoscrollButton.setForeground(anyExpanded ? style.getTextForeground() : style.getTextMuted());
+        detailGoToEndButton.setBackground(anyExpanded
+                ? UIManager.getColor("Button.background")
+                : style.getPanelBackground());
+        detailGoToEndButton.setForeground(anyExpanded ? style.getTextForeground() : style.getTextMuted());
         if (detailAutoscrollButton.isSelected() != detailAutoscroll) {
             detailAutoscrollButton.setSelected(detailAutoscroll);
         }
