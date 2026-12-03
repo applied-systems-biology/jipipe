@@ -106,6 +106,20 @@ public class JIPipeTreeDiffTest {
         assertEquals("c", entry.getAfter().asText());
     }
 
+    @Test
+    void dottedPathPinsKeysWithSlashesAndColons() throws JsonProcessingException {
+        JsonNode before = fixture();
+        JsonNode after = before.deepCopy();
+        ((ObjectNode) after.get("jipipe:metadata-v1").get("location/_")).put("x", 101);
+        List<JIPipeTreeDiff.Entry> entries = JIPipeTreeDiff.diffTrees(before, after);
+        assertEquals(1, entries.size(), "only the inner x differs");
+        JIPipeTreeDiff.Entry entry = entryOfType(entries, JIPipeTreeDiff.Type.Changed);
+        assertEquals("jipipe:metadata-v1.location/_.x", entry.getPath(),
+                "object fields are joined with dots; the field names keep their own slashes and colons");
+        assertEquals(100, entry.getBefore().asInt());
+        assertEquals(101, entry.getAfter().asInt());
+    }
+
     private static JIPipeTreeDiff.Entry entryOfType(List<JIPipeTreeDiff.Entry> entries, JIPipeTreeDiff.Type type) {
         for (JIPipeTreeDiff.Entry entry : entries) {
             if (entry.getType() == type) {
