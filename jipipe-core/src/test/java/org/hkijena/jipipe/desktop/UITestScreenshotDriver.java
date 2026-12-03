@@ -21,9 +21,11 @@ import org.hkijena.jipipe.desktop.commons.components.project.JIPipeDesktopDataPr
 import org.hkijena.jipipe.desktop.commons.components.search.JIPipeDesktopSearchTextField;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarDesign;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver;
 import org.hkijena.jipipe.desktop.commons.components.tabs.JIPipeDesktopTabPane;
 import org.hkijena.jipipe.desktop.commons.theme.JIPipeDesktopUITheme;
+import org.hkijena.jipipe.desktop.commons.components.zoom.JIPipeDesktopZoomControlUI;
 import org.hkijena.jipipe.plugins.cef.JIPipeCefClientService;
 import org.hkijena.jipipe.plugins.parameters.library.table.ParameterTable;
 import org.hkijena.jipipe.plugins.parameters.library.table.ParameterTableEditorWindow;
@@ -107,6 +109,7 @@ public final class UITestScreenshotDriver {
                 case "dock-toolbar" -> runDockToolBarMode(outputDir);
                 case "image-viewer" -> runImageViewerMode(outputDir);
                 case "panel-toolbars" -> runPanelToolBarsMode(outputDir);
+                case "island" -> runIslandMode(outputDir);
                 default -> {
                     System.err.println("Unknown mode: " + mode);
                     exitCode = 2;
@@ -1198,6 +1201,332 @@ public final class UITestScreenshotDriver {
             }
         }
         throw new IllegalStateException("No dock panel named " + name);
+    }
+
+    // ==================================================================
+    // Mode: island (the island design of the adaptive toolbar, work item #1400 rounds 5-6)
+    // ==================================================================
+
+    /**
+     * Renders a {@link JIPipeDesktopToolBar} with the island design applied (the theme window
+     * background strip, one white chip per group, the fixed side paddings, the 6 px chip gap,
+     * and the unboxed drawer chevron) on a top-level window with the theme window background,
+     * like the data viewer window's main toolbar. The toolbar is composed like that host's:
+     * the Data anchor group (plain buttons plus the row indicator), the Cache group (a menu
+     * button and a toggle among plain buttons), the Display group (plain buttons), the View
+     * group (a toggle among plain buttons), the menu-only Import/Export group (its permanent
+     * collapsed menu button), and the Zoom group hosting a {@link JIPipeDesktopZoomControlUI}
+     * (the island shed case: the control sheds its own border because the chip supplies it).
+     * The three capture widths mirror the round-5/6 /tmp harness's intent: wide (every group
+     * expanded on one row), narrow (a lower-tier group has collapsed into its chip's
+     * collapsed menu button, nothing in the drawer yet), and very narrow (several groups have
+     * degraded into the drawer, the chevron appears unboxed on the strip). Report only: the
+     * driver prints the chosen window widths and the per-group states it derives from the
+     * composed row; a controller eyeballs the PNGs. No JIPipe runtime is needed: the theme,
+     * the action factories, and the plain zoom control all work without it (the island shed is
+     * applied by the design at compose time, on the EDT).
+     */
+    private static void runIslandMode(Path outputDir) throws Exception {
+        JFrame[] frameHolder = new JFrame[1];
+        JIPipeDesktopToolBar[] toolBarHolder = new JIPipeDesktopToolBar[1];
+
+        SwingUtilities.invokeAndWait(() -> {
+            JIPipeDesktopToolBar toolBar = buildIslandLikeToolBar();
+            JFrame frame = new JFrame("Island toolbar screenshot driver");
+            // Undecorated: the X11 peer would paint its title bar over the top of the content
+            // (the frame reports no insets there), which corrupts the printAll capture
+            frame.setUndecorated(true);
+            // The island design paints the theme window background itself; the filler below
+            // carries the same window background so the strip sits on the real window color
+            frame.getContentPane().setBackground(ThemeUtils.getCurrentStyle().getWindowBackground());
+            frame.setLayout(new BorderLayout());
+            frame.add(toolBar, BorderLayout.NORTH);
+            frame.add(new JLabel("Viewer content", SwingConstants.CENTER), BorderLayout.CENTER);
+            frame.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+            frame.setSize(1400, 400);
+            frame.setLocation(50, 50);
+            frame.setVisible(true);
+            frameHolder[0] = frame;
+            toolBarHolder[0] = toolBar;
+        });
+
+        applySizeAndSettle(frameHolder[0], 1400, 400);
+        captureIslandRowState(frameHolder[0], toolBarHolder[0]);
+        capture(frameHolder[0], outputDir.resolve("island-wide.png"));
+
+        applySizeAndSettle(frameHolder[0], 900, 400);
+        captureIslandRowState(frameHolder[0], toolBarHolder[0]);
+        capture(frameHolder[0], outputDir.resolve("island-narrow.png"));
+
+        applySizeAndSettle(frameHolder[0], 270, 400);
+        captureIslandRowState(frameHolder[0], toolBarHolder[0]);
+        capture(frameHolder[0], outputDir.resolve("island-drawer.png"));
+
+        System.out.println("Island mode done: island-wide.png (1400 px), island-narrow.png"
+                + " (900 px), island-drawer.png (270 px) in " + outputDir);
+        SwingUtilities.invokeAndWait(() -> frameHolder[0].dispose());
+    }
+
+    /**
+     * Assembles the island toolbar like the data viewer window's main toolbar: the Data
+     * anchor group (plain buttons plus the row indicator), the Cache group (a menu button
+     * and a toggle among plain buttons), the Display group (plain buttons), the View group
+     * (a toggle among plain buttons), the menu-only Import/Export group (its collapsed menu
+     * button is on the row at every width), and the Zoom group (a plain
+     * {@link JIPipeDesktopZoomControlUI}; the island design sheds its control border at
+     * compose time, the chip being the border there). The group set is sized so the three
+     * capture widths exercise the three solver states (all expanded, a collapsed group,
+     * groups in the drawer). The island design is applied on the EDT (the same thread the
+     * mode runs on): an on-EDT {@code setDesign} applies the visual state and recomposes the
+     * row immediately; the explicit {@code rebuild()} re-solves the groups for the current
+     * width, mirroring the {@code buildCacheBrowserLikeToolBar} style of the toolbar mode.
+     */
+    private static JIPipeDesktopToolBar buildIslandLikeToolBar() {
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+
+        JIPipeDesktopToolBar.Group data = toolBar.getOrCreateGroup("data", "Data", JIPipeDesktopToolBarSolver.Tier.ANCHOR);
+        data.addAction(JIPipeDesktopToolBarAction.button("Previous", "Goes to the previous data item",
+                JIPipe.RESOURCES.getIcon16("actions/caret-up.png"), () -> {
+                }));
+        data.addAction(JIPipeDesktopToolBarAction.indicator("Row 1/1234", "More options"));
+        data.addAction(JIPipeDesktopToolBarAction.button("Next", "Goes to the next data item",
+                JIPipe.RESOURCES.getIcon16("actions/caret-down.png"), () -> {
+                }));
+        data.addAction(JIPipeDesktopToolBarAction.button("Refresh", "Refreshes the displayed data",
+                JIPipe.RESOURCES.getIcon16("actions/view-refresh.png"), () -> {
+                }));
+
+        JIPipeDesktopToolBar.Group cache = toolBar.getOrCreateGroup("cache", "Cache", JIPipeDesktopToolBarSolver.Tier.PRIMARY);
+        cache.addAction(JIPipeDesktopToolBarAction.menuButton("Update cache",
+                "Updates the cache of the data source",
+                JIPipe.RESOURCES.getIcon16("actions/database.png"),
+                new JMenuItem("Update cache"),
+                new JMenuItem("Cache intermediate results")));
+        cache.addAction(JIPipeDesktopToolBarAction.toggle("Auto refresh",
+                "Refreshes the data automatically when the source changes",
+                JIPipe.RESOURCES.getIcon16("actions/view-refresh.png"), true, toggle -> {
+                }));
+        cache.addAction(JIPipeDesktopToolBarAction.button("Trace",
+                "Shows all predecessors of this data if available",
+                JIPipe.RESOURCES.getIcon16("actions/footsteps.png"), () -> {
+                }));
+        cache.addAction(JIPipeDesktopToolBarAction.button("Clear cache",
+                "Clears the cache of the data source",
+                JIPipe.RESOURCES.getIcon16("actions/clear-brush.png"), () -> {
+                }));
+
+        JIPipeDesktopToolBar.Group display = toolBar.getOrCreateGroup("display", "Display", JIPipeDesktopToolBarSolver.Tier.SECONDARY);
+        display.addAction(JIPipeDesktopToolBarAction.button("Invert", "Inverts the image",
+                JIPipe.RESOURCES.getIcon16("actions/color-mode-invert-image.png"), () -> {
+                }));
+        display.addAction(JIPipeDesktopToolBarAction.button("Rotate", "Rotates the image",
+                JIPipe.RESOURCES.getIcon16("actions/rotate-right.png"), () -> {
+                }));
+        display.addAction(JIPipeDesktopToolBarAction.button("Mirror", "Mirrors the image",
+                JIPipe.RESOURCES.getIcon16("actions/mirror-symmetry.png"), () -> {
+                }));
+        display.addAction(JIPipeDesktopToolBarAction.button("Sharpen", "Sharpens the image",
+                JIPipe.RESOURCES.getIcon16("actions/image-sharpen.png"), () -> {
+                }));
+        display.addAction(JIPipeDesktopToolBarAction.button("Denoise", "Denoises the image",
+                JIPipe.RESOURCES.getIcon16("actions/image-denoise.png"), () -> {
+                }));
+        display.addAction(JIPipeDesktopToolBarAction.button("Crop", "Crops the image",
+                JIPipe.RESOURCES.getIcon16("actions/image-crop.png"), () -> {
+                }));
+        display.addAction(JIPipeDesktopToolBarAction.button("Adjust", "Adjusts the image brightness and contrast",
+                JIPipe.RESOURCES.getIcon16("actions/image-adjust.png"), () -> {
+                }));
+        display.addAction(JIPipeDesktopToolBarAction.button("Auto adjust", "Adjusts the image automatically",
+                JIPipe.RESOURCES.getIcon16("actions/image-auto-adjust.png"), () -> {
+                }));
+        display.addAction(JIPipeDesktopToolBarAction.button("Filter", "Opens the filter menu",
+                JIPipe.RESOURCES.getIcon16("actions/image-filter.png"), () -> {
+                }));
+        display.addAction(JIPipeDesktopToolBarAction.button("Straighten", "Straightens the image",
+                JIPipe.RESOURCES.getIcon16("actions/image-straighten.png"), () -> {
+                }));
+        display.addAction(JIPipeDesktopToolBarAction.button("Red eye", "Removes red eyes",
+                JIPipe.RESOURCES.getIcon16("actions/image-red-eye.png"), () -> {
+                }));
+        display.addAction(JIPipeDesktopToolBarAction.button("Portrait", "Switches the portrait mode",
+                JIPipe.RESOURCES.getIcon16("actions/image-portrait.png"), () -> {
+                }));
+
+        JIPipeDesktopToolBar.Group view = toolBar.getOrCreateGroup("view", "View", JIPipeDesktopToolBarSolver.Tier.SECONDARY, 1);
+        view.addAction(JIPipeDesktopToolBarAction.button("Fit", "Fits the view to the data",
+                JIPipe.RESOURCES.getIcon16("actions/zoom-fit-width.png"), () -> {
+                }));
+        view.addAction(JIPipeDesktopToolBarAction.toggle("Show grid", "Toggles the grid overlay",
+                JIPipe.RESOURCES.getIcon16("actions/view-grid.png"), false, toggle -> {
+                }));
+        view.addAction(JIPipeDesktopToolBarAction.button("Overlay", "Toggles the data overlay",
+                JIPipe.RESOURCES.getIcon16("actions/layer-group.png"), () -> {
+                }));
+
+        JIPipeDesktopToolBar.Group io = toolBar.getOrCreateGroup("io", "Import/Export", JIPipeDesktopToolBarSolver.Tier.TERTIARY);
+        io.setMenuOnly(true);
+        io.addAction(JIPipeDesktopToolBarAction.button("Import", "Imports the data from a file",
+                JIPipe.RESOURCES.getIcon16("actions/document-import.png"), () -> {
+                }));
+        io.addAction(JIPipeDesktopToolBarAction.button("Export", "Exports the data to a file",
+                JIPipe.RESOURCES.getIcon16("actions/document-export.png"), () -> {
+                }));
+
+        JIPipeDesktopToolBar.Group zoom = toolBar.getOrCreateGroup("zoom", "Zoom", JIPipeDesktopToolBarSolver.Tier.TERTIARY, 1);
+        // A plain control with a stub binding (status text, no behavior): the island shed and
+        // the chip geometry are what the captures show, not the zoom behavior
+        JIPipeDesktopZoomControlUI zoomControl = new JIPipeDesktopZoomControlUI(new JIPipeDesktopZoomControlUI.Binding() {
+            @Override
+            public double getZoom() {
+                return 1.0;
+            }
+
+            @Override
+            public void setZoom(double zoom) {
+            }
+
+            @Override
+            public void zoomIn() {
+            }
+
+            @Override
+            public void zoomOut() {
+            }
+
+            @Override
+            public String getStatusText() {
+                return "100%";
+            }
+
+            @Override
+            public void populateMenu(JPopupMenu menu) {
+                menu.add(new JMenuItem("50%"));
+                menu.add(new JMenuItem("100%"));
+                menu.add(new JMenuItem("200%"));
+            }
+        });
+        zoom.addAction(JIPipeDesktopToolBarAction.zoomControl(zoomControl));
+
+        // The island design: applied on the EDT (this method runs on the EDT), so the visual
+        // apply and the first compose are immediate, then the explicit rebuild re-solves the
+        // row for the current width
+        toolBar.setDesign(JIPipeDesktopToolBarDesign.Island.INSTANCE);
+        toolBar.rebuild();
+        return toolBar;
+    }
+
+    /**
+     * Prints the island row state at the current width (report only, no assertions): the
+     * toolbar's width and insets, and each group's solved presentation (derived from the
+     * chip cards and the unboxed entries actually on the row).
+     */
+    private static void captureIslandRowState(JFrame frame, JIPipeDesktopToolBar toolBar) throws Exception {
+        Object[] out = new Object[3];
+        SwingUtilities.invokeAndWait(() -> {
+            try {
+                out[0] = toolBar.getWidth();
+                out[1] = toolBar.getInsets();
+                out[2] = describeIslandRow(toolBar);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        Insets insets = (Insets) out[1];
+        List<String> states = (List<String>) out[2];
+        StringBuilder text = new StringBuilder();
+        text.append("Island row at frame width " + frame.getWidth()
+                + " (toolbar width " + out[0] + ", insets left=" + insets.left + " right=" + insets.right + ")");
+        for (int i = 0; i < states.size(); i++) {
+            if (i > 0) {
+                text.append("; ");
+            }
+            text.append(states.get(i));
+        }
+        System.out.println(text);
+    }
+
+    /**
+     * Describes each group's presentation on the island row from the composed components:
+     * a chip card holding the group's content counts as on the row, the zoom group's chipped
+     * control counts as the shed case, and a group with no chip card on the row (while the
+     * chevron is up) is in the drawer. Runs on the EDT.
+     */
+    private static List<String> describeIslandRow(JIPipeDesktopToolBar toolBar) {
+        JPanel rowPanel = (JPanel) toolBar.getComponent(0);
+        boolean chevronOnRow = false;
+        for (Component rowEntry : rowPanel.getComponents()) {
+            if (rowEntry instanceof JButton button && button.getToolTipText() != null
+                    && button.getToolTipText().endsWith("more group(s)")) {
+                chevronOnRow = true;
+            }
+        }
+        List<String> states = new ArrayList<>();
+        for (JIPipeDesktopToolBar.Group group : toolBar.getGroups()) {
+            if (!group.isVisible()) {
+                continue;
+            }
+            states.add(group.getLabel() + " " + islandGroupState(rowPanel, group, chevronOnRow));
+        }
+        return states;
+    }
+
+    /**
+     * @return the solved presentation of the group on the row: "EXPANDED" (its chip card holds
+     * the expanded wrapper; the zoom group reads as the shed case), "COLLAPSED_MENU" (its chip
+     * card holds the collapsed menu button), or "DRAWER" (no chip card on the row while the
+     * chevron is up)
+     */
+    private static String islandGroupState(JPanel rowPanel, JIPipeDesktopToolBar.Group group, boolean chevronOnRow) {
+        for (Component rowEntry : rowPanel.getComponents()) {
+            // The island chip card: a BorderLayout panel around exactly one entry
+            if (rowEntry instanceof JPanel card && card.getLayout() instanceof BorderLayout
+                    && card.getComponents().length == 1) {
+                Component content = card.getComponent(0);
+                if (isGroupContent(group, content)) {
+                    if (content instanceof JButton) {
+                        return "COLLAPSED_MENU";
+                    }
+                    return isZoomGroup(group) ? "EXPANDED (zoom chip, shed)" : "EXPANDED";
+                }
+            }
+        }
+        return chevronOnRow ? "DRAWER" : "OFF_ROW";
+    }
+
+    private static boolean isZoomGroup(JIPipeDesktopToolBar.Group group) {
+        return group.getItems().stream()
+                .anyMatch(item -> item.getFirstComponent() instanceof JIPipeDesktopZoomControlUI);
+    }
+
+    /**
+     * @return true when the row entry's content is the group's expanded wrapper or collapsed
+     * menu button, matched by the items' components (the wrapper's children) and by the
+     * collapsed button's tooltip (the group label)
+     */
+    private static boolean isGroupContent(JIPipeDesktopToolBar.Group group, Component content) {
+        if (content instanceof JButton button && group.getLabel().equals(button.getToolTipText())
+                && button.getIcon() != null) {
+            return true;
+        }
+        if (content instanceof JPanel panel) {
+            for (JIPipeDesktopToolBar.Item item : group.getItems()) {
+                Component first = item.getFirstComponent();
+                if (first == null) {
+                    continue;
+                }
+                // The expanded wrapper holds the items' components. The zoom group's wrapper
+                // holds the control itself; match it by class (the island shed changes its
+                // border, not its type)
+                for (Component child : panel.getComponents()) {
+                    if (child == first || (first instanceof JIPipeDesktopZoomControlUI
+                            && child instanceof JIPipeDesktopZoomControlUI)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     // ==================================================================
