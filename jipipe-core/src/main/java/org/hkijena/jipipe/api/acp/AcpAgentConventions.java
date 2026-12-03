@@ -214,4 +214,53 @@ public record AcpAgentConventions(String instructionFile, String skillRoot, Stri
         String base = lastSlash >= 0 ? trimmed.substring(lastSlash + 1) : trimmed;
         return base.isEmpty() ? null : base;
     }
+
+    /**
+     * One entry of the MCP-side supported-agent registry: the stable id an
+     * outside agent passes to the {@code initialize_project} operation, its
+     * display name, and the conventions that id provisions.
+     */
+    public record SupportedAgent(String id, String displayName, AcpAgentConventions conventions) {
+    }
+
+    /**
+     * The MCP-side supported-agent registry: the ids the
+     * {@code initialize_project} operation accepts in its required
+     * {@code agent} parameter, in listing order. This is the MCP path's id
+     * list, not the ACP launch resolution: over ACP the launched agent is
+     * known, over MCP the agent states its own id (the ids are stable string
+     * literals persisted into agent configurations). Agents without their own
+     * conventions (codex, cursor, goose, copilot, amp and unknown clients)
+     * pass {@code generic}, which is exactly their convention.
+     */
+    public static final List<SupportedAgent> SUPPORTED_AGENTS = List.of(
+            new SupportedAgent("opencode", "OpenCode", OPENCODE),
+            new SupportedAgent("claude", "Claude Code", CLAUDE),
+            new SupportedAgent("gemini", "Gemini CLI", GEMINI),
+            new SupportedAgent("kiro", "Kiro CLI", KIRO),
+            new SupportedAgent("windsurf", "Windsurf", WINDSURF),
+            new SupportedAgent("generic", "Generic", GENERIC));
+
+    /**
+     * Resolves the conventions of a supported-agent id (exact match over
+     * {@link #SUPPORTED_AGENTS}).
+     *
+     * @param id the supported-agent id, as carried by the
+     *           {@code initialize_project} operation's {@code agent} parameter
+     * @return the conventions of that agent, never null
+     * @throws IllegalArgumentException when the id is not supported (the
+     *                                  message names the supported ids; the
+     *                                  operation schema's enum rejects unknown
+     *                                  ids before dispatch, so this guards
+     *                                  direct callers)
+     */
+    public static AcpAgentConventions forSupportedAgentId(String id) {
+        for (SupportedAgent agent : SUPPORTED_AGENTS) {
+            if (agent.id().equals(id)) {
+                return agent.conventions();
+            }
+        }
+        List<String> ids = SUPPORTED_AGENTS.stream().map(SupportedAgent::id).toList();
+        throw new IllegalArgumentException("Unknown agent '" + id + "'. Supported agents: " + String.join(", ", ids));
+    }
 }
