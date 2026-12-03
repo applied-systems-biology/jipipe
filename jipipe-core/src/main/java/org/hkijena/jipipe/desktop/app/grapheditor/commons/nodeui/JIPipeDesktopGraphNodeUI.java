@@ -54,6 +54,7 @@ import org.hkijena.jipipe.desktop.app.grapheditor.commons.nodeui.triggers.*;
 import org.hkijena.jipipe.desktop.commons.nodepatterns.NodePatternRenderer;
 import org.hkijena.jipipe.desktop.commons.nodepatterns.NodePatternStyles;
 import org.hkijena.jipipe.desktop.commons.theme.JIPipeDesktopModernThemeStyle;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeGraphEditorUIApplicationSettings;
 import org.hkijena.jipipe.plugins.statistics.items.LongestNodeWidthStatisticsItem;
 import org.hkijena.jipipe.utils.*;
 import org.hkijena.jipipe.utils.debounce.StaticDebouncer;
@@ -75,8 +76,6 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
         JIPipeGraph.NodeDisconnectedEventListener, JIPipeParameterCollection.ParameterChangedEventListener {
     public static final Color COLOR_DISABLED_1 = new Color(227, 86, 86);
     public static final Color COLOR_DISABLED_2 = new Color(0xc36262);
-    public static final Color COLOR_SLOT_CACHED = new Color(0x95c2a8);
-    public static final Color COLOR_SLOT_DISCONNECTED = new Color(0xc36262);
     public static final Color COLOR_RUN_BUTTON_ICON = new Color(0x22A02D);
     public static final GraphInteractiveObjectUIContextAction[] RUN_NODE_CONTEXT_MENU_ENTRIES = new GraphInteractiveObjectUIContextAction[]{
             new UpdateCacheNodeUIContextAction(),
@@ -148,6 +147,9 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
         this.nodeFramework = node.getInfo().getFramework();
         this.zoom = graphCanvasUI.getZoom();
         this.nodeGeneratesIterationSteps = node instanceof JIPipeIterationStepAlgorithm;
+        // Cache events re-run updateSlots + updateSize through the slots path
+        // (updateView re-layouts whenever slots is true), so exact-mode badge
+        // widths follow count changes; the size flag adds nothing here.
         this.updateViewOnCacheUpdatedDebouncer = new StaticDebouncer(500, () -> updateView(false, true, false));
 
         this.getNode().getParameterChangedEventEmitter().subscribeWeak(this);
@@ -160,6 +162,7 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
         if (workbench instanceof JIPipeDesktopProjectWorkbench) {
             workbench.getProject().getCache().getModifiedEventEmitter().subscribeWeak(this);
         }
+        JIPipeGraphEditorUIApplicationSettings.getInstance().getParameterChangedEventEmitter().subscribeWeak(this);
 
         // Node information
         nodeIsRunnable = node.getInfo().isRunnable() || node instanceof JIPipeAlgorithm || node instanceof JIPipeProjectCompartment;
@@ -544,6 +547,8 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
             invalidateAndRepaint(true, false);
         } else if (nodeGeneratesIterationSteps && getNode() instanceof JIPipeIterationStepAlgorithm && ((JIPipeIterationStepAlgorithm) getNode()).getGenericIterationStepGenerationSettings() == event.getSource()) {
             updateView(false, false, true);
+        } else if ("cache-indicator-view-mode".equals(event.getKey())) {
+            updateView(false, true, true);
         }
     }
 
@@ -566,6 +571,9 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
             secondaryFontMetrics = c.getFontMetrics(getNativeSecondaryFont());
             tertiaryFontMetrics = c.getFontMetrics(getNativeTertiaryFont());
         }
+
+        JIPipeCacheIndicatorViewMode cacheIndicatorMode =
+                JIPipeGraphEditorUIApplicationSettings.getInstance().getCacheIndicatorViewMode();
 
         double nameWidth;
         if (isDisplayedInForeignCompartment()) {
@@ -612,7 +620,11 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
                 JIPipeDesktopGraphNodeUISlotActiveArea slotState = outputSlotMap.get(outputSlots.getName());
                 if (slotState == null)
                     continue;
-                double nativeWidth = secondaryFontMetrics.stringWidth(getDisplayedSlotLabel(slotState)) + 22 + (isDrawSlotIndicators() ? 22 : 0) + 16;
+                double nativeWidth = secondaryFontMetrics.stringWidth(getDisplayedSlotLabel(slotState)) + 22
+                        + (isDrawSlotIndicators()
+                                ? outputIndicatorZoneNativeWidth(tertiaryFontMetrics, cacheIndicatorMode, slotState.getCachedItemCount())
+                                : 0)
+                        + 16;
                 slotState.setNativeWidth(nativeWidth);
                 slotState.setNativeLocation(new Point((int) sumOutputSlotWidths, getOutputSlotYLocation()));
                 sumOutputSlotWidths += nativeWidth;
@@ -835,7 +847,7 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
                 boolean highlight = getWorkbench().getProject().getRunSetsConfiguration().getUuidCache().contains(getNode().getUUIDInParentGraph().toString());
                 if (highlight) {
                     g2.setStroke(JIPipeDesktopGraphCanvasResources.STROKE_THICK);
-                    g2.setColor(COLOR_SLOT_CACHED);
+                    g2.setColor(ThemeUtils.getCurrentStyle().getNodeSlotCached());
                     g2.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
                 }
             }
@@ -1018,7 +1030,10 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
                     realSlotHeight,
                     startX,
                     slotWidth,
-                    slotState.getSlotStatus() == JIPipeDesktopGraphNodeUISlotStatus.Cached ? COLOR_SLOT_CACHED : null,
+                    slotState.getSlotStatus() == JIPipeDesktopGraphNodeUISlotStatus.Cached
+                            && slotState.getCachedItemCount() != null
+                            && slotState.getCachedItemCount() > 0
+                            ? ThemeUtils.getCurrentStyle().getNodeSlotCached() : null,
                     null,
                     getHeight() - realSlotHeight - 1,
                     (int) Math.round(getHeight() - 4 * zoom),
@@ -1110,8 +1125,8 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
                     realSlotHeight,
                     startX,
                     slotWidth,
-                    slotState.getSlotStatus() == JIPipeDesktopGraphNodeUISlotStatus.Unconnected ? COLOR_SLOT_DISCONNECTED : null,
-                    slotState.getSlotStatus() == JIPipeDesktopGraphNodeUISlotStatus.Unconnected ? COLOR_SLOT_DISCONNECTED : null,
+                    slotState.getSlotStatus() == JIPipeDesktopGraphNodeUISlotStatus.Unconnected ? ThemeUtils.getCurrentStyle().getNodeSlotDisconnected() : null,
+                    slotState.getSlotStatus() == JIPipeDesktopGraphNodeUISlotStatus.Unconnected ? ThemeUtils.getCurrentStyle().getNodeSlotDisconnected() : null,
                     0,
                     (int) Math.round(2 * zoom),
                     (int) Math.round(realSlotHeight / 2.0));
@@ -1192,13 +1207,24 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
 
         if (isDrawSlotIndicators()) {
             if (slotState.getSlotStatus() == JIPipeDesktopGraphNodeUISlotStatus.Cached) {
-                startX = originalStartX + slotWidth - 8 * zoom - 12 * zoom;
-                g2.drawImage(JIPipe.RESOURCES.getIcon12Inverted("actions/database.png").getImage(),
-                        (int) Math.round(startX),
-                        (int) Math.round(centerY - 6 * zoom),
-                        (int) Math.round(12 * zoom),
-                        (int) Math.round(12 * zoom),
-                        null);
+                JIPipeCacheIndicatorViewMode mode = JIPipeGraphEditorUIApplicationSettings.getInstance()
+                        .getCacheIndicatorViewMode();
+                if (mode == JIPipeCacheIndicatorViewMode.Icon) {
+                    double iconX = originalStartX + slotWidth - 8 * zoom - 12 * zoom;
+                    g2.drawImage(JIPipe.RESOURCES.getIcon12Inverted("actions/database.png").getImage(),
+                            (int) Math.round(iconX),
+                            (int) Math.round(centerY - 6 * zoom),
+                            (int) Math.round(12 * zoom),
+                            (int) Math.round(12 * zoom),
+                            null);
+                } else {
+                    Integer count = slotState.getCachedItemCount();
+                    int itemCount = count == null ? 0 : count;
+                    String label = mode == JIPipeCacheIndicatorViewMode.CompactCount
+                            ? JIPipeCacheIndicatorViewMode.formatCompactCount(itemCount)
+                            : Integer.toString(itemCount);
+                    paintCacheBadge(g2, originalStartX, slotWidth, centerY, label, itemCount > 0);
+                }
             } else if (slotState.getSlot().isInput()) {
                 ImageIcon uiInputSlotIcon = getNode().getUIInputSlotIcon(slotState.getSlotName());
                 if (uiInputSlotIcon != null) {
@@ -1356,6 +1382,66 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
     }
 
     /**
+     * The width of a cache badge for the given label, in NATIVE units: the
+     * label width in the given font plus horizontal padding.
+     */
+    public static int cacheBadgeNativeWidth(FontMetrics fontMetrics, String label) {
+        return fontMetrics.stringWidth(label) + 8;
+    }
+
+    /**
+     * The badge width of the widest possible compact label, in NATIVE units.
+     * The compact format produces either three digits plus a suffix or digit
+     * dot digit plus a suffix, so the bound is computed from the widest digit
+     * and the widest suffix glyph instead of a fixed reference set (which
+     * would assume uniform digit widths).
+     */
+    private static int compactBadgeReferenceNativeWidth(FontMetrics fontMetrics) {
+        int maxDigit = 0;
+        for (char c = '0'; c <= '9'; c++) {
+            maxDigit = Math.max(maxDigit, fontMetrics.stringWidth(String.valueOf(c)));
+        }
+        int maxSuffix = 0;
+        for (String suffix : new String[]{"K", "M", "B", "T"}) {
+            maxSuffix = Math.max(maxSuffix, fontMetrics.stringWidth(suffix));
+        }
+        int widestForm = Math.max(3 * maxDigit + maxSuffix,
+                maxDigit + fontMetrics.stringWidth(".") + maxDigit + maxSuffix);
+        return widestForm + 8;
+    }
+
+    /**
+     * The width of the right-side indicator zone of an OUTPUT slot, in NATIVE
+     * units, for the given view mode. Icon mode keeps the legacy 22px zone.
+     * Compact mode reserves a fixed, count-independent zone so nodes never
+     * resize based on the count. Exact mode reserves the measured badge width
+     * of the slot's own count (22 when the slot is not cached and shows no
+     * badge), so nodes may resize to fit the badge. Every result keeps the
+     * badge right-aligned with a minimum gap to the slot name.
+     * <p>
+     * Note for headless footprint measurements (the agent placement
+     * protocol): a measurement graph has no project, so counts are always
+     * null there and an exact-mode slot reserves the 22px zone. A cached
+     * slot's real width can then exceed the measured footprint by a grid
+     * cell or two; grid rounding usually absorbs this. Compact mode, the
+     * default, measures exactly.
+     */
+    public static int outputIndicatorZoneNativeWidth(FontMetrics badgeFontMetrics,
+                                                     JIPipeCacheIndicatorViewMode mode,
+                                                     Integer cachedItemCount) {
+        if (mode == JIPipeCacheIndicatorViewMode.Icon) {
+            return 22;
+        }
+        if (mode == JIPipeCacheIndicatorViewMode.CompactCount) {
+            return Math.max(22, compactBadgeReferenceNativeWidth(badgeFontMetrics) + 12);
+        }
+        if (cachedItemCount == null) {
+            return 22;
+        }
+        return Math.max(22, cacheBadgeNativeWidth(badgeFontMetrics, Integer.toString(cachedItemCount)) + 12);
+    }
+
+    /**
      * The width the framework abbreviation chip adds to the title-band group,
      * in NATIVE units: the gap (4) plus the chip (abbreviation width in the
      * native tertiary font + 6 padding). Zero when the chip is not shown.
@@ -1419,14 +1505,66 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
         // Contrasting text: white on dark/mid chips, black on light ones
         // (simple luminance heuristic; the 12-color palette is mid-tone)
         Color chipColor = nodeFramework.getColor();
-        float luminance = (0.2126f * chipColor.getRed() + 0.7152f * chipColor.getGreen() + 0.0722f * chipColor.getBlue()) / 255f;
-        g2.setPaint(luminance < 0.6f ? Color.WHITE : Color.BLACK);
+        g2.setPaint(contrastingTextColor(chipColor));
         Font originalFont = g2.getFont();
         g2.setFont(zoomedTertiaryFont);
         UIUtils.drawStringVerticallyCentered(g2, abbreviation,
                 (int) Math.round(chipX + (chipWidth - tertiaryFontMetrics.stringWidth(abbreviation)) / 2.0),
                 centerY, tertiaryFontMetrics);
         g2.setFont(originalFont);
+    }
+
+    /**
+     * Draws the cache count badge right-aligned inside the slot's indicator
+     * zone, vertically centered. The badge width is the shared native
+     * measurement times zoom (review ruling 20), so the drawn badge always
+     * fits the zone reserved by {@code updateSize}. Green fill for caches
+     * with items, the theme's cache-empty color for 0 rows.
+     */
+    private void paintCacheBadge(Graphics2D g2, double originalStartX, int slotWidth, int centerY, String label, boolean hasItems) {
+        FontMetrics nativeTertiaryMetrics;
+        if (getGraphics() != null) {
+            nativeTertiaryMetrics = getGraphics().getFontMetrics(getNativeTertiaryFont());
+        } else {
+            nativeTertiaryMetrics = new Canvas().getFontMetrics(getNativeTertiaryFont());
+        }
+        double badgeWidth = cacheBadgeNativeWidth(nativeTertiaryMetrics, label) * zoom;
+        double badgeHeight = 14 * zoom;
+        double x = originalStartX + slotWidth - 8 * zoom - badgeWidth;
+        double y = centerY - badgeHeight / 2.0;
+        int ix = (int) Math.round(x);
+        int iy = (int) Math.round(y);
+        int iw = (int) Math.round(badgeWidth);
+        int ih = (int) Math.round(badgeHeight);
+        int arc = (int) Math.round(7 * zoom);
+
+        Color fill = hasItems
+                ? ThemeUtils.getCurrentStyle().getNodeSlotCached()
+                : ThemeUtils.getCurrentStyle().getNodeSlotCacheEmpty();
+        g2.setPaint(fill);
+        g2.fillRoundRect(ix, iy, iw, ih, arc, arc);
+        g2.setStroke(JIPipeDesktopGraphCanvasResources.STROKE_UNIT);
+        g2.setPaint(getNodeBorderColor());
+        g2.drawRoundRect(ix, iy, iw, ih, arc, arc);
+
+        Font originalFont = g2.getFont();
+        g2.setFont(zoomedTertiaryFont);
+        FontMetrics zoomedTertiaryMetrics = g2.getFontMetrics();
+        g2.setPaint(contrastingTextColor(fill));
+        UIUtils.drawStringVerticallyCentered(g2, label,
+                (int) Math.round(x + (badgeWidth - zoomedTertiaryMetrics.stringWidth(label)) / 2.0),
+                centerY, zoomedTertiaryMetrics);
+        g2.setFont(originalFont);
+    }
+
+    /**
+     * A text color with contrast on the given fill: white on dark/mid colors,
+     * black on light ones (simple luminance heuristic; the shared palettes
+     * are mid-tone).
+     */
+    private static Color contrastingTextColor(Color fill) {
+        float luminance = (0.2126f * fill.getRed() + 0.7152f * fill.getGreen() + 0.0722f * fill.getBlue()) / 255f;
+        return luminance < 0.6f ? Color.WHITE : Color.BLACK;
     }
 
     /**
@@ -1544,6 +1682,7 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
 
                 if (cachedData != null && cachedData.containsKey(outputSlot.getName())) {
                     slotState.setSlotStatus(JIPipeDesktopGraphNodeUISlotStatus.Cached);
+                    slotState.setCachedItemCount(cachedData.get(outputSlot.getName()).getRowCount());
                 } else {
                     slotState.setSlotStatus(JIPipeDesktopGraphNodeUISlotStatus.Default);
                 }
@@ -1558,6 +1697,11 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
                     cachedData = graph.getProject().getCache().query(outputNode, outputNode.getUUIDInParentGraph(), new JIPipeProgressInfo());
                     if (cachedData != null && !cachedData.isEmpty()) {
                         entry.getValue().setSlotStatus(JIPipeDesktopGraphNodeUISlotStatus.Cached);
+                        int total = 0;
+                        for (JIPipeDataTable table : cachedData.values()) {
+                            total += table.getRowCount();
+                        }
+                        entry.getValue().setCachedItemCount(total);
                     }
                 }
             }

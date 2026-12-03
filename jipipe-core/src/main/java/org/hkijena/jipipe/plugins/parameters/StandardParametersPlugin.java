@@ -33,6 +33,7 @@ import org.hkijena.jipipe.api.runtimepartitioning.RuntimePartitionReferenceDeskt
 import org.hkijena.jipipe.api.runtimepartitioning.RuntimePartitionReferenceParameter;
 import org.hkijena.jipipe.api.service.JIPipeService;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.layout.JIPipepGraphAutoLayoutMethod;
+import org.hkijena.jipipe.desktop.app.grapheditor.commons.nodeui.JIPipeCacheIndicatorViewMode;
 import org.hkijena.jipipe.plugins.JIPipePrepackagedDefaultJavaPlugin;
 import org.hkijena.jipipe.plugins.expressions.NumericFunctionExpression;
 import org.hkijena.jipipe.plugins.nodetemplate.JIPipeNodeTemplateDesktopParameterEditorUI;
@@ -550,6 +551,10 @@ public class StandardParametersPlugin extends JIPipePrepackagedDefaultJavaPlugin
                 JIPipepGraphAutoLayoutMethod.class,
                 "Graph auto layout",
                 "Determines which method is used to apply graph auto-layout");
+        registerEnumParameterType("jipipe:ui:cache-indicator-view-mode",
+                JIPipeCacheIndicatorViewMode.class,
+                "Cache indicator view mode",
+                "Determines how the cache state of output slots is displayed");
 
         registerEnumParameterType("logical-operation",
                 LogicalOperation.class,

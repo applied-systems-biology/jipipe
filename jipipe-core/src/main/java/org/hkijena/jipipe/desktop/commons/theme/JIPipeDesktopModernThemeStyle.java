@@ -196,6 +196,15 @@ public class JIPipeDesktopModernThemeStyle {
     @JsonProperty("node-slot-background")
     private Color nodeSlotBackground = new Color(0xFAFAFA);
 
+    @JsonProperty("node-slot-cached")
+    private Color nodeSlotCached = new Color(0x95c2a8);
+
+    @JsonProperty("node-slot-disconnected")
+    private Color nodeSlotDisconnected = new Color(0xc36262);
+
+    @JsonProperty("node-slot-cache-empty")
+    private Color nodeSlotCacheEmpty = new Color(0xC8C8C8);
+
     @JsonProperty("node-fill-saturation")
     private float nodeFillSaturation = 0.15f;
 
@@ -300,6 +309,9 @@ public class JIPipeDesktopModernThemeStyle {
         this.categoryBorder = other.categoryBorder;
         this.nodeHighlightBorder = other.nodeHighlightBorder;
         this.nodeSlotBackground = other.nodeSlotBackground;
+        this.nodeSlotCached = other.nodeSlotCached;
+        this.nodeSlotDisconnected = other.nodeSlotDisconnected;
+        this.nodeSlotCacheEmpty = other.nodeSlotCacheEmpty;
         this.nodeFillSaturation = other.nodeFillSaturation;
         this.nodeFillBrightness = other.nodeFillBrightness;
         this.nodeBorderSaturation = other.nodeBorderSaturation;
@@ -757,6 +769,30 @@ public class JIPipeDesktopModernThemeStyle {
 
     public void setNodeSlotBackground(Color nodeSlotBackground) {
         this.nodeSlotBackground = nodeSlotBackground;
+    }
+
+    public Color getNodeSlotCached() {
+        return nodeSlotCached;
+    }
+
+    public void setNodeSlotCached(Color nodeSlotCached) {
+        this.nodeSlotCached = nodeSlotCached;
+    }
+
+    public Color getNodeSlotDisconnected() {
+        return nodeSlotDisconnected;
+    }
+
+    public void setNodeSlotDisconnected(Color nodeSlotDisconnected) {
+        this.nodeSlotDisconnected = nodeSlotDisconnected;
+    }
+
+    public Color getNodeSlotCacheEmpty() {
+        return nodeSlotCacheEmpty;
+    }
+
+    public void setNodeSlotCacheEmpty(Color nodeSlotCacheEmpty) {
+        this.nodeSlotCacheEmpty = nodeSlotCacheEmpty;
     }
 
     public Color getNodeHighlightBorder() {

@@ -43,6 +43,8 @@ public class JIPipeDesktopGraphNodeUISlotActiveArea extends JIPipeDesktopGraphNo
     private Image icon;
     private Rectangle lastFillRect;
 
+    private Integer cachedItemCount;
+
     public JIPipeDesktopGraphNodeUISlotActiveArea(JIPipeDesktopGraphNodeUI nodeUI, JIPipeSlotType slotType, String slotName, JIPipeDataSlot slot) {
         super(nodeUI, 100);
         this.slotType = slotType;
@@ -129,5 +131,17 @@ public class JIPipeDesktopGraphNodeUISlotActiveArea extends JIPipeDesktopGraphNo
 
     public void setLastFillRect(Rectangle lastFillRect) {
         this.lastFillRect = lastFillRect;
+    }
+
+    /**
+     * The number of data items stored in the output slot's cache, or null if
+     * the slot is not cached. Only set for output slots.
+     */
+    public Integer getCachedItemCount() {
+        return cachedItemCount;
+    }
+
+    public void setCachedItemCount(Integer cachedItemCount) {
+        this.cachedItemCount = cachedItemCount;
     }
 }

@@ -21,6 +21,7 @@ import org.hkijena.jipipe.api.settings.JIPipeDefaultApplicationSettingsSheetCate
 import org.hkijena.jipipe.api.settings.JIPipeDefaultApplicationsSettingsSheet;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.layout.JIPipepGraphAutoLayoutMethod;
+import org.hkijena.jipipe.desktop.app.grapheditor.commons.nodeui.JIPipeCacheIndicatorViewMode;
 
 import javax.swing.*;
 
@@ -32,6 +33,7 @@ public class JIPipeGraphEditorUIApplicationSettings extends JIPipeDefaultApplica
     public static String ID = "org.hkijena.jipipe:graph-editor-ui";
     private final NodeSearchSettings nodeSearchSettings = new NodeSearchSettings();
     private JIPipepGraphAutoLayoutMethod autoLayout = JIPipepGraphAutoLayoutMethod.MST;
+    private JIPipeCacheIndicatorViewMode cacheIndicatorViewMode = JIPipeCacheIndicatorViewMode.CompactCount;
     private boolean switchPanningDirection = false;
     private boolean askOnDeleteNode = true;
     private boolean askOnDeleteCompartment = true;
@@ -222,6 +224,22 @@ public class JIPipeGraphEditorUIApplicationSettings extends JIPipeDefaultApplica
     @JIPipeParameter("auto-layout-method")
     public void setAutoLayout(JIPipepGraphAutoLayoutMethod autoLayout) {
         this.autoLayout = autoLayout;
+    }
+
+    @SetJIPipeDocumentation(name = "Cache indicator",
+            description = "Determines how the cache state of output slots is displayed. " +
+                    "'Icon' shows a cache icon when data is cached. " +
+                    "'CompactCount' shows a fixed size badge with an abbreviated item count (e.g. 1.3K); " +
+                    "nodes always reserve space for the badge. " +
+                    "'ExactCount' shows a badge with the exact item count; nodes may resize to fit it.")
+    @JIPipeParameter("cache-indicator-view-mode")
+    public JIPipeCacheIndicatorViewMode getCacheIndicatorViewMode() {
+        return cacheIndicatorViewMode;
+    }
+
+    @JIPipeParameter("cache-indicator-view-mode")
+    public void setCacheIndicatorViewMode(JIPipeCacheIndicatorViewMode cacheIndicatorViewMode) {
+        this.cacheIndicatorViewMode = cacheIndicatorViewMode;
     }
 
     @SetJIPipeDocumentation(name = "Ask on deleting algorithms", description = "If enabled, users must confirm when an algorithm node is deleted")
