@@ -35,7 +35,6 @@ import org.hkijena.jipipe.desktop.app.resultanalysis.renderers.*;
 import org.hkijena.jipipe.desktop.app.tableeditor.JIPipeDesktopTableEditor;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
 import org.hkijena.jipipe.desktop.commons.components.parameters.JIPipeDesktopParameterFormPanel;
-import org.hkijena.jipipe.desktop.commons.components.project.JIPipeDesktopDataPreviewControlUI;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.desktop.commons.components.search.JIPipeDesktopSearchTextField;
@@ -163,11 +162,12 @@ public class JIPipeDesktopMergedResultDataSlotTableUI extends JIPipeDesktopProje
     }
 
     /**
-     * Adds this UI's toolbar groups into the given toolbar. This UI is its own component
-     * family in the data table world: its groups are built from its own actions, and only the
-     * family-agnostic single-Export helper is shared with the extended data table UIs. The
-     * preview state controls stay in the Table group: the SOUTH area of this UI hosts the
-     * selected-row form, so there is no bottom toolbar here.
+     * Adds this UI's toolbar groups into the given toolbar. The Table group (Fit columns,
+     * Compact columns, the Enable previews toggle, and the preview size control) is shared
+     * with the single-slot result table UI via
+     * {@link JIPipeDesktopDataTableToolBarGroups#installResultTableGroups}: these UIs host the
+     * selected-row form in their SOUTH area, so the preview state controls stay in the row and
+     * there is no bottom toolbar. The Data and Export groups are family-specific.
      *
      * @param toolBar the toolbar that receives the groups
      */
@@ -177,26 +177,12 @@ public class JIPipeDesktopMergedResultDataSlotTableUI extends JIPipeDesktopProje
                 "Opens the directory that contains the displayed results",
                 JIPipe.RESOURCES.getIcon16("actions/folder-open.png"), this::openResultsFolder));
 
-        JIPipeDesktopToolBar.Group tableGroup = toolBar.getOrCreateGroup("table", "Table", Tier.TERTIARY);
-
-        // General band
-        tableGroup.addAction(JIPipeDesktopToolBarAction.button("Fit columns",
-                "Fits the table columns to their contents",
-                JIPipe.RESOURCES.getIcon16("actions/zoom-fit-width.png"), table::packAll));
-        tableGroup.addAction(JIPipeDesktopToolBarAction.button("Compact columns",
-                "Auto-size columns to the default size",
-                JIPipe.RESOURCES.getIcon16("actions/view-compact.png"), () -> UIUtils.packDataTable(table)));
-
-        // Preview band (no bottom toolbar in this UI)
-        tableGroup.addAction(JIPipeDesktopToolBarAction.toggle("Enable previews",
-                "Allows to toggle previews on and off",
-                JIPipe.RESOURCES.getIcon16("actions/zoom.png"),
-                JIPipeGeneralDataApplicationSettings.getInstance().isGenerateResultPreviews(),
-                (toggle) -> {
-                    JIPipeGeneralDataApplicationSettings.getInstance().setGenerateResultPreviews(toggle.isSelected());
-                    reloadTable();
-                }));
-        tableGroup.addAction(JIPipeDesktopToolBarAction.zoomControl(new JIPipeDesktopDataPreviewControlUI()));
+        // Table group: Fit columns, Compact columns, the Enable previews toggle, and the
+        // preview size control, shared with the single-slot result table UI
+        JIPipeDesktopDataTableToolBarGroups.installResultTableGroups(toolBar,
+                table::packAll,
+                () -> UIUtils.packDataTable(table),
+                this::reloadTable);
 
         JIPipeDesktopDataTableToolBarGroups.buildExportMenu(toolBar, this::createExportMenuItems);
     }
