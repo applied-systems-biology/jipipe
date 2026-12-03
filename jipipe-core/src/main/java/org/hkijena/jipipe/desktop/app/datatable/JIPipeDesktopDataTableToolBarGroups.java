@@ -84,7 +84,11 @@ public class JIPipeDesktopDataTableToolBarGroups {
      * This method is idempotent across a re-call on the same toolbar: when the group already
      * holds exactly these four actions in order, nothing is added again, so a repeated build
      * (e.g. a toolbar rebuild that re-runs the caller without clearing it) does not duplicate
-     * the actions.
+     * the actions. The installed actions keep the runnables of the first call: a re-call with
+     * different runnables does not rebind them (the opposite of {@link #buildExportMenu}, whose
+     * Javadoc carries the explicit re-call note because it does append the re-called items).
+     * The guard recognizes an already-populated toolbar by the tooltips it installs, so those
+     * tooltip texts must stay stable for the idempotency to keep working.
      *
      * @param toolBar           the toolbar that receives the group
      * @param fitColumns        fits the table columns to their contents
