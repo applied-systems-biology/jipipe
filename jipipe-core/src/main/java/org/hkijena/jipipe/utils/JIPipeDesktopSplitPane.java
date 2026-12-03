@@ -105,6 +105,10 @@ public class JIPipeDesktopSplitPane extends JSplitPane {
         try {
             updating = true;
             setDividerLocation(ratio.apply(getMaximumDividerLocation()));
+            // TEMPORARY DIAGNOSTIC (work item 1432, dock size): log which ratio is applied. Remove before merge.
+            System.err.println("[dock-size] applyRatio pane=" + System.identityHashCode(this)
+                    + " ratio=" + (ratio instanceof FixedRatio fixed ? fixed.getRatio() : ratio)
+                    + " dividerLocation=" + getDividerLocation());
         } finally {
             updating = false;
         }
@@ -226,10 +230,17 @@ public class JIPipeDesktopSplitPane extends JSplitPane {
 
             JIPipeDesktopSplitPane splitPane = (JIPipeDesktopSplitPane) getSplitPane();
             if (!splitPane.updating) {
-                // TEMPORARY DIAGNOSTIC (work item 1432, dock size): log the drag absorption. Remove before merge.
-                System.err.println("[dock-size] drag finish pane=" + System.identityHashCode(splitPane)
-                        + " location=" + location + " max=" + splitPane.getMaximumDividerLocation());
+                // TEMPORARY DIAGNOSTIC (work item 1432, dock size): log the absorption result.
+                // Remove before merge.
+                double before = splitPane.ratio instanceof FixedRatio fixed ? fixed.getRatio() : Double.NaN;
+                int dividerLocation = splitPane.getDividerLocation();
                 splitPane.ratio.onUpdated(splitPane, splitPane.getDividerLocation());
+                double after = splitPane.ratio instanceof FixedRatio fixed ? fixed.getRatio() : Double.NaN;
+                System.err.println("[dock-size] drag finish pane=" + System.identityHashCode(splitPane)
+                        + " param=" + location + " dividerLocation=" + dividerLocation
+                        + " max=" + splitPane.getMaximumDividerLocation()
+                        + " ratioClass=" + splitPane.ratio.getClass().getSimpleName()
+                        + " ratio " + before + " -> " + after);
                 splitPane.ratioUpdatedEventEmitter.emit(new RatioUpdatedEvent(splitPane, splitPane.ratio));
             }
         }
