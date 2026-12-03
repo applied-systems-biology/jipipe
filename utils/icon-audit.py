@@ -69,7 +69,9 @@ Deterministic: files are visited in sorted order, use sites are emitted in
 order. Report-only: the script never writes or modifies any file; the report
 is written to a file only behind an explicit --output flag, off by default.
 
-Usage (from anywhere; defaults walk the repository this script lives in):
+Usage (the default run works from any current directory: default roots are
+resolved against the repository this script lives in; explicit --roots paths
+are relative to the current directory or absolute):
 
     python3 utils/icon-audit.py
     python3 utils/icon-audit.py --help
@@ -181,9 +183,13 @@ def strip_java_comments(text: str, blank_strings: bool):
       string contents (icon paths, labels) are visible for extraction while
       comments still cannot create false matches.
 
-    Java text blocks (triple-quoted, containing quotes and newlines) are
-    blanked in the structure view as a whole; in the literal view they are
-    left intact.
+    Both modes consume string and char literal interiors (and text blocks)
+    character by character; only the structure view blanks them. Consuming,
+    rather than stopping at the opening quote, is what keeps comment markers
+    that appear inside a literal ("https://...", "*.csv/*.xlsx") from being
+    treated as real comment starts and desyncing the scanner. Text blocks
+    (triple-quoted, containing quotes and newlines) are blanked in the
+    structure view as a whole and skipped in the literal view.
     """
     out = list(text)
     i, n = 0, len(text)
@@ -207,37 +213,46 @@ def strip_java_comments(text: str, blank_strings: bool):
                     out[k] = " "
             i = end
         elif c == '"' or c == "'":
-            if not blank_strings:
-                i += 1
-                continue
             if c == '"' and text[i:i + 3] == '"""':
-                # Java text block: blank quotes and contents up to the
-                # closing delimiter (or end of file if unterminated),
-                # keeping newlines so line structure survives.
+                # Java text block: consume the whole block (or end of file
+                # if unterminated) so that comment markers and quotes inside
+                # it can never fire. Structure view: blank the block,
+                # keeping newlines so line structure survives. Literal view:
+                # skip it (it is never read back for icon arguments).
                 j = text.find('"""', i + 3)
                 end = n if j == -1 else j + 3
-                for k in range(i, end):
-                    if text[k] != "\n":
-                        out[k] = " "
+                if blank_strings:
+                    for k in range(i, end):
+                        if text[k] != "\n":
+                            out[k] = " "
                 i = end
                 continue
             quote = c
-            i += 1  # the quote itself stays, so literal shape is visible
+            i += 1  # the opening quote stays, so literal shape is visible
             while i < n:
                 ch = text[i]
                 if ch == "\\" and i + 1 < n:
-                    out[i] = " "
-                    out[i + 1] = " "
+                    # escape sequence: consume both characters so the escape
+                    # cannot hide the closing quote (or, in structure mode,
+                    # be misread as anything else)
+                    if blank_strings:
+                        out[i] = " "
+                        out[i + 1] = " "
                     i += 2
                 elif ch == quote:
-                    i += 1  # closing quote stays
+                    i += 1  # the closing quote stays
                     break
                 elif ch == "\n":
                     # unterminated literal (should not happen in valid Java)
                     i += 1
                     break
                 else:
-                    out[i] = " "
+                    # Both modes consume the interior character by character
+                    # (only the structure view blanks it). This is what keeps
+                    # comment markers inside string literals ("https://...",
+                    # "*.csv/*.xlsx") from firing as real comments.
+                    if blank_strings:
+                        out[i] = " "
                     i += 1
         else:
             i += 1
@@ -472,10 +487,12 @@ def literal_icon(arg: str):
     return None, arg
 
 
-def resolve_roots(roots):
+def resolve_roots(roots, anchor):
+    """Resolve root paths against the anchor directory and keep the ones
+    that exist. Sorted by repo-relative path for a stable order."""
     seen, resolved = set(), []
     for r in roots:
-        p = os.path.abspath(r)
+        p = os.path.abspath(r) if os.path.isabs(r) else os.path.join(anchor, r)
         if p in seen or not os.path.isdir(p):
             continue
         seen.add(p)
@@ -635,8 +652,10 @@ def main(argv=None):
     parser.add_argument("--roots", nargs="*", default=None,
                         metavar="DIR",
                         help="Java source roots to scan (default: the repo's "
-                             "module src/main/java directories). Paths may be "
-                             "relative to the current directory or absolute.")
+                             "module src/main/java directories, resolved "
+                             "against the repository this script lives in). "
+                             "Explicit paths are relative to the current "
+                             "directory or absolute.")
     parser.add_argument("--output", default=None, metavar="FILE",
                         help="also write the report to FILE (off by default; "
                              "the report is printed to stdout either way)")
@@ -646,9 +665,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     if args.roots:
-        roots = resolve_roots(args.roots)
+        # explicit roots resolve against the current directory
+        roots = resolve_roots(args.roots, os.getcwd())
     else:
-        roots = resolve_roots(DEFAULT_ROOTS)
+        # the defaults are repo-relative: resolve against REPO_ROOT so the
+        # default run works from any current directory
+        roots = resolve_roots(DEFAULT_ROOTS, REPO_ROOT)
     if not roots:
         print("icon-audit: no valid roots found; nothing to scan", file=sys.stderr)
         return 1
