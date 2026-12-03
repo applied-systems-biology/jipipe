@@ -31,6 +31,8 @@ import java.awt.Dimension;
  *     island: the theme window background, opaque),</li>
  *     <li>the inter-group spacing the solver folds into the measured group widths (flat: the
  *     11 px separator, island: the chip gap) and the PANEL row's separator or gap entry,</li>
+ *     <li>the definite inner row height of INLINE mode (flat: the standard control height,
+ *     island: the tallest chip, content plus the chip's per-side inset),</li>
  *     <li>the group container decoration applied to the row entries (flat: none, island: one
  *     chip per group, the drawer chevron stays unboxed), and</li>
  *     <li>the side paddings (flat: none, island: the fixed {@code SIDE_PADDING} constant).</li>
@@ -70,6 +72,19 @@ public interface JIPipeDesktopToolBarDesign {
      * sizes its gap entries to. The design is mode-independent
      */
     int interGroupSpacing();
+
+    /**
+     * The definite inner row height of INLINE mode (the row content height the toolbar adds
+     * its 2 x vertical padding to in {@link JIPipeDesktopToolBar#getPreferredSize()}): the
+     * standard control height for flat, the tallest island chip (content plus the chip's
+     * per-side inset) for island. PANEL mode wraps and does not use this. The design is
+     * mode-independent like {@link #interGroupSpacing()}.
+     *
+     * @param toolBar the toolbar, so a design can read its state (the island reads the
+     * composed inner height the toolbar measured on its last INLINE compose pass)
+     * @return the definite inner row height
+     */
+    int inlineRowHeight(JIPipeDesktopToolBar toolBar);
 
     /**
      * @return the entry that separates row entries in the row: a fresh instance
@@ -138,6 +153,12 @@ public interface JIPipeDesktopToolBarDesign {
         @Override
         public int interGroupSpacing() {
             return JIPipeDesktopToolBar.GROUP_SEPARATOR_WIDTH;
+        }
+
+        @Override
+        public int inlineRowHeight(JIPipeDesktopToolBar toolBar) {
+            // The flat row is as tall as the standard control (measured, never assumed)
+            return JIPipeDesktopToolBarAction.standardControlHeight();
         }
 
         @Override
@@ -264,6 +285,17 @@ public interface JIPipeDesktopToolBarDesign {
         @Override
         public int interGroupSpacing() {
             return GAP;
+        }
+
+        @Override
+        public int inlineRowHeight(JIPipeDesktopToolBar toolBar) {
+            // The tallest chip (content plus the chip's per-side inset). Prefer the composed
+            // inner height (measured from the live chips on the last pass, so a control
+            // taller than the probe grows the row rather than clipping it); before the first
+            // compose pass the -1 sentinel stands in and the static probe (the taller of the
+            // standard control and the island-shed zoom control) defines the tallest chip
+            int innerHeight = toolBar.getComposedInnerHeight() >= 0 ? toolBar.getComposedInnerHeight() : toolBar.islandProbeInnerHeight();
+            return innerHeight;
         }
 
         @Override

@@ -156,14 +156,15 @@ public class JIPipeDesktopToolBar extends JPanel {
 
     /**
      * Returns the definite preferred size of the toolbar. INLINE mode is one row as tall as
-     * the standard control height plus the vertical padding (the flat design's row height);
-     * the island design's row is the tallest chip (content plus the chip's per-side inset)
-     * plus the same padding. The tallest chip's content is the composed inner height measured
-     * on the last INLINE compose pass (a host control taller than the static probe grows the
-     * row instead of clipping it), falling back to the static probe (the taller of the
-     * standard control and the island-shed zoom control) before the first compose pass. PANEL
-     * mode is the wrap layout's preferred height (which grows with the wrapped row count)
-     * plus the same padding. Row height never varies with the width.
+     * the design's definite inner row height ({@link JIPipeDesktopToolBarDesign#inlineRowHeight(JIPipeDesktopToolBar)})
+     * plus the vertical padding: the standard control height for the flat design, the tallest
+     * chip (content plus the chip's per-side inset) for the island design. The tallest
+     * chip's content is the composed inner height measured on the last INLINE compose pass
+     * (a host control taller than the static probe grows the row instead of clipping it),
+     * falling back to the static probe (the taller of the standard control and the
+     * island-shed zoom control) before the first compose pass. PANEL mode is the wrap
+     * layout's preferred height (which grows with the wrapped row count) plus the same
+     * padding. Row height never varies with the width.
      *
      * @return the preferred size
      */
@@ -173,19 +174,7 @@ public class JIPipeDesktopToolBar extends JPanel {
         if (mode == Mode.PANEL) {
             return new Dimension(preferred.width, rowPanel.getPreferredSize().height + 2 * VERTICAL_PADDING);
         }
-        int rowHeight;
-        if (design instanceof JIPipeDesktopToolBarDesign.Island) {
-            // The definite island row height is the tallest chip (content plus the chip's
-            // per-side inset) plus the 2 x vertical padding. Prefer the composed inner height
-            // (measured from the live chips on the last pass, so a control taller than the
-            // probe grows the row rather than clipping it); before the first compose pass the
-            // -1 sentinel stands in and the static probe (the taller of the standard control
-            // and the island-shed zoom control) defines the tallest chip
-            int innerHeight = composedInnerHeight >= 0 ? composedInnerHeight : islandProbeInnerHeight();
-            rowHeight = innerHeight;
-        } else {
-            rowHeight = JIPipeDesktopToolBarAction.standardControlHeight();
-        }
+        int rowHeight = design.inlineRowHeight(this);
         return new Dimension(preferred.width, rowHeight + 2 * VERTICAL_PADDING);
     }
 
@@ -297,19 +286,33 @@ public class JIPipeDesktopToolBar extends JPanel {
     }
 
     /**
+     * @return the island strip's composed inner height measured on the last INLINE compose
+     * pass, or the -1 sentinel before the first pass (or after a design switch / clear). The
+     * island design's {@link JIPipeDesktopToolBarDesign#inlineRowHeight(JIPipeDesktopToolBar)}
+     * reads it so a control taller than the static probe grows the row instead of clipping
+     * it; the sentinel makes the probe stand in
+     */
+    int getComposedInnerHeight() {
+        return composedInnerHeight;
+    }
+
+    /**
      * Sets the visual presentation of the toolbar (round-5 ruling 1): the background and
      * opacity, the inter-group spacing fed into the solver measurement and the PANEL row, the
      * group container decoration, and the side paddings. The layout mode (INLINE solver,
      * PANEL wrap) is unchanged. The flat design is the default and reproduces the pre-design
      * rendering exactly, so every existing host is unaffected.
      * <p>
-     * The component's visual properties are applied immediately. The row is recomposed with
-     * the new design on the EDT; when the design is set off the EDT (for example while the
-     * host is still wiring the toolbar up), the next {@link #rebuild()} composes the row
-     * with the new design. Switching designs on a populated toolbar follows the standard
-     * consumer lifecycle (clear, re-add groups and items, {@link #rebuild()}), because the
-     * flat and island presentations decorate the row entries differently (the island chip is
-     * the entry's border and is replaced, not unwrapped, on every pass).
+     * The design is stored immediately (the {@code composedInnerHeight} sentinel is reset at
+     * the same time). All component mutation, the visual apply ({@code setOpaque},
+     * {@code setBackground}, {@code setBorder}) and the row recomposition, runs on the EDT:
+     * on the EDT they happen immediately, off the EDT (for example while the host is still
+     * wiring the toolbar up) they are deferred to an EDT event, so a subsequent
+     * {@link #rebuild()} from the same off-EDT thread still composes the row with the new
+     * design. Switching designs on a populated toolbar follows the standard consumer
+     * lifecycle (clear, re-add groups and items, {@link #rebuild()}), because the flat and
+     * island presentations decorate the row entries differently (the island chip is the
+     * entry's border and is replaced, not unwrapped, on every pass).
      *
      * @param design the design; the island design for main window toolbars
      */
@@ -321,9 +324,16 @@ public class JIPipeDesktopToolBar extends JPanel {
         // The composed inner height is specific to the island design and its current row;
         // reset to the sentinel so the new design's first pass falls back to the probe
         composedInnerHeight = -1;
-        applyDesign();
         if (SwingUtilities.isEventDispatchThread()) {
+            applyDesign();
             rebuild();
+        } else {
+            // Defer the visual apply and the row recomposition to the EDT, so every
+            // component mutation happens there (rebuild() itself refuses off the EDT)
+            SwingUtilities.invokeLater(() -> {
+                applyDesign();
+                rebuild();
+            });
         }
     }
 
@@ -489,7 +499,7 @@ public class JIPipeDesktopToolBar extends JPanel {
 
             int availableWidth = getAvailableWidth();
             GroupState[] states = new GroupState[visibleGroups.size()];
-            JIPipeDesktopToolBarSolver.solve(availableWidth, degradableGroups, states);
+            JIPipeDesktopToolBarSolver.solve(availableWidth, degradableGroups, spacing, states);
             List<Group> newDrawerGroups = collectDrawerGroups(visibleGroups, states);
 
             // The chevron renders icon-only at a pinned 25x25 width (the drawer count lives
@@ -504,7 +514,7 @@ public class JIPipeDesktopToolBar extends JPanel {
                     break;
                 }
                 extra = required;
-                JIPipeDesktopToolBarSolver.solve(availableWidth - extra, degradableGroups, states);
+                JIPipeDesktopToolBarSolver.solve(availableWidth - extra, degradableGroups, spacing, states);
                 newDrawerGroups = collectDrawerGroups(visibleGroups, states);
             }
             drawerGroups = newDrawerGroups;
