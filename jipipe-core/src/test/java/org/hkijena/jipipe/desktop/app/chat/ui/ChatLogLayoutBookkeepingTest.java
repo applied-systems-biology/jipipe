@@ -114,6 +114,53 @@ class ChatLogLayoutBookkeepingTest {
     }
 
     @Test
+    void midPassRemeasureSurvivesThePass() {
+        // The resize freeze mechanism (#1423): the row's body is resized by
+        // the very layout pass that changed its width, and the resize event
+        // re-measures the row SYNCHRONOUSLY inside that pass. The pass's exit
+        // (Container.validateTree ends with super.validate()) then marks the
+        // re-invalidated row VALID again, absorbing the invalidation, and the
+        // validation the revalidate scheduled is a no-op because its root is
+        // already valid. Without a follow-up mark, the row keeps its old
+        // height until some unrelated resize happens to re-run the pass.
+        JPanel container = new JPanel(new GridBagLayout());
+        JPanel row = new JPanel();
+        GridBagConstraints g = new GridBagConstraints();
+        g.gridy = 0;
+        g.gridwidth = 2;
+        g.weightx = 1;
+        g.fill = GridBagConstraints.HORIZONTAL;
+        container.add(row, g);
+        row.setPreferredSize(new Dimension(100, 50));
+        container.setSize(100, 50);
+        container.validate(); // one pass: the row is valid, at its old height
+        assertEquals(50, row.getHeight());
+
+        // A re-measure lands inside a layout pass: the pin grows, and the
+        // pass's exit marks the row valid again (simulated by the row's own
+        // validate()).
+        row.setPreferredSize(new Dimension(100, 120));
+        JIPipeDesktopAcpChatLogUI.markRowForLayout(row);
+        row.validate(); // the in-flight pass finishes and swallows the invalidation
+        assertTrue(row.isValid());
+        assertEquals(50, row.getHeight(), "the pass laid out the row at its old pin");
+
+        // The deferred revalidate scheduled by markRowForLayout runs after
+        // the pass has finished: the row must be invalid again, so the next
+        // pass descends into it and applies the new pin.
+        SwingUtilities.invokeAndWait(() -> {
+        });
+        assertFalse(row.isValid(),
+                "the row must stay invalid for the next pass (the in-pass mark alone is absorbed by the pass's exit)");
+
+        // The next pass lays the row out at its pin.
+        container.setSize(100, 130);
+        container.validate();
+        container.doLayout();
+        assertEquals(120, row.getHeight(), "the row must reach its new pin on the next pass");
+    }
+
+    @Test
     void formContentPanelNeverReportsAWiderPreferredWidthThanItHas() {
         // The GridBag trap behind #1423: a container whose preferred WIDTH
         // exceeds its actual width is laid out entirely at its children's

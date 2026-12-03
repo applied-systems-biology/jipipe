@@ -387,23 +387,41 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
 
     /**
      * Marks a row for a layout pass of its own: the row is invalidated
-     * (itself, not only upwards) and revalidated.
+     * (itself, not only upwards) and revalidated, and a revalidate is
+     * scheduled for the next event loop tick.
      * <p>
      * A row whose preferred size changed after its re-measure must be laid
-     * out again, and {@code revalidate()} alone is not enough: the revalidate
-     * propagates upwards only while the ancestors are valid, so a pending
-     * add or remove (an ancestor already invalid) stops the propagation at
-     * the first invalid ancestor, and the later validation descends only into
-     * INVALID children ({@code Container.validateTree}). The row then keeps
-     * its old height while its preferred size already grew, which is exactly
-     * the stale row that produced the blank band the transcript scrolled
-     * out of (#1423).
+     * out again. The immediate invalidate is not enough on its own, in two
+     * different ways (both seen in #1423):
+     * <ul>
+     *     <li>{@code revalidate()} propagates upwards only while the
+     *     ancestors are valid, so a pending add or remove (an ancestor
+     *     already invalid) stops the propagation at the first invalid
+     *     ancestor, and the later validation descends only into INVALID
+     *     children ({@code Container.validateTree}). The row then keeps its
+     *     old height while its preferred size already grew.</li>
+     *     <li>A re-measure can run DURING a layout pass: the row's body is
+     *     resized by the very pass that changed its width, and the resize
+     *     event dispatches the re-measure synchronously inside that pass.
+     *     The row's invalidation is then absorbed by the pass, and the pass
+     *     marks the row valid again on its exit ({@code validateTree} ends
+     *     with {@code validate()}) - the new height would never be laid out
+     *     until some unrelated resize happened to re-run it. The transcript
+     *     freezes at the pre-resize row heights, a narrow window showing a
+     *     clipped body and a wider one a blank band.</li>
+     * </ul>
+     * The deferred revalidate runs after the pass has finished, so it always
+     * re-invalidates the row against a settled tree and the following pass
+     * applies the new pin. It costs at most one extra layout pass and
+     * cannot loop: the re-measure only fires on a width change, and a
+     * height-only re-layout does not change the width.
      *
      * @param row the row whose content changed
      */
     static void markRowForLayout(JComponent row) {
         row.revalidate();
         row.invalidate();
+        SwingUtilities.invokeLater(row::revalidate);
     }
 
     /**
