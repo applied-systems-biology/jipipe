@@ -21,11 +21,13 @@ import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import javax.swing.*;
 import java.awt.*;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 public class JIPipeDesktopHistoryJournalUI extends JPanel implements JIPipeHistoryJournal.HistoryChangedEventListener {
     private final JIPipeHistoryJournal historyJournal;
     private final Supplier<UUID> contextSupplier;
+    private final Consumer<String> statusFeedback;
     private JList<JIPipeHistoryJournalSnapshot> snapshotJList;
 
     /**
@@ -37,10 +39,13 @@ public class JIPipeDesktopHistoryJournalUI extends JPanel implements JIPipeHisto
      * @param contextSupplier provides the editing context (a compartment UUID or a sentinel context such as
      *                        {@link org.hkijena.jipipe.api.history.JIPipeProjectHistoryJournal#COMPARTMENTS_CONTEXT});
      *                        a null context is passed to the journal as-is, which fails closed
+     * @param statusFeedback  receives human-readable outcome messages for refused actions; may be null to
+     *                        discard them
      */
-    public JIPipeDesktopHistoryJournalUI(JIPipeHistoryJournal historyJournal, Supplier<UUID> contextSupplier) {
+    public JIPipeDesktopHistoryJournalUI(JIPipeHistoryJournal historyJournal, Supplier<UUID> contextSupplier, Consumer<String> statusFeedback) {
         this.historyJournal = historyJournal;
         this.contextSupplier = contextSupplier;
+        this.statusFeedback = statusFeedback;
         initialize();
         reloadList();
         historyJournal.getHistoryChangedEventEmitter().subscribeWeak(this);
@@ -56,18 +61,18 @@ public class JIPipeDesktopHistoryJournalUI extends JPanel implements JIPipeHisto
         toolBar.setFloatable(false);
 
         JButton undoButton = new JButton("Undo", JIPipe.RESOURCES.getIcon16("actions/edit-undo.png"));
-        undoButton.addActionListener(e -> getHistoryJournal().undo(contextSupplier.get()));
+        undoButton.addActionListener(e -> journalAction("Undo", getHistoryJournal().undo(contextSupplier.get())));
         toolBar.add(undoButton);
 
         JButton redoButton = new JButton("Redo", JIPipe.RESOURCES.getIcon16("actions/edit-redo.png"));
-        redoButton.addActionListener(e -> getHistoryJournal().redo(contextSupplier.get()));
+        redoButton.addActionListener(e -> journalAction("Redo", getHistoryJournal().redo(contextSupplier.get())));
         toolBar.add(redoButton);
 
         JButton selectButton = new JButton("Go to", JIPipe.RESOURCES.getIcon16("actions/go-jump.png"));
         selectButton.addActionListener(e -> {
             JIPipeHistoryJournalSnapshot snapshot = snapshotJList.getSelectedValue();
             if (snapshot != null && !(snapshot instanceof JIPipeDesktopCurrentStateSnapshot)) {
-                getHistoryJournal().goToSnapshot(snapshot, contextSupplier.get());
+                journalAction("Go to", getHistoryJournal().goToSnapshot(snapshot, contextSupplier.get()));
             }
         });
         toolBar.add(selectButton);
@@ -95,6 +100,24 @@ public class JIPipeDesktopHistoryJournalUI extends JPanel implements JIPipeHisto
 
     private void createSnapshot() {
         historyJournal.snapshot("Manual snapshot", "Created via the Journal interface", contextSupplier.get(), JIPipe.RESOURCES.getIcon16("actions/filesave.png"));
+    }
+
+    /**
+     * Reports the outcome of a journal action through the status feedback: refusals carry the
+     * journal's reason, so a dock action never fails silently.
+     *
+     * @param action    the display name of the action ("Undo", "Redo", "Go to")
+     * @param succeeded whether the journal accepted the action
+     */
+    private void journalAction(String action, boolean succeeded) {
+        if (succeeded) {
+            return;
+        }
+        if (statusFeedback == null) {
+            return;
+        }
+        String reason = historyJournal.getRefusalReason();
+        statusFeedback.accept(reason != null ? action + " refused: " + reason : action + " unsuccessful");
     }
 
     public void reloadList() {

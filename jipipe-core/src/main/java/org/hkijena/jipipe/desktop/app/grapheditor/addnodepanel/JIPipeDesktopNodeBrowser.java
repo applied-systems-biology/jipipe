@@ -1244,7 +1244,7 @@ public class JIPipeDesktopNodeBrowser extends JIPipeDesktopWorkbenchPanel implem
                         if (!JIPipeDesktopProjectWorkbench.canAddOrDeleteNodes(graphEditorUI.getDesktopWorkbench()))
                             return;
                         JIPipeGraphNode node = info.newInstance();
-                        graphEditorUI.getHistoryJournal().snapshotBeforeAddNode(node, graphEditorUI.getCompartment());
+                        graphEditorUI.getHistoryJournal().snapshotBeforeAddNode(node, graphEditorUI.getEditingContext());
                         algorithmGraph.insertNode(node, graphEditorUI.getCompartment());
                     });
                     dataMenu.add(addItem);

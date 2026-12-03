@@ -104,9 +104,9 @@ public class AutomationHistoryParityTest {
 
     /**
      * The parity core: the entry written before an agent mutation restores the PRE-mutation
-     * state. The synchronous capture makes this deterministic (the asynchronous journal
-     * snapshot races with the mutation that follows the call and would record the post-mutation
-     * state).
+     * state. Capture is synchronous (Task 1 of #1420 removed the asynchronous queue that used
+     * to race with the mutation following the call), so the entry deterministically holds the
+     * pre-mutation state.
      */
     @Test
     void agentMutationSnapshotRestoresThePreMutationState() {
