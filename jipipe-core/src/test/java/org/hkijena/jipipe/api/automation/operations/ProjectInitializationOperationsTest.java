@@ -19,6 +19,7 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.acp.AcpAgentContextProvisioner;
 import org.hkijena.jipipe.api.automation.AutomationContext;
+import org.hkijena.jipipe.api.automation.AutomationToolScope;
 import org.hkijena.jipipe.api.automation.InstrumentationEventBus;
 import org.hkijena.jipipe.api.automation.InstrumentationJobManager;
 import org.hkijena.jipipe.api.project.JIPipeProject;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -162,6 +164,47 @@ class ProjectInitializationOperationsTest {
     }
 
     @Test
+    void noProjectOpenFailsWithOpenFirstError() {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> initialize(null, "generic"));
+        assertTrue(e.getMessage().contains("No project is open"), "the error must ask to open a project first: "
+                + e.getMessage());
+    }
+
+    @Test
+    void provisioningFailureFailsTheOperation(@TempDir Path workDir) throws IOException {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getProperty("os.name", "").toLowerCase()
+                .contains("linux"), "directory write-protection semantics are POSIX-specific");
+        JIPipeProject project = new JIPipeProject();
+        project.setWorkDirectory(workDir);
+        initialize(project, "generic");
+        // Simulate a broken provision (the provisioner swallows I/O failures):
+        // remove the managed content and lock the directory.
+        Files.delete(workDir.resolve("AGENTS.md"));
+        Files.delete(workDir.resolve(".agents/skills/jipipe-app/SKILL.md"));
+        File directory = workDir.toFile();
+        assertTrue(directory.setWritable(false), "test setup: the directory must be lockable");
+        try {
+            IllegalStateException e = assertThrows(IllegalStateException.class,
+                    () -> initialize(project, "generic"));
+            assertTrue(e.getMessage().contains("Initialization failed"),
+                    "the error must report the failed write: " + e.getMessage());
+        } finally {
+            directory.setWritable(true);
+        }
+    }
+
+    @Test
+    void listSupportedAgentsIsInstanceGlobal() {
+        assertEquals(AutomationToolScope.INSTANCE_GLOBAL,
+                new ProjectInitializationOperations.ListSupportedAgents().getToolScope(),
+                "the lookup must be callable without a project (the redirect names it)");
+        assertEquals(AutomationToolScope.PROJECT_BOUND,
+                new ProjectInitializationOperations.InitializeProject().getToolScope(),
+                "initialization targets a project");
+    }
+
+    @Test
     void listSupportedAgentsReturnsTheRegistry() {
         JsonNode listed = new ProjectInitializationOperations.ListSupportedAgents()
                 .execute(createContext(new JIPipeProject()), mapper.createObjectNode());
@@ -196,21 +239,32 @@ class ProjectInitializationOperationsTest {
         schema.get("properties").get("agent").get("enum").forEach(entry -> enumValues.add(entry.asText()));
         assertEquals(List.of("opencode", "claude", "gemini", "kiro", "windsurf", "generic"), enumValues);
 
-        JsonNode redirect = ProjectInitializationOperations.initializationRequiredResult();
+        JsonNode redirect = ProjectInitializationOperations.initializationRequiredResult("My Project");
         assertTrue(redirect.get("initialization_required").asBoolean());
         assertEquals("initialize_project", redirect.get("next").asText());
-        assertFalse(redirect.get("message").asText().isBlank());
+        assertEquals("My Project", redirect.get("project").asText(), "the redirect must name the project");
+        assertTrue(redirect.get("message").asText().contains("My Project"),
+                "the message must tell the agent which project is uninitialized");
     }
 
     @Test
     void gateDecisionExemptsInitializationItself() {
         assertFalse(ProjectInitializationOperations.isInitializationRequired(
-                true, "initialize_project", "k", Set.of()), "the init operation must never be gated");
+                true, AutomationToolScope.PROJECT_BOUND, "initialize_project", "k", Set.of()),
+                "the init operation must never be gated");
         assertTrue(ProjectInitializationOperations.isInitializationRequired(
-                true, "query_graph", "k", Set.of()));
+                true, AutomationToolScope.PROJECT_BOUND, "query_graph", "k", Set.of()));
         assertFalse(ProjectInitializationOperations.isInitializationRequired(
-                true, "query_graph", "k", Set.of("k")), "an initialized project passes");
+                true, AutomationToolScope.PROJECT_BOUND, "query_graph", "k", Set.of("k")),
+                "an initialized project passes");
         assertFalse(ProjectInitializationOperations.isInitializationRequired(
-                false, "query_graph", "k", Set.of()), "enforcement off passes");
+                false, AutomationToolScope.PROJECT_BOUND, "query_graph", "k", Set.of()),
+                "enforcement off passes");
+        assertFalse(ProjectInitializationOperations.isInitializationRequired(
+                true, AutomationToolScope.INSTANCE_GLOBAL, "list_supported_agents", "k", Set.of()),
+                "registry-global operations are never gated (the redirect names them)");
+        assertFalse(ProjectInitializationOperations.isInitializationRequired(
+                true, null, "query_graph", "k", Set.of()),
+                "an unknown operation is not gated (it fails with its own error)");
     }
 }

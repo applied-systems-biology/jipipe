@@ -113,7 +113,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * {@link PlacementViewAccessImpl}). The dispatch also enforces the project initialization
  * gate: with "Enforce project initialization" on, a project-bound dispatch for a project
  * this instance has not seen initialized returns the redirect to {@code initialize_project}
- * (work item #1427).
+ * before the permission gate (the endpoint consults {@link #initializationGate}; work
+ * item #1427).
  * <p>
  * <b>Ownership seam:</b> the endpoint and the broker client are created and shut down by the
  * GUI launcher (GuiCommand, jipipe-launcher) on its MCP lifecycle executor. This class never
@@ -578,16 +579,6 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
             } else {
                 window = findProjectWindow(projectKey);
             }
-            // The initialization gate (work item #1427): with "Enforce project
-            // initialization" on, a project-bound dispatch for a project this
-            // instance has not seen initialized is replaced by the redirect to
-            // initialize_project (the exemption inside isInitializationRequired
-            // keeps the redirect target itself callable).
-            if (window != null && ProjectInitializationOperations.isInitializationRequired(
-                    MCPApplicationSettings.getInstance().isEnforceProjectInitialization(),
-                    operationId, contextKey, initializedProjects)) {
-                return ProjectInitializationOperations.initializationRequiredResult();
-            }
             AutomationContext context = new AutomationContext(window != null ? window.getProject() : null,
                     contextKey, progressHandles.create(contextKey), eventBus, jobManager);
             AutomationOperation operation = JIPipe.getAutomation().getOperationRegistry().get(operationId);
@@ -609,6 +600,40 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
         } finally {
             recordToolCallEnd();
             emit();
+        }
+    }
+
+    /**
+     * The initialization gate as the endpoint consults it (BEFORE the permission
+     * gate, so a redirect never costs the user an Ask approval): with "Enforce
+     * project initialization" on, a project-bound dispatch whose project this
+     * instance has not seen initialized returns the redirect to
+     * {@code initialize_project}. Registry-global operations are exempt (the
+     * decision inside {@link ProjectInitializationOperations#isInitializationRequired});
+     * an unresolved window (no project) is never gated. A failure of the gate
+     * itself must never break the dispatch: it degrades to no gate.
+     */
+    @Override
+    public JsonNode initializationGate(String operationId, String projectKey) {
+        try {
+            if (projectKey == null) {
+                return null;
+            }
+            JIPipeDesktopProjectWindow window = findProjectWindow(projectKey);
+            if (window == null) {
+                return null;
+            }
+            AutomationOperation operation = JIPipe.getAutomation().getOperationRegistry().get(operationId);
+            if (ProjectInitializationOperations.isInitializationRequired(
+                    MCPApplicationSettings.getInstance().isEnforceProjectInitialization(),
+                    operation == null ? null : operation.getToolScope(),
+                    operationId, projectKey, initializedProjects)) {
+                return ProjectInitializationOperations.initializationRequiredResult(
+                        window.getProject().getMetadata().getName());
+            }
+            return null;
+        } catch (Exception e) {
+            return null;
         }
     }
 
