@@ -266,8 +266,13 @@ public class JIPipeDesktopTableEditor extends JIPipeDesktopWorkbenchPanel {
 
         // ImageJ import/export as a menu-only group (the established pattern of the cache
         // browser's and mask drawer's Import/Export menus): the collapsed menu button shows the
-        // first item's icon plus caret
-        JIPipeDesktopToolBar.Group importExport = toolBar.getOrCreateGroup("import-export", "Import/Export", Tier.SECONDARY, 2);
+        // first item's icon plus caret. Order 5 within SECONDARY: in a host toolbar that also
+        // carries the data viewer window's own Export menu (SECONDARY, order 2), the editor's
+        // groups are contributed after the window's, so order 2 (with its tie-break to the later
+        // insertion) landed the Import/Export menu directly next to the Export menu. Order 5
+        // trails the editor's own Select group, keeping the menu-only group at the end of the
+        // row in the standalone editor and separating it from the host's Export menu there
+        JIPipeDesktopToolBar.Group importExport = toolBar.getOrCreateGroup("import-export", "Import/Export", Tier.SECONDARY, 5);
         importExport.setMenuOnly(true);
         importExport.addAction(JIPipeDesktopToolBarAction.button("From ImageJ", "Imports a table from ImageJ",
                 JIPipe.RESOURCES.getIcon16("actions/document-import.png"), this::importTableFromImageJ));

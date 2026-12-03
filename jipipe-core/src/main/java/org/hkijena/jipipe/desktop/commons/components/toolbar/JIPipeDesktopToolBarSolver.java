@@ -45,16 +45,20 @@ public final class JIPipeDesktopToolBarSolver {
 
     /**
      * Computes the per-group states that fit the available width and returns the number of groups in the drawer.
-     * On an unrecoverable dead end (no group can be degraded further and the content still overflows) the method
-     * returns the simulated drawer count while {@code out} is reverted to the initial states (EXPANDED, or
+     * The measured group widths include one {@code interGroupSpacing} per shown group, folded in by the caller's
+     * measurement, but a row of k shown entries paints only k-1 gaps, so the fit check subtracts one spacing from
+     * the measured total (exact for k &gt;= 1, a no-op when nothing is shown on the row). On an unrecoverable dead
+     * end (no group can be degraded further and the content still overflows) the method returns the simulated
+     * drawer count while {@code out} is reverted to the initial states (EXPANDED, or
      * COLLAPSED_MENU for menu-only groups); consumers must re-measure to detect the unrecoverable overflow.
      *
-     * @param availableWidth the width the row may occupy
-     * @param groups         the groups in row order
-     * @param out            receives the state of every group; {@code out.length} must equal {@code groups.size()}
+     * @param availableWidth    the width the row may occupy
+     * @param groups            the groups in row order, each width carrying one folded-in inter-group spacing
+     * @param interGroupSpacing the design's inter-group spacing the measured widths fold in
+     * @param out               receives the state of every group; {@code out.length} must equal {@code groups.size()}
      * @return the number of groups placed in the drawer
      */
-    public static int solve(int availableWidth, List<DegradableGroup> groups, GroupState[] out) {
+    public static int solve(int availableWidth, List<DegradableGroup> groups, int interGroupSpacing, GroupState[] out) {
         for (int i = 0; i < out.length; i++) {
             out[i] = groups.get(i).menuOnly() ? GroupState.COLLAPSED_MENU : GroupState.EXPANDED;
         }
@@ -62,14 +66,23 @@ public final class JIPipeDesktopToolBarSolver {
         while (true) {
             int total = 0;
             int drawers = 0;
+            int shown = 0;
             for (int i = 0; i < groups.size(); i++) {
                 total += widthOf(groups.get(i), out[i]);
                 if (out[i] == GroupState.DRAWER) {
                     ++drawers;
+                } else {
+                    ++shown;
                 }
             }
             if (drawers > 0) {
                 total += chevronWidth();
+            }
+            // A row of k shown entries paints k-1 gaps: the measured total (k folded-in
+            // spacings) over-reserves exactly one spacing, so subtract it back. The row
+            // never ends with a trailing gap
+            if (shown > 0) {
+                total -= interGroupSpacing;
             }
             if (total <= availableWidth) {
                 return drawers;

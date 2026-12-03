@@ -72,6 +72,88 @@ public class JIPipeDesktopDataTableToolBarGroups {
     }
 
     /**
+     * Builds the {@code table} group (tier {@link Tier#TERTIARY}) of the result-analysis table
+     * UIs: Fit columns, Compact columns, the Enable previews toggle, and the preview size
+     * control, all in one row (these UIs host the selected-row form in their SOUTH area, so
+     * they have no bottom toolbar; the preview state controls stay in the row). The toggle
+     * reads and writes the generate-result-previews setting and runs the follow-up action;
+     * the size control edits the shared preview-size setting, the same as the extended data
+     * table UIs. The Data and Export groups are family-specific and are built by the callers.
+     *
+     * <p>
+     * This method is idempotent across a re-call on the same toolbar: when the group already
+     * holds exactly these four actions in order, nothing is added again, so a repeated build
+     * (e.g. a toolbar rebuild that re-runs the caller without clearing it) does not duplicate
+     * the actions. The installed actions keep the runnables of the first call: a re-call with
+     * different runnables does not rebind them (the opposite of {@link #buildExportMenu}, whose
+     * Javadoc carries the explicit re-call note because it does append the re-called items).
+     * The guard recognizes an already-populated toolbar by the tooltips it installs, so those
+     * tooltip texts must stay stable for the idempotency to keep working.
+     *
+     * @param toolBar           the toolbar that receives the group
+     * @param fitColumns        fits the table columns to their contents
+     * @param compactColumns    auto-sizes the columns to the default size
+     * @param afterPreviewToggle runs after the previews setting was toggled (e.g. reload the table)
+     */
+    public static void installResultTableGroups(JIPipeDesktopToolBar toolBar,
+                                                Runnable fitColumns, Runnable compactColumns,
+                                                Runnable afterPreviewToggle) {
+        JIPipeDesktopToolBar.Group table = toolBar.getOrCreateGroup("table", "Table", Tier.TERTIARY);
+        if (hasResultTableActions(table)) {
+            // The group was already built for this toolbar; a repeated build must not
+            // duplicate the actions
+            return;
+        }
+        table.addAction(JIPipeDesktopToolBarAction.button("Fit columns",
+                "Fits the table columns to their contents",
+                JIPipe.RESOURCES.getIcon16("actions/zoom-fit-width.png"), fitColumns));
+        table.addAction(JIPipeDesktopToolBarAction.button("Compact columns",
+                "Auto-size columns to the default size",
+                JIPipe.RESOURCES.getIcon16("actions/view-compact.png"), compactColumns));
+        table.addAction(JIPipeDesktopToolBarAction.toggle("Enable previews",
+                "Allows to toggle previews on and off",
+                JIPipe.RESOURCES.getIcon16("actions/zoom.png"),
+                JIPipeGeneralDataApplicationSettings.getInstance().isGenerateResultPreviews(),
+                toggle -> {
+                    JIPipeGeneralDataApplicationSettings.getInstance().setGenerateResultPreviews(toggle.isSelected());
+                    afterPreviewToggle.run();
+                }));
+        table.addAction(JIPipeDesktopToolBarAction.zoomControl(new JIPipeDesktopDataPreviewControlUI()));
+    }
+
+    /**
+     * Returns whether the group already holds exactly the result-analysis table actions in
+     * order (the idempotency marker of {@link #installResultTableGroups}): four actions whose
+     * components are the Fit columns and Compact columns buttons, the Enable previews toggle,
+     * and the preview size control, recognized by their tooltip and component type.
+     *
+     * @param table the table group
+     * @return true when the group is already built
+     */
+    private static boolean hasResultTableActions(JIPipeDesktopToolBar.Group table) {
+        List<JIPipeDesktopToolBar.Item> items = table.getItems();
+        if (items.size() != 4) {
+            return false;
+        }
+        Component fit = items.get(0).getFirstComponent();
+        Component compact = items.get(1).getFirstComponent();
+        Component previews = items.get(2).getFirstComponent();
+        Component size = items.get(3).getFirstComponent();
+        return "Fits the table columns to their contents".equals(tooltipOf(fit)) && fit instanceof JButton
+                && "Auto-size columns to the default size".equals(tooltipOf(compact)) && compact instanceof JButton
+                && "Allows to toggle previews on and off".equals(tooltipOf(previews)) && previews instanceof JToggleButton
+                && "Preview size".equals(tooltipOf(size)) && size instanceof JIPipeDesktopDataPreviewControlUI;
+    }
+
+    /**
+     * @param component the component (a Swing component, as the toolbar items here are)
+     * @return its tooltip text, or null when it has none or is not a Swing component
+     */
+    private static String tooltipOf(Component component) {
+        return component instanceof JComponent swingComponent ? swingComponent.getToolTipText() : null;
+    }
+
+    /**
      * Creates the bottom toolbar of the extended data table UIs: one row in the status bar
      * convention of the data viewer window (a plain row with the info label at the leading
      * edge and a flat control cluster at the trailing edge). The cluster holds the preview

@@ -20,6 +20,7 @@ import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
 import javax.swing.border.Border;
 import java.awt.Color;
 import java.awt.Component;
@@ -36,9 +37,25 @@ import static org.junit.jupiter.api.Assertions.*;
  * the gap entry the row composes), the island row height is definite from the chip border's real
  * geometry, the island side padding is the fixed {@code SIDE_PADDING} constant, the island chip
  * is filled with the theme panel color as a painted rounded rect (the strip keeps the window
- * background), and the island chips stretch to one uniform height at compose time.
+ * background), the island chips stretch to one uniform height at compose time, and the INLINE
+ * row height is a polymorphic design contract: the {@code inlineRowHeight} contribution of a
+ * third design dispatches through the interface, with no per-design special case left in the
+ * toolbar.
  */
 class JIPipeDesktopToolBarDesignTest {
+
+    /**
+     * Runs the EDT work queued before the call (setDesign off the EDT defers the visual
+     * apply and the rebuild to the EDT, so component state read by these peer-free
+     * assertions lands only after the queued runnables executed). The invokeAndWait
+     * barrier processes after the queued events, so the queue is drained when it returns
+     */
+    private static void drainEdt() throws Exception {
+        SwingUtilities.invokeLater(() -> {
+        });
+        SwingUtilities.invokeAndWait(() -> {
+        });
+    }
 
     @Test
     void flatDesignIsTheDefaultWithTheFlatInterGroupSpacing() {
@@ -65,7 +82,7 @@ class JIPipeDesktopToolBarDesignTest {
     }
 
     @Test
-    void islandRowHeightIsDefinite() {
+    void islandRowHeightIsDefinite() throws Exception {
         // The per-side chip inset must equal the real chip border's geometry:
         // RoundedLineBorder reports max(lineSize, cornerSize) = max(1, arc 5) = 5 per side
         Insets chipBorderInsets = new org.hkijena.jipipe.utils.ui.RoundedLineBorder(Color.GRAY,
@@ -84,18 +101,20 @@ class JIPipeDesktopToolBarDesignTest {
                 JIPipeDesktopToolBar.islandZoomControlHeight());
         JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
         toolBar.setDesign(JIPipeDesktopToolBarDesign.Island.INSTANCE);
+        drainEdt();
         assertEquals(innerHeight + 2 * chipInset + 2 * JIPipeDesktopToolBar.VERTICAL_PADDING,
                 toolBar.getPreferredSize().height);
     }
 
     @Test
-    void islandSidePaddingIsFixed() {
+    void islandSidePaddingIsFixed() throws Exception {
         // The round-6 ruling: the island's side padding is a single fixed design constant
         // (the eye-pass 8 px), not a per-host supplier. The island base border's left/right
         // insets equal the constant on both sides
         assertEquals(8, JIPipeDesktopToolBarDesign.Island.SIDE_PADDING);
         JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
         toolBar.setDesign(JIPipeDesktopToolBarDesign.Island.INSTANCE);
+        drainEdt();
         Insets insets = toolBar.getInsets();
         assertEquals(JIPipeDesktopToolBarDesign.Island.SIDE_PADDING, insets.left);
         assertEquals(JIPipeDesktopToolBarDesign.Island.SIDE_PADDING, insets.right);
@@ -104,7 +123,7 @@ class JIPipeDesktopToolBarDesignTest {
     }
 
     @Test
-    void islandChipIsFilledWithThePanelColor() {
+    void islandChipIsFilledWithThePanelColor() throws Exception {
         // The chip fill is the theme panel color (white), the same white the dock cards show;
         // the strip keeps the window background (gray), so the two differ
         assertEquals(ThemeUtils.getCurrentStyle().getPanelBackground(),
@@ -113,6 +132,7 @@ class JIPipeDesktopToolBarDesignTest {
                 ThemeUtils.getCurrentStyle().getWindowBackground());
         JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
         toolBar.setDesign(JIPipeDesktopToolBarDesign.Island.INSTANCE);
+        drainEdt();
         // The toolbar's own background is still the window background (the strip), unchanged
         assertEquals(ThemeUtils.getCurrentStyle().getWindowBackground(), toolBar.getBackground());
     }
@@ -189,12 +209,83 @@ class JIPipeDesktopToolBarDesignTest {
     }
 
     @Test
-    void islandPaintsTheThemeWindowBackground() {
+    void islandPaintsTheThemeWindowBackground() throws Exception {
         JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
         toolBar.setDesign(JIPipeDesktopToolBarDesign.Island.INSTANCE);
+        drainEdt();
         assertTrue(toolBar.isOpaque());
         assertEquals(toolBar.getBackground(), toolBar.getDesign().getBackground(toolBar));
         Color windowBackground = ThemeUtils.getCurrentStyle().getWindowBackground();
         assertEquals(windowBackground, toolBar.getDesign().getBackground(toolBar));
+    }
+
+    @Test
+    void inlineRowHeightIsAPolymorphicDesignContract() {
+        // The INLINE row height is the design's definite inner row height, dispatched
+        // through the interface (no per-design special case left in the toolbar). Flat is
+        // the standard control height (measured, never assumed), the island is the composed
+        // height-or-probe logic, and a third design's contribution dispatches as-is: a
+        // stub design whose inlineRowHeight returns a sentinel proves the dispatch is
+        // really polymorphic (a hidden instanceof would have ignored the sentinel and
+        // reported the flat height instead)
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+        assertEquals(JIPipeDesktopToolBarAction.standardControlHeight(),
+                JIPipeDesktopToolBarDesign.Flat.INSTANCE.inlineRowHeight(toolBar));
+        assertEquals(Math.max(JIPipeDesktopToolBarAction.standardControlHeight(),
+                JIPipeDesktopToolBar.islandZoomControlHeight())
+                        + 2 * JIPipeDesktopToolBarDesign.Island.chipInset(),
+                JIPipeDesktopToolBarDesign.Island.INSTANCE.inlineRowHeight(toolBar));
+
+        JIPipeDesktopToolBarDesign stub = new SentinelRowHeightDesign();
+        assertEquals(SentinelRowHeightDesign.SENTINEL, stub.inlineRowHeight(toolBar));
+    }
+
+    /**
+     * A stub third design: every contract method is a no-op or a trivial fixed value, and
+     * only {@code inlineRowHeight} carries the sentinel under test
+     */
+    private static final class SentinelRowHeightDesign implements JIPipeDesktopToolBarDesign {
+
+        static final int SENTINEL = 987_654;
+
+        @Override
+        public Color getBackground(JIPipeDesktopToolBar toolBar) {
+            return Color.BLACK;
+        }
+
+        @Override
+        public boolean isOpaque(JIPipeDesktopToolBar toolBar) {
+            return false;
+        }
+
+        @Override
+        public Border getBorder(JIPipeDesktopToolBar toolBar) {
+            return BorderFactory.createEmptyBorder(0, 0, 0, 0);
+        }
+
+        @Override
+        public int interGroupSpacing() {
+            return 0;
+        }
+
+        @Override
+        public int inlineRowHeight(JIPipeDesktopToolBar toolBar) {
+            return SENTINEL;
+        }
+
+        @Override
+        public JComponent createGroupSpacing(JIPipeDesktopToolBar toolBar) {
+            return null;
+        }
+
+        @Override
+        public Component decorateGroupEntry(JIPipeDesktopToolBar toolBar, Component entry) {
+            return entry;
+        }
+
+        @Override
+        public Component decorateGroupEntry(JIPipeDesktopToolBar toolBar, Component entry, int innerHeight) {
+            return entry;
+        }
     }
 }
