@@ -791,6 +791,14 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     /**
      * Lazily measures the standard control height once per JVM (thread-safe by class
      * initialization).
+     * <p>
+     * Shared once-per-JVM probe contract (work item #1428, item 4): the value is measured
+     * once per JVM under the look and feel live at first use; a later look and feel or theme
+     * switch does NOT re-measure it. A runtime switch that changes font metrics leaves a
+     * bounded row-height skew, caught by the by-eye pass. This is the accepted shared
+     * precedent of the two probes ({@link #standardControlHeight()} and
+     * {@link JIPipeDesktopToolBar#islandZoomControlHeight()}), kept as once-per-JVM
+     * statics with no invalidation machinery.
      */
     private static final class StandardHeightHolder {
         private static final int VALUE = measureStandardControlHeight();

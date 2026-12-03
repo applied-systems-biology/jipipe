@@ -188,6 +188,14 @@ public interface JIPipeDesktopToolBarDesign {
      * constant (round-6 ruling 1): a regular gap on both sides, not dock-derived.
      * <p>
      * All constants are convention and mockup values, never text-derived.
+     * <p>
+     * The island-in-PANEL chip-height contract (work item #1428, item 3): in the
+     * {@link JIPipeDesktopToolBar.Mode#PANEL} mode, every group entry is chipped in the wrap
+     * layout, and the chips share the height of the wrapped row they land in (one uniform
+     * height across all wrapped rows today), which matches the per-row uniform chip height
+     * of the island's INLINE contract (round-6 ruling 3). A host that needs per-row chip
+     * heights would need row grouping in the PANEL path; no host needs it today, and none is
+     * built speculatively.
      */
     class Island implements JIPipeDesktopToolBarDesign {
 

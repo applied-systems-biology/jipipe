@@ -365,7 +365,15 @@ public class JIPipeDesktopToolBar extends JPanel {
 
     /**
      * Measures the island zoom control's shed height once per JVM (thread-safe by class
-     * initialization), like {@link JIPipeDesktopToolBarAction}'s standard control height
+     * initialization), like {@link JIPipeDesktopToolBarAction}'s standard control height.
+     * <p>
+     * Shared once-per-JVM probe contract (work item #1428, item 4): the value is measured
+     * once per JVM under the look and feel live at first use; a later look and feel or theme
+     * switch does NOT re-measure it. A runtime switch that changes font metrics leaves a
+     * bounded row-height skew, caught by the by-eye pass. This is the accepted shared
+     * precedent of the two probes ({@link #islandZoomControlHeight()} and
+     * {@link JIPipeDesktopToolBarAction#standardControlHeight()}), kept as once-per-JVM
+     * statics with no invalidation machinery.
      */
     private static final class IslandZoomControlHeightHolder {
         private static final int VALUE = measureIslandZoomControlHeight();
@@ -410,7 +418,9 @@ public class JIPipeDesktopToolBar extends JPanel {
         if (mode == Mode.PANEL) {
             // Panel mode never runs the solver: every visible group is laid out left to
             // right (expanded, or as its collapsed menu button when menu-only), wrapping
-            // onto additional rows when the row is too narrow
+            // onto additional rows when the row is too narrow. The island design chips the
+            // entries in this mode as well; the island-in-PANEL chip-height contract is
+            // documented on JIPipeDesktopToolBarDesign.Island
             List<Group> visibleGroups = getVisibleGroups();
             // The wrap layout sizes every component at its preferred size, so the
             // separators are measured against the tallest group of the row instead of
