@@ -203,6 +203,19 @@ public class JIPipeHistoryEntry implements JIPipeHistoryJournalSnapshot {
     }
 
     /**
+     * Removes the given context from the member contexts. Called by the owning journal when a
+     * restore discards the entry for the acting context: the entry must not be re-added to the
+     * acting context's stacks by a later move of another member context (the membership and the
+     * stack presence must stay consistent). An entry whose member set becomes empty no longer
+     * belongs to any stack and leaves the journal (the Task-6 rule).
+     *
+     * @param context the context to remove
+     */
+    void removeMember(UUID context) {
+        memberContexts.remove(context);
+    }
+
+    /**
      * Restores this entry by asking the owning journal to go to it with the entry's own
      * attribution.
      *

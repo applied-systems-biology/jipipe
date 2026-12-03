@@ -249,9 +249,10 @@ public class JIPipeProjectJournalRestoreTest {
         int entryCount = journal.getSnapshots().size();
 
         // The failing chain: undo E2 (node2 removed, E2 on the redo side), then remove node1
-        // without a journal entry. Restoring to E1 walks the undo stack above E1 - empty now,
-        // so the chain is E1's own inverse, which re-adds node1: the presence check fails
-        // (node1 is not present anymore) and the whole restore refuses.
+        // without a journal entry. Restoring to E1 walks E1's undo-stack segment: E1 is the
+        // only entry left on A's undo stack (E2 moved to the redo side), so the chain is exactly
+        // E1's own inverse, which re-adds node1: the presence check fails (node1 is not present
+        // anymore) and the whole restore refuses.
         assertTrue(journal.undo(context), "E2 is undone: node2 is gone");
         assertEquals(1, project.getGraph().getGraphNodes().size());
         project.getGraph().removeNode(project.getGraph().getNodeByUUID(node1Uuid), false);
@@ -273,5 +274,93 @@ public class JIPipeProjectJournalRestoreTest {
         JIPipeHistoryEntry e2 = (JIPipeHistoryEntry) journal.getSnapshots().stream()
                 .filter(s -> "E2".equals(s.getName())).findFirst().orElseThrow();
         assertFalse(e2.isUndone(), "the entry is back on the undo side after the redo");
+    }
+
+    /**
+     * The crossing case: a cross-listed entry between the top and the target on the acting
+     * context's redo side. The redo-direction walk from the top crosses it to reach the target;
+     * after the restore the cross-listed entry is discarded for the acting context (the acting
+     * context is pruned from its member contexts, so a later move by the other member context
+     * can never re-add it there), the walked single-context entry above the target left the
+     * journal (zero remaining members), and the TARGET stays in the journal as a member of the
+     * acting context on its undo side (the re-applied target is never dropped), with its state
+     * reachable in the live graphs. The acting context's undo line stays linear: after the
+     * other context moves the discarded entry, the acting context's next undo is the target,
+     * not the discarded entry.
+     */
+    @Test
+    void restoreCrossingADiscardedCrossListedEntryKeepsTheTargetInTheJournal() {
+        JIPipeNodeInfo info = findInstantiableNodeInfoWithInputAndOutputSlot();
+        assumeTrue(info != null, "no instantiable node type with input and output slots found in this environment");
+        JIPipeProject project = new JIPipeProject();
+        JIPipeProjectCompartment compartmentA = project.addCompartment("A");
+        JIPipeProjectCompartment compartmentB = project.addCompartment("B");
+        UUID contextA = compartmentA.getProjectCompartmentUUID();
+        UUID contextB = compartmentB.getProjectCompartmentUUID();
+        JIPipeProjectHistoryJournal journal = (JIPipeProjectHistoryJournal) project.getHistoryJournal();
+
+        journal.snapshot("E1", "adds node1", contextA, null);
+        JIPipeGraphNode node1 = info.newInstance();
+        node1.setCustomName("Node1");
+        UUID node1Uuid = project.getGraph().insertNode(node1, contextA);
+        journal.snapshot("E2", "adds node2 and node2b", contextA, null);
+        JIPipeGraphNode node2 = info.newInstance();
+        node2.setCustomName("Node2");
+        UUID node2Uuid = project.getGraph().insertNode(node2, contextA);
+        JIPipeGraphNode node2b = info.newInstance();
+        node2b.setCustomName("Node2b");
+        UUID node2bUuid = project.getGraph().insertNode(node2b, contextB);
+        journal.snapshot("E3", "adds node3", contextA, null);
+        JIPipeGraphNode node3 = info.newInstance();
+        node3.setCustomName("Node3");
+        UUID node3Uuid = project.getGraph().insertNode(node3, contextA);
+        assertEquals(4, project.getGraph().getGraphNodes().size(),
+                "node1, node2, node2b (the cross-listed entry's B-side node), and node3");
+        JIPipeHistoryEntry e1 = (JIPipeHistoryEntry) journal.getSnapshots().get(0);
+        JIPipeHistoryEntry e2 = (JIPipeHistoryEntry) journal.getSnapshots().get(1);
+        JIPipeHistoryEntry e3 = (JIPipeHistoryEntry) journal.getSnapshots().get(2);
+        assertTrue(e2.getMemberContexts().contains(contextA) && e2.getMemberContexts().contains(contextB),
+                "E2 is cross-listed into A and B");
+
+        // Undo three times in A: E3, E2, E1 all undone. A's redo side holds E3 (bottom), E2,
+        // E1 (top); B's redo side holds E2. The target E3 is the oldest undone entry: the
+        // redo-direction walk from the top crosses the cross-listed E2.
+        assertTrue(journal.undo(contextA), "the first undo removes node3");
+        assertTrue(journal.undo(contextA), "the second undo removes node2 and node2b");
+        assertTrue(journal.undo(contextA), "the third undo removes node1");
+        assertEquals(0, project.getGraph().getGraphNodes().size());
+
+        assertTrue(journal.goToSnapshot(e3, contextA), "the restore to E3 crosses E2 and succeeds");
+        assertNull(journal.getRefusalReason(), "the successful restore leaves no refusal reason");
+        // The target's state is reachable: the live state is E3's after-state
+        assertEquals(4, project.getGraph().getGraphNodes().size(),
+                "the live state is E3's after-state (node1, node2, node2b, node3)");
+        assertEquals("Node3", project.getGraph().getNodeByUUID(node3Uuid).getName(), "node3 is back");
+        assertEquals("Node2b", project.getGraph().getNodeByUUID(node2bUuid).getName(), "node2b is back");
+        // The target keeps the acting context and its journal membership (never dropped)
+        assertTrue(journal.getSnapshots().stream().anyMatch(s -> s == e3),
+                "the target stays in the journal");
+        assertTrue(e3.getMemberContexts().contains(contextA), "the target keeps the acting context");
+        assertFalse(e3.isUndone(), "the re-applied target is not undone");
+        assertSame(e3, journal.getCurrentSnapshot(), "the current-position hint points at the target");
+        // The crossed cross-listed entry is discarded for the acting context: pruned from its
+        // members, living only in B's stacks
+        assertEquals(java.util.Set.of(contextB), e2.getMemberContexts(),
+                "the acting context is pruned from the discarded entry's members");
+        assertFalse(e2.isUndone(), "the crossed entry was forward-applied");
+        // The walked single-context entry above the target left the journal (zero members)
+        assertTrue(journal.getSnapshots().stream().noneMatch(s -> s == e1),
+                "the single-context entry above the target left the journal");
+        assertEquals("Restore to 'E3'", newestEntry(journal).getName(), "the restore entry is recorded");
+
+        // A later move by B does not resurrect the discarded entry into A's stacks: after
+        // undo(B), A's next undo is the target E3, not the discarded E2
+        assertTrue(journal.undo(contextB), "B undoes the crossed entry");
+        assertEquals(2, project.getGraph().getGraphNodes().size(),
+                "E2's inverse removed node2 (A) and node2b (B)");
+        assertTrue(journal.undo(contextA), "A's undo targets the target entry, not the discarded one");
+        assertNull(journal.getRefusalReason(), "A's undo succeeds (the discarded entry was not resurrected)");
+        assertEquals(1, project.getGraph().getGraphNodes().size(), "only node1 remains (E3's inverse)");
+        assertNotNull(project.getGraph().getNodeByUUID(node1Uuid), "node1 is untouched");
     }
 }

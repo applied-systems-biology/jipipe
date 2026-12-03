@@ -213,6 +213,8 @@ public class JIPipeProjectHistoryJournalScopingTest {
                 "the restore entry describes the jump");
         assertEquals(contextA, restoreEntry.getCompartment(), "the restore entry is attributed to contextA");
         assertSame(a1, journal.getCurrentSnapshot(), "the current-position hint points at the restored entry");
+        assertTrue(journal.getSnapshots().stream().anyMatch(s -> s == a1),
+                "the restored target stays in the journal (always re-added in the undo direction)");
         // The jumped-over A2 entry was discarded for this context: it left the journal (its only
         // member stack was A's) and its inverse was applied
         assertTrue(journal.getSnapshots().stream().noneMatch(s -> "A2".equals(s.getName())),

@@ -16,6 +16,7 @@ package org.hkijena.jipipe.api.history;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.history.diff.JIPipeGraphDiffer;
 import org.hkijena.jipipe.api.history.diff.JIPipeGraphElementChange;
+import org.hkijena.jipipe.api.history.diff.JIPipeGraphElementChange;
 import org.hkijena.jipipe.api.history.diff.JIPipeGraphState;
 import org.hkijena.jipipe.api.history.diff.JIPipeProjectDelta;
 import org.hkijena.jipipe.api.history.diff.JIPipeProjectState;
@@ -405,11 +406,17 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
     /**
      * The attributed path of the go-to (the design's "restore"): validates the chain from the
      * current state to the target's state by folding, records the restore entry (undone, on the
-     * acting context's redo side, delta = the jump's inverse), applies the chain as one bulk
-     * operation, and moves the chain entries (the entries above the target are discarded for
-     * the acting context; the target takes the restore entry's used-to-occupy position on the
-     * acting context's redo side in the undo direction, or moves to the undo side in the redo
-     * direction; cross-listed entries keep their other contexts' stacks).
+     * acting context's redo side, delta = the jump's inverse, freshly diffed and carrying no
+     * retained instances: a later re-add by the restore entry deserializes from the stored
+     * before-tree instead of re-registering a jump-time detached instance), applies the chain
+     * as one bulk operation, and moves the chain entries: the entries above the target are
+     * discarded for the acting context (out of its stacks AND out of its member contexts, so a
+     * later move by another member context can never re-add them there; cross-listed entries
+     * keep their other contexts' stacks, where they move to the side their undone flag
+     * indicates; an entry with no remaining member stack leaves the journal), and the target
+     * keeps the acting context and its stack position (the undo direction re-adds it directly
+     * below the restore entry, the redo direction moves the re-applied target to the acting
+     * undo side; the target is never dropped from the journal).
      *
      * @param target          the entry to restore
      * @param actingContext   the acting editing context
@@ -449,8 +456,21 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
         }
         // Record the restore entry FIRST: never pending, closed immediately, flagged undone on
         // the acting context's redo side. Its delta is the jump's inverse: redo re-applies it
-        // (toward the pre-restore state), undo inverts it (back to the restored state).
+        // (toward the pre-restore state), undo inverts it (back to the restored state). The
+        // delta is freshly diffed from the folded target state and the pre-restore capture (no
+        // change object is shared with the chain entries), and its changes carry NO retained
+        // instance: a later re-add by the restore entry deserializes from the stored before-tree
+        // instead of re-registering a jump-time detached instance (the then-live instance, if
+        // any, is force-set by the apply; the chain entries' own deltas keep their Task-5
+        // instance lifecycle). The trade-off: a restore-time removal does not preserve node
+        // identity across the restore entry's own redo.
         JIPipeProjectDelta restoreDelta = JIPipeGraphDiffer.diff(foldedTargetState, preRestoreCapture);
+        for (JIPipeGraphElementChange change : restoreDelta.getGraph().getNodeChanges()) {
+            change.setRetainedInstance(null);
+        }
+        for (JIPipeGraphElementChange change : restoreDelta.getCompartmentGraph().getNodeChanges()) {
+            change.setRetainedInstance(null);
+        }
         JIPipeHistoryEntry restoreEntry = new JIPipeHistoryEntry(this, LocalDateTime.now(),
                 "Restore to '" + target.getName() + "'",
                 "Restored the state of entry '" + target.getName() + "'",
@@ -470,41 +490,36 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
             applying = previousApplying;
         }
         // Move the chain entries. The entries above the target are discarded for the acting
-        // context (undoing the restore entry is the way back); cross-listed entries keep their
-        // other contexts' stacks, where they move to the side their undone flag indicates. The
-        // target takes the acting-context stack position the restore entry used to occupy (the
-        // redo side, directly below the restore entry) in the undo direction, or moves to the
-        // undo side its re-applied state indicates in the redo direction.
+        // context: out of its stacks AND out of its member contexts (a later move by another
+        // member context must never re-add a discarded entry to the acting context's stacks),
+        // while cross-listed entries move to the side their undone flag indicates in their
+        // other contexts' stacks; an entry with no remaining member stack leaves the journal.
+        // The target keeps the acting context in every direction where the walk took it from
+        // the acting context's stacks (always the case: the dispatch found it there): the undo
+        // direction re-adds it directly below the restore entry (the position the restore entry
+        // used to occupy), the redo direction moves the re-applied target to the acting undo
+        // side. The target is never dropped from the journal.
         for (JIPipeHistoryEntry entry : chain) {
-            entry.setUndone(undoDirection);
-            undoStack.remove(entry);
-            redoStack.remove(entry);
             boolean isTarget = entry == target;
-            for (UUID member : entry.getMemberContexts()) {
-                if (Objects.equals(member, actingContext)) {
-                    continue;
-                }
-                List<JIPipeHistoryEntry> memberUndoStack = undoStacks.get(member);
-                if (memberUndoStack != null) {
-                    memberUndoStack.remove(entry);
-                }
-                List<JIPipeHistoryEntry> memberRedoStack = redoStacks.get(member);
-                if (memberRedoStack != null) {
-                    memberRedoStack.remove(entry);
-                }
-                stackOf(entry.isUndone() ? redoStacks : undoStacks, member).add(entry);
-            }
+            entry.setUndone(undoDirection);
             if (isTarget) {
-                List<JIPipeHistoryEntry> targetStack = stackOf(entry.isUndone() ? redoStacks : undoStacks, actingContext);
+                moveEntryBetweenStacks(entry);
                 if (entry.isUndone()) {
                     // Take the restore entry's used-to-occupy position: directly below it
-                    targetStack.add(targetStack.indexOf(restoreEntry), entry);
-                } else {
-                    targetStack.add(entry);
+                    List<JIPipeHistoryEntry> actingRedoStack = stackOf(redoStacks, actingContext);
+                    actingRedoStack.remove(entry);
+                    actingRedoStack.add(actingRedoStack.indexOf(restoreEntry), entry);
                 }
-            } else if (!stillInAnyMemberStack(entry, null)) {
-                // The entry's only member stack was the acting context's: it leaves the journal
-                entries.remove(entry);
+            } else {
+                // Discarded for the acting context: out of its stacks and out of its members
+                undoStack.remove(entry);
+                redoStack.remove(entry);
+                entry.removeMember(actingContext);
+                moveEntryBetweenStacks(entry);
+                if (!stillInAnyMemberStack(entry, null)) {
+                    // No member stack holds the entry anymore: it leaves the journal
+                    entries.remove(entry);
+                }
             }
         }
         currentSnapshot = target;
