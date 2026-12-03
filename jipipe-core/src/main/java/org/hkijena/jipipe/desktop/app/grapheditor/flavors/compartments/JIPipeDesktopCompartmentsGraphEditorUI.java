@@ -15,6 +15,7 @@ package org.hkijena.jipipe.desktop.app.grapheditor.flavors.compartments;
 
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
+import org.hkijena.jipipe.api.history.JIPipeProjectHistoryJournal;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.settings.JIPipeSettingKey;
@@ -167,6 +168,16 @@ public class JIPipeDesktopCompartmentsGraphEditorUI extends JIPipeDesktopGraphEd
     }
 
     /**
+     * @return the session-scope compartments sentinel: this editor's journal actions and entries
+     * belong to the compartments editing context, not to a displayed compartment (there is none:
+     * the editor displays the compartment graph itself, whose nodes carry no membership)
+     */
+    @Override
+    public UUID getEditingContext() {
+        return JIPipeProjectHistoryJournal.COMPARTMENTS_CONTEXT;
+    }
+
+    /**
      * @return the AI assistant panel, or null when AI was disabled at build
      * time
      */
@@ -188,7 +199,7 @@ public class JIPipeDesktopCompartmentsGraphEditorUI extends JIPipeDesktopGraphEd
                 JIPipe.RESOURCES.getIcon24("actions/edit-undo-history.png"),
                 JIPipeDesktopDockPanel.PanelLocation.TopLeft,
                 false,
-                0, new JIPipeDesktopHistoryJournalUI(getHistoryJournal()));
+                0, new JIPipeDesktopHistoryJournalUI(getHistoryJournal(), () -> JIPipeProjectHistoryJournal.COMPARTMENTS_CONTEXT));
         getDockPanel().addDockPanel(JIPipeDesktopGraphEditorUI.DOCK_LOG,
                 "Log",
                 JIPipe.RESOURCES.getIcon24("actions/rabbitvcs-show_log.png"),

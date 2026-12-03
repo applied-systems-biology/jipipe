@@ -714,13 +714,13 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
     private void initializeCommonToolbar() {
         if (getHistoryJournal() != null) {
             JButton undoButton = new JButton(JIPipe.RESOURCES.getIcon16("actions/undo.png"));
-            undoButton.setToolTipText("<html>Undo<br><i>Ctrl-Z</i></html>");
+            undoButton.setToolTipText(TooltipUtils.createTooltipWithShortcutText("Undo", null, shortcutVariantsText(JIPipeShortcutActions.EDITOR_UNDO.id())));
             UIUtils.makeButtonFlatWithSize(undoButton, 32, 3);
             undoButton.addActionListener(e -> undo());
             toolBar.add(undoButton);
 
             JButton redoButton = new JButton(JIPipe.RESOURCES.getIcon16("actions/edit-redo.png"));
-            redoButton.setToolTipText("<html>Redo<br><i>Ctrl-Shift-Z</i></html>");
+            redoButton.setToolTipText(TooltipUtils.createTooltipWithShortcutText("Redo", null, shortcutVariantsText(JIPipeShortcutActions.EDITOR_REDO.id())));
             UIUtils.makeButtonFlatWithSize(redoButton, 32, 3);
             redoButton.addActionListener(e -> redo());
             toolBar.add(redoButton);
@@ -775,7 +775,7 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
             JMenuItem autoLayoutItem = new JMenuItem("Auto-layout all nodes", JIPipe.RESOURCES.getIcon16("actions/distribute-unclump.png"));
             autoLayoutItem.addActionListener(e -> {
                 if (getHistoryJournal() != null) {
-                    getHistoryJournal().snapshot("Auto-layout", "Apply auto-layout", getCompartment(), JIPipe.RESOURCES.getIcon16("actions/distribute-unclump.png"));
+                    getHistoryJournal().snapshot("Auto-layout", "Apply auto-layout", getEditingContext(), JIPipe.RESOURCES.getIcon16("actions/distribute-unclump.png"));
                 }
                 canvasUI.autoLayoutAll();
             });
@@ -1276,10 +1276,15 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
         if (getHistoryJournal() != null) {
             int scrollX = scrollPane.getHorizontalScrollBar().getValue();
             int scrollY = scrollPane.getVerticalScrollBar().getValue();
-            if (getHistoryJournal().redo(getCompartment())) {
+            if (getHistoryJournal().redo(getEditingContext())) {
                 getDesktopWorkbench().sendStatusBarText("Redo successful");
             } else {
-                getDesktopWorkbench().sendStatusBarText("Redo unsuccessful");
+                String refusalReason = getHistoryJournal().getRefusalReason();
+                if (refusalReason != null) {
+                    getDesktopWorkbench().sendStatusBarText("Redo refused: " + refusalReason);
+                } else {
+                    getDesktopWorkbench().sendStatusBarText("Redo unsuccessful");
+                }
             }
             SwingUtilities.invokeLater(() -> {
                 scrollPane.getHorizontalScrollBar().setValue(scrollX);
@@ -1292,10 +1297,15 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
         if (getHistoryJournal() != null) {
             int scrollX = scrollPane.getHorizontalScrollBar().getValue();
             int scrollY = scrollPane.getVerticalScrollBar().getValue();
-            if (getHistoryJournal().undo(getCompartment())) {
+            if (getHistoryJournal().undo(getEditingContext())) {
                 getDesktopWorkbench().sendStatusBarText("Undo successful");
             } else {
-                getDesktopWorkbench().sendStatusBarText("Undo unsuccessful");
+                String refusalReason = getHistoryJournal().getRefusalReason();
+                if (refusalReason != null) {
+                    getDesktopWorkbench().sendStatusBarText("Undo refused: " + refusalReason);
+                } else {
+                    getDesktopWorkbench().sendStatusBarText("Undo unsuccessful");
+                }
             }
             SwingUtilities.invokeLater(() -> {
                 scrollPane.getHorizontalScrollBar().setValue(scrollX);
@@ -1491,6 +1501,21 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
      */
     public UUID getCompartment() {
         return canvasUI.getCompartmentUUID();
+    }
+
+    /**
+     * @return The editing context that this editor's journal actions (undo, redo, auto-layout,
+     * and the entries it writes) act on. Defaults to the displayed compartment. The compartments
+     * editor overrides this with the session-scope compartments sentinel: it displays no
+     * compartment, and a null context would refuse every undo and leave every written entry
+     * unattributed. This is deliberately a separate accessor and not an override of
+     * {@link #getCompartment()}: the displayed compartment is also used as a graph membership
+     * argument (for example when the node browser or a canvas note tool inserts a node) and as a
+     * per-compartment UI key, and writing the session-scope sentinel there would leak it into
+     * the project.
+     */
+    public UUID getEditingContext() {
+        return getCompartment();
     }
 
     public Set<JIPipeNodeInfo> getAddableAlgorithms() {

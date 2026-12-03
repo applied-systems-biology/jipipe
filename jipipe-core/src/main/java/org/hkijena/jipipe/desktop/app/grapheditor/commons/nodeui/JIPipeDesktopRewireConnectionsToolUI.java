@@ -100,6 +100,11 @@ public class JIPipeDesktopRewireConnectionsToolUI extends JDialog {
             JIPipeDesktopDialogs.message(this, "No alternative selected", "Please select an alternative target from the list.");
             return;
         }
+        // The entry's editing context (the displayed compartment, or the compartments editor's
+        // sentinel): used only for the journal attribution and the failure rollback, never for
+        // the visibility filters below, which keep the displayed compartment
+        UUID journalContext = graphCanvasUI.getGraphEditorUI() != null
+                ? graphCanvasUI.getGraphEditorUI().getEditingContext() : compartment;
 
         JIPipeGraph graph = currentSlot.getNode().getParentGraph();
         JIPipeGraph copyGraph = new JIPipeGraph(graph);
@@ -138,7 +143,7 @@ public class JIPipeDesktopRewireConnectionsToolUI extends JDialog {
         if (graphCanvasUI.getHistoryJournal() != null) {
             graphCanvasUI.getHistoryJournal().snapshot("Rewire connection(s)",
                     "Rewire connections of " + currentSlot.getDisplayName() + " to " + selectedAlternative.getDisplayName(),
-                    compartment,
+                    journalContext,
                     JIPipe.RESOURCES.getIcon16("actions/go-jump.png"));
         }
 
@@ -166,7 +171,7 @@ public class JIPipeDesktopRewireConnectionsToolUI extends JDialog {
             e.printStackTrace();
             JIPipeDesktopDialogs.message(this, "Rewire not possible", "The rewire operation failed at phase 2. Please report this to the developer. JIPipe will attempt to undo the changes.");
             if (graphCanvasUI.getHistoryJournal() != null) {
-                graphCanvasUI.getHistoryJournal().undo(compartment);
+                graphCanvasUI.getHistoryJournal().undo(journalContext);
             }
         }
 

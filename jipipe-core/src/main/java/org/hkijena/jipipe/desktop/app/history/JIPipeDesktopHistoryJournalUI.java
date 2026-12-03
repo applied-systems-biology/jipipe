@@ -20,13 +20,27 @@ import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 
 import javax.swing.*;
 import java.awt.*;
+import java.util.UUID;
+import java.util.function.Supplier;
 
 public class JIPipeDesktopHistoryJournalUI extends JPanel implements JIPipeHistoryJournal.HistoryChangedEventListener {
     private final JIPipeHistoryJournal historyJournal;
+    private final Supplier<UUID> contextSupplier;
     private JList<JIPipeHistoryJournalSnapshot> snapshotJList;
 
-    public JIPipeDesktopHistoryJournalUI(JIPipeHistoryJournal historyJournal) {
+    /**
+     * Creates a history dock that acts on the editing context provided by the supplier.
+     * All undo, redo, go-to, and snapshot actions are scoped to that context: the dock
+     * does not silently change the state of other editing contexts.
+     *
+     * @param historyJournal  the journal
+     * @param contextSupplier provides the editing context (a compartment UUID or a sentinel context such as
+     *                        {@link org.hkijena.jipipe.api.history.JIPipeProjectHistoryJournal#COMPARTMENTS_CONTEXT});
+     *                        a null context is passed to the journal as-is, which fails closed
+     */
+    public JIPipeDesktopHistoryJournalUI(JIPipeHistoryJournal historyJournal, Supplier<UUID> contextSupplier) {
         this.historyJournal = historyJournal;
+        this.contextSupplier = contextSupplier;
         initialize();
         reloadList();
         historyJournal.getHistoryChangedEventEmitter().subscribeWeak(this);
@@ -42,18 +56,18 @@ public class JIPipeDesktopHistoryJournalUI extends JPanel implements JIPipeHisto
         toolBar.setFloatable(false);
 
         JButton undoButton = new JButton("Undo", JIPipe.RESOURCES.getIcon16("actions/edit-undo.png"));
-        undoButton.addActionListener(e -> getHistoryJournal().undo(null));
+        undoButton.addActionListener(e -> getHistoryJournal().undo(contextSupplier.get()));
         toolBar.add(undoButton);
 
         JButton redoButton = new JButton("Redo", JIPipe.RESOURCES.getIcon16("actions/edit-redo.png"));
-        redoButton.addActionListener(e -> getHistoryJournal().redo(null));
+        redoButton.addActionListener(e -> getHistoryJournal().redo(contextSupplier.get()));
         toolBar.add(redoButton);
 
         JButton selectButton = new JButton("Go to", JIPipe.RESOURCES.getIcon16("actions/go-jump.png"));
         selectButton.addActionListener(e -> {
             JIPipeHistoryJournalSnapshot snapshot = snapshotJList.getSelectedValue();
             if (snapshot != null && !(snapshot instanceof JIPipeDesktopCurrentStateSnapshot)) {
-                getHistoryJournal().goToSnapshot(snapshot, null);
+                getHistoryJournal().goToSnapshot(snapshot, contextSupplier.get());
             }
         });
         toolBar.add(selectButton);
@@ -80,7 +94,7 @@ public class JIPipeDesktopHistoryJournalUI extends JPanel implements JIPipeHisto
     }
 
     private void createSnapshot() {
-        historyJournal.snapshot("Manual snapshot", "Created via the Journal interface", null, JIPipe.RESOURCES.getIcon16("actions/filesave.png"));
+        historyJournal.snapshot("Manual snapshot", "Created via the Journal interface", contextSupplier.get(), JIPipe.RESOURCES.getIcon16("actions/filesave.png"));
     }
 
     public void reloadList() {

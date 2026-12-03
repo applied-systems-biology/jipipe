@@ -54,7 +54,7 @@ public class CropViewGraphEditorTool implements JIPipeDesktopActionGraphEditorTo
         if (graphEditor.getHistoryJournal() != null) {
             graphEditor.getHistoryJournal().snapshot("Center view to nodes",
                     "Apply center view to nodes",
-                    graphEditor.getCompartment(),
+                    graphEditor.getEditingContext(),
                     JIPipe.RESOURCES.getIcon16("actions/view-restore.png"));
         }
         graphEditor.getCanvasUI().crop(true);

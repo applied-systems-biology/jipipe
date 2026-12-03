@@ -763,7 +763,6 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
 
         // Background processes
         JIPipeDesktopRunnableBackgroundQueuesIndicator backgroundQueuesIndicator = new JIPipeDesktopRunnableBackgroundQueuesIndicator();
-        backgroundQueuesIndicator.addQueue(project.getSnapshotQueue(), JIPipe.RESOURCES.getIcon16Inverted("actions/clock-rotate-left.png"));
         backgroundQueuesIndicator.addQueue(JIPipe.getInstance().getProjectBackup().getQueue(), JIPipe.RESOURCES.getIcon16Inverted("actions/document-save-all.png"));
         backgroundQueuesIndicator.addQueue(JIPipeThumbnailGenerationQueue.getInstance().getRunnerQueue(), JIPipe.RESOURCES.getIcon16Inverted("actions/document-preview.png"));
         backgroundQueuesIndicator.addQueue(nodeDatabase.getQueue(), JIPipe.RESOURCES.getIcon16Inverted("actions/search.png"));

@@ -229,7 +229,10 @@ public class RewireGraphEditorTool implements JIPipeDesktopToggleableGraphEditor
         }
         JIPipeDesktopGraphCanvasUI graphCanvasUI = graphEditorUI.getCanvasUI();
         JIPipeDataSlot currentSlot = currentRewireDragSource.getSlot();
-        UUID compartment = graphEditorUI.getCompartment();
+        // The entry's editing context (the displayed compartment, or the compartments editor's
+        // sentinel): used only for the journal attribution and the failure rollback, never for
+        // graph memberships or visibility filters
+        UUID compartment = graphEditorUI.getEditingContext();
         Set<JIPipeDataSlot> enabledConnections;
 
         if (currentSlot.isInput()) {
