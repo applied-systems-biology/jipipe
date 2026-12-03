@@ -507,16 +507,19 @@ public class JIPipeGraphDifferApplyTest {
                 "the visibility set is restored after re-insertion");
     }
 
+    /**
+     * The project's compartment maintenance (the rebuild) runs on a membership-change apply but
+     * NOT on a content-only apply. The out-of-sync map (a directly-inserted, maintenance-deferred
+     * stray compartment) is the observable: a content-only delta leaves it alone, a
+     * membership-change delta re-syncs it.
+     */
     @Test
-    void applyToProjectAlwaysRunsTheCompartmentMaintenanceRebuild() {
+    void maintenanceRebuildRunsForMembershipChanges() {
         Fixture f = fixtureWithTwoNodes();
         JIPipeProject project = f.project;
 
-        // Put the project into a state where the compartments map is out of sync with the
-        // compartment graph: a compartment node is inserted directly, bypassing the
-        // project's registration. The insertion runs with maintenance deferred so the
-        // compartment-graph change listener does not auto-register it. The compartment
-        // graph holds it, but the project's map does not
+        // A compartment node inserted directly, with maintenance deferred, so the compartment
+        // graph holds it but the project's registered map does not (out of sync)
         JIPipeProjectCompartment stray = JIPipe.createNode("jipipe:project-compartment");
         stray.setCustomName("Stray");
         project.runWithDeferredCompartmentMaintenance(
@@ -527,21 +530,80 @@ public class JIPipeGraphDifferApplyTest {
         assertFalse(project.getCompartments().containsKey(strayUuid),
                 "precondition: the directly-inserted compartment is not in the project's map");
 
-        // A content-only project-graph delta (a rename) touches no compartment, so under the
-        // old wrap condition no maintenance would run. Under the ruling, applyToProject
-        // always rebuilds, which re-syncs the map with the compartment graph
+        // A content-only project-graph delta (a rename) touches no compartment: no rebuild
+        // runs, so the out-of-sync map is left alone
         JIPipeGraphState before = JIPipeGraphState.capture(project.getGraph());
         f.a1.setCustomName("A1-renamed");
-        JIPipeGraphState after = JIPipeGraphState.capture(project.getGraph());
-        JIPipeGraphDelta graphDelta = JIPipeGraphDiffer.diff(before, after);
-        assertEquals(1, graphDelta.getNodeChanges().size(), "the rename is the only change");
-        assertTrue(graphDelta.getEdgeChanges().isEmpty(), "the rename has no edge change");
-        JIPipeProjectDelta delta = new JIPipeProjectDelta(
-                graphDelta, new JIPipeGraphDelta(List.of(), List.of()));
+        JIPipeGraphDelta contentDelta = JIPipeGraphDiffer.diff(before, JIPipeGraphState.capture(project.getGraph()));
+        assertEquals(1, contentDelta.getNodeChanges().size(), "the rename is the only change");
+        assertTrue(contentDelta.getEdgeChanges().isEmpty(), "the rename has no edge change");
+        JIPipeGraphDiffer.applyToProject(project,
+                new JIPipeProjectDelta(contentDelta, new JIPipeGraphDelta(List.of(), List.of())), true);
+        assertFalse(project.getCompartments().containsKey(strayUuid),
+                "a content-only apply does not run the rebuild: the stray stays unregistered");
 
-        JIPipeGraphDiffer.applyToProject(project, delta, true);
-
+        // A membership-change delta (move a1 from compartment A into B) DOES run the rebuild,
+        // which re-syncs the map with the compartment graph and registers the stray
+        JIPipeGraphState beforeMove = JIPipeGraphState.capture(project.getGraph());
+        project.getGraph().moveNodeToCompartment(f.a1Uuid, f.contextB);
+        JIPipeGraphDelta moveDelta = JIPipeGraphDiffer.diff(beforeMove, JIPipeGraphState.capture(project.getGraph()));
+        assertEquals(1, moveDelta.getNodeChanges().size(), "the move is the only change");
+        JIPipeGraphDiffer.applyToProject(project,
+                new JIPipeProjectDelta(moveDelta, new JIPipeGraphDelta(List.of(), List.of())), true);
         assertTrue(project.getCompartments().containsKey(strayUuid),
-                "the rebuild ran: the directly-inserted compartment is now registered in the map");
+                "the membership-change apply runs the rebuild: the stray is now registered in the map");
+    }
+
+    /**
+     * A direct cross-compartment edge between two regular nodes survives an edge-only apply:
+     * an edge-only delta does not run the compartment rebuild (which would disconnect the edge,
+     * because its source node is not {@code isVisibleIn} the target's compartment), so the
+     * restored cross edge is still present afterwards.
+     */
+    @Test
+    void crossCompartmentEdgeSurvivesAnApply() {
+        Fixture f = fixtureWithTwoNodes();
+        JIPipeProject project = f.project;
+        JIPipeGraph graph = project.getGraph();
+        JIPipeNodeInfo info = findConnectableNodeInfos().get(0);
+
+        JIPipeGraphNode b1 = info.newInstance();
+        b1.setCustomName("B1");
+        UUID b1Uuid = graph.insertNode(b1, f.contextB);
+
+        // A direct cross-compartment edge between two regular nodes: a1 (in A) to b1 (in B)
+        JIPipeDataSlot a1Out = null;
+        JIPipeDataSlot b1In = null;
+        for (JIPipeOutputDataSlot out : f.a1.getOutputSlots()) {
+            for (JIPipeInputDataSlot in : b1.getInputSlots()) {
+                if (graph.canConnectFast(out, in, true)) {
+                    graph.connect(out, in);
+                    a1Out = out;
+                    b1In = in;
+                    break;
+                }
+            }
+            if (a1Out != null) {
+                break;
+            }
+        }
+        assertNotNull(a1Out, "a compatible slot pair was connected across the compartments");
+        JIPipeProjectState withEdge = JIPipeProjectState.capture(project);
+        assertEquals(1, withEdge.getGraph().getEdgeStates().size(), "the cross edge is the only edge captured");
+
+        // Disconnect the edge and re-create it by applying the inverse of the edge-only delta
+        graph.disconnect(a1Out, b1In, false);
+        JIPipeProjectState withoutEdge = JIPipeProjectState.capture(project);
+        JIPipeProjectDelta delta = JIPipeGraphDiffer.diff(withEdge, withoutEdge);
+        assertTrue(delta.getGraph().getNodeChanges().isEmpty(), "an edge-only delta changes no node");
+        assertEquals(1, delta.getGraph().getEdgeChanges().size(), "the disconnect is the only edge change");
+        assertEquals(JIPipeGraphElementChange.Type.Removed, delta.getGraph().getEdgeChanges().get(0).getType());
+
+        JIPipeGraphDiffer.applyToProject(project, delta, false);
+
+        assertEquals(1, project.getGraph().getSlotEdges().stream()
+                .filter(e -> e.getKey().getNode().getUUIDInParentGraph().equals(f.a1Uuid)
+                        && e.getValue().getNode().getUUIDInParentGraph().equals(b1Uuid))
+                .count(), "the cross-compartment edge survived the apply (no rebuild ran)");
     }
 }

@@ -525,17 +525,24 @@ public final class JIPipeGraphDiffer {
      * reference a compartment the live compartment graph holds. A delta that holds no change
      * in either graph is a no-op and touches nothing.
      * <p>
-     * Every non-empty apply runs inside {@link JIPipeProject#runWithDeferredCompartmentMaintenance(Runnable)}
-     * and calls {@link JIPipeProject#rebuildCompartmentsFromGraph()} afterwards. Deferring
-     * means the compartment visibility reaction never evaluates the intermediate state where
-     * one graph is already applied and the other is not, and the rebuild re-syncs the
-     * project's compartment caches (the registered compartment list and each compartment's
-     * output-node map) with the compartment graph. The rebuild is idempotent for a state whose
-     * maintenance is already consistent, and the delta targets are historical live states, so
-     * the cost is interactive-scale; correctness beats the micro-optimization of skipping the
-     * cycle when no compartment is touched, because a content-only project-graph change (for
-     * example a compartment output node's exported-slot configuration) would otherwise leave
-     * the output-node caches stale.
+     * The apply is wrapped in {@link JIPipeProject#runWithDeferredCompartmentMaintenance(Runnable)}
+     * and followed by {@link JIPipeProject#rebuildCompartmentsFromGraph()} ONLY when the
+     * compartment-graph delta is non-empty OR a node's membership changed (see
+     * {@link #nodeCompartmentChanges(JIPipeGraphDelta)}). Deferring means the compartment
+     * visibility reaction never evaluates the intermediate state where one graph is already
+     * applied and the other is not, and the rebuild re-syncs the project's compartment caches
+     * (the registered compartment list and each compartment's output-node map) with the
+     * compartment graph.
+     * <p>
+     * A content-only or edge-only project-graph change does NOT trigger the rebuild. The
+     * rebuild runs the full compartment maintenance ({@code updateCompartmentVisibility}),
+     * which disconnects every edge whose source node is not {@code isVisibleIn} the target's
+     * compartment. A graph state may legitimately hold such an edge: a direct cross-compartment
+     * edge between two regular nodes has an empty visibility set on its source, so the rebuild
+     * would destroy the very cross edge the apply just restored. Rebuilding on every apply
+     * therefore must be avoided; the accepted cost is that a compartment output node's
+     * exported-slot parameter change reaches {@code updateCompartmentOutputs} only at the next
+     * maintenance trigger (the wave-A pattern).
      *
      * @param project the project to apply the delta to
      * @param delta   the delta to apply
@@ -546,11 +553,39 @@ public final class JIPipeGraphDiffer {
         if (delta.isEmpty()) {
             return;
         }
-        project.runWithDeferredCompartmentMaintenance(() -> {
-            applyToGraph(project.getCompartmentGraph(), delta.getCompartmentGraph(), forward);
+        boolean compartmentChanges = !delta.getCompartmentGraph().isEmpty();
+        boolean nodeCompartmentChanges = nodeCompartmentChanges(delta.getGraph());
+        if (compartmentChanges || nodeCompartmentChanges) {
+            project.runWithDeferredCompartmentMaintenance(() -> {
+                applyToGraph(project.getCompartmentGraph(), delta.getCompartmentGraph(), forward);
+                applyToGraph(project.getGraph(), delta.getGraph(), forward);
+            });
+            project.rebuildCompartmentsFromGraph();
+        } else {
             applyToGraph(project.getGraph(), delta.getGraph(), forward);
-        });
-        project.rebuildCompartmentsFromGraph();
+        }
+    }
+
+    /**
+     * True if the project-graph delta changes the COMPARTMENT MEMBERSHIP of a node: a
+     * {@code Changed} node whose stored trees differ in the {@code jipipe:graph-compartment}
+     * field (a move between compartments). An {@code Added} or {@code Removed} node is NOT a
+     * membership change here: it appears or disappears (its stored compartment field is
+     * constant on the side that exists), and its insert/remove does not alter the
+     * compartment-graph structure the project's caches describe. This distinction is
+     * load-bearing: classifying a node add/remove as a membership change would make
+     * {@link #applyToProject} run the compartment rebuild, whose visibility pass disconnects
+     * the cross-compartment edge the apply just restored. Used by {@link #applyToProject} to
+     * decide whether the project's compartment maintenance must run after the apply.
+     */
+    private static boolean nodeCompartmentChanges(JIPipeGraphDelta delta) {
+        for (JIPipeGraphElementChange change : delta.getNodeChanges()) {
+            if (change.getType() == JIPipeGraphElementChange.Type.Changed
+                    && !Objects.equals(storedCompartmentOf(change.getBefore()), storedCompartmentOf(change.getAfter()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
