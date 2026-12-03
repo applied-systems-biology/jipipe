@@ -215,10 +215,20 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     // --- Footer ---
     private final SpinnerIcon footerSpinner;
     private final JLabel footerStateLabel = new JLabel();
-    private final JLabel footerStatusLabel = new JLabel("Ready ...");
-    private final JLabel footerRecordsLabel = new JLabel();
-    private final JLabel footerFileLabel = new JLabel();
+    /**
+     * The single footer info line: the status narration, the record count, and the data file
+     * joined into one label that gives way (ellipsis) when the footer is too narrow. Owner
+     * report 2026-12-04 (work item 1432): three separate labels overlapped on narrow windows
+     * because a BorderLayout side always takes its preferred width.
+     */
+    private final JLabel footerInfoLabel = new EllipsizingLabel();
     private final JPanel footerButtons = UIUtils.boxHorizontal();
+
+    // The info segments of footerInfoLabel; recomposeFooterInfo() joins them
+    private String footerStatusText = "Ready ...";
+    private String footerRecordsText = "";
+    private String footerFileText;
+    private String footerFileTooltipText;
 
     // --- Store state (batch listeners run on the store's writer thread; the EDT consumes) ---
     private final Object storeLock = new Object();
@@ -441,14 +451,17 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         setBackground(style.getPanelBackground());
 
         // Header: one adaptive toolbar row (the #1400 dynamic toolbar). Groups degrade in tier
-        // order when the row is too narrow: the display mode and the export menu collapse into
-        // labelled menus, then the record and filter groups, and the view switches last (they
-        // never reach the drawer). Owner report 2026-12-03: the fixed BorderLayout header
-        // clipped its right half on narrow windows.
+        // order when the row is too narrow: the view switches fold first (the widest and least
+        // glanceable controls; they mirror as checkable rows of the collapsed menu or the
+        // drawer), then the display mode and the export menu collapse into labelled menus, and
+        // the record and filter groups last. Owner report 2026-12-03: the fixed BorderLayout
+        // header clipped its right half on narrow windows. Owner report 2026-12-04: the view
+        // switches must not sit in the anchor tier - they were always on the row and clipped
+        // everything else on narrow windows.
         headerToolBar.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createEmptyBorder(2, 12, 2, 12),
                 BorderFactory.createMatteBorder(0, 0, 1, 0, style.getBorderColor())));
-        JIPipeDesktopToolBar.Group viewGroup = headerToolBar.getOrCreateGroup("view", "View", Tier.ANCHOR);
+        JIPipeDesktopToolBar.Group viewGroup = headerToolBar.getOrCreateGroup("view", "View", Tier.SECONDARY, 2);
         viewGroup.addAction(JIPipeDesktopToolBarAction.checkBox(showLogCheckBox));
         viewGroup.addAction(JIPipeDesktopToolBarAction.checkBox(autoShowProgressCheckBox));
         viewGroup.addAction(JIPipeDesktopToolBarAction.checkBox(autoViewResultsCheckBox));
@@ -573,7 +586,7 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
             }
         });
 
-        // Footer: state icon | breadcrumb + live progress | N records · size | data file | buttons
+        // Footer: state icon | info line (status · records · data file, ellipsized) | buttons
         JPanel footerPanel = new JPanel(new BorderLayout(8, 0));
         footerPanel.setOpaque(false);
         footerPanel.setBorder(BorderFactory.createCompoundBorder(
@@ -581,16 +594,10 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
                 BorderFactory.createEmptyBorder(8, 12, 8, 12)));
         footerStateLabel.setIcon(footerSpinner);
         footerStateLabel.setFont(footerStateLabel.getFont().deriveFont(12.0f));
-        footerStatusLabel.setFont(footerStatusLabel.getFont().deriveFont(12.0f));
-        footerStatusLabel.setForeground(style.getTextMuted());
         footerStateLabel.setAlignmentY(0.5f);
-        footerStatusLabel.setAlignmentY(0.5f);
-        footerRecordsLabel.setFont(footerRecordsLabel.getFont().deriveFont(12.0f));
-        footerRecordsLabel.setForeground(style.getTextMuted());
-        footerRecordsLabel.setAlignmentY(0.5f);
-        footerFileLabel.setFont(footerFileLabel.getFont().deriveFont(12.0f));
-        footerFileLabel.setForeground(style.getTextMuted());
-        footerFileLabel.setAlignmentY(0.5f);
+        footerInfoLabel.setFont(footerInfoLabel.getFont().deriveFont(12.0f));
+        footerInfoLabel.setForeground(style.getTextMuted());
+        footerInfoLabel.setAlignmentY(0.5f);
 
         // Detail scroll controls (R30, rendered in the header toolbar's record group): tail
         // follow + go-to-end. Independent of the header's "Auto show progress" (which governs
@@ -611,15 +618,14 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
                 autoscrollNodeId = 0;
             }
         });
-        JPanel footerLeft = UIUtils.boxHorizontal(footerStateLabel, Box.createHorizontalStrut(8), footerStatusLabel);
-        footerLeft.setOpaque(false);
-
-        // Struts separate the information segments and the button group
-        JPanel footerRight = UIUtils.boxHorizontal(footerRecordsLabel, Box.createHorizontalStrut(12), footerFileLabel, Box.createHorizontalStrut(12), footerButtons);
-        footerRight.setOpaque(false);
+        // The info line sits in CENTER: it is the only region that gives way when the footer is
+        // too narrow (the label paints itself ellipsized), so it can never overlap its
+        // neighbors again. The state icon (WEST) and the buttons with the Cancel action (EAST)
+        // keep their preferred widths
         footerButtons.setOpaque(false);
-        footerPanel.add(footerLeft, BorderLayout.WEST);
-        footerPanel.add(footerRight, BorderLayout.EAST);
+        footerPanel.add(footerStateLabel, BorderLayout.WEST);
+        footerPanel.add(footerInfoLabel, BorderLayout.CENTER);
+        footerPanel.add(footerButtons, BorderLayout.EAST);
         add(footerPanel, BorderLayout.SOUTH);
 
         showLogCheckBox.setSelected(true);
@@ -2995,9 +3001,11 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         if (s == null) {
             footerStateLabel.setIcon(footerSpinner);
             footerSpinner.stop();
-            footerStatusLabel.setText("Ready ...");
-            footerRecordsLabel.setText("");
-            footerFileLabel.setVisible(false);
+            footerStatusText = "Ready ...";
+            footerRecordsText = "";
+            footerFileText = null;
+            footerFileTooltipText = null;
+            recomposeFooterInfo();
             exportButton.setEnabled(false);
             return;
         }
@@ -3058,20 +3066,109 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
                 default -> "Running ...";
             };
         }
-        footerStatusLabel.setText(status);
+        footerStatusText = status;
 
         if (lastKnownLine > 0) {
             String records = NumberFormat.getIntegerInstance().format(lastKnownLine) + " records";
-            footerRecordsLabel.setText(fileSize > 0 ? records + " · " + StringUtils.formatBytes(fileSize) : records);
+            footerRecordsText = fileSize > 0 ? records + " · " + StringUtils.formatBytes(fileSize) : records;
         } else {
-            footerRecordsLabel.setText("");
+            footerRecordsText = "";
         }
         Path file = s.getFile();
-        footerFileLabel.setVisible(file != null);
         if (file != null) {
-            footerFileLabel.setText("data file: " + abbreviatePath(file, 64));
+            footerFileText = "data file: " + abbreviatePath(file, 64);
+            footerFileTooltipText = "data file: " + file;
+        } else {
+            footerFileText = null;
+            footerFileTooltipText = null;
         }
+        recomposeFooterInfo();
         exportButton.setEnabled(workbench != null && file != null);
+    }
+
+    /**
+     * Joins the footer info segments into {@link #footerInfoLabel}. The status comes first (it
+     * survives an ellipsis the longest), then the record count, then the data file - the
+     * truncated reading order matches the importance order. The tooltip always carries the
+     * full data file path, so an ellipsized path stays retrievable.
+     */
+    private void recomposeFooterInfo() {
+        StringBuilder info = new StringBuilder(footerStatusText);
+        appendFooterSegment(info, footerRecordsText);
+        appendFooterSegment(info, footerFileText);
+        footerInfoLabel.setText(info.toString());
+        footerInfoLabel.setToolTipText(footerFileTooltipText);
+    }
+
+    private static void appendFooterSegment(StringBuilder builder, String segment) {
+        if (segment != null && !segment.isEmpty()) {
+            if (!builder.isEmpty()) {
+                builder.append(" · ");
+            }
+            builder.append(segment);
+        }
+    }
+
+    /**
+     * A label that gives way: it paints its text ellipsized ("...") into the width the layout
+     * assigned instead of overflowing into its neighbors (owner report 2026-12-04, work item
+     * 1432: the footer's BorderLayout sides overlapped because every side takes its preferred
+     * width). The preferred size still reports the full text, so a layout with room reserves
+     * the natural width; only the painted result is truncated. The cut point is found with a
+     * binary search over the prefix length, so a repaint costs a handful of width probes.
+     */
+    private static class EllipsizingLabel extends JLabel {
+
+        EllipsizingLabel() {
+            setHorizontalAlignment(SwingConstants.LEFT);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            String text = getText();
+            if (text == null || text.isEmpty()) {
+                return;
+            }
+            Insets insets = getInsets();
+            FontMetrics metrics = getFontMetrics(getFont());
+            int available = Math.max(0, getWidth() - insets.left - insets.right);
+            String display = ellipsize(text, metrics, available);
+            Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                g2.setColor(getForeground());
+                int x = insets.left;
+                int y = insets.top + (getHeight() - insets.top - insets.bottom - metrics.getHeight()) / 2 + metrics.getAscent();
+                g2.drawString(display, x, y);
+            } finally {
+                g2.dispose();
+            }
+        }
+
+        /**
+         * @return the longest prefix of the text (plus the ellipsis) that fits the width, or
+         * the bare ellipsis when even it does not fit
+         */
+        private String ellipsize(String text, FontMetrics metrics, int maxWidth) {
+            String ellipsis = "...";
+            if (metrics.stringWidth(text) <= maxWidth) {
+                return text;
+            }
+            if (metrics.stringWidth(ellipsis) > maxWidth) {
+                return "";
+            }
+            int low = 0;
+            int high = text.length();
+            while (low < high - 1) {
+                int mid = (low + high) / 2;
+                if (metrics.stringWidth(text.substring(0, mid) + ellipsis) <= maxWidth) {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            return text.substring(0, low) + ellipsis;
+        }
     }
 
     /**
@@ -3092,8 +3189,9 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
                     }
                     fileSize = size;
                     if (lastKnownLine > 0) {
-                        footerRecordsLabel.setText(NumberFormat.getIntegerInstance().format(lastKnownLine)
-                                + " records · " + StringUtils.formatBytes(size));
+                        footerRecordsText = NumberFormat.getIntegerInstance().format(lastKnownLine)
+                                + " records · " + StringUtils.formatBytes(size);
+                        recomposeFooterInfo();
                     }
                 });
             } catch (IOException ignored) {
