@@ -429,7 +429,7 @@ JIPipe exposes its automation operations to external agents over MCP (Model Cont
   connects to a running broker via the discovery file `<JIPipe user dir>/mcp/discovery.json` (PID liveness
   check plus `GET /health`), deletes stale files, and otherwise spawns a broker ([`MCPServerProcess`](jipipe-core/src/main/java/org/hkijena/jipipe/servers/mcp/MCPServerProcess.java),
   SharedServerProcess-based) with a 30 second health poll. The GUI launcher starts the client on the first
-  project window when `--mcp [port]` is given (or `MCPApplicationSettings.autoStart`/`enable` is set) and shuts
+  project window when `--mcp [port]` is given (or the `MCPApplicationSettings.enable` setting is set) and shuts
   it down when the last window closes; the lifecycle runs on a background executor, never on the EDT. The
   launcher installs `JIPipeDesktopMCPIntegration.LifecycleHooks` at startup, so the AI monitor and the live
   `enable` toggle can start/stop the layer through the same executor (start of a paused layer resumes it;

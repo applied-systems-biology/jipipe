@@ -40,7 +40,7 @@ public class McpCliOptionsTest {
 
     @Test
     public void permissionsAllowAndDeny() {
-        // Permission overrides alone do not request MCP startup (that is --mcp or autoStart).
+        // Permission overrides alone do not request MCP startup (that is --mcp or the enable setting).
         McpCliOptions options = GuiCommand.parseMcpArgs(List.of("--mcp-permissions", "allow=a,b", "deny=c"));
         assertFalse(options.requested());
         assertEquals(List.of("a", "b"), options.allowIds());

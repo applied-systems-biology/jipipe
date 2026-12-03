@@ -33,16 +33,14 @@ import javax.swing.*;
  * The whole MCP layer is gated behind the AI feature toggle (the {@code enable-ai}
  * parameter of {@code AIApplicationSettings}, sheet {@code org.hkijena.jipipe:ai}):
  * while the AI feature is disabled, no MCP layer is started or resumed. The gate lives
- * in the GUI launcher's start paths, so it covers the {@code --mcp} flag, auto-start,
- * the {@code enable} setting, the live {@code enable} and {@code enable-ai} toggles, and
- * the AI monitor's start button. With AI off the user gets no AI and no MCP at all.
+ * in the GUI launcher's start paths, so it covers the {@code --mcp} flag and
+ * the enable setting. With AI off the user gets no AI and no MCP at all.
  */
 public class MCPApplicationSettings extends JIPipeDefaultApplicationsSettingsSheet {
     public static final String ID = "org.hkijena.jipipe:mcp";
 
     private boolean enable = false;
     private int port = 8781;
-    private boolean autoStart = false;
     private boolean requireToken = false;
     private boolean enforceProjectInitialization = true;
     private boolean popOutRunLog = true;
@@ -72,17 +70,6 @@ public class MCPApplicationSettings extends JIPipeDefaultApplicationsSettingsShe
     @JIPipeParameter("port")
     public void setPort(int port) {
         this.port = port;
-    }
-
-    @SetJIPipeDocumentation(name = "Auto-start", description = "Connect to (or spawn) the MCP broker when JIPipe launches, without the --mcp CLI flag. Launch-time switch only: the running layer is controlled by the 'Enable MCP' setting and the AI monitor.")
-    @JIPipeParameter("auto-start")
-    public boolean isAutoStart() {
-        return autoStart;
-    }
-
-    @JIPipeParameter("auto-start")
-    public void setAutoStart(boolean autoStart) {
-        this.autoStart = autoStart;
     }
 
     @SetJIPipeDocumentation(name = "Require token", description = "Require a bearer token for the MCP broker control and MCP endpoints. The shared token is generated once at '<JIPipe user dir>/mcp/token' (owner-only permissions) and persists until the file is manually deleted.")
