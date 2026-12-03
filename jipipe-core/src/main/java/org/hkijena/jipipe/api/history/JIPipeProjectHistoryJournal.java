@@ -45,9 +45,13 @@ import java.util.UUID;
  * <p>
  * Undo and redo keep the wave-A stack architecture minus the whole-graph storage: per-context
  * undo and redo stacks of entry references (a cross-listed entry sits in several lists at
- * once), and the {@link #applying} flag for echo suppression. The restore machinery (the
- * undo/redo/goToSnapshot bodies) is re-wired in Task 7 and Task 8 of wave C1; until then it
- * throws {@link UnsupportedOperationException}.
+ * once), and the {@link #applying} flag for echo suppression. An undo or redo takes the
+ * NEWEST entry of the acting context's stack, validates the entry's delta (the inverse for
+ * undo, the forward one for redo) against a fresh capture of the live state, applies it,
+ * and moves the entry between the undo and redo stacks of ALL of its member contexts at
+ * once (a shared entry applies exactly once, no matter which member acts). The go-to
+ * (restore) body is re-wired in Task 8 of wave C1; until then it throws
+ * {@link UnsupportedOperationException}.
  */
 public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
 
@@ -148,36 +152,124 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
     }
 
     /**
-     * Placeholder for wave C1 Task 7: the undo body (per-context stack walk, validation, and
-     * inverse apply) is re-wired there. The per-context stack management already exists (the
-     * close of a pending entry appends to the member stacks); Task 7 moves entries between the
-     * stacks of all their member contexts.
+     * Undoes the newest entry of the given editing context: takes the newest entry of the
+     * context's undo stack, validates the INVERSE of its delta against a fresh capture of
+     * the live state (a validation failure refuses the whole attempt and touches nothing),
+     * applies the inverse, and moves the entry from the undo stack to the redo stack of ALL
+     * of its member contexts at once (a cross-listed entry is shared: it applies exactly
+     * once, no matter which member acts). The apply runs inside the {@link #applying} scope
+     * (echo suppression), and the pending entry (if any) is closed first so it is not
+     * silently folded into the undone entry's state.
      *
      * @param context the editing context
-     * @return never
-     * @throws UnsupportedOperationException until Task 7 rewires the undo
+     * @return if the undo succeeded
      */
     @Override
     public boolean undo(UUID context) {
-        throw new UnsupportedOperationException("rewired in Task 7");
+        return moveNewestEntry(context, true);
     }
 
     /**
-     * Placeholder for wave C1 Task 7: the redo body is re-wired there.
+     * Redoes the newest entry of the given editing context: the mirror of {@link #undo}:
+     * takes the newest entry of the context's redo stack, validates the FORWARD of its delta
+     * against a fresh capture, applies it, and moves the entry back to the undo stack of all
+     * of its member contexts at once.
      *
      * @param context the editing context
-     * @return never
-     * @throws UnsupportedOperationException until Task 7 rewires the redo
+     * @return if the redo succeeded
      */
     @Override
     public boolean redo(UUID context) {
-        throw new UnsupportedOperationException("rewired in Task 7");
+        return moveNewestEntry(context, false);
+    }
+
+    /**
+     * The shared body of undo and redo: close the pending entry, take the newest entry of
+     * the acting context's undo stack (undo) or redo stack (redo), validate the appropriate
+     * direction of its delta against a fresh capture of the live state, apply it inside the
+     * {@link #applying} scope, and move the entry between the undo and redo stacks of all of
+     * its member contexts. A validation failure refuses the whole attempt: the stacks, the
+     * entries, and the graphs are all left untouched, and the refusal reason is set to the
+     * validator's string.
+     *
+     * @param context the acting editing context
+     * @param isUndo  true to undo (inverse apply, from the undo stack to the redo stack),
+     *                false to redo (forward apply, from the redo stack to the undo stack)
+     * @return if the attempt succeeded
+     */
+    private boolean moveNewestEntry(UUID context, boolean isUndo) {
+        if (context == null) {
+            refusalReason = "no editing context given";
+            return false;
+        }
+        refusalReason = null;
+        closePending();
+        List<JIPipeHistoryEntry> sourceStack = stackOf(isUndo ? undoStacks : redoStacks, context);
+        if (sourceStack.isEmpty()) {
+            refusalReason = isUndo ? "no changes to undo in this context"
+                    : "no changes to redo in this context";
+            return false;
+        }
+        JIPipeHistoryEntry entry = sourceStack.get(sourceStack.size() - 1);
+        JIPipeProjectDelta delta = entry.getDelta();
+        // The delta is the forward change (before -> after). Undo applies and validates the
+        // INVERSE of it (forward false), redo the FORWARD (forward true).
+        boolean forward = !isUndo;
+        JIPipeProjectState liveState = JIPipeProjectState.capture(project);
+        String validation = JIPipeGraphDiffer.validate(liveState, delta, forward);
+        if (validation != null) {
+            refusalReason = validation;
+            return false;
+        }
+        boolean previousApplying = applying;
+        applying = true;
+        try {
+            JIPipeGraphDiffer.applyToProject(project, delta, forward);
+        } finally {
+            applying = previousApplying;
+        }
+        entry.setUndone(isUndo);
+        moveEntryBetweenStacks(entry);
+        currentSnapshot = entry;
+        historyChangedEventEmitter.emit(new HistoryChangedEvent(this));
+        return true;
+    }
+
+    /**
+     * Moves the entry between the undo and redo stacks of all of its member contexts at
+     * once: from the undo side to the redo side (when the entry is now undone) or the other
+     * way around (when it is now not undone). A cross-listed entry is a single object in
+     * several lists, so the move happens in every member stack at once, and the entry ends
+     * up on the matching side of each (its position within a side is preserved by the order
+     * of the member stacks: an entry is appended to the redo side in the same order its
+     * members appear, so a later undo of the same member context finds it consistently).
+     */
+    private void moveEntryBetweenStacks(JIPipeHistoryEntry entry) {
+        boolean undone = entry.isUndone();
+        // Remove from whichever side it is currently on, in every member stack
+        for (UUID member : entry.getMemberContexts()) {
+            List<JIPipeHistoryEntry> undoStack = undoStacks.get(member);
+            if (undoStack != null) {
+                undoStack.remove(entry);
+            }
+            List<JIPipeHistoryEntry> redoStack = redoStacks.get(member);
+            if (redoStack != null) {
+                redoStack.remove(entry);
+            }
+        }
+        // Append to the target side, in every member stack (same member order as the
+        // removal, so the relative order is stable)
+        for (UUID member : entry.getMemberContexts()) {
+            List<JIPipeHistoryEntry> target = stackOf(undone ? redoStacks : undoStacks, member);
+            target.add(entry);
+        }
     }
 
     /**
      * Gets the refusal reason of the last refused attempt, or null if the last attempt
-     * succeeded or no attempt was made. Task 7 (the undo/redo bodies) populates this; the
-     * placeholder bodies of this task never refuse, so it stays null.
+     * succeeded or no attempt was made. The undo and redo bodies set this when they refuse
+     * (a missing context, an empty stack, or a validation failure) and clear it at the
+     * start of every attempt, so a successful attempt leaves it null.
      */
     @Override
     public String getRefusalReason() {

@@ -19,7 +19,6 @@ import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
@@ -32,11 +31,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * Tests the snapshot capture of the project history journal: an entry taken immediately before a
  * mutation holds the PRE-mutation state, captured synchronously on the calling thread, so the
  * mutation that follows the call cannot leak into the entry.
- * <p>
- * Disabled while the undo/redo bodies of wave C1 are placeholders (Task 6 rewired the journal to
- * delta-based entries; the restore machinery comes back in Task 7, which removes this annotation).
  */
-@Disabled("rewired in Task 7")
 public class JIPipeProjectHistoryJournalTest {
 
     /**
