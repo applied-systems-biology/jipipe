@@ -44,7 +44,8 @@ class JIPipeDesktopToolBarSolverTest {
                 new DegradableGroup(Tier.PRIMARY, 0, 300, 110, false),
                 new DegradableGroup(Tier.SECONDARY, 0, 300, 110, false),
                 new DegradableGroup(Tier.TERTIARY, 0, 300, 110, false)));
-        // 900 needed, 720 available: only TERTIARY's 300->110 fits
+        // 889 painted (900 measured), 720 available: only TERTIARY's 300->110
+        // collapse fits (699 painted)
         assertArrayEquals(new GroupState[]{GroupState.EXPANDED, GroupState.EXPANDED, GroupState.COLLAPSED_MENU},
                 solve(720, list));
     }
@@ -76,7 +77,8 @@ class JIPipeDesktopToolBarSolverTest {
         List<DegradableGroup> list = new ArrayList<>(List.of(
                 new DegradableGroup(Tier.PRIMARY, 0, 300, 110, false),
                 new DegradableGroup(Tier.PRIMARY, 1, 300, 110, false)));
-        // 600 needed, 490 available: exactly one collapse suffices (410); the later group collapses
+        // 589 painted (600 measured), 490 available: exactly one collapse
+        // suffices (399 painted); the later group collapses
         assertArrayEquals(new GroupState[]{GroupState.EXPANDED, GroupState.COLLAPSED_MENU},
                 solve(490, list));
     }

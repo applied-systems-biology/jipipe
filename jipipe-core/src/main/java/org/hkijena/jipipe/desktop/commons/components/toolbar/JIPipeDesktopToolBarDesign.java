@@ -294,8 +294,7 @@ public interface JIPipeDesktopToolBarDesign {
             // taller than the probe grows the row rather than clipping it); before the first
             // compose pass the -1 sentinel stands in and the static probe (the taller of the
             // standard control and the island-shed zoom control) defines the tallest chip
-            int innerHeight = toolBar.getComposedInnerHeight() >= 0 ? toolBar.getComposedInnerHeight() : toolBar.islandProbeInnerHeight();
-            return innerHeight;
+            return toolBar.getComposedInnerHeight() >= 0 ? toolBar.getComposedInnerHeight() : toolBar.islandProbeInnerHeight();
         }
 
         @Override

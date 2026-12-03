@@ -105,7 +105,8 @@ public class JIPipeDesktopToolBar extends JPanel {
      * {@link #getPreferredSize()} prefers this over the static zoom-probe fallback, so a host
      * control taller than the probe grows the row instead of clipping it; before the first
      * compose pass (or after a design switch / clear) it is the -1 sentinel and the probe
-     * stands in. Touched only on the EDT (relayout writes it, setDesign and clear reset it)
+     * stands in. Written by relayout on the EDT; setDesign may reset it off the EDT (before
+     * its EDT branch), and clear resets it. A plain int write, no observed hazard
      */
     private int composedInnerHeight = -1;
     /**
