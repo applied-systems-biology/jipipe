@@ -29,9 +29,11 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -98,6 +100,7 @@ public class JIPipeGraphStateTest {
 
         f.a1 = infos.get(0).newInstance();
         f.a2 = infos.get(0).newInstance();
+        f.a1.setCustomName("A1");
         f.a1Uuid = f.project.getGraph().insertNode(f.a1, f.contextA);
         f.a2Uuid = f.project.getGraph().insertNode(f.a2, f.contextA);
 
@@ -147,6 +150,21 @@ public class JIPipeGraphStateTest {
         f.project.getGraph().getVisibleCompartmentUUIDsOf(f.a1).add(f.contextB);
         JIPipeGraphState state = JIPipeGraphState.capture(f.project.getGraph());
         assertTrue(state.getVisibilitySets().get(f.a1Uuid.toString()).contains(f.contextB));
+        // The capture is immune to LATER mutation of the live graph: the visibility
+        // set is a copy, and the node JSON is a serialized snapshot
+        JsonNode capturedJson = state.getNodeStates().get(f.a1Uuid.toString());
+        Set<UUID> capturedSet = state.getVisibilitySets().get(f.a1Uuid.toString());
+        Set<UUID> liveSet = f.project.getGraph().getVisibleCompartmentUUIDsOf(f.a1);
+        UUID stray = UUID.randomUUID();
+        liveSet.add(stray);
+        liveSet.remove(f.contextB);
+        f.a1.setCustomName("Renamed After Capture");
+        assertTrue(capturedSet.contains(f.contextB),
+                "the captured set keeps the UUID the live set lost after capture");
+        assertFalse(capturedSet.contains(stray),
+                "the captured set misses the UUID added to the live set after capture");
+        assertEquals("A1", capturedJson.get("jipipe:node:name").asText(),
+                "the captured node JSON keeps the name from capture time");
     }
 
     @Test
@@ -170,6 +188,22 @@ public class JIPipeGraphStateTest {
         assertEquals(2, state.getGraph().getNodeStates().size());
         assertEquals(1, state.getCompartmentGraph().getNodeStates().size(),
                 "the compartment graph holds the one compartment node");
+    }
+
+    @Test
+    void compartmentOfANodeWithoutCompartmentIsNull() {
+        List<JIPipeNodeInfo> infos = findConnectableNodeInfos();
+        assumeTrue(!infos.isEmpty(), "no node type with input and output slots found in this environment");
+        JIPipeProject project = new JIPipeProject();
+        // Inserted without a compartment (the default location serializes as "")
+        UUID nodeUuid = project.getGraph().insertNode(infos.get(0).newInstance());
+        JIPipeGraphState state = JIPipeGraphState.capture(project.getGraph());
+        assertEquals(1, state.getNodeStates().size());
+        assertEquals("", state.getNodeStates().get(nodeUuid.toString())
+                .get("jipipe:graph-compartment").asText(),
+                "the default location serializes as an empty string");
+        assertNull(state.getCompartmentOfNode(nodeUuid.toString()),
+                "an empty compartment string parses to null");
     }
 
     @Test

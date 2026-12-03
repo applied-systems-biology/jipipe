@@ -70,7 +70,8 @@ public class JIPipeGraphState {
         for (JIPipeGraphNode node : graph.getGraphNodes()) {
             UUID uuid = graph.getUUIDOf(node);
             nodeStates.put(uuid.toString(), JsonUtils.toJsonNode(node));
-            visibilitySets.put(uuid.toString(), new HashSet<>(graph.getVisibleCompartmentUUIDsOf(node)));
+            visibilitySets.put(uuid.toString(), Collections.unmodifiableSet(
+                    new HashSet<>(graph.getVisibleCompartmentUUIDsOf(node))));
         }
 
         Map<String, JsonNode> edgeStates = new LinkedHashMap<>();
@@ -113,8 +114,8 @@ public class JIPipeGraphState {
      * Returns the visibility sets of the captured graph: the extra compartments in
      * which each node was visible.
      *
-     * @return unmodifiable map from node UUID string to a copy of the compartment
-     * UUID set
+     * @return unmodifiable map from node UUID string to an unmodifiable copy of the
+     * compartment UUID set
      */
     public Map<String, Set<UUID>> getVisibilitySets() {
         return visibilitySets;
