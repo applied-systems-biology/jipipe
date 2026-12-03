@@ -75,8 +75,6 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
         JIPipeGraph.NodeDisconnectedEventListener, JIPipeParameterCollection.ParameterChangedEventListener {
     public static final Color COLOR_DISABLED_1 = new Color(227, 86, 86);
     public static final Color COLOR_DISABLED_2 = new Color(0xc36262);
-    public static final Color COLOR_SLOT_CACHED = new Color(0x95c2a8);
-    public static final Color COLOR_SLOT_DISCONNECTED = new Color(0xc36262);
     public static final Color COLOR_RUN_BUTTON_ICON = new Color(0x22A02D);
     public static final GraphInteractiveObjectUIContextAction[] RUN_NODE_CONTEXT_MENU_ENTRIES = new GraphInteractiveObjectUIContextAction[]{
             new UpdateCacheNodeUIContextAction(),
@@ -835,7 +833,7 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
                 boolean highlight = getWorkbench().getProject().getRunSetsConfiguration().getUuidCache().contains(getNode().getUUIDInParentGraph().toString());
                 if (highlight) {
                     g2.setStroke(JIPipeDesktopGraphCanvasResources.STROKE_THICK);
-                    g2.setColor(COLOR_SLOT_CACHED);
+                    g2.setColor(ThemeUtils.getCurrentStyle().getNodeSlotCached());
                     g2.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
                 }
             }
@@ -1018,7 +1016,7 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
                     realSlotHeight,
                     startX,
                     slotWidth,
-                    slotState.getSlotStatus() == JIPipeDesktopGraphNodeUISlotStatus.Cached ? COLOR_SLOT_CACHED : null,
+                    slotState.getSlotStatus() == JIPipeDesktopGraphNodeUISlotStatus.Cached ? ThemeUtils.getCurrentStyle().getNodeSlotCached() : null,
                     null,
                     getHeight() - realSlotHeight - 1,
                     (int) Math.round(getHeight() - 4 * zoom),
@@ -1110,8 +1108,8 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
                     realSlotHeight,
                     startX,
                     slotWidth,
-                    slotState.getSlotStatus() == JIPipeDesktopGraphNodeUISlotStatus.Unconnected ? COLOR_SLOT_DISCONNECTED : null,
-                    slotState.getSlotStatus() == JIPipeDesktopGraphNodeUISlotStatus.Unconnected ? COLOR_SLOT_DISCONNECTED : null,
+                    slotState.getSlotStatus() == JIPipeDesktopGraphNodeUISlotStatus.Unconnected ? ThemeUtils.getCurrentStyle().getNodeSlotDisconnected() : null,
+                    slotState.getSlotStatus() == JIPipeDesktopGraphNodeUISlotStatus.Unconnected ? ThemeUtils.getCurrentStyle().getNodeSlotDisconnected() : null,
                     0,
                     (int) Math.round(2 * zoom),
                     (int) Math.round(realSlotHeight / 2.0));
