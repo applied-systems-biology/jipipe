@@ -43,7 +43,8 @@ import java.util.Set;
  * service immediately. "Default" clears the stored state: the category default applies
  * (read-only operations: Allow, others: Ask). The Default entries are displayed with
  * their resolved category default ("Default (Allow)" / "Default (Ask)"); the stored
- * value stays the cleared-state sentinel.
+ * value stays the cleared-state sentinel. The bulk buttons ("Allow all", "Ask all",
+ * "Reset") write every operation row through the same path in one step.
  */
 public class JIPipeDesktopMCPPermissionsEditorUI extends JIPipeDesktopParameterEditorUI<MCPPermissionStates> {
 
@@ -94,6 +95,18 @@ public class JIPipeDesktopMCPPermissionsEditorUI extends JIPipeDesktopParameterE
         stateBox.setRenderer(new PermissionStateComboRenderer(editor));
         permissionColumn.setCellEditor(editor);
         model.addTableModelListener(e -> apply());
+
+        JPanel bulkButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        JButton allowAll = new JButton("Allow all");
+        allowAll.addActionListener(e -> applyBulk(AutomationPermissionState.Allow));
+        bulkButtons.add(allowAll);
+        JButton askAll = new JButton("Ask all");
+        askAll.addActionListener(e -> applyBulk(AutomationPermissionState.Ask));
+        bulkButtons.add(askAll);
+        JButton reset = new JButton("Reset");
+        reset.addActionListener(e -> applyBulk(null));
+        bulkButtons.add(reset);
+        add(bulkButtons, BorderLayout.NORTH);
 
         JScrollPane scrollPane = new JScrollPane(table);
         add(scrollPane, BorderLayout.CENTER);
@@ -153,6 +166,28 @@ public class JIPipeDesktopMCPPermissionsEditorUI extends JIPipeDesktopParameterE
         } finally {
             reloading = false;
         }
+    }
+
+    /**
+     * Writes one state into every operation row (the bulk actions): the model
+     * update is silenced by the reloading guard, and the whole table is then
+     * written through the single {@link #apply()} path (the parameter access
+     * copy and the live permission service update). A null state is the
+     * cleared-state sentinel: every operation returns to its category default.
+     */
+    private void applyBulk(AutomationPermissionState state) {
+        reloading = true;
+        try {
+            String value = state == null ? DEFAULT_LABEL : state.name();
+            for (int row = 0; row < model.getRowCount(); row++) {
+                if (!isSectionRow(row)) {
+                    model.setValueAt(value, row, 1);
+                }
+            }
+        } finally {
+            reloading = false;
+        }
+        apply();
     }
 
     /**
