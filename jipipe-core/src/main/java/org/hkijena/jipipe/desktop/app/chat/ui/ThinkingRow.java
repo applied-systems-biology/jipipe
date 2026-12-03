@@ -222,7 +222,7 @@ public class ThinkingRow extends JPanel implements ChatRowRenderer {
         if (value) {
             updateBodyPreferredSize();
         }
-        revalidate();
+        JIPipeDesktopAcpChatLogUI.markRowForLayout(this);
         repaint();
         // The row only repaints its own (new) bounds; the area it vacated
         // (collapse) or grew into (expand) belongs to the parent row
@@ -260,7 +260,7 @@ public class ThinkingRow extends JPanel implements ChatRowRenderer {
         if (expanded) {
             updateBodyPreferredSize();
         }
-        revalidate();
+        JIPipeDesktopAcpChatLogUI.markRowForLayout(this);
         repaint();
     }
 
@@ -280,7 +280,7 @@ public class ThinkingRow extends JPanel implements ChatRowRenderer {
         int height = measureBodyHeightInProbe(width);
         body.setPreferredSize(new Dimension(width, height));
         measuredWidth = width;
-        revalidate();
+        JIPipeDesktopAcpChatLogUI.markRowForLayout(this);
     }
 
     /**

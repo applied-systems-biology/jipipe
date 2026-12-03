@@ -663,6 +663,53 @@ public class JIPipeDesktopFormPanel extends JPanel {
     }
 
     /**
+     * Accounts for a grid row a caller added directly to the content panel
+     * (outside {@link #addWideToForm}): the row counter advances past it, so
+     * the next row does not land on the same grid row.
+     *
+     * @param gridy the grid row that was taken
+     */
+    public void reserveRow(int gridy) {
+        if (gridy < numRows) {
+            throw new IllegalStateException("Grid row " + gridy + " is below the form's next row " + numRows
+                    + " (a row would share its grid row)");
+        }
+        numRows = gridy + 1;
+    }
+
+    /**
+     * Removes the first row (its component plus a documentation properties
+     * component if one was added). Silently fails if there are no rows.
+     * <p>
+     * Unlike {@link #removeLastRow()}, the row counter does NOT go down: a
+     * front removal is for scrolling hosts that drop the oldest row, and the
+     * freed grid row is at the FRONT (row 0, then 1, ...), which the form
+     * never reuses. Lowering the counter would make the next appended row
+     * land on a surviving row's grid row (two components in one grid row are
+     * laid out stacked, and the form's preferred height then under-reports -
+     * the blank band of #1423). Rows added after a front removal therefore
+     * keep landing beyond every remaining row.
+     */
+    public void removeFirstRow() {
+        if (entries.isEmpty()) {
+            return;
+        }
+        FormPanelEntry firstEntry = entries.remove(0);
+        if (firstEntry.content instanceof GroupHeaderPanel) {
+            groupHeaderPanels.remove(firstEntry.content);
+        }
+        if (firstEntry.content != null) {
+            contentPanel.remove(firstEntry.content);
+        }
+        if (firstEntry.properties != null) {
+            contentPanel.remove(firstEntry.properties);
+        }
+        if (firstEntry.label != null) {
+            contentPanel.remove(firstEntry.label);
+        }
+    }
+
+    /**
      * Removes all components
      */
     public void clear() {
@@ -783,6 +830,37 @@ public class JIPipeDesktopFormPanel extends JPanel {
 
     public static class FormPanelContentPanel extends JXPanel {
         private Set<Component> highlightedComponents;
+
+        /**
+         * The preferred size never claims more WIDTH than the panel actually
+         * has.
+         * <p>
+         * GridBagLayout compares a container's actual width with the width
+         * computed from its children's PREFERRED sizes; when the container is
+         * narrower, it lays the ENTIRE grid out at the children's MINIMUM
+         * heights instead of their preferred heights. In a form that stacks
+         * tall content (the chat transcript), one wide child - a long tool
+         * argument, an unwrapped markdown text run - therefore collapsed the
+         * heights of every row, leaving a blank band that grew until the
+         * content scrolled out of view (#1423).
+         * <p>
+         * A form row never needs to be wider than the form: the rows wrap or
+         * clip their own content, so the horizontal scroll range is the
+         * viewport's width and the height stays the sum of the preferred
+         * heights. Before the first layout (width 0) the natural preferred
+         * width stands, so the enclosing layout can still ask for a sensible
+         * size.
+         *
+         * @return the preferred size, width capped to the panel's width
+         */
+        @Override
+        public Dimension getPreferredSize() {
+            Dimension d = super.getPreferredSize();
+            if (getWidth() > 1) {
+                d.width = Math.min(d.width, getWidth());
+            }
+            return d;
+        }
 
         @Override
         public void paint(Graphics g) {

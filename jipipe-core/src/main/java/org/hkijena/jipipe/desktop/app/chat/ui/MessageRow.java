@@ -188,11 +188,15 @@ public class MessageRow extends JPanel implements ChatRowRenderer {
      * the first layout (which fires the pane's resize listener) re-measures
      * at the real width.
      * <p>
-     * The method ends with a {@code revalidate()} of the row: the resize
-     * event that triggered this re-measure lands AFTER the layout pass that
-     * changed the width, so the row's own preferred-size cache is stale
-     * until invalidated (without the revalidate, a narrowed row clips its
-     * last lines and a widened row keeps a blank band).
+     * The method ends with a layout pass mark of the row (see
+     * {@link JIPipeDesktopAcpChatLogUI#markRowForLayout}): the resize event
+     * that triggered this re-measure lands AFTER the layout pass that changed
+     * the width, so the row's own preferred-size cache is stale until
+     * invalidated (without it, a narrowed row clips its last lines and a
+     * widened row keeps a blank band). The row itself is invalidated, not
+     * only revalidated: revalidation propagates upwards only through VALID
+     * ancestors, so a pending add or remove would stop it and the row would
+     * never be laid out again (#1423).
      */
     private void remeasureAtWidth(int width) {
         if (width < 2) {
@@ -203,7 +207,7 @@ public class MessageRow extends JPanel implements ChatRowRenderer {
             body.setPreferredSize(new Dimension(width, height));
             measuredWidth = width;
         }
-        revalidate();
+        JIPipeDesktopAcpChatLogUI.markRowForLayout(this);
     }
 
     /**

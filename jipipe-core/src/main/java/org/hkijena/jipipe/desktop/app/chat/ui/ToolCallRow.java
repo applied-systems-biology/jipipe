@@ -67,9 +67,35 @@ public class ToolCallRow extends JPanel implements ChatRowRenderer {
      */
     private static final int MAX_ARGUMENT_CHARS = 120;
 
+    /**
+     * The width the argument label's minimum size may demand: the label clips
+     * instead of claiming width that is not there.
+     */
+    private static final int ARGUMENT_MIN_WIDTH = 24;
+
     private final JLabel iconLabel = new JLabel();
     private final JLabel nameLabel = new JLabel();
-    private final JLabel argumentLabel = new JLabel();
+    private final JLabel argumentLabel = new JLabel() {
+        @Override
+        public Dimension getPreferredSize() {
+            Dimension d = super.getPreferredSize();
+            // The argument never widens the row past the space it is given:
+            // its text is middle-truncated for display anyway, and a wide
+            // argument in monospace would otherwise make the transcript's
+            // content panel wider than the viewport (see the class Javadoc
+            // and {@link ToolCallRow#getPreferredSize()}, #1423).
+            if (getWidth() > 1) {
+                d.width = Math.min(d.width, getWidth());
+            }
+            return d;
+        }
+
+        @Override
+        public Dimension getMinimumSize() {
+            Dimension d = super.getMinimumSize();
+            return new Dimension(Math.min(d.width, ARGUMENT_MIN_WIDTH), d.height);
+        }
+    };
     private final JLabel statusIconLabel = new JLabel();
     private final JLabel statusLabel = new JLabel();
 
@@ -145,6 +171,58 @@ public class ToolCallRow extends JPanel implements ChatRowRenderer {
         ToolCallRow row = new ToolCallRow(entry);
         row.stampLiveStart(live);
         return row;
+    }
+
+    /**
+     * The row never claims more width than the transcript gives it: the
+     * argument label clips instead of widening the row.
+     * <p>
+     * This is the fix for #1423. GridBagLayout compares the content panel's
+     * actual WIDTH with the width it computes from the rows' PREFERRED sizes;
+     * when one row's preferred width exceeds the panel's width, GridBag
+     * switches the ENTIRE layout pass to the rows' MINIMUM sizes - heights
+     * included. A middle-truncated tool argument still measures hundreds of
+     * pixels in monospace, so a single tool call made every MessageRow
+     * collapse towards its minimum height, and the transcript grew a blank
+     * band until it scrolled out of view.
+     * <p>
+     * The width is capped to the row's laid-out width once there is one. The
+     * argument label's own preferred width is capped independently (see its
+     * declaration), so the row stays narrow even before the first layout.
+     *
+     * @return the preferred size, never wider than the row's laid-out width
+     */
+    @Override
+    public Dimension getPreferredSize() {
+        Dimension d = super.getPreferredSize();
+        if (getWidth() > 1) {
+            d.width = Math.min(d.width, getWidth());
+        }
+        return d;
+    }
+
+    /**
+     * The minimum width is the width of the parts that cannot clip (icons,
+     * tool name, status) plus the small argument stub; the argument label
+     * clips, so a long argument never widens the row.
+     *
+     * @return a minimum size that fits any reasonable transcript width
+     */
+    @Override
+    public Dimension getMinimumSize() {
+        Dimension preferred = super.getMinimumSize();
+        int fixed = 0;
+        for (Component child : getComponents()) {
+            if (child instanceof Container container && container.getLayout() instanceof FlowLayout) {
+                for (Component label : container.getComponents()) {
+                    if (label != argumentLabel) {
+                        fixed += label.getMinimumSize().width;
+                    }
+                }
+            }
+        }
+        int minWidth = fixed + 4 * Math.max(1, getComponentCount());
+        return new Dimension(Math.min(preferred.width, minWidth), preferred.height);
     }
 
     // A TOOL_CALL entry is only updated through its TOOL_CALL_UPDATE (routed

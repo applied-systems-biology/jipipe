@@ -319,17 +319,109 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
             workingRow.setLabel(label);
         }
         if (workingRow.getParent() != contentPanel) {
-            GridBagConstraints constraints = new GridBagConstraints();
-            constraints.gridx = 0;
-            constraints.gridy = contentPanel.getComponentCount();
-            constraints.gridwidth = 2;
-            constraints.weightx = 1;
-            constraints.fill = GridBagConstraints.HORIZONTAL;
-            constraints.insets = UIUtils.UI_PADDING;
-            contentPanel.add(workingRow, constraints);
-            contentPanel.revalidate();
-            contentPanel.repaint();
+            contentPanel.add(workingRow);
         }
+        // The grid row is re-stamped on EVERY sync, not only on attach: rows
+        // added while the working row was detached (a batch re-adds it after
+        // the rows landed) would otherwise leave it at its previous grid row,
+        // stranded in the middle of the transcript (#1423).
+        stampAsLastRow(formPanel, workingRow);
+        contentPanel.revalidate();
+        contentPanel.repaint();
+    }
+
+    /**
+     * Stamps a component as the LAST grid row of the form (a wide row), i.e.
+     * beyond every entry row: empty grid rows have zero height, so the
+     * component follows the last rendered row no matter how many rows exist.
+     * Re-applied on every sync, so a row added after the component does not
+     * leave it behind.
+     * <p>
+     * The grid row comes from the form's own row counter, which is the source
+     * of truth for where the next row goes: a component that takes the
+     * counter's row without consuming it would be shared with the next row
+     * (two components in one grid row are laid out stacked, and the form's
+     * preferred height then under-reports).
+     *
+     * @param formPanel the form panel
+     * @param component the component to stamp
+     */
+    static void stampAsLastRow(JIPipeDesktopFormPanel formPanel, JComponent component) {
+        GridBagConstraints constraints = new GridBagConstraints();
+        constraints.gridx = 0;
+        constraints.gridy = formPanel.getNumRows();
+        constraints.gridwidth = 2;
+        constraints.weightx = 1;
+        constraints.fill = GridBagConstraints.HORIZONTAL;
+        constraints.insets = UIUtils.UI_PADDING;
+        formPanel.getContentPanel().add(component, constraints);
+        formPanel.reserveRow(constraints.gridy);
+    }
+
+    /**
+     * Stamps a component as the FIRST grid row of the form (row 0). Used for
+     * the "show earlier" control: grid row 0 is the free row the front trim
+     * leaves behind, so the control lands above the transcript without an
+     * empty grid row in between.
+     *
+     * @param formPanel the form panel
+     * @param component the component to stamp
+     */
+    static void stampAsFirstRow(JIPipeDesktopFormPanel formPanel, JComponent component) {
+        GridBagConstraints constraints = new GridBagConstraints();
+        constraints.gridx = 0;
+        constraints.gridy = 0;
+        constraints.gridwidth = 2;
+        constraints.weightx = 1;
+        constraints.fill = GridBagConstraints.HORIZONTAL;
+        constraints.insets = UIUtils.UI_PADDING;
+        formPanel.getContentPanel().add(component, constraints, 0);
+        // The control takes grid row 0: when the form has no rows yet, its
+        // row counter must start past the control, or the next row would land
+        // on the same grid row. A re-stamp (the form already has rows) is a
+        // no-op: row 0 was reserved when the control first appeared.
+        if (formPanel.getNumRows() == 0) {
+            formPanel.reserveRow(0);
+        }
+    }
+
+    /**
+     * Marks a row for a layout pass of its own: the row is invalidated
+     * (itself, not only upwards) and revalidated, and a revalidate is
+     * scheduled for the next event loop tick.
+     * <p>
+     * A row whose preferred size changed after its re-measure must be laid
+     * out again. The immediate invalidate is not enough on its own, in two
+     * different ways (both seen in #1423):
+     * <ul>
+     *     <li>{@code revalidate()} propagates upwards only while the
+     *     ancestors are valid, so a pending add or remove (an ancestor
+     *     already invalid) stops the propagation at the first invalid
+     *     ancestor, and the later validation descends only into INVALID
+     *     children ({@code Container.validateTree}). The row then keeps its
+     *     old height while its preferred size already grew.</li>
+     *     <li>A re-measure can run DURING a layout pass: the row's body is
+     *     resized by the very pass that changed its width, and the resize
+     *     event dispatches the re-measure synchronously inside that pass.
+     *     The row's invalidation is then absorbed by the pass, and the pass
+     *     marks the row valid again on its exit ({@code validateTree} ends
+     *     with {@code validate()}) - the new height would never be laid out
+     *     until some unrelated resize happened to re-run it. The transcript
+     *     freezes at the pre-resize row heights, a narrow window showing a
+     *     clipped body and a wider one a blank band.</li>
+     * </ul>
+     * The deferred revalidate runs after the pass has finished, so it always
+     * re-invalidates the row against a settled tree and the following pass
+     * applies the new pin. It costs at most one extra layout pass and
+     * cannot loop: the re-measure only fires on a width change, and a
+     * height-only re-layout does not change the width.
+     *
+     * @param row the row whose content changed
+     */
+    static void markRowForLayout(JComponent row) {
+        row.revalidate();
+        row.invalidate();
+        SwingUtilities.invokeLater(row::revalidate);
     }
 
     /**
@@ -442,27 +534,32 @@ public class JIPipeDesktopAcpChatLogUI extends JIPipeDesktopWorkbenchPanel
             return;
         }
         JPanel contentPanel = formPanel.getContentPanel();
+        // Rows are removed through the form panel: its row counter stays the
+        // source of truth, so the next appended row lands beyond every
+        // remaining row instead of on one of them (a shared grid row stacks
+        // the components and under-reports the form's preferred height).
         // The "show earlier" button (when rendered) occupies the first slot
-        // and stays.
-        int removeIndex = showEarlierRendered ? 1 : 0;
+        // and stays, so it is re-stamped afterwards.
+        boolean showEarlierWasRendered = showEarlierRendered;
+        if (showEarlierWasRendered) {
+            contentPanel.remove(showEarlierButton);
+            showEarlierRendered = false;
+        }
         for (int i = 0; i < excess; i++) {
             int count = renderedRowComponents.pollFirst();
             for (int c = 0; c < count; c++) {
-                contentPanel.remove(removeIndex);
+                formPanel.removeFirstRow();
             }
             windowStart++;
+        }
+        if (showEarlierWasRendered) {
+            stampAsFirstRow(formPanel, showEarlierButton);
+            showEarlierRendered = true;
         }
         if (windowStart > 0 && !showEarlierRendered) {
             // Live growth pushed the window past the cap: the control must
             // appear (grid row 0 is empty now, so it lands at the top).
-            GridBagConstraints constraints = new GridBagConstraints();
-            constraints.gridx = 0;
-            constraints.gridy = 0;
-            constraints.gridwidth = 2;
-            constraints.weightx = 1;
-            constraints.fill = GridBagConstraints.HORIZONTAL;
-            constraints.insets = UIUtils.UI_PADDING;
-            contentPanel.add(showEarlierButton, constraints, 0);
+            stampAsFirstRow(formPanel, showEarlierButton);
             showEarlierRendered = true;
         }
         // The trimmed rows are detached now: drop their tool-call rows from
