@@ -2877,21 +2877,37 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         detailGoToEndButton.setEnabled(anyExpanded);
         // Metal skips its button gradient for disabled controls and paints the raw background,
         // which the dark styles' near-black button background turns into an unreadable black
-        // pill (owner report 2026-12-03): a disabled control blends into the header with muted
-        // text, an enabled one keeps the LAF look (the UIResource background re-arms the
-        // gradient)
+        // pill (owner report 2026-12-03): a disabled control blends into the header. The
+        // disabled text uses a half-blend of the style's muted and normal text colors: some
+        // dark styles ship a very dark secondary text color (#77787b on the near-black
+        // backgrounds), which is unreadable at this size.
         var style = ThemeUtils.getCurrentStyle();
         detailAutoscrollButton.setBackground(anyExpanded
                 ? UIManager.getColor("ToggleButton.background")
                 : style.getPanelBackground());
-        detailAutoscrollButton.setForeground(anyExpanded ? style.getTextForeground() : style.getTextMuted());
+        detailAutoscrollButton.setForeground(anyExpanded
+                ? style.getTextForeground()
+                : mix(style.getTextMuted(), style.getTextForeground(), 0.5f));
         detailGoToEndButton.setBackground(anyExpanded
                 ? UIManager.getColor("Button.background")
                 : style.getPanelBackground());
-        detailGoToEndButton.setForeground(anyExpanded ? style.getTextForeground() : style.getTextMuted());
+        detailGoToEndButton.setForeground(anyExpanded
+                ? style.getTextForeground()
+                : mix(style.getTextMuted(), style.getTextForeground(), 0.5f));
         if (detailAutoscrollButton.isSelected() != detailAutoscroll) {
             detailAutoscrollButton.setSelected(detailAutoscroll);
         }
+    }
+
+    /**
+     * Linear interpolation between two colors (the renderer's mix, mirrored here for panel
+     * chrome): {@code t = 0} returns {@code a}, {@code t = 1} returns {@code b}.
+     */
+    private static Color mix(Color a, Color b, float t) {
+        int r = Math.round(a.getRed() + (b.getRed() - a.getRed()) * t);
+        int g = Math.round(a.getGreen() + (b.getGreen() - a.getGreen()) * t);
+        int bl = Math.round(a.getBlue() + (b.getBlue() - a.getBlue()) * t);
+        return new Color(r, g, bl);
     }
 
     private VirtualBlock blockOfNode(int nodeId) {
