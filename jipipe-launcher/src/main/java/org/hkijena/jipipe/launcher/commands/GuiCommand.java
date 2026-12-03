@@ -108,15 +108,15 @@ public class GuiCommand {
     }
 
     /**
-     * Starts the MCP automation layer on the first window (when requested via {@code --mcp},
-     * the auto-start setting, or the enable setting): CLI permission overrides, instance
+     * Starts the MCP automation layer on the first window (when requested via {@code --mcp}
+     * or the enable setting): CLI permission overrides, instance
      * endpoint, broker connection, registration. Runs on the MCP background executor (see
      * {@link #startMcpIfNeededAsync()}), never on the EDT. Every failure is logged and
      * never crashes the GUI startup.
      * <p>
      * The whole layer is gated behind the AI feature toggle ({@code enable-ai}): the AI
      * toggle is the absolute "no AI" opt-out, so with the AI feature disabled nothing
-     * starts and one info line is logged, regardless of {@code --mcp}, auto-start, or the
+     * starts and one info line is logged, regardless of {@code --mcp} or the
      * enable setting (see {@link #isAiFeatureEnabled()}). The same gate blocks a
      * paused-resume in {@link #startMcpFromHooks()} and is applied live by the
      * {@code enable-ai} subscriber of {@link WindowWatcher}.
@@ -184,16 +184,15 @@ public class GuiCommand {
     }
 
     /**
-     * Whether MCP is currently requested: the {@code --mcp} flag of this launch, the
-     * auto-start setting, or the enable setting. Fail-closed: an unreadable settings
+     * Whether MCP is currently requested: the {@code --mcp} flag of this launch or
+     * the enable setting. Fail-closed: an unreadable settings
      * registry counts as not requested (logged).
      */
     private static boolean isMcpStartRequested() {
         try {
             return mcpOptions.requested()
                     || (MCPApplicationSettings.getInstance() != null
-                    && (MCPApplicationSettings.getInstance().isAutoStart()
-                    || MCPApplicationSettings.getInstance().isEnable()));
+                    && MCPApplicationSettings.getInstance().isEnable());
         } catch (Exception e) {
             System.err.println("MCP automation layer unavailable: " + e.getMessage());
             return false;
@@ -380,7 +379,7 @@ public class GuiCommand {
      * The "Enable AI functionality" settings toggle, applied live: the AI feature is the
      * absolute "no AI" opt-out, so off stops the MCP layer (pause semantics, the same as
      * the enable-off path), and on restarts it only when MCP itself is currently
-     * requested ({@link #isMcpStartRequested()}: the {@code --mcp} flag, auto-start, or
+     * requested ({@link #isMcpStartRequested()}: the {@code --mcp} flag or
      * the enable setting). The explicit requested check is needed because the start
      * hook's paused-resume branch does not consult the enable setting: without it, an
      * AI-on toggle would resume a layer the user explicitly stopped with "Enable MCP"
@@ -508,7 +507,7 @@ public class GuiCommand {
             // The "Enable MCP" settings toggle starts/stops the layer live while the app
             // runs. The lifecycle owner subscribes (this watcher outlives the GUI run: the
             // static window emitters hold it). A settings read failure leaves the toggle
-            // inert; the launch-time requests (--mcp, auto-start, enable) still apply.
+            // inert; the launch-time requests (--mcp, enable) still apply.
             try {
                 MCPApplicationSettings settings = MCPApplicationSettings.getInstance();
                 if (settings != null) {

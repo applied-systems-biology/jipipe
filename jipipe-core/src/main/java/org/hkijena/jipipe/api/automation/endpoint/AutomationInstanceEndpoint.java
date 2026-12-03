@@ -264,6 +264,14 @@ public class AutomationInstanceEndpoint {
         } catch (Exception e) {
             return new DispatchOutcome(DispatchResult.of("failed", describe(e)), projectKey);
         }
+        // The initialization gate runs BEFORE the permission gate: a redirect must not
+        // cost the user an Ask approval for an operation that then never runs. The gate
+        // decides by tool scope (registry-global operations are never gated) and by the
+        // per-instance initialized set; a null result dispatches normally.
+        JsonNode gateRedirect = handlers.initializationGate(operationId, effectiveKey);
+        if (gateRedirect != null) {
+            return new DispatchOutcome(DispatchResult.success(gateRedirect), effectiveKey);
+        }
         AutomationPermissionState state = permissions.resolve(operation, effectiveKey);
         if (state == AutomationPermissionState.Hide) {
             return new DispatchOutcome(DispatchResult.of("hidden", "Operation '" + operationId + "' is hidden"), effectiveKey);

@@ -234,6 +234,19 @@ temporary development tool.
   check the command's exit code or the surefire summary, never grepped
   `mvn -q` output (quiet mode prints neither a success line nor the failure
   banner, so a compile error looks like silence).
+- **CI-parity before an MR (incident 2026-12-03, job 12320).** A test that
+  depends on the environment (file permissions, user privileges, displays,
+  OS specifics) is only verified when it also passes the way CI runs it:
+  the runner is a Linux docker container executing as root, which bypasses
+  permission bits entirely, so a `setWritable(false)` failure injection
+  passes there while failing for a regular desktop user. Before pushing an
+  MR branch, re-run the affected test classes under CI-like conditions
+  (headless, root, e.g. in the CI base image) whenever they touch such
+  behavior. Prefer privilege-independent test design: inject failures
+  through impossible paths (a directory whose parent is a regular file,
+  ENOTDIR for every user) instead of permission bits, and guard
+  environment-dependent assertions with assumptions so they skip instead
+  of failing on a different environment.
 
 ### Plugin-Aware Registry Tests: Presence, Not Exact Counts (IMPORTANT)
 
@@ -429,7 +442,7 @@ JIPipe exposes its automation operations to external agents over MCP (Model Cont
   connects to a running broker via the discovery file `<JIPipe user dir>/mcp/discovery.json` (PID liveness
   check plus `GET /health`), deletes stale files, and otherwise spawns a broker ([`MCPServerProcess`](jipipe-core/src/main/java/org/hkijena/jipipe/servers/mcp/MCPServerProcess.java),
   SharedServerProcess-based) with a 30 second health poll. The GUI launcher starts the client on the first
-  project window when `--mcp [port]` is given (or `MCPApplicationSettings.autoStart`/`enable` is set) and shuts
+  project window when `--mcp [port]` is given (or the `MCPApplicationSettings.enable` setting is set) and shuts
   it down when the last window closes; the lifecycle runs on a background executor, never on the EDT. The
   launcher installs `JIPipeDesktopMCPIntegration.LifecycleHooks` at startup, so the AI monitor and the live
   `enable` toggle can start/stop the layer through the same executor (start of a paused layer resumes it;

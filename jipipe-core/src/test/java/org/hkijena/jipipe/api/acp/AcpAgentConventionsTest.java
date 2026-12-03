@@ -19,6 +19,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -131,5 +132,26 @@ class AcpAgentConventionsTest {
     void legacyOpencodeRegistryIdResolvesToTheOpencodeConvention() {
         assertEquals(".opencode/skills",
                 AcpAgentConventions.forLaunchConfig(config("opencode-v2", "/usr/bin/opencode")).skillRoot());
+    }
+
+    @Test
+    void supportedAgentsResolveTheirConventions() {
+        for (AcpAgentConventions.SupportedAgent agent : AcpAgentConventions.SUPPORTED_AGENTS) {
+            assertEquals(agent.conventions(), AcpAgentConventions.forSupportedAgentId(agent.id()),
+                    agent.id() + " must resolve its own conventions");
+        }
+    }
+
+    @Test
+    void supportedAgentIdsAreStable() {
+        assertEquals(List.of("opencode", "claude", "gemini", "kiro", "windsurf", "generic"),
+                AcpAgentConventions.SUPPORTED_AGENTS.stream().map(AcpAgentConventions.SupportedAgent::id).toList());
+    }
+
+    @Test
+    void unknownSupportedAgentIdFailsWithTheList() {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> AcpAgentConventions.forSupportedAgentId("does-not-exist"));
+        assertTrue(e.getMessage().contains("generic"), "the error must name the supported ids");
     }
 }

@@ -61,6 +61,32 @@ public interface AutomationEndpointHandlers {
         return projectKey;
     }
 
+    /**
+     * The project initialization gate of one dispatch, consulted by the endpoint ONCE per
+     * dispatch, after the key resolution and BEFORE the permission gate: a redirect must
+     * not cost the user an Ask approval for an operation that then never runs. The gate
+     * itself decides by tool scope: registry-global operations never target a project and
+     * are never gated ({@code list_supported_agents} is named by the redirect message
+     * itself), while project-bound operations for an uninitialized project return the
+     * redirect to {@code initialize_project} (whose own exemption keeps the redirect
+     * target callable - a gate that redirected the redirect target would deadlock the
+     * agent).
+     * <p>
+     * The default is null (no gate: dispatch proceeds), so implementations that need no
+     * gate (tests, non-GUI wiring) are unaffected. A null or blank project key (no window
+     * resolved) is never gated. Throwing does not fail the dispatch: an implementation
+     * failure of the gate must never break the dispatch, so implementations catch their
+     * own errors and return null.
+     *
+     * @param operationId the dispatched operation id
+     * @param projectKey  the EFFECTIVE project key (already resolved through
+     *                    {@link #resolveProjectKey})
+     * @return the redirect result to return instead of dispatching, or null to proceed
+     */
+    default JsonNode initializationGate(String operationId, String projectKey) {
+        return null;
+    }
+
     boolean isRegistered(String operationId);
 
     boolean isHidden(String operationId);

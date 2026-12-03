@@ -28,6 +28,7 @@ import org.hkijena.jipipe.api.automation.endpoint.AutomationInstanceEndpoint;
 import org.hkijena.jipipe.api.automation.endpoint.MCPBrokerClient;
 import org.hkijena.jipipe.api.automation.endpoint.MCPProjectEntry;
 import org.hkijena.jipipe.api.automation.endpoint.ProjectSource;
+import org.hkijena.jipipe.api.automation.operations.ProjectInitializationOperations;
 import org.hkijena.jipipe.api.automation.operations.ScreenshotOperations;
 import org.hkijena.jipipe.api.automation.permissions.AutomationPermissionService;
 import org.hkijena.jipipe.api.automation.permissions.AutomationPermissionState;
@@ -87,6 +88,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -108,7 +110,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * feeding the operation log and the status controls, the production {@link ScreenshotSource},
  * and the production {@link PlacementViewAccess} of the agent placement protocol (registered
  * via {@link PlacementViews} next to the screenshot source; see
- * {@link PlacementViewAccessImpl}).
+ * {@link PlacementViewAccessImpl}). The dispatch also enforces the project initialization
+ * gate: with "Enforce project initialization" on, a project-bound dispatch for a project
+ * this instance has not seen initialized returns the redirect to {@code initialize_project}
+ * before the permission gate (the endpoint consults {@link #initializationGate}; work
+ * item #1427).
  * <p>
  * <b>Ownership seam:</b> the endpoint and the broker client are created and shut down by the
  * GUI launcher (GuiCommand, jipipe-launcher) on its MCP lifecycle executor. This class never
@@ -301,6 +307,15 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
     private volatile MCPBrokerClient client;
     private volatile boolean paused;
     private volatile String lastOperationId;
+    /**
+     * The project keys initialized through the {@code initialize_project}
+     * operation in this instance (the initialization gate's state). In-memory
+     * and concurrent: the dispatch runs on the endpoint's HTTP executor
+     * threads and the EDT. The keys die with the instance, so every JIPipe
+     * lifetime initializes each project once and refreshes the provisioned
+     * instructions.
+     */
+    private final Set<String> initializedProjects = ConcurrentHashMap.newKeySet();
 
     private JIPipeDesktopMCPIntegration() {
     }
@@ -574,6 +589,10 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
             } else {
                 result = JIPipe.getAutomation().getOperationRegistry().execute(operationId, context, params);
             }
+            if (window != null && ProjectInitializationOperations.INITIALIZE_PROJECT_ID.equals(operationId)
+                    && contextKey != null) {
+                initializedProjects.add(contextKey);
+            }
             if (window != null && RUN_PANEL_OPERATION_IDS.contains(operationId)) {
                 popOutRunPanel(window);
             }
@@ -581,6 +600,40 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
         } finally {
             recordToolCallEnd();
             emit();
+        }
+    }
+
+    /**
+     * The initialization gate as the endpoint consults it (BEFORE the permission
+     * gate, so a redirect never costs the user an Ask approval): with "Enforce
+     * project initialization" on, a project-bound dispatch whose project this
+     * instance has not seen initialized returns the redirect to
+     * {@code initialize_project}. Registry-global operations are exempt (the
+     * decision inside {@link ProjectInitializationOperations#isInitializationRequired});
+     * an unresolved window (no project) is never gated. A failure of the gate
+     * itself must never break the dispatch: it degrades to no gate.
+     */
+    @Override
+    public JsonNode initializationGate(String operationId, String projectKey) {
+        try {
+            if (projectKey == null) {
+                return null;
+            }
+            JIPipeDesktopProjectWindow window = findProjectWindow(projectKey);
+            if (window == null) {
+                return null;
+            }
+            AutomationOperation operation = JIPipe.getAutomation().getOperationRegistry().get(operationId);
+            if (ProjectInitializationOperations.isInitializationRequired(
+                    MCPApplicationSettings.getInstance().isEnforceProjectInitialization(),
+                    operation == null ? null : operation.getToolScope(),
+                    operationId, projectKey, initializedProjects)) {
+                return ProjectInitializationOperations.initializationRequiredResult(
+                        window.getProject().getMetadata().getName());
+            }
+            return null;
+        } catch (Exception e) {
+            return null;
         }
     }
 

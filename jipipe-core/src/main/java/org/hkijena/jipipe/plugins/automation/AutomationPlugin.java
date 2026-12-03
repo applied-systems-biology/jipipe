@@ -164,6 +164,13 @@ public class AutomationPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerAutomationOperation("list_skills", new SkillOperations.ListSkills());
         registerAutomationOperation("load_skill", new SkillOperations.LoadSkill());
 
+        // Project initialization operations (the MCP initialization gate:
+        // provisioning the agent context into the project directory)
+        registerAutomationOperation("list_supported_agents",
+                new ProjectInitializationOperations.ListSupportedAgents());
+        registerAutomationOperation("initialize_project",
+                new ProjectInitializationOperations.InitializeProject());
+
         // Data operations
         registerAutomationOperation("describe_data", new DataOperations.DescribeData());
         registerAutomationOperation("export_data", new DataOperations.ExportData());
