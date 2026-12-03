@@ -262,11 +262,18 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     private final Set<Integer> revealedGateNodeIds = new HashSet<>();
     /**
      * The active node that the auto-expand last acted on (R44): a change - or the active
-     * row disappearing from the model - re-arms the chain expansion. The former row scroll
-     * follow was removed with the pinned progress zone (work item 1432): the zone pins the
-     * active progress items, nothing scrolls on its own.
+     * row disappearing from the model - re-arms the chain expansion.
      */
     private int lastFollowedActiveNodeId;
+    /**
+     * The active node that the row scroll last followed: a separate marker from
+     * {@link #lastFollowedActiveNodeId} because the expansion runs before the row build
+     * (follow-before-build) while the scroll must still only follow a NEWLY active node -
+     * re-scrolling on every tick would fight the user's own scrolling (R44). Restored by
+     * owner feedback 2026-12-03 (work item 1432): the pinned progress zone shows the
+     * progress bars, but the log list itself must keep following the active step.
+     */
+    private int lastScrolledActiveNodeId;
     private volatile long latestNodeTs;
     private volatile long lastKnownLine;
     /**
@@ -876,6 +883,7 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
             runActive = false;
             revealedGateNodeIds.clear();
             lastFollowedActiveNodeId = 0;
+            lastScrolledActiveNodeId = 0;
             latestNodeTs = 0;
             lastKnownLine = 0;
             fileSize = 0;
@@ -1088,6 +1096,7 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
             return;
         }
         updateTreeModel(s);
+        followActiveNode();
         scheduleDetailReloads(s);
         updateFooter();
         updateCategoryButtons();
@@ -1095,6 +1104,7 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         updateSpinners(s);
         followDetailTail();
         updateDetailControls();
+        autoScroll();
     }
 
     /**
@@ -1744,6 +1754,7 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
             autoscrollNodeId = 0;
             scrollToDetailEndNodeId = 0;
             lastFollowedActiveNodeId = 0;
+            lastScrolledActiveNodeId = 0;
             detailAutoscrollButton.setSelected(false);
         }
         // Follow-before-build: the auto-follow's chain expansion runs BEFORE the rows are
@@ -1751,8 +1762,6 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         // the old order (build, then expand, then a second full rebuild from a refreshNow)
         // that rebuilt the whole row list twice per tick while a run iterates.
         // expandActiveNodeChain is idempotent (it only sets flags that are not already set).
-        // The row scroll itself is gone with the pinned progress zone (work item 1432): the
-        // zone pins the active progress items, nothing scrolls on its own.
         if (autoShowProgressCheckBox.isSelected() && activeNodeId > 0
                 && activeNodeId != lastFollowedActiveNodeId) {
             lastFollowedActiveNodeId = activeNodeId;
@@ -3108,10 +3117,79 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     }
 
     /**
-     * R44: expands the node and every ancestor on its chain (the node itself, if running, no
-     * longer opens its detail - the detail tail follow that owned the viewport was removed with
-     * the pinned progress zone, work item 1432). Only sets flags that are not already set;
-     * returns whether anything changed (a rebuild is needed).
+     * R44: keeps the active node visible. The chain expansion (mirroring toggleNode's expansion
+     * semantics, including the detail tail follow for the RUNNING node itself) happens before the
+     * row build (follow-before-build, see {@link #updateTreeModel}); this method only scrolls the
+     * row into view, and only when the active node changed or its row appeared. Unrelated
+     * collapsed subtrees are never touched, and nothing is ever collapsed. No-op when
+     * "Auto show progress" is off. Restored by owner feedback 2026-12-03 (work item 1432):
+     * the pinned progress zone shows the progress bars, but the log list itself must keep
+     * following the active step.
+     */
+    private void followActiveNode() {
+        if (!autoShowProgressCheckBox.isSelected() || activeNodeId <= 0) {
+            return;
+        }
+        // The chain expansion ran before the build (follow-before-build). The scroll only
+        // follows a NEWLY active node: re-scrolling on every tick would fight the user's own
+        // scrolling (R44: a scrolled-out active row is the user's scroll, not a lost follow).
+        // A changed node whose row does not exist yet retries on the next tick.
+        if (activeNodeId == lastScrolledActiveNodeId) {
+            return;
+        }
+        int target = rowPositions.getOrDefault(activeNodeId, -1);
+        if (target >= 0) {
+            lastScrolledActiveNodeId = activeNodeId;
+            list.ensureIndexIsVisible(target);
+        }
+    }
+
+    private void autoScroll() {
+        if (!autoShowProgressCheckBox.isSelected() || latestNodeId <= 0) {
+            return;
+        }
+        if (detailAutoscroll) {
+            // The engaged detail tail follow owns the viewport while it runs (the two scrolls
+            // would fight); it disengages on scroll-up, handing control back to this row follow
+            return;
+        }
+        JIPipeProgressLog s = store;
+        JIPipeProgressNode root = s != null ? s.getNode(s.getRootNodeId()) : null;
+        if (root == null || root.getState() != JIPipeProgressNodeState.RUNNING) {
+            return;
+        }
+        int index = rowPositions.getOrDefault(latestNodeId, -1);
+        if (index < 0) {
+            index = nearestVisibleAncestorRow(s, latestNodeId);
+        }
+        if (index >= 0) {
+            list.ensureIndexIsVisible(index);
+        }
+    }
+
+    /**
+     * Finds the nearest visible ancestor row of a node (its own row may be hidden under a collapsed parent).
+     */
+    private int nearestVisibleAncestorRow(JIPipeProgressLog s, int nodeId) {
+        JIPipeProgressNode node = s.getNode(nodeId);
+        while (node != null && node.getId() != s.getRootNodeId()) {
+            int index = rowPositions.getOrDefault(node.getId(), -1);
+            if (index >= 0) {
+                return index;
+            }
+            int parentId = node.getParentId();
+            if (parentId <= 0) {
+                break;
+            }
+            node = s.getNode(parentId);
+        }
+        return -1;
+    }
+
+    /**
+     * R44: expands the node and every ancestor on its chain (the node itself, if running, with
+     * the detail tail follow engaged - the same side effects a user's expansion has). Only sets
+     * flags that are not already set; returns whether anything changed (a rebuild is needed).
      */
     private boolean expandActiveNodeChain(JIPipeProgressLog s, int nodeId) {
         boolean changed = false;
@@ -3125,6 +3203,18 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
                 // Not lastExpandedNodeId: the auto-expansion must not retarget the scroll
                 // controls (currentDetailNodeId) away from the user's last manual expansion
                 changed = true;
+                if (node.getState() == JIPipeProgressNodeState.RUNNING && ownHiddenRecordCount(state) == 0
+                        && state.virtual == null && id == nodeId) {
+                    // The active node's detail opens at the tail with the follow engaged. The
+                    // ancestors above it are expanded (so the active row stays visible) but do
+                    // NOT retarget the detail follow - that must point at the active node
+                    // itself, the deepest RUNNING node that is streaming records (R53).
+                    state.virtual = new VirtualDetailState();
+                    detailAutoscroll = true;
+                    autoscrollNodeId = id;
+                    scrollToDetailEndNodeId = id;
+                    detailAutoscrollButton.setSelected(true);
+                }
             }
             int parentId = node.getParentId();
             if (parentId <= 0) {
