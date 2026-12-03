@@ -6,7 +6,6 @@ import javax.swing.*;
 import javax.swing.border.Border;
 import javax.swing.border.CompoundBorder;
 import javax.swing.plaf.ComponentUI;
-import javax.swing.plaf.basic.BasicGraphicsUtils;
 import javax.swing.plaf.basic.BasicToggleButtonUI;
 import java.awt.*;
 
@@ -50,24 +49,39 @@ public class JIPipeDesktopModernToggleButtonUI extends BasicToggleButtonUI {
     @Override
     protected void paintText(Graphics g, JComponent c, Rectangle textRect, String text) {
         AbstractButton b = (AbstractButton) c;
-        if (b.getModel().isEnabled()) {
+        // Metal's text-AA hint is "default", which defers to the global antialiasing hint, and
+        // Swing's global default is OFF: toggle text renders with hard aliased edges (owner
+        // report 2026-12-04: the progress panel's Follow button). The checkbox labels next to
+        // the toggles only look smooth by accident - their icon painter leaks a global AA=ON
+        // into the text pass that follows it. One explicit text-AA graphics for both states,
+        // so the toggles match the checkboxes.
+        if (!(g instanceof Graphics2D)) {
             super.paintText(g, c, textRect, text);
             return;
         }
-        // BasicButtonUI renders disabled text as an engraved two-pass effect derived from the
-        // button's background (a brighter pass at the base position, a darker pass one pixel
-        // up and left). On the dark styles the background is near-black, so the engraving is
-        // a barely visible dark-on-dark (owner report 2026-12-03: the progress panel's
-        // disabled Follow button). One flat pass in the theme's disabled text color instead,
-        // matching the flat disabled text of the Metal buttons.
-        Color disabledText = UIManager.getColor("ToggleButton.disabledText");
-        if (disabledText == null) {
-            disabledText = b.getForeground();
+        Graphics2D g2 = (Graphics2D) g.create();
+        try {
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            if (b.getModel().isEnabled()) {
+                super.paintText(g2, c, textRect, text);
+                return;
+            }
+            // BasicButtonUI renders disabled text as an engraved two-pass effect derived from the
+            // button's background (a brighter pass at the base position, a darker pass one pixel
+            // up and left). On the dark styles the background is near-black, so the engraving is
+            // a barely visible dark-on-dark (owner report 2026-12-03: the progress panel's
+            // disabled Follow button). One flat pass in the theme's disabled text color instead,
+            // matching the flat disabled text of the Metal buttons.
+            Color disabledText = UIManager.getColor("ToggleButton.disabledText");
+            if (disabledText == null) {
+                disabledText = b.getForeground();
+            }
+            g2.setColor(disabledText);
+            FontMetrics fontMetrics = c.getFontMetrics(c.getFont());
+            g2.drawString(text, textRect.x, textRect.y + fontMetrics.getAscent());
+        } finally {
+            g2.dispose();
         }
-        g.setColor(disabledText);
-        FontMetrics fontMetrics = c.getFontMetrics(c.getFont());
-        BasicGraphicsUtils.drawStringUnderlineCharAt(g, text, b.getDisplayedMnemonicIndex(),
-                textRect.x, textRect.y + fontMetrics.getAscent());
     }
 
     /**
