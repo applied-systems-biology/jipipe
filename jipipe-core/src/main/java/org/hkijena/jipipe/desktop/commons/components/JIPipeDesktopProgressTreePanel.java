@@ -113,6 +113,12 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     private static final int COPY_LINE_LIMIT = 8192;
     private static final int CATCH_UP_PAGE_SIZE = 10_000;
     /**
+     * The pinned progress zone's display cap (work item 1432): at most this many active progress
+     * item rows materialize in the strip; further active items collapse into one
+     * {@code PinnedOverflowRow} that reports the hidden count.
+     */
+    private static final int PINNED_MAX_ROWS = 6;
+    /**
      * Above this many content-changed rows, the silent-swap tier repaints the whole list once
      * instead of querying per-row bounds.
      */
@@ -170,6 +176,13 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     private final JScrollPane listScrollPane;
     private final JIPipeDesktopProgressTreeRowRenderer renderer;
     private final SpinnerIcon rowSpinner;
+
+    // --- The pinned progress zone (work item 1432): a fixed strip above the log list ---
+    private final PinnedListModel pinnedListModel = new PinnedListModel();
+    private final JList<JIPipeDesktopProgressTreeRowRenderer.Row> pinnedList;
+    private final JIPipeDesktopProgressTreeRowRenderer pinnedRenderer;
+    private final SpinnerIcon pinnedSpinner;
+    private final JPanel pinnedStripPanel = new JPanel(new BorderLayout());
 
     // --- Footer ---
     private final SpinnerIcon footerSpinner;
@@ -381,6 +394,9 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         this.rowSpinner = new SpinnerIcon(list, 14);
         this.renderer = new JIPipeDesktopProgressTreeRowRenderer(rowSpinner);
         this.footerSpinner = new SpinnerIcon(footerStateLabel, 14);
+        this.pinnedList = new JList<>(pinnedListModel);
+        this.pinnedSpinner = new SpinnerIcon(pinnedList, 14);
+        this.pinnedRenderer = new JIPipeDesktopProgressTreeRowRenderer(pinnedSpinner);
         this.listScrollPane = new JScrollPane(list);
         initialize();
         this.refreshTimer = new Timer(REFRESH_INTERVAL_MILLIS, e -> refreshTick());
@@ -415,7 +431,9 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         headerPanel.add(headerRight, BorderLayout.EAST);
         add(headerPanel, BorderLayout.NORTH);
 
-        // Center: the flat, virtualized row list
+        // Center: the flat, virtualized row list, with the pinned progress zone (work item 1432)
+        // as a fixed strip above it - the strip shows the active progress items while the log
+        // scrolls independently below
         list.setBackground(style.getPanelBackground());
         list.setCellRenderer(renderer);
         list.setFont(list.getFont().deriveFont(12.0f));
@@ -424,7 +442,47 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         listScrollPane.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_ALWAYS);
         listScrollPane.getViewport().setBackground(style.getPanelBackground());
         listScrollPane.setBorder(BorderFactory.createEmptyBorder(4, 0, 4, 0));
-        add(listScrollPane, BorderLayout.CENTER);
+        pinnedStripPanel.setOpaque(false);
+        pinnedStripPanel.setVisible(false);
+        pinnedStripPanel.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, style.getBorderColor()));
+        pinnedStripPanel.add(pinnedList, BorderLayout.CENTER);
+        pinnedList.setBackground(style.getPanelBackground());
+        pinnedList.setCellRenderer(pinnedRenderer);
+        pinnedList.setFont(list.getFont());
+        pinnedList.setFixedCellHeight(list.getFixedCellHeight());
+        pinnedList.setLayoutOrientation(JList.VERTICAL);
+        pinnedList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        pinnedList.setFocusable(false);
+        pinnedList.setOpaque(true);
+        JPanel centerPanel = new JPanel(new BorderLayout());
+        centerPanel.setOpaque(false);
+        centerPanel.add(pinnedStripPanel, BorderLayout.NORTH);
+        centerPanel.add(listScrollPane, BorderLayout.CENTER);
+        add(centerPanel, BorderLayout.CENTER);
+        // Clicking a pinned row navigates to the node in the tree (user-initiated, the only
+        // remaining scroll trigger): it expands the node's chain and scrolls the row into view
+        pinnedList.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                int index = pinnedList.locationToIndex(e.getPoint());
+                if (index < 0) {
+                    return;
+                }
+                JIPipeDesktopProgressTreeRowRenderer.Row row = pinnedListModel.getElementAt(index);
+                if (row instanceof JIPipeDesktopProgressTreeRowRenderer.NodeRow nodeRow) {
+                    navigateToNode(nodeRow.getNodeId());
+                }
+            }
+        });
+        pinnedList.addMouseMotionListener(new MouseAdapter() {
+            @Override
+            public void mouseMoved(MouseEvent e) {
+                int index = pinnedList.locationToIndex(e.getPoint());
+                JIPipeDesktopProgressTreeRowRenderer.Row row = index >= 0 ? pinnedListModel.getElementAt(index) : null;
+                boolean interactive = row instanceof JIPipeDesktopProgressTreeRowRenderer.NodeRow;
+                pinnedList.setCursor(Cursor.getPredefinedCursor(interactive ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
+            }
+        });
 
         // Scroll tracking (R30): a manual scroll-up pauses the detail tail follow; every scroll
         // position change loads the chunks of the surrounding viewport
@@ -730,6 +788,7 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         SwingUtilities.invokeLater(() -> {
             listModel.reset(List.of(), List.of());
             rowPositions.clear();
+            pinnedListModel.reset();
             updateFooter();
         });
     }
@@ -988,6 +1047,101 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         result.sort(Comparator.comparingLong((Integer id) -> lastTsOf.apply(id)).reversed()
                 .thenComparing(id -> id));
         return result;
+    }
+
+    /**
+     * The display label of a node row: the node's label, or {@code (unnamed)} when it is blank.
+     * Shared by the tree rows and the pinned zone's rows.
+     */
+    private static String displayLabel(JIPipeProgressNode node) {
+        String label = node.getLabel();
+        if (label == null || label.isBlank()) {
+            label = "(unnamed)";
+        }
+        return label;
+    }
+
+    /**
+     * The faint {@code [uuid]} suffix derived from a {@code node://} location URI (R23); other or
+     * absent locations render no suffix. Shared by the tree rows and the pinned zone's rows.
+     */
+    private static String uuidSuffixOf(JIPipeProgressNode node) {
+        String location = node.getLocation();
+        if (location != null && location.startsWith("node://")) {
+            String uuid = location.substring("node://".length());
+            if (!uuid.isBlank()) {
+                return "[" + uuid + "]";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Builds the pinned zone's rows for one rebuild tick (work item 1432): the first
+     * {@link #PINNED_MAX_ROWS} selected ids render as running {@code NodeRow}s (determinate
+     * progress bar, phase text, no tree affordances - the strip is not a tree), further active
+     * items collapse into one trailing {@code PinnedOverflowRow} that reports the hidden count.
+     *
+     * @param s            the store (in-memory node reads only)
+     * @param runningIds   the incremental RUNNING set of the current tick
+     * @param debugVisible whether the debug category toggle is on
+     * @param rootNodeId   the store's root node id
+     * @return the rows to publish into {@link #pinnedListModel}
+     */
+    private List<JIPipeDesktopProgressTreeRowRenderer.Row> buildPinnedRows(JIPipeProgressLog s,
+                                                                           Set<Integer> runningIds,
+                                                                           boolean debugVisible,
+                                                                           int rootNodeId) {
+        List<Integer> pinnedIds = selectPinnedNodeIds(runningIds,
+                id -> {
+                    JIPipeProgressNode node = s.getNode(id);
+                    return node != null ? node.getState() : null;
+                },
+                id -> {
+                    JIPipeProgressNode node = s.getNode(id);
+                    return node != null ? node.getKind() : JIPipeProgressNodeKind.ITEM;
+                },
+                id -> {
+                    JIPipeProgressNode node = s.getNode(id);
+                    return node != null ? node.getLevel() : JIPipeLogLevel.INFO;
+                },
+                id -> {
+                    NodeUiState state = nodeStates.get(id);
+                    return state != null ? state.lastTs.get() : 0L;
+                },
+                debugVisible, rootNodeId);
+        List<JIPipeDesktopProgressTreeRowRenderer.Row> rows = new ArrayList<>();
+        int rowCount = Math.min(pinnedIds.size(), PINNED_MAX_ROWS);
+        for (int i = 0; i < rowCount; i++) {
+            int id = pinnedIds.get(i);
+            JIPipeProgressNode node = s.getNode(id);
+            if (node == null) {
+                continue;
+            }
+            NodeUiState state = nodeStates.get(id);
+            long firstTs = state != null ? state.firstTs.get() : 0;
+            long lastTs = state != null ? state.lastTs.get() : 0;
+            rows.add(new JIPipeDesktopProgressTreeRowRenderer.NodeRow(
+                    id,
+                    0,
+                    null,
+                    displayLabel(node),
+                    uuidSuffixOf(node),
+                    JIPipeProgressNodeState.RUNNING,
+                    false,
+                    false,
+                    0,
+                    0,
+                    node.getMaxProgress() > 0 ? node.getProgress() : -1,
+                    node.getMaxProgress() > 0 ? node.getMaxProgress() : -1,
+                    // R38: phase rows render no bar (machinery progress lives on the run root)
+                    node.getKind() != JIPipeProgressNodeKind.PHASE,
+                    phaseText(node, firstTs, lastTs)));
+        }
+        if (pinnedIds.size() > rowCount) {
+            rows.add(new JIPipeDesktopProgressTreeRowRenderer.PinnedOverflowRow(pinnedIds.size() - rowCount));
+        }
+        return rows;
     }
 
     /**
@@ -1481,6 +1635,12 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         List<String> selectionKeys = captureSelectionKeys();
         listModel.publish(rows, new ArrayList<>(rebuildBlocks));
         restoreSelection(selectionKeys);
+        // The pinned progress zone (work item 1432): the active progress items of this tick.
+        // Until the display modes land (Task 4), the strip simply shows whenever items are
+        // pinned - the Combined mode behavior.
+        List<JIPipeDesktopProgressTreeRowRenderer.Row> pinnedRows = buildPinnedRows(s, runningIds, debugVisible, rootNodeId);
+        pinnedListModel.publish(pinnedRows);
+        pinnedStripPanel.setVisible(!pinnedRows.isEmpty());
     }
 
     /**
@@ -1544,20 +1704,10 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         if (!revealedGateChild && !expandable && node.getState() != JIPipeProgressNodeState.RUNNING) {
             return;
         }
-        String label = node.getLabel();
-        if (label == null || label.isBlank()) {
-            label = "(unnamed)";
-        }
+        String label = displayLabel(node);
         // The faint [uuid] suffix is derived from a node:// location URI (R23); other/absent
         // locations render no suffix
-        String uuidSuffix = null;
-        String location = node.getLocation();
-        if (location != null && location.startsWith("node://")) {
-            String uuid = location.substring("node://".length());
-            if (!uuid.isBlank()) {
-                uuidSuffix = "[" + uuid + "]";
-            }
-        }
+        String uuidSuffix = uuidSuffixOf(node);
         int debugChipCount = 0;
         long firstTs = 0;
         long lastTs = 0;
@@ -2639,6 +2789,23 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         }
     }
 
+    /**
+     * Navigates to a node from the pinned zone (work item 1432): expands the node's ancestor
+     * chain (idempotent expand-only) and scrolls the node's row into view once the rebuild that
+     * reflects the expansion ran. A no-op while no store is attached.
+     *
+     * @param nodeId the node to navigate to
+     */
+    private void navigateToNode(int nodeId) {
+        JIPipeProgressLog s = store;
+        if (s == null || nodeId <= 0) {
+            return;
+        }
+        expandActiveNodeChain(s, nodeId);
+        refreshNow();
+        ensureVisibleRow(rowPositions.getOrDefault(nodeId, -1));
+    }
+
     // -------------------------------------------------------------------------
     // Footer, filter buttons, spinners, auto-scroll
     // -------------------------------------------------------------------------
@@ -3706,6 +3873,80 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
                         : new JIPipeDesktopProgressTreeRowRenderer.PlaceholderRow(-1);
             }
             return virtualRowOf(block, index - block.startIndex);
+        }
+    }
+
+    /**
+     * The pinned progress zone's model (work item 1432): at most {@link #PINNED_MAX_ROWS} item
+     * rows plus the overflow row, so the minimal correct diff is a whole-strip compare - rows
+     * with the same node ids (or the same overflow count) swap silently with a repaint;
+     * everything else fires one interval-removed + interval-added over the strip. No key
+     * machinery: the strip never grows beyond the cap.
+     */
+    private class PinnedListModel extends AbstractListModel<JIPipeDesktopProgressTreeRowRenderer.Row> {
+        private List<JIPipeDesktopProgressTreeRowRenderer.Row> rows = List.of();
+
+        void publish(List<JIPipeDesktopProgressTreeRowRenderer.Row> nextRows) {
+            boolean sameLayout = rows.size() == nextRows.size();
+            if (sameLayout) {
+                for (int i = 0; i < nextRows.size(); i++) {
+                    JIPipeDesktopProgressTreeRowRenderer.Row next = nextRows.get(i);
+                    if (next instanceof JIPipeDesktopProgressTreeRowRenderer.NodeRow nextNodeRow) {
+                        if (!(rows.get(i) instanceof JIPipeDesktopProgressTreeRowRenderer.NodeRow oldNodeRow)
+                                || oldNodeRow.getNodeId() != nextNodeRow.getNodeId()) {
+                            sameLayout = false;
+                            break;
+                        }
+                    } else if (next instanceof JIPipeDesktopProgressTreeRowRenderer.PinnedOverflowRow nextOverflow) {
+                        if (!(rows.get(i) instanceof JIPipeDesktopProgressTreeRowRenderer.PinnedOverflowRow oldOverflow)
+                                || oldOverflow.hiddenCount() != nextOverflow.hiddenCount()) {
+                            sameLayout = false;
+                            break;
+                        }
+                    } else {
+                        sameLayout = false;
+                        break;
+                    }
+                }
+            }
+            rows = List.copyOf(nextRows);
+            if (sameLayout) {
+                if (!nextRows.isEmpty()) {
+                    pinnedList.repaint();
+                }
+            } else {
+                int oldSize = getSize();
+                if (oldSize > 0) {
+                    fireIntervalRemoved(this, 0, oldSize - 1);
+                }
+                if (!rows.isEmpty()) {
+                    fireIntervalAdded(this, 0, rows.size() - 1);
+                }
+            }
+            pinnedList.setVisibleRowCount(rows.size());
+            pinnedStripPanel.revalidate();
+        }
+
+        void reset() {
+            List<JIPipeDesktopProgressTreeRowRenderer.Row> oldRows = rows;
+            rows = List.of();
+            if (!oldRows.isEmpty()) {
+                fireIntervalRemoved(this, 0, oldRows.size() - 1);
+            }
+            pinnedList.setVisibleRowCount(0);
+            pinnedStripPanel.setVisible(false);
+            pinnedStripPanel.revalidate();
+        }
+
+        @Override
+        public int getSize() {
+            return rows.size();
+        }
+
+        @Override
+        public JIPipeDesktopProgressTreeRowRenderer.Row getElementAt(int index) {
+            return index >= 0 && index < rows.size() ? rows.get(index)
+                    : new JIPipeDesktopProgressTreeRowRenderer.PlaceholderRow(-1);
         }
     }
 

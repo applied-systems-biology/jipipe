@@ -61,7 +61,15 @@ public class JIPipeDesktopProgressTreeRowRenderer implements ListCellRenderer<JI
     /**
      * One row of the flat tree list. Sealed: the row types below.
      */
-    public sealed interface Row permits NodeRow, DetailRow, StackRow, MoreRow, LoadingRow, PlaceholderRow, FinishedItemsGateRow {
+    public sealed interface Row permits NodeRow, DetailRow, StackRow, MoreRow, LoadingRow, PlaceholderRow, FinishedItemsGateRow, PinnedOverflowRow {
+    }
+
+    /**
+     * The pinned zone's overflow indicator (work item 1432): rendered as the strip's last row
+     * when more progress items are active than the display cap materializes. Informational
+     * only - clicks do nothing.
+     */
+    public record PinnedOverflowRow(int hiddenCount) implements Row {
     }
 
     /**
@@ -541,6 +549,8 @@ public class JIPipeDesktopProgressTreeRowRenderer implements ListCellRenderer<JI
             return configureVirtualRow("…", colorFaint, list, isSelected);
         } else if (value instanceof FinishedItemsGateRow gateRow) {
             return configureGateRow(list, gateRow, isSelected);
+        } else if (value instanceof PinnedOverflowRow pinnedOverflowRow) {
+            return configureActionRow(formatCount(pinnedOverflowRow.hiddenCount()) + " more running", colorFaint, list, isSelected);
         }
         return fallbackLabel;
     }
