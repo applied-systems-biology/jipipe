@@ -163,13 +163,11 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     private final JCheckBox showLogCheckBox = new JCheckBox("Show log");
     private final JCheckBox autoShowProgressCheckBox = new JCheckBox("Auto show progress");
     private final JCheckBox autoViewResultsCheckBox = new JCheckBox("Auto view results");
-    private final JLabel displayModeLabel = new JLabel("Progress:");
     private final JComboBox<JIPipeProgressDisplayMode> displayModeComboBox = new JComboBox<>(JIPipeProgressDisplayMode.values());
     private final JToggleButton debugToggleButton = new JToggleButton("debug");
     private final JToggleButton infoToggleButton = new JToggleButton("info");
     private final JToggleButton warningToggleButton = new JToggleButton("warning");
     private final JToggleButton errorToggleButton = new JToggleButton("error");
-    private final JButton copyButton = new JButton("Copy", JIPipe.RESOURCES.getIcon16("actions/copy.png"));
     private final JButton exportButton = new JButton("Export", JIPipe.RESOURCES.getIcon16("actions/document-export.png"));
     private final JPanel headerComponentsPanel = UIUtils.boxHorizontal();
 
@@ -418,19 +416,21 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         setOpaque(true);
         setBackground(style.getPanelBackground());
 
-        // Header: Show log / Auto show progress / Auto view results | category toggles | Copy | Export
+        // Header: Show log / Auto show progress / Auto view results || detail follow + go-to-end |
+        // category toggles | display mode | Export menu (copy included)
         JPanel headerPanel = new JPanel(new BorderLayout(8, 0));
         headerPanel.setOpaque(false);
         headerPanel.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createEmptyBorder(8, 12, 8, 12),
                 BorderFactory.createMatteBorder(0, 0, 1, 0, style.getBorderColor())));
-        JPanel headerLeft = UIUtils.boxHorizontal(showLogCheckBox, autoShowProgressCheckBox, autoViewResultsCheckBox, displayModeLabel, displayModeComboBox);
-        JPanel headerRight = UIUtils.boxHorizontal(debugToggleButton, infoToggleButton, warningToggleButton, errorToggleButton, copyButton, exportButton, headerComponentsPanel);
+        JPanel headerLeft = UIUtils.boxHorizontal(showLogCheckBox, autoShowProgressCheckBox, autoViewResultsCheckBox);
+        JPanel headerRight = UIUtils.boxHorizontal(detailAutoscrollButton, detailGoToEndButton, debugToggleButton, infoToggleButton, warningToggleButton, errorToggleButton, displayModeComboBox, exportButton, headerComponentsPanel);
         headerLeft.setOpaque(false);
         headerRight.setOpaque(false);
         headerComponentsPanel.setOpaque(false);
         for (JComponent component : List.of(showLogCheckBox, autoShowProgressCheckBox, autoViewResultsCheckBox,
-                debugToggleButton, infoToggleButton, warningToggleButton, errorToggleButton, copyButton, exportButton, headerComponentsPanel, displayModeLabel, displayModeComboBox)) {
+                debugToggleButton, infoToggleButton, warningToggleButton, errorToggleButton, exportButton, headerComponentsPanel, displayModeComboBox,
+                detailAutoscrollButton, detailGoToEndButton)) {
             component.setAlignmentY(0.5f);
         }
         headerPanel.add(headerLeft, BorderLayout.WEST);
@@ -532,8 +532,9 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         footerFileLabel.setForeground(style.getTextMuted());
         footerFileLabel.setAlignmentY(0.5f);
 
-        // Detail scroll controls (R30): tail follow + go-to-end. Independent of the header's
-        // "Auto show progress" (which governs the row list, not the expanded details).
+        // Detail scroll controls (R30, rendered in the header since the display-modes rework):
+        // tail follow + go-to-end. Independent of the header's "Auto show progress" (which
+        // governs the row list, not the expanded details).
         detailAutoscrollButton.setEnabled(false);
         detailAutoscrollButton.setToolTipText("Follow the tail of the expanded records (scrolling up pauses it)");
         detailAutoscrollButton.addActionListener(e -> {
@@ -552,7 +553,7 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         detailGoToEndButton.setEnabled(false);
         detailGoToEndButton.setToolTipText("Jump to the newest record of the expanded node");
         detailGoToEndButton.addActionListener(e -> goToNewestRecords());
-        JPanel footerLeft = UIUtils.boxHorizontal(footerStateLabel, Box.createHorizontalStrut(8), footerStatusLabel, Box.createHorizontalStrut(10), detailAutoscrollButton, detailGoToEndButton);
+        JPanel footerLeft = UIUtils.boxHorizontal(footerStateLabel, Box.createHorizontalStrut(8), footerStatusLabel);
         footerLeft.setOpaque(false);
 
         // Struts separate the information segments and the button group
@@ -569,7 +570,6 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         autoShowProgressCheckBox.setToolTipText("Automatically expand the chain of the currently running node");
         // The display mode (work item 1432): write-through to the remembered application setting;
         // the per-tick read applies it (also to every other open panel) within one refresh tick
-        displayModeLabel.setToolTipText("Which progress display to show");
         // Select before attaching the listener: the programmatic select fires an action event
         displayModeComboBox.setSelectedItem(JIPipeGeneralUIApplicationSettings.getInstance().getProgressDisplayMode());
         displayModeComboBox.addActionListener(e -> {
@@ -594,11 +594,33 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         warningToggleButton.addActionListener(e -> toggleCategory(RecordCategory.WARNING, warningToggleButton.isSelected()));
         errorToggleButton.addActionListener(e -> toggleCategory(RecordCategory.ERROR, errorToggleButton.isSelected()));
         updateCategoryButtons();
-        copyButton.setToolTipText("Copy the selected rows, or the whole rendered log (last "
-                + NumberFormat.getIntegerInstance().format(COPY_LINE_LIMIT) + " lines) when nothing is selected");
-        copyButton.addActionListener(e -> copySelectionOrWholeLog());
-        exportButton.setToolTipText("Export the underlying run data file");
-        exportButton.addActionListener(e -> exportDataFile());
+        // The header's Export button doubles as the log actions menu (owner request 2026-12-03):
+        // a popup menu button carrying the export action and the copy actions
+        exportButton.setToolTipText("Export the underlying run data file, or copy the log");
+        JPopupMenu exportMenu = UIUtils.addPopupMenuToButton(exportButton);
+        exportMenu.add(UIUtils.createMenuItem("Export", "Exports the underlying run data file",
+                JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportDataFile));
+        exportMenu.addSeparator();
+        JMenuItem copySelectedRowsItem = UIUtils.createMenuItem("Copy selected rows", "Copies the selected rows",
+                JIPipe.RESOURCES.getIcon16("actions/copy.png"), this::copySelectedRows);
+        exportMenu.add(copySelectedRowsItem);
+        exportMenu.add(UIUtils.createMenuItem("Copy whole log", "Copies the whole rendered log (last "
+                        + NumberFormat.getIntegerInstance().format(COPY_LINE_LIMIT) + " lines)",
+                JIPipe.RESOURCES.getIcon16("actions/copy.png"), this::copyToClipboard));
+        exportMenu.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+            @Override
+            public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) {
+                copySelectedRowsItem.setEnabled(list.getSelectedIndices().length > 0);
+            }
+
+            @Override
+            public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) {
+            }
+
+            @Override
+            public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) {
+            }
+        });
         exportButton.setEnabled(false);
 
         // Apply the initial visibility: the host applies the restored RUN_QUEUE_SHOW_LOG setting

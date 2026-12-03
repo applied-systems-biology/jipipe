@@ -585,6 +585,9 @@ public class JIPipeDesktopModernMetalTheme extends DefaultMetalTheme {
         table.put("ToggleButton.background", toResource(style.getButtonBackground()));
         table.put("ToggleButton.border", buttonBorder);
         table.put("ToggleButton.select", toResource(style.getButtonToggled()));
+        // Metal's own default renders disabled toggle text near-black on the dark themes
+        // (unreadable, e.g. the progress panel's Follow button); match Button.disabledText
+        table.put("ToggleButton.disabledText", toResource(style.getTextMuted()));
     }
 
     private void configurePanel(UIDefaults table) {
