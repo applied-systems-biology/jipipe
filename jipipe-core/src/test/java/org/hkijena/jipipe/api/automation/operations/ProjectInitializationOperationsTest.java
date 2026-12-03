@@ -27,7 +27,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -173,25 +172,21 @@ class ProjectInitializationOperationsTest {
 
     @Test
     void provisioningFailureFailsTheOperation(@TempDir Path workDir) throws IOException {
-        org.junit.jupiter.api.Assumptions.assumeTrue(System.getProperty("os.name", "").toLowerCase()
-                .contains("linux"), "directory write-protection semantics are POSIX-specific");
         JIPipeProject project = new JIPipeProject();
         project.setWorkDirectory(workDir);
         initialize(project, "generic");
         // Simulate a broken provision (the provisioner swallows I/O failures):
-        // remove the managed content and lock the directory.
-        Files.delete(workDir.resolve("AGENTS.md"));
-        Files.delete(workDir.resolve(".agents/skills/jipipe-app/SKILL.md"));
-        File directory = workDir.toFile();
-        assertTrue(directory.setWritable(false), "test setup: the directory must be lockable");
-        try {
-            IllegalStateException e = assertThrows(IllegalStateException.class,
-                    () -> initialize(project, "generic"));
-            assertTrue(e.getMessage().contains("Initialization failed"),
-                    "the error must report the failed write: " + e.getMessage());
-        } finally {
-            directory.setWritable(true);
-        }
+        // a work directory whose path cannot exist - its parent is a regular
+        // file, so every write fails with ENOTDIR. The injection is
+        // privilege-independent (a root CI runner bypasses permission bits,
+        // which made a setWritable(false) injection pass there - CI job 12320).
+        Path blocker = workDir.resolve("blocker");
+        Files.writeString(blocker, "not a directory");
+        project.setWorkDirectory(blocker.resolve("nested"));
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> initialize(project, "generic"));
+        assertTrue(e.getMessage().contains("Initialization failed"),
+                "the error must report the failed write: " + e.getMessage());
     }
 
     @Test
