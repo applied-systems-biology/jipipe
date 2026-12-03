@@ -14,8 +14,10 @@
 package org.hkijena.jipipe.api.history.diff;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
+import org.hkijena.jipipe.api.data.JIPipeDataSlot;
 import org.hkijena.jipipe.api.data.JIPipeInputDataSlot;
 import org.hkijena.jipipe.api.data.JIPipeOutputDataSlot;
 import org.hkijena.jipipe.api.nodes.JIPipeGraph;
@@ -35,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -118,6 +121,22 @@ public class JIPipeGraphDifferDiffTest {
             }
         }
         throw new AssertionError("no compatible slot pair for the candidate node type");
+    }
+
+    /**
+     * Returns the first compatible slot pair of a source node to a target node,
+     * or null if the candidate type has no compatible pair.
+     */
+    private static JIPipeDataSlot[] findCompatibleSlotPair(Fixture f, JIPipeGraphNode source, JIPipeGraphNode target) {
+        JIPipeGraph graph = f.project.getGraph();
+        for (JIPipeOutputDataSlot out : source.getOutputSlots()) {
+            for (JIPipeInputDataSlot in : target.getInputSlots()) {
+                if (graph.canConnectFast(out, in, true)) {
+                    return new JIPipeDataSlot[]{out, in};
+                }
+            }
+        }
+        return null;
     }
 
     @Test
@@ -291,39 +310,46 @@ public class JIPipeGraphDifferDiffTest {
         assertNotNull(removedChange.getRetainedInstance(), "the change holds the retained instance in memory");
 
         JsonNode json = delta.toJson();
-        assertEquals(JIPipeGraphDelta.FORMAT_ID, json.get("format").asText());
-        assertEquals(JIPipeGraphDelta.FORMAT_VERSION, json.get("version").asInt());
+        assertEquals(2, json.size(), "the per-graph section holds only the two change arrays");
         for (JsonNode entry : json.get("nodes")) {
-            assertEquals(4, entry.size(), "each change entry holds change, key, before, after and nothing else");
+            assertEquals(4, entry.size(), "each node entry holds change, uuid, before, after and nothing else");
+            assertTrue(entry.has("uuid"), "node entries are identified by their \"uuid\" field");
+            assertFalse(entry.has("key"), "node entries do not carry an edge \"key\" field");
+        }
+        for (JsonNode entry : json.get("edges")) {
+            assertEquals(4, entry.size(), "each edge entry holds change, key, before, after and nothing else");
+            assertTrue(entry.has("key"), "edge entries are identified by their \"key\" field");
+            assertFalse(entry.has("uuid"), "edge entries do not carry a node \"uuid\" field");
         }
 
         JIPipeGraphDelta roundTripped = JIPipeGraphDelta.fromJson(json);
         assertEquals(delta.getNodeChanges().size(), roundTripped.getNodeChanges().size());
         assertEquals(delta.getEdgeChanges().size(), roundTripped.getEdgeChanges().size());
-        for (int i = 0; i < delta.getNodeChanges().size(); i++) {
-            JIPipeGraphElementChange original = delta.getNodeChanges().get(i);
-            JIPipeGraphElementChange restored = roundTripped.getNodeChanges().get(i);
-            assertEquals(original.getType(), restored.getType());
-            assertEquals(original.getElementKind(), restored.getElementKind());
-            assertEquals(original.getKey(), restored.getKey());
-            assertEquals(original.getBefore(), restored.getBefore());
-            assertEquals(original.getAfter(), restored.getAfter());
-        }
-        for (int i = 0; i < delta.getEdgeChanges().size(); i++) {
-            JIPipeGraphElementChange original = delta.getEdgeChanges().get(i);
-            JIPipeGraphElementChange restored = roundTripped.getEdgeChanges().get(i);
-            assertEquals(original.getType(), restored.getType());
-            assertEquals(original.getElementKind(), restored.getElementKind());
-            assertEquals(original.getKey(), restored.getKey());
-            assertEquals(original.getBefore(), restored.getBefore());
-            assertEquals(original.getAfter(), restored.getAfter());
-        }
+        assertChangesEqual(delta.getNodeChanges(), roundTripped.getNodeChanges());
+        assertChangesEqual(delta.getEdgeChanges(), roundTripped.getEdgeChanges());
         for (JIPipeGraphElementChange restored : roundTripped.getNodeChanges()) {
             assertNull(restored.getRetainedInstance(),
                     "the retained instance is memory-only and not part of the JSON envelope");
         }
         assertSame(retained, removedChange.getRetainedInstance(),
                 "the in-memory delta keeps the retained instance after the round trip");
+    }
+
+    /**
+     * Compares two change lists element by element: kind, element kind,
+     * identifier, and both trees.
+     */
+    private static void assertChangesEqual(List<JIPipeGraphElementChange> original, List<JIPipeGraphElementChange> restored) {
+        assertEquals(original.size(), restored.size(), "the restored delta holds the same number of changes");
+        for (int i = 0; i < original.size(); i++) {
+            JIPipeGraphElementChange o = original.get(i);
+            JIPipeGraphElementChange r = restored.get(i);
+            assertEquals(o.getType(), r.getType());
+            assertEquals(o.getElementKind(), r.getElementKind());
+            assertEquals(o.getKey(), r.getKey());
+            assertEquals(o.getBefore(), r.getBefore());
+            assertEquals(o.getAfter(), r.getAfter());
+        }
     }
 
     @Test
@@ -345,5 +371,78 @@ public class JIPipeGraphDifferDiffTest {
         assertEquals(f.a1Uuid.toString(), delta.getNodeChanges().get(0).getKey());
         assertEquals(JIPipeGraphElementChange.Type.Changed, delta.getNodeChanges().get(0).getType());
         assertTrue(delta.getEdgeChanges().isEmpty(), "the 199 untouched nodes cost nothing");
+    }
+
+    @Test
+    void projectDeltaJsonRoundTrips() {
+        Fixture f = fixtureWithTwoNodes();
+        JIPipeProjectState before = JIPipeProjectState.capture(f.project);
+        JIPipeGraphNode added = findConnectableNodeInfos().get(0).newInstance();
+        UUID addedUuid = f.project.getGraph().insertNode(added, f.contextA);
+        connectAndReturnEdgeKey(f, f.a1, f.a1Uuid, added, addedUuid);
+        f.project.getGraph().removeNode(f.a2, false);
+        JIPipeProjectState after = JIPipeProjectState.capture(f.project);
+
+        JIPipeProjectDelta delta = JIPipeGraphDiffer.diff(before, after);
+        assertFalse(delta.getGraph().isEmpty(), "sanity: the project graph delta is not empty");
+        assertTrue(delta.getCompartmentGraph().isEmpty(),
+                "sanity: the mutation touched no compartment, so the compartment delta is empty");
+
+        JsonNode json = delta.toJson();
+        assertEquals(JIPipeGraphDelta.FORMAT_ID, json.get("format").asText(),
+                "the envelope carries the format identifier");
+        assertEquals(JIPipeGraphDelta.FORMAT_VERSION, json.get("version").asInt(),
+                "the envelope carries the format version");
+        assertTrue(json.has("graph"), "the envelope holds the project graph section");
+        assertTrue(json.has("compartment-graph"), "the envelope holds the compartment graph section");
+
+        JIPipeProjectDelta roundTripped = JIPipeProjectDelta.fromJson(json);
+        assertChangesEqual(delta.getGraph().getNodeChanges(), roundTripped.getGraph().getNodeChanges());
+        assertChangesEqual(delta.getGraph().getEdgeChanges(), roundTripped.getGraph().getEdgeChanges());
+        assertEquals(delta.getCompartmentGraph().getNodeChanges().size(),
+                roundTripped.getCompartmentGraph().getNodeChanges().size());
+        assertEquals(delta.getCompartmentGraph().getEdgeChanges().size(),
+                roundTripped.getCompartmentGraph().getEdgeChanges().size());
+
+        // A wrong format identifier refuses, naming the offending value.
+        ObjectNode badFormat = (ObjectNode) json.deepCopy();
+        badFormat.put("format", "not-a-jipipe-delta");
+        IllegalArgumentException formatEx = assertThrows(IllegalArgumentException.class,
+                () -> JIPipeProjectDelta.fromJson(badFormat));
+        assertTrue(formatEx.getMessage().contains("not-a-jipipe-delta"),
+                "the refusal names the unknown format");
+        // A wrong version refuses, naming the offending value.
+        ObjectNode badVersion = (ObjectNode) json.deepCopy();
+        badVersion.put("version", 999);
+        IllegalArgumentException versionEx = assertThrows(IllegalArgumentException.class,
+                () -> JIPipeProjectDelta.fromJson(badVersion));
+        assertTrue(versionEx.getMessage().contains("999"),
+                "the refusal names the unknown version");
+    }
+
+    @Test
+    void edgeRecordCarriesUserCanDisconnectBoolean() {
+        Fixture f = fixtureWithTwoNodes();
+        JIPipeGraphNode c = findConnectableNodeInfos().get(0).newInstance();
+        UUID cUuid = f.project.getGraph().insertNode(c, f.contextA);
+        JIPipeDataSlot[] pair = findCompatibleSlotPair(f, f.a2, c);
+        assertNotNull(pair, "the candidate type has a compatible slot pair");
+        // The flag is part of the captured edge record, so it is what the diff
+        // compares: a change of the flag alone is an edge Changed. (Flipping it
+        // on an existing edge is not expressible through the live graph API:
+        // connect(source, target, flag) is a no-op when the edge exists, and the
+        // edge exposes no setter. Changed-on-flag-flip detection itself is
+        // covered by Task 4's fold validation over hand-built deltas.)
+        f.project.getGraph().connect(pair[0], pair[1], false);
+        JIPipeGraphState state = JIPipeGraphState.capture(f.project.getGraph());
+        String edgeKey = JIPipeGraphState.edgeKey(f.a2Uuid, pair[0].getName(), cUuid, pair[1].getName());
+        JsonNode record = state.getEdgeStates().get(edgeKey);
+        assertNotNull(record, "the edge is captured under its identity key");
+        JsonNode flag = record.get("user-can-disconnect");
+        assertNotNull(flag, "the edge record carries the user-can-disconnect field");
+        assertTrue(flag.isBoolean(), "user-can-disconnect is serialized as a boolean");
+        assertFalse(flag.asBoolean(),
+                "the record holds the flag the connection was made with");
+        assertNotNull(record.get("metadata"), "the edge record carries its metadata");
     }
 }

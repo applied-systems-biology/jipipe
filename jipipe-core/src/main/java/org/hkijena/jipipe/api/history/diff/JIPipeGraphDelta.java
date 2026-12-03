@@ -32,34 +32,42 @@ import java.util.List;
  * The delta is the unit the journal stores (steady-state memory is deltas
  * only) and applies (the forward delta on redo, the inverse on undo).
  * <p>
- * <b>JSON envelope.</b> {@link #toJson()} serializes the delta as
+ * <b>JSON.</b> {@link #toJson()} serializes the delta to the per-graph part of
+ * the project-level envelope:
  * <pre>{@code
  * {
- *   "format": "jipipe-graph-delta",
- *   "version": 1,
- *   "nodes": [ { "change": "added|removed|changed", "key": "...", "before": {...}|null, "after": {...}|null } ],
+ *   "nodes": [ { "change": "added|removed|changed", "uuid": "...", "before": {...}|null, "after": {...}|null } ],
  *   "edges": [ { "change": "added|removed|changed", "key": "...", "before": {...}|null, "after": {...}|null } ]
  * }
  * }</pre>
  * The node list holds the {@link JIPipeGraphElementChange.ElementKind#Node}
- * changes keyed by node UUID string, the edge list the
- * {@link JIPipeGraphElementChange.ElementKind#Edge} changes keyed by edge
- * identity key. The memory-only {@code retainedInstance} of a removed node is
- * not serialized; {@link #fromJson(JsonNode)} restores the change kind, key,
- * before, and after of every entry and leaves the retained instances null.
+ * changes, each identified by its node UUID string under the {@code "uuid"}
+ * field; the edge list holds the
+ * {@link JIPipeGraphElementChange.ElementKind#Edge} changes, each identified
+ * by its edge identity key under the {@code "key"} field. The full
+ * project-level envelope (the {@code format} and {@code version} header plus
+ * the paired {@code "graph"} and {@code "compartment-graph"} sections) is
+ * produced and read by {@link JIPipeProjectDelta#toJson()} and
+ * {@link JIPipeProjectDelta#fromJson(JsonNode)}. The memory-only
+ * {@code retainedInstance} of a removed node is not serialized;
+ * {@link #fromJson(JsonNode)} restores the change kind, identifier, before,
+ * and after of every entry and leaves the retained instances null.
  *
  * @see JIPipeGraphElementChange
  */
 public class JIPipeGraphDelta {
 
     /**
-     * The identifier of the delta JSON envelope, as written to the
-     * {@code "format"} field.
+     * The identifier of the delta JSON envelope, written to the {@code "format"}
+     * field of the project-level envelope produced by
+     * {@link JIPipeProjectDelta#toJson()}.
      */
     public static final String FORMAT_ID = "jipipe-graph-delta";
 
     /**
-     * The version of the delta JSON envelope, as written to the {@code "version"} field.
+     * The version of the delta JSON envelope, written to the {@code "version"}
+     * field of the project-level envelope produced by
+     * {@link JIPipeProjectDelta#toJson()}.
      */
     public static final int FORMAT_VERSION = 1;
 
@@ -99,25 +107,25 @@ public class JIPipeGraphDelta {
     }
 
     /**
-     * Serializes the delta to its JSON envelope (see the class Javadoc).
+     * Serializes the delta to the per-graph part of the project-level JSON
+     * envelope (see the class Javadoc): the {@code "nodes"} and {@code
+     * "edges"} arrays, without the {@code format}/{@code version} header.
      *
-     * @return the envelope, an object node
+     * @return the per-graph section, an object node
      */
     public JsonNode toJson() {
-        ObjectNode root = JsonUtils.getObjectMapper().createObjectNode();
-        root.put("format", FORMAT_ID);
-        root.put("version", FORMAT_VERSION);
-        root.set("nodes", changesToJson(nodeChanges));
-        root.set("edges", changesToJson(edgeChanges));
-        return root;
+        ObjectNode section = JsonUtils.getObjectMapper().createObjectNode();
+        section.set("nodes", changesToJson(nodeChanges, JIPipeGraphElementChange.ElementKind.Node));
+        section.set("edges", changesToJson(edgeChanges, JIPipeGraphElementChange.ElementKind.Edge));
+        return section;
     }
 
     /**
-     * Restores a delta from its JSON envelope (see the class Javadoc). The
-     * retained instances of removed nodes are memory-only and are restored as
-     * null.
+     * Restores a delta from the per-graph part of the project-level JSON
+     * envelope (see the class Javadoc). The retained instances of removed
+     * nodes are memory-only and are restored as null.
      *
-     * @param json the envelope
+     * @param json the per-graph section
      * @return the restored delta
      */
     public static JIPipeGraphDelta fromJson(JsonNode json) {
@@ -126,12 +134,17 @@ public class JIPipeGraphDelta {
                 changesFromJson(json.get("edges"), JIPipeGraphElementChange.ElementKind.Edge));
     }
 
-    private static JsonNode changesToJson(List<JIPipeGraphElementChange> changes) {
+    /**
+     * Serializes a list of changes to the envelope's change array. The
+     * identifier of each entry is written under {@code "uuid"} for node
+     * changes and {@code "key"} for edge changes, per the pinned envelope.
+     */
+    private static ArrayNode changesToJson(List<JIPipeGraphElementChange> changes, JIPipeGraphElementChange.ElementKind kind) {
         ArrayNode array = JsonUtils.getObjectMapper().createArrayNode();
         for (JIPipeGraphElementChange change : changes) {
             ObjectNode entry = array.addObject();
             entry.put("change", change.getType().name().toLowerCase());
-            entry.put("key", change.getKey());
+            entry.put(kind == JIPipeGraphElementChange.ElementKind.Node ? "uuid" : "key", change.getKey());
             entry.set("before", change.getBefore());
             entry.set("after", change.getAfter());
         }
@@ -139,13 +152,14 @@ public class JIPipeGraphDelta {
     }
 
     private static List<JIPipeGraphElementChange> changesFromJson(JsonNode array, JIPipeGraphElementChange.ElementKind kind) {
+        String idField = kind == JIPipeGraphElementChange.ElementKind.Node ? "uuid" : "key";
         List<JIPipeGraphElementChange> changes = new ArrayList<>();
         if (array != null && array.isArray()) {
             for (JsonNode entry : array) {
                 changes.add(new JIPipeGraphElementChange(
                         typeFromJson(entry.get("change").asText()),
                         kind,
-                        entry.get("key").asText(),
+                        entry.get(idField).asText(),
                         nodeOrNull(entry.get("before")),
                         nodeOrNull(entry.get("after"))));
             }
