@@ -107,6 +107,21 @@ See the LICENSE file provided with this code for the full license.
                 <artifactId>guava</artifactId>
                 <version>26.0-jre</version>
             </dependency>
+            <!--
+                TrackMate ABI pin: JIPipe is compiled against the TrackMate 8.x API
+                (SpotDetectorFactory.copy() resolves to TrackMateFactoryBase.copy()).
+                TrackMate 8.1.6's own transitive graph re-declares TrackMate 7.14.0 at
+                runtime scope (via the pom-fiji version management), and consumer modules
+                (jipipe-launcher and IDE runs on its classpath) resolved that 7.14.0 jar,
+                producing NoSuchMethodError at SpotDetectorNode.runIteration. Managing the
+                version here forces every module and every transitive resolution to the
+                pinned 8.1.6.
+            -->
+            <dependency>
+                <groupId>sc.fiji</groupId>
+                <artifactId>TrackMate</artifactId>
+                <version>8.1.6</version>
+            </dependency>
             <dependency>
                 <groupId>com.fasterxml.jackson.core</groupId>
                 <artifactId>jackson-core</artifactId>
