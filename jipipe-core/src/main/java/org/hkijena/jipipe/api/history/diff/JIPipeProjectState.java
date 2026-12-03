@@ -1,0 +1,60 @@
+/*
+ * Copyright by Zoltán Cseresnyés, Ruman Gerst
+ *
+ * Research Group Applied Systems Biology - Head: Prof. Dr. Marc Thilo Figge
+ * https://www.leibniz-hki.de/en/applied-systems-biology.html
+ * HKI-Center for Systems Biology of Infection
+ * Leibniz Institute for Natural Product Research and Infection Biology - Hans Knöll Institute (HKI)
+ * Adolf-Reichwein-Straße 23, 07745 Jena, Germany
+ *
+ * The project code is licensed under MIT.
+ * See the LICENSE file provided with the code for the full license.
+ */
+
+package org.hkijena.jipipe.api.history.diff;
+
+import org.hkijena.jipipe.api.nodes.JIPipeGraph;
+import org.hkijena.jipipe.api.project.JIPipeProject;
+
+/**
+ * A point-in-time snapshot of a {@link JIPipeProject}: the state of the project
+ * graph and the state of the compartment graph paired, because a mutation that
+ * changes compartments (adding or removing one, rewiring the compartment graph)
+ * changes both at once.
+ */
+public class JIPipeProjectState {
+
+    private final JIPipeGraphState graph;
+    private final JIPipeGraphState compartmentGraph;
+
+    private JIPipeProjectState(JIPipeGraphState graph, JIPipeGraphState compartmentGraph) {
+        this.graph = graph;
+        this.compartmentGraph = compartmentGraph;
+    }
+
+    /**
+     * Captures the current state of both graphs of a project.
+     *
+     * @param project the project to capture
+     * @return the snapshot of the project
+     */
+    public static JIPipeProjectState capture(JIPipeProject project) {
+        return new JIPipeProjectState(
+                JIPipeGraphState.capture(project.getGraph()),
+                JIPipeGraphState.capture(project.getCompartmentGraph()));
+    }
+
+    /**
+     * @return the state of the project's node graph
+     */
+    public JIPipeGraphState getGraph() {
+        return graph;
+    }
+
+    /**
+     * @return the state of the project's compartment graph
+     */
+    public JIPipeGraphState getCompartmentGraph() {
+        return compartmentGraph;
+    }
+}
