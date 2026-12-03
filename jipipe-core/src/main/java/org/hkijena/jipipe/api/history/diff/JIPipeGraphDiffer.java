@@ -56,15 +56,18 @@ import java.util.UUID;
  * journal captures it from the live graph when it closes an entry.
  * <p>
  * <b>Fold and validation.</b> {@link #fold(JIPipeProjectState, JIPipeProjectDelta, boolean)}
- * applies a delta to a serialized state (pure: new state, inputs untouched, no graph);
+ * applies a delta to a serialized state (pure: new state, inputs untouched, no graph;
+ * changed nodes take the stamped visibility set of their stored tree, unchanged nodes
+ * carry the input state's set over, removed nodes drop theirs);
  * {@link #validate(JIPipeProjectState, JIPipeProjectDelta, boolean)} and
  * {@link #validateChain(JIPipeProjectState, List)} check a delta (or chain of them)
  * against a captured live state refusal-first: the presence expectations only (forward
  * Added / inverse Removed require the element absent, forward Removed / inverse Added
  * present, Changed present without a content comparison, because the apply force-sets
- * the stored state), then the structural soundness of the folded state (compartment
- * existence per node, edge endpoints present). A compartment removal that would orphan
- * a live node refuses with the pinned "would hide nodes" string, everything else with
+ * the stored state), then the compartment-orphan check (a live node that is still a
+ * member of a compartment the delta removes refuses with the pinned "would hide
+ * nodes" string), then the structural soundness of the folded state (compartment
+ * existence per node, edge endpoints present). Everything else refuses with
  * {@link #GENERIC_REFUSAL}.
  */
 public final class JIPipeGraphDiffer {
@@ -73,12 +76,6 @@ public final class JIPipeGraphDiffer {
      * The field the visibility set is stamped into on the node trees stored in a delta.
      */
     public static final String VISIBLE_COMPARTMENTS_FIELD = "jipipe:visible-compartments";
-
-    /**
-     * The field of the serialized node JSON holding the UUID of the compartment the node
-     * is a member of (empty string = no compartment).
-     */
-    public static final String COMPARTMENT_FIELD = "jipipe:graph-compartment";
 
     /**
      * The generic refusal string of the fold validation: a delta (or a step of a chain)
@@ -149,11 +146,12 @@ public final class JIPipeGraphDiffer {
     /**
      * Folds a delta over a captured project state: returns a new state with the delta's
      * element states applied to the node and edge maps of both graphs (forward = the
-     * after-states, inverse = the before-states), the visibility sets of the folded nodes
-     * taken from the folded node trees (the stamped {@code jipipe:visible-compartments}
-     * field, field absence = empty set), and everything else copied over. Pure: the input
-     * state and the input delta are never modified, no element tree is shared between the
-     * result and either of them, and no graph is touched.
+     * after-states, inverse = the before-states), the visibility sets of the nodes the
+     * delta changes taken from the folded node trees (the stamped
+     * {@code jipipe:visible-compartments} field, field absence = empty set), unchanged
+     * nodes carrying the input state's sets over, and removed nodes dropping theirs.
+     * Pure: the input state and the input delta are never modified, no element tree is
+     * shared between the result and either of them, and no graph is touched.
      *
      * @param state   the state to fold over
      * @param delta   the delta to apply
@@ -168,16 +166,18 @@ public final class JIPipeGraphDiffer {
     }
 
     /**
-     * Validates a delta against a captured project state, refusal-first: first the
+     * Validates a delta against a captured project state, refusal-first, in the same
+     * per-step order as {@link #validateChain(JIPipeProjectState, List)}: first the
      * PRESENCE expectations of every change (forward Added / inverse Removed require the
      * element absent from the live state; forward Removed / inverse Added require it
      * present; Changed requires it present, without comparing its content - the apply
      * force-sets the stored state, so an intervening edit of the same element is
-     * deliberately not a refusal), then the structural soundness of the folded state
-     * (every node's compartment exists in the folded compartment graph or is null, every
-     * edge's endpoints exist in the folded node map). A live node that is a member of a
-     * compartment the delta removes refuses with the pinned "would hide nodes" string,
-     * named by the compartment's stored name.
+     * deliberately not a refusal); then the compartment-orphan check on the folded state
+     * (a live node that is still a member of a compartment the delta removes refuses
+     * with the pinned "would hide nodes" string, named by the compartment's stored name);
+     * then the structural soundness of the folded state (every node's compartment exists
+     * in the folded compartment graph or is null, every edge's endpoints exist in the
+     * folded node map).
      *
      * @param liveState the captured live state to validate against
      * @param delta     the delta to validate
@@ -416,7 +416,7 @@ public final class JIPipeGraphDiffer {
             return null;
         }
         for (JsonNode nodeTree : folded.getGraph().getNodeStates().values()) {
-            JsonNode compartment = nodeTree.get(COMPARTMENT_FIELD);
+            JsonNode compartment = nodeTree.get(JIPipeGraphState.COMPARTMENT_FIELD);
             if (compartment == null || !compartment.isTextual() || compartment.asText().isEmpty()) {
                 continue;
             }
@@ -424,8 +424,9 @@ public final class JIPipeGraphDiffer {
             try {
                 compartmentUuid = UUID.fromString(compartment.asText());
             } catch (IllegalArgumentException ignored) {
-                // A membership the engine never wrote is not the orphan case; the
-                // structural pass reports it
+                // Not a compartment UUID; this is not the orphan case (a node member
+                // of a removed compartment always names it by UUID). A membership the
+                // state map should never hold is reported by the structural pass
                 continue;
             }
             JsonNode storedTree = removedCompartments.get(compartmentUuid);
@@ -473,7 +474,7 @@ public final class JIPipeGraphDiffer {
     }
 
     private static boolean compartmentExists(JsonNode nodeTree, Set<String> compartments) {
-        JsonNode compartment = nodeTree.get(COMPARTMENT_FIELD);
+        JsonNode compartment = nodeTree.get(JIPipeGraphState.COMPARTMENT_FIELD);
         if (compartment == null || !compartment.isTextual() || compartment.asText().isEmpty()) {
             return true;
         }

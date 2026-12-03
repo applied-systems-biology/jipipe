@@ -47,11 +47,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  */
 public class JIPipeGraphDifferFoldTest {
 
-    /**
-     * The generic refusal string of the fold validation.
-     */
-    private static final String GENERIC_REFUSAL = "the entry's changes do not match the current state anymore";
-
     @BeforeAll
     static void ensureJIPipe() {
         JIPipe.ensureInstance();
@@ -166,7 +161,7 @@ public class JIPipeGraphDifferFoldTest {
         project.getGraph().removeNode(added, false);
         JIPipeProjectState withoutNode = JIPipeProjectState.capture(project);
 
-        assertEquals(GENERIC_REFUSAL, JIPipeGraphDiffer.validate(withoutNode, delta, false),
+        assertEquals(JIPipeGraphDiffer.GENERIC_REFUSAL, JIPipeGraphDiffer.validate(withoutNode, delta, false),
                 "the inverse of the add refuses when the node is gone from the live state");
         assertEquals(addedUuid.toString(),
                 delta.getGraph().getNodeChanges().get(0).getKey(),
@@ -190,7 +185,7 @@ public class JIPipeGraphDifferFoldTest {
 
         JIPipeProjectDelta delta = JIPipeGraphDiffer.diff(before, after);
 
-        assertEquals(GENERIC_REFUSAL, JIPipeGraphDiffer.validate(after, delta, true),
+        assertEquals(JIPipeGraphDiffer.GENERIC_REFUSAL, JIPipeGraphDiffer.validate(after, delta, true),
                 "the forward of the add refuses when the node already exists in the live state");
     }
 
@@ -280,7 +275,7 @@ public class JIPipeGraphDifferFoldTest {
         // Reversed: the inverse of entry 1 (removing b) is applicable to s2, but its fold
         // holds the edge into b while b is gone, so the chain refuses on the first step
         // and the second one is never reached.
-        assertEquals(GENERIC_REFUSAL, JIPipeGraphDiffer.validateChain(s2,
+        assertEquals(JIPipeGraphDiffer.GENERIC_REFUSAL, JIPipeGraphDiffer.validateChain(s2,
                         List.of(
                                 new JIPipeGraphDiffer.ChainStep(addBDelta, false),
                                 new JIPipeGraphDiffer.ChainStep(connectDelta, false))),

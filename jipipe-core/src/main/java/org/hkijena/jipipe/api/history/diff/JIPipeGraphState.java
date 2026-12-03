@@ -43,6 +43,13 @@ import java.util.UUID;
  */
 public class JIPipeGraphState {
 
+    /**
+     * The field of the serialized node JSON holding the UUID of the compartment the node
+     * is a member of (empty string = no compartment). Package-private: the only readers
+     * are the state and the differ of this package.
+     */
+    static final String COMPARTMENT_FIELD = "jipipe:graph-compartment";
+
     private final Map<String, JsonNode> nodeStates;
     private final Map<String, JsonNode> edgeStates;
     private final Map<String, Set<UUID>> visibilitySets;
@@ -143,7 +150,7 @@ public class JIPipeGraphState {
         JsonNode json = nodeStates.get(nodeUuid);
         if (json == null)
             return null;
-        JsonNode compartment = json.get("jipipe:graph-compartment");
+        JsonNode compartment = json.get(COMPARTMENT_FIELD);
         if (compartment == null)
             return null;
         String value = compartment.asText();
