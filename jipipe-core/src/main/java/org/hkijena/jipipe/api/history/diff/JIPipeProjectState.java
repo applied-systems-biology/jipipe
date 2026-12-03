@@ -27,7 +27,15 @@ public class JIPipeProjectState {
     private final JIPipeGraphState graph;
     private final JIPipeGraphState compartmentGraph;
 
-    private JIPipeProjectState(JIPipeGraphState graph, JIPipeGraphState compartmentGraph) {
+    /**
+     * Creates a project state from the given graph states. Package-private:
+     * states are created by {@link #capture(JIPipeProject)} and by the fold of the
+     * differ, and never by callers outside the package.
+     *
+     * @param graph            the state of the project's node graph
+     * @param compartmentGraph the state of the project's compartment graph
+     */
+    JIPipeProjectState(JIPipeGraphState graph, JIPipeGraphState compartmentGraph) {
         this.graph = graph;
         this.compartmentGraph = compartmentGraph;
     }

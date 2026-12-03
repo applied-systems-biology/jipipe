@@ -47,7 +47,17 @@ public class JIPipeGraphState {
     private final Map<String, JsonNode> edgeStates;
     private final Map<String, Set<UUID>> visibilitySets;
 
-    private JIPipeGraphState(Map<String, JsonNode> nodeStates, Map<String, JsonNode> edgeStates, Map<String, Set<UUID>> visibilitySets) {
+    /**
+     * Creates a graph state from the given element maps. The maps are wrapped in
+     * unmodifiable views, so the caller may keep the originals. Package-private:
+     * states are created by {@link #capture(JIPipeGraph)} and by the fold of the
+     * differ, and never by callers outside the package.
+     *
+     * @param nodeStates     node UUID string to serialized node JSON
+     * @param edgeStates     edge key to edge record
+     * @param visibilitySets node UUID string to visibility set
+     */
+    JIPipeGraphState(Map<String, JsonNode> nodeStates, Map<String, JsonNode> edgeStates, Map<String, Set<UUID>> visibilitySets) {
         this.nodeStates = Collections.unmodifiableMap(nodeStates);
         this.edgeStates = Collections.unmodifiableMap(edgeStates);
         this.visibilitySets = Collections.unmodifiableMap(visibilitySets);
