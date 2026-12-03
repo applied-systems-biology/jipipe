@@ -44,6 +44,7 @@ public class MCPApplicationSettings extends JIPipeDefaultApplicationsSettingsShe
     private int port = 8781;
     private boolean autoStart = false;
     private boolean requireToken = false;
+    private boolean enforceProjectInitialization = true;
     private boolean popOutRunLog = true;
     private MCPPermissionStates permissions = new MCPPermissionStates();
 
@@ -93,6 +94,17 @@ public class MCPApplicationSettings extends JIPipeDefaultApplicationsSettingsShe
     @JIPipeParameter("require-token")
     public void setRequireToken(boolean requireToken) {
         this.requireToken = requireToken;
+    }
+
+    @SetJIPipeDocumentation(name = "Enforce project initialization", description = "When enabled (default), MCP operations that target a project are redirected to the initialize_project operation until the project was initialized: initialization provisions the agent instruction block and the agent skills into the project directory and reports where to work. Disable to let agents operate without initialization.")
+    @JIPipeParameter("enforce-project-initialization")
+    public boolean isEnforceProjectInitialization() {
+        return enforceProjectInitialization;
+    }
+
+    @JIPipeParameter("enforce-project-initialization")
+    public void setEnforceProjectInitialization(boolean enforceProjectInitialization) {
+        this.enforceProjectInitialization = enforceProjectInitialization;
     }
 
     @SetJIPipeDocumentation(name = "Pop out the log for agent runs", description = "Activate the graph editor's log panel when an agent-triggered run starts (run_node, run_compartment, run_pipeline, update_cache). Agent runs always show in the Tasks indicator and in an already-open log panel, regardless of this setting; it only controls whether the log panel opens by itself.")
