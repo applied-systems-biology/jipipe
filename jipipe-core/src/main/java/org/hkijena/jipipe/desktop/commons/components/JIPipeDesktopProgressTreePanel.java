@@ -25,6 +25,7 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.commons.components.icons.SpinnerIcon;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeFileChooserApplicationSettings;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeGeneralUIApplicationSettings;
 import org.hkijena.jipipe.utils.PathUtils;
 import org.hkijena.jipipe.utils.StringUtils;
 import org.hkijena.jipipe.utils.ThemeUtils;
@@ -162,6 +163,8 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     private final JCheckBox showLogCheckBox = new JCheckBox("Show log");
     private final JCheckBox autoShowProgressCheckBox = new JCheckBox("Auto show progress");
     private final JCheckBox autoViewResultsCheckBox = new JCheckBox("Auto view results");
+    private final JLabel displayModeLabel = new JLabel("Progress:");
+    private final JComboBox<JIPipeProgressDisplayMode> displayModeComboBox = new JComboBox<>(JIPipeProgressDisplayMode.values());
     private final JToggleButton debugToggleButton = new JToggleButton("debug");
     private final JToggleButton infoToggleButton = new JToggleButton("info");
     private final JToggleButton warningToggleButton = new JToggleButton("warning");
@@ -235,17 +238,12 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
      */
     private final Set<Integer> revealedGateNodeIds = new HashSet<>();
     /**
-     * The active node that the auto-expand/scroll last acted on (R44): a change - or the active
-     * row disappearing from the model - re-arms the chain expansion and the scroll.
+     * The active node that the auto-expand last acted on (R44): a change - or the active
+     * row disappearing from the model - re-arms the chain expansion. The former row scroll
+     * follow was removed with the pinned progress zone (work item 1432): the zone pins the
+     * active progress items, nothing scrolls on its own.
      */
     private int lastFollowedActiveNodeId;
-    /**
-     * The active node that the row scroll last followed: a separate marker from
-     * {@link #lastFollowedActiveNodeId} because the expansion now runs before the row build
-     * (follow-before-build) while the scroll must still only follow a NEWLY active node -
-     * re-scrolling on every tick would fight the user's own scrolling (R44).
-     */
-    private int lastScrolledActiveNodeId;
     private volatile long latestNodeTs;
     private volatile long lastKnownLine;
     /**
@@ -418,13 +416,13 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         headerPanel.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createEmptyBorder(8, 12, 8, 12),
                 BorderFactory.createMatteBorder(0, 0, 1, 0, style.getBorderColor())));
-        JPanel headerLeft = UIUtils.boxHorizontal(showLogCheckBox, autoShowProgressCheckBox, autoViewResultsCheckBox);
+        JPanel headerLeft = UIUtils.boxHorizontal(showLogCheckBox, autoShowProgressCheckBox, autoViewResultsCheckBox, displayModeLabel, displayModeComboBox);
         JPanel headerRight = UIUtils.boxHorizontal(debugToggleButton, infoToggleButton, warningToggleButton, errorToggleButton, copyButton, exportButton, headerComponentsPanel);
         headerLeft.setOpaque(false);
         headerRight.setOpaque(false);
         headerComponentsPanel.setOpaque(false);
         for (JComponent component : List.of(showLogCheckBox, autoShowProgressCheckBox, autoViewResultsCheckBox,
-                debugToggleButton, infoToggleButton, warningToggleButton, errorToggleButton, copyButton, exportButton, headerComponentsPanel)) {
+                debugToggleButton, infoToggleButton, warningToggleButton, errorToggleButton, copyButton, exportButton, headerComponentsPanel, displayModeLabel, displayModeComboBox)) {
             component.setAlignmentY(0.5f);
         }
         headerPanel.add(headerLeft, BorderLayout.WEST);
@@ -560,7 +558,19 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         showLogCheckBox.setSelected(true);
         showLogCheckBox.addActionListener(e -> updateShowLogVisibility());
         autoShowProgressCheckBox.setSelected(true);
-        autoShowProgressCheckBox.setToolTipText("Automatically scroll to the currently running node");
+        autoShowProgressCheckBox.setToolTipText("Automatically expand the chain of the currently running node");
+        // The display mode (work item 1432): write-through to the remembered application setting;
+        // the per-tick read applies it (also to every other open panel) within one refresh tick
+        displayModeLabel.setToolTipText("Which progress display to show");
+        // Select before attaching the listener: the programmatic select fires an action event
+        displayModeComboBox.setSelectedItem(JIPipeGeneralUIApplicationSettings.getInstance().getProgressDisplayMode());
+        displayModeComboBox.addActionListener(e -> {
+            Object selected = displayModeComboBox.getSelectedItem();
+            if (selected instanceof JIPipeProgressDisplayMode mode) {
+                JIPipeGeneralUIApplicationSettings.getInstance().setProgressDisplayMode(mode);
+                refreshNow();
+            }
+        });
         // Toggle-button filter (R22): each button toggles its category's visibility and carries a
         // live per-category record count. Default: debug off, info/warning/error on.
         debugToggleButton.setSelected(false);
@@ -594,7 +604,29 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
      * programmatic restore and user clicks go through this path).
      */
     private void updateShowLogVisibility() {
-        listScrollPane.setVisible(showLogCheckBox.isSelected());
+        listScrollPane.setVisible(isLogListVisible(displayMode(), runActive, showLogCheckBox.isSelected()));
+        revalidate();
+        repaint();
+    }
+
+    /**
+     * The display mode of the current build: read from the settings sheet on every use, so all
+     * simultaneously open panels converge on a mode change within one refresh tick (no event
+     * plumbing).
+     */
+    private JIPipeProgressDisplayMode displayMode() {
+        return JIPipeGeneralUIApplicationSettings.getInstance().getProgressDisplayMode();
+    }
+
+    /**
+     * Applies the display mode (work item 1432) to the center area: the pinned zone's and the
+     * log list's visibility per {@link #isPinnedZoneVisible} / {@link #isLogListVisible}.
+     *
+     * @param stripHasRows whether the current pinned row list is non-empty
+     */
+    private void updateCenterVisibility(boolean stripHasRows) {
+        pinnedStripPanel.setVisible(isPinnedZoneVisible(displayMode(), runActive, stripHasRows));
+        listScrollPane.setVisible(isLogListVisible(displayMode(), runActive, showLogCheckBox.isSelected()));
         revalidate();
         repaint();
     }
@@ -773,7 +805,6 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
             runActive = false;
             revealedGateNodeIds.clear();
             lastFollowedActiveNodeId = 0;
-            lastScrolledActiveNodeId = 0;
             latestNodeTs = 0;
             lastKnownLine = 0;
             fileSize = 0;
@@ -983,7 +1014,6 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
             return;
         }
         updateTreeModel(s);
-        followActiveNode();
         scheduleDetailReloads(s);
         updateFooter();
         updateCategoryButtons();
@@ -991,7 +1021,6 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         updateSpinners(s);
         followDetailTail();
         updateDetailControls();
-        autoScroll();
     }
 
     /**
@@ -1047,6 +1076,32 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         result.sort(Comparator.comparingLong((Integer id) -> lastTsOf.apply(id)).reversed()
                 .thenComparing(id -> id));
         return result;
+    }
+
+    /**
+     * The pinned zone's visibility per display mode (work item 1432): Combined shows it while
+     * rows are pinned, ProgressOnly shows it while the run is active (with or without pinned
+     * rows - a run whose visible nodes are all hidden still must not flash the log), LogOnly
+     * never shows it.
+     */
+    static boolean isPinnedZoneVisible(JIPipeProgressDisplayMode mode, boolean runActive, boolean hasRows) {
+        return switch (mode) {
+            case Combined -> hasRows;
+            case ProgressOnly -> runActive;
+            case LogOnly -> false;
+        };
+    }
+
+    /**
+     * The log list's visibility per display mode (work item 1432): ProgressOnly hides it while
+     * the run is active (the end-of-run flip restores it); otherwise it follows the Show log
+     * switch as before.
+     */
+    static boolean isLogListVisible(JIPipeProgressDisplayMode mode, boolean runActive, boolean showLogSelected) {
+        if (mode == JIPipeProgressDisplayMode.ProgressOnly && runActive) {
+            return false;
+        }
+        return showLogSelected;
     }
 
     /**
@@ -1599,21 +1654,20 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
             }
             revealedGateNodeIds.clear();
             openStacks.clear();
-            // Disengage the follows (symmetric with expandActiveNodeChain engaging them)
+            // Disengage the detail follows (symmetric with the user's own detail engagement)
             detailAutoscroll = false;
             autoscrollNodeId = 0;
             scrollToDetailEndNodeId = 0;
             lastFollowedActiveNodeId = 0;
-            lastScrolledActiveNodeId = 0;
             detailAutoscrollButton.setSelected(false);
         }
         // Follow-before-build: the auto-follow's chain expansion runs BEFORE the rows are
-        // built, so a newly active node renders its expanded chain (and the tail-follow
-        // engagement) in THIS rebuild, instead of the old order (build, then expand, then a
-        // second full rebuild from followActiveNode's refreshNow) that rebuilt the whole row
-        // list twice per tick while a run iterates. expandActiveNodeChain is idempotent (it
-        // only sets flags that are not already set), and the scroll itself still happens
-        // after the build (followActiveNode).
+        // built, so a newly active node renders its expanded chain in THIS rebuild, instead of
+        // the old order (build, then expand, then a second full rebuild from a refreshNow)
+        // that rebuilt the whole row list twice per tick while a run iterates.
+        // expandActiveNodeChain is idempotent (it only sets flags that are not already set).
+        // The row scroll itself is gone with the pinned progress zone (work item 1432): the
+        // zone pins the active progress items, nothing scrolls on its own.
         if (autoShowProgressCheckBox.isSelected() && activeNodeId > 0
                 && activeNodeId != lastFollowedActiveNodeId) {
             lastFollowedActiveNodeId = activeNodeId;
@@ -1635,12 +1689,11 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         List<String> selectionKeys = captureSelectionKeys();
         listModel.publish(rows, new ArrayList<>(rebuildBlocks));
         restoreSelection(selectionKeys);
-        // The pinned progress zone (work item 1432): the active progress items of this tick.
-        // Until the display modes land (Task 4), the strip simply shows whenever items are
-        // pinned - the Combined mode behavior.
+        // The pinned progress zone (work item 1432): the active progress items of this tick,
+        // gated by the display mode (read per tick, so all open panels converge)
         List<JIPipeDesktopProgressTreeRowRenderer.Row> pinnedRows = buildPinnedRows(s, runningIds, debugVisible, rootNodeId);
         pinnedListModel.publish(pinnedRows);
-        pinnedStripPanel.setVisible(!pinnedRows.isEmpty());
+        updateCenterVisibility(!pinnedRows.isEmpty());
     }
 
     /**
@@ -2949,35 +3002,10 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     }
 
     /**
-     * R44: keeps the active node visible. The chain expansion (mirroring toggleNode's expansion
-     * semantics, including the detail tail follow for the RUNNING node itself) happens before the
-     * row build (follow-before-build, see {@link #updateTreeModel}); this method only scrolls the
-     * row into view, and only when the active node changed or its row appeared. Unrelated
-     * collapsed subtrees are never touched, and nothing is ever collapsed. No-op when
-     * "Auto show progress" is off.
-     */
-    private void followActiveNode() {
-        if (!autoShowProgressCheckBox.isSelected() || activeNodeId <= 0) {
-            return;
-        }
-        // The chain expansion ran before the build (follow-before-build). The scroll only
-        // follows a NEWLY active node: re-scrolling on every tick would fight the user's own
-        // scrolling (R44: a scrolled-out active row is the user's scroll, not a lost follow).
-        // A changed node whose row does not exist yet retries on the next tick.
-        if (activeNodeId == lastScrolledActiveNodeId) {
-            return;
-        }
-        int target = rowPositions.getOrDefault(activeNodeId, -1);
-        if (target >= 0) {
-            lastScrolledActiveNodeId = activeNodeId;
-            list.ensureIndexIsVisible(target);
-        }
-    }
-
-    /**
-     * R44: expands the node and every ancestor on its chain (the node itself, if running, with
-     * the detail tail follow engaged - the same side effects a user's expansion has). Only sets
-     * flags that are not already set; returns whether anything changed (a rebuild is needed).
+     * R44: expands the node and every ancestor on its chain (the node itself, if running, no
+     * longer opens its detail - the detail tail follow that owned the viewport was removed with
+     * the pinned progress zone, work item 1432). Only sets flags that are not already set;
+     * returns whether anything changed (a rebuild is needed).
      */
     private boolean expandActiveNodeChain(JIPipeProgressLog s, int nodeId) {
         boolean changed = false;
@@ -2991,18 +3019,6 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
                 // Not lastExpandedNodeId: the auto-expansion must not retarget the scroll
                 // controls (currentDetailNodeId) away from the user's last manual expansion
                 changed = true;
-                if (node.getState() == JIPipeProgressNodeState.RUNNING && ownHiddenRecordCount(state) == 0
-                        && state.virtual == null && id == nodeId) {
-                    // The active node's detail opens at the tail with the follow engaged. The
-                    // ancestors above it are expanded (so the active row stays visible) but do
-                    // NOT retarget the detail follow - that must point at the active node
-                    // itself, the deepest RUNNING node that is streaming records (R53).
-                    state.virtual = new VirtualDetailState();
-                    detailAutoscroll = true;
-                    autoscrollNodeId = id;
-                    scrollToDetailEndNodeId = id;
-                    detailAutoscrollButton.setSelected(true);
-                }
             }
             int parentId = node.getParentId();
             if (parentId <= 0) {
@@ -3011,48 +3027,6 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
             node = s.getNode(parentId);
         }
         return changed;
-    }
-
-    private void autoScroll() {
-        if (!autoShowProgressCheckBox.isSelected() || latestNodeId <= 0) {
-            return;
-        }
-        if (detailAutoscroll) {
-            // The engaged detail tail follow owns the viewport while it runs (the two scrolls
-            // would fight); it disengages on scroll-up, handing control back to this row follow
-            return;
-        }
-        JIPipeProgressLog s = store;
-        JIPipeProgressNode root = s != null ? s.getNode(s.getRootNodeId()) : null;
-        if (root == null || root.getState() != JIPipeProgressNodeState.RUNNING) {
-            return;
-        }
-        int index = rowPositions.getOrDefault(latestNodeId, -1);
-        if (index < 0) {
-            index = nearestVisibleAncestorRow(s, latestNodeId);
-        }
-        if (index >= 0) {
-            list.ensureIndexIsVisible(index);
-        }
-    }
-
-    /**
-     * Finds the nearest visible ancestor row of a node (its own row may be hidden under a collapsed parent).
-     */
-    private int nearestVisibleAncestorRow(JIPipeProgressLog s, int nodeId) {
-        JIPipeProgressNode node = s.getNode(nodeId);
-        while (node != null && node.getId() != s.getRootNodeId()) {
-            int index = rowPositions.getOrDefault(node.getId(), -1);
-            if (index >= 0) {
-                return index;
-            }
-            int parentId = node.getParentId();
-            if (parentId <= 0) {
-                break;
-            }
-            node = s.getNode(parentId);
-        }
-        return -1;
     }
 
     // -------------------------------------------------------------------------
