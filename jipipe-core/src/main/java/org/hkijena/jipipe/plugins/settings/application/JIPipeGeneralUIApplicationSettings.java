@@ -21,6 +21,7 @@ import org.hkijena.jipipe.api.service.components.JIPipeApplicationSettingsServic
 import org.hkijena.jipipe.api.settings.JIPipeDefaultApplicationSettingsSheetCategory;
 import org.hkijena.jipipe.api.settings.JIPipeDefaultApplicationsSettingsSheet;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI;
+import org.hkijena.jipipe.desktop.commons.components.JIPipeProgressDisplayMode;
 import org.hkijena.jipipe.desktop.commons.theme.JIPipeDesktopUITheme;
 import org.hkijena.jipipe.plugins.parameters.library.jipipe.JIPipeModernThemeStyleParameter;
 
@@ -46,6 +47,7 @@ public class JIPipeGeneralUIApplicationSettings extends JIPipeDefaultApplication
     private JIPipeModernThemeStyleParameter themeStyle = new JIPipeModernThemeStyleParameter("JIPipe Light");
     private boolean switchToProjectInfoOnUnknownProject = true;
     private boolean reducedMotion = false;
+    private JIPipeProgressDisplayMode progressDisplayMode = JIPipeProgressDisplayMode.Combined;
 
     public static JIPipeGeneralUIApplicationSettings getInstance() {
         return JIPipe.getSettings().getById(ID, JIPipeGeneralUIApplicationSettings.class);
@@ -77,6 +79,21 @@ public class JIPipeGeneralUIApplicationSettings extends JIPipeDefaultApplication
     @JIPipeParameter("reduced-motion")
     public void setReducedMotion(boolean reducedMotion) {
         this.reducedMotion = reducedMotion;
+    }
+
+    @SetJIPipeDocumentation(name = "Progress display",
+            description = "Determines how the progress panel combines the pinned progress zone with the log. " +
+                    "'Combined' (default) shows the pinned progress zone above the log while progress items are active. " +
+                    "'ProgressOnly' shows only the pinned progress zone while a run is active; the log returns when the run ends. " +
+                    "'LogOnly' never shows the pinned progress zone.")
+    @JIPipeParameter("progress-display-mode")
+    public JIPipeProgressDisplayMode getProgressDisplayMode() {
+        return progressDisplayMode;
+    }
+
+    @JIPipeParameter("progress-display-mode")
+    public void setProgressDisplayMode(JIPipeProgressDisplayMode progressDisplayMode) {
+        this.progressDisplayMode = progressDisplayMode;
     }
 
     @SetJIPipeDocumentation(name = "Switch to project overview if not author", description = "If enabled, switches to the project overview instead of restoring tabs in the case if a project doesn't have the current user as author.")
