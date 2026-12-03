@@ -50,8 +50,17 @@ public abstract class JIPipeDesktopGraphEditorRunManager implements JIPipeRunnab
             throw new IllegalStateException("Already scheduled a run!");
         }
 
-        // Remember the saved state
+        // Remember the saved state. The split ratios are zeroed: they are the user's live
+        // size preference, and watching a run regularly includes dragging the log dock's
+        // divider. Restoring the pre-run ratios reverted that size at run end (the log dock
+        // closed with the auto-restore and reopened at the pre-run size, owner report
+        // 2026-12-03, work item 1432). restoreState() skips ratios <= 0, so the live ratios
+        // survive the restore; when nothing was dragged they equal the pre-run values and
+        // the restore is a no-op anyway.
         savedState = getDockPanel().getCurrentState();
+        savedState.setMainSplitPaneRatio(0);
+        savedState.setLeftSplitPaneRatio(0);
+        savedState.setRightSplitPaneRatio(0);
         queueMode = alreadyHasRunEnqueued();
         restoreDockStateRequired = (getLogPanel().isAutoShowProgress() || getLogPanel().isAutoShowResults()) && allowChangePanels;
 

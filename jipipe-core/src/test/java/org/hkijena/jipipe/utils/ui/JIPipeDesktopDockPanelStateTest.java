@@ -197,4 +197,45 @@ class JIPipeDesktopDockPanelStateTest {
         assertEquals("FIND", reloaded.getPins().get("left"));
         assertEquals("LOG", reloaded.getPins().get("bottom"));
     }
+
+    /**
+     * The run managers restore the pre-run layout when a run finishes (the transient log dock
+     * closes again). Their snapshot must not carry the split ratios: the user regularly drags
+     * the log dock's divider while watching the run, and restoring the pre-run ratio reverted
+     * that size - the dock closed at run end and reopened at the pre-run size (owner report
+     * 2026-12-03, work item 1432). The managers zero the ratios of their snapshot;
+     * restoreState() must treat a zero ratio as "keep the live value".
+     */
+    @Test void restoringStateWithoutRatiosKeepsTheLiveSplitSizes() {
+        JIPipeDesktopDockPanel panel = new JIPipeDesktopDockPanel();
+        panel.addDockPanel("LOG", "Log", null,
+                JIPipeDesktopDockPanel.PanelLocation.BottomBottom, true, 0, new JPanel());
+
+        // The size the user ended up with (the drag end absorbs the divider position into
+        // the live split pane; here it is applied through an explicit restore)
+        JIPipeDesktopDockPanel.State dragged = panel.getCurrentState();
+        dragged.setMainSplitPaneRatio(0.25);
+        dragged.setLeftSplitPaneRatio(0.3);
+        dragged.setRightSplitPaneRatio(0.8);
+        panel.restoreState(dragged);
+        assertEquals(0.25, panel.getCurrentState().getMainSplitPaneRatio(), 1e-9);
+
+        // The run manager's pre-run snapshot with zeroed ratios: the restore keeps the
+        // user's live sizes
+        JIPipeDesktopDockPanel.State preRun = panel.getCurrentState();
+        preRun.setMainSplitPaneRatio(0);
+        preRun.setLeftSplitPaneRatio(0);
+        preRun.setRightSplitPaneRatio(0);
+        panel.restoreState(preRun);
+        assertEquals(0.25, panel.getCurrentState().getMainSplitPaneRatio(), 1e-9,
+                "a snapshot without ratios must not revert the user's live size");
+        assertEquals(0.3, panel.getCurrentState().getLeftSplitPaneRatio(), 1e-9);
+        assertEquals(0.8, panel.getCurrentState().getRightSplitPaneRatio(), 1e-9);
+
+        // An explicit ratio still applies (the persisted layout and templates rely on it)
+        JIPipeDesktopDockPanel.State explicit = panel.getCurrentState();
+        explicit.setMainSplitPaneRatio(0.66);
+        panel.restoreState(explicit);
+        assertEquals(0.66, panel.getCurrentState().getMainSplitPaneRatio(), 1e-9);
+    }
 }
