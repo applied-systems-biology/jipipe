@@ -23,6 +23,8 @@ import org.hkijena.jipipe.api.progress.JIPipeProgressRecord;
 import org.hkijena.jipipe.desktop.JIPipeDesktop;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.commons.components.icons.SpinnerIcon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeFileChooserApplicationSettings;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeGeneralUIApplicationSettings;
@@ -66,6 +68,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.IntFunction;
+
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 
 /**
  * The v2 progress tree panel - the Swing implementation of the approved design contract
@@ -168,8 +172,19 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     private final JToggleButton infoToggleButton = new JToggleButton("info");
     private final JToggleButton warningToggleButton = new JToggleButton("warning");
     private final JToggleButton errorToggleButton = new JToggleButton("error");
-    private final JButton exportButton = new JButton("Export", JIPipe.RESOURCES.getIcon16("actions/document-export.png"));
-    private final JPanel headerComponentsPanel = UIUtils.boxHorizontal();
+    private final JToggleButton detailAutoscrollButton = new JToggleButton("Follow");
+    /**
+     * The go-to-end button of the header toolbar's record group: created by the toolbar's
+     * managed button factory and resolved from the group's item after the build (the managed
+     * types are the toolbar's only way in), so the panel can drive its enabled state.
+     */
+    private JButton detailGoToEndButton;
+    /**
+     * The header's Export menu button: created by the toolbar's managed menu-button factory
+     * (the popup carries the export and the copy actions) and resolved from the group's item
+     * after the build, so the panel can drive its enabled state.
+     */
+    private JButton exportButton;
 
     // --- Center (the flat row list) ---
     private final ProgressListModel listModel = new ProgressListModel();
@@ -193,6 +208,10 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     private boolean lastStripHasRows;
     private JIPipeProgressDisplayMode lastAppliedDisplayMode;
 
+    // --- Header (the adaptive toolbar row, work item #1400): groups degrade to labelled menus
+    // and finally into the chevron's drawer when the window is too narrow, instead of clipping ---
+    private final JIPipeDesktopToolBar headerToolBar = new JIPipeDesktopToolBar();
+
     // --- Footer ---
     private final SpinnerIcon footerSpinner;
     private final JLabel footerStateLabel = new JLabel();
@@ -200,8 +219,6 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     private final JLabel footerRecordsLabel = new JLabel();
     private final JLabel footerFileLabel = new JLabel();
     private final JPanel footerButtons = UIUtils.boxHorizontal();
-    private final JToggleButton detailAutoscrollButton = new JToggleButton("Follow");
-    private final JButton detailGoToEndButton = new JButton(JIPipe.RESOURCES.getIcon16("actions/go-bottom.png"));
 
     // --- Store state (batch listeners run on the store's writer thread; the EDT consumes) ---
     private final Object storeLock = new Object();
@@ -416,26 +433,62 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         setOpaque(true);
         setBackground(style.getPanelBackground());
 
-        // Header: Show log / Auto show progress / Auto view results || detail follow + go-to-end |
-        // category toggles | display mode | Export menu (copy included)
-        JPanel headerPanel = new JPanel(new BorderLayout(8, 0));
-        headerPanel.setOpaque(false);
-        headerPanel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createEmptyBorder(8, 12, 8, 12),
+        // Header: one adaptive toolbar row (the #1400 dynamic toolbar). Groups degrade in tier
+        // order when the row is too narrow: the display mode and the export menu collapse into
+        // labelled menus, then the record and filter groups, and the view switches last (they
+        // never reach the drawer). Owner report 2026-12-03: the fixed BorderLayout header
+        // clipped its right half on narrow windows.
+        headerToolBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createEmptyBorder(2, 12, 2, 12),
                 BorderFactory.createMatteBorder(0, 0, 1, 0, style.getBorderColor())));
-        JPanel headerLeft = UIUtils.boxHorizontal(showLogCheckBox, autoShowProgressCheckBox, autoViewResultsCheckBox);
-        JPanel headerRight = UIUtils.boxHorizontal(detailAutoscrollButton, detailGoToEndButton, debugToggleButton, infoToggleButton, warningToggleButton, errorToggleButton, displayModeComboBox, exportButton, headerComponentsPanel);
-        headerLeft.setOpaque(false);
-        headerRight.setOpaque(false);
-        headerComponentsPanel.setOpaque(false);
-        for (JComponent component : List.of(showLogCheckBox, autoShowProgressCheckBox, autoViewResultsCheckBox,
-                debugToggleButton, infoToggleButton, warningToggleButton, errorToggleButton, exportButton, headerComponentsPanel, displayModeComboBox,
-                detailAutoscrollButton, detailGoToEndButton)) {
-            component.setAlignmentY(0.5f);
-        }
-        headerPanel.add(headerLeft, BorderLayout.WEST);
-        headerPanel.add(headerRight, BorderLayout.EAST);
-        add(headerPanel, BorderLayout.NORTH);
+        JIPipeDesktopToolBar.Group viewGroup = headerToolBar.getOrCreateGroup("view", "View", Tier.ANCHOR);
+        viewGroup.addAction(JIPipeDesktopToolBarAction.checkBox(showLogCheckBox));
+        viewGroup.addAction(JIPipeDesktopToolBarAction.checkBox(autoShowProgressCheckBox));
+        viewGroup.addAction(JIPipeDesktopToolBarAction.checkBox(autoViewResultsCheckBox));
+        JIPipeDesktopToolBar.Group detailGroup = headerToolBar.getOrCreateGroup("records", "Records", Tier.PRIMARY);
+        detailGroup.addAction(JIPipeDesktopToolBarAction.toggle(detailAutoscrollButton));
+        detailGroup.addAction(JIPipeDesktopToolBarAction.button("Jump to newest record",
+                "Jump to the newest record of the expanded node", JIPipe.RESOURCES.getIcon16("actions/go-bottom.png"),
+                this::goToNewestRecords));
+        this.detailGoToEndButton = (JButton) detailGroup.getItems().get(detailGroup.getItems().size() - 1).getFirstComponent();
+        JIPipeDesktopToolBar.Group filterGroup = headerToolBar.getOrCreateGroup("filter", "Records filter", Tier.PRIMARY, 1);
+        filterGroup.addAction(JIPipeDesktopToolBarAction.toggle(debugToggleButton));
+        filterGroup.addAction(JIPipeDesktopToolBarAction.toggle(infoToggleButton));
+        filterGroup.addAction(JIPipeDesktopToolBarAction.toggle(warningToggleButton));
+        filterGroup.addAction(JIPipeDesktopToolBarAction.toggle(errorToggleButton));
+        JIPipeDesktopToolBar.Group displayGroup = headerToolBar.getOrCreateGroup("display", "Progress display", Tier.SECONDARY);
+        displayGroup.addAction(JIPipeDesktopToolBarAction.comboBox(displayModeComboBox));
+        JIPipeDesktopToolBar.Group exportGroup = headerToolBar.getOrCreateGroup("export", "Export", Tier.SECONDARY, 1);
+        JMenuItem copySelectedRowsItem = UIUtils.createMenuItem("Copy selected rows", "Copies the selected rows",
+                JIPipe.RESOURCES.getIcon16("actions/copy.png"), this::copySelectedRows);
+        JIPipeDesktopToolBarAction exportAction = JIPipeDesktopToolBarAction.menuButton("Export",
+                "Export the underlying run data file, or copy the log",
+                JIPipe.RESOURCES.getIcon16("actions/document-export.png"),
+                UIUtils.createMenuItem("Export", "Exports the underlying run data file",
+                        JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportDataFile),
+                null,
+                copySelectedRowsItem,
+                UIUtils.createMenuItem("Copy whole log", "Copies the whole rendered log (last "
+                        + NumberFormat.getIntegerInstance().format(COPY_LINE_LIMIT) + " lines)",
+                        JIPipe.RESOURCES.getIcon16("actions/copy.png"), this::copyToClipboard));
+        exportGroup.addAction(exportAction);
+        exportAction.getPopupMenu().addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+            @Override
+            public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) {
+                copySelectedRowsItem.setEnabled(list.getSelectedIndices().length > 0);
+            }
+
+            @Override
+            public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) {
+            }
+
+            @Override
+            public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) {
+            }
+        });
+        this.exportButton = (JButton) exportGroup.getItems().get(exportGroup.getItems().size() - 1).getFirstComponent();
+        exportButton.setEnabled(false);
+        add(headerToolBar, BorderLayout.NORTH);
 
         // Center: the flat, virtualized row list, with the pinned progress zone (work item 1432)
         // as a fixed strip above it - the strip shows the active progress items while the log
@@ -532,9 +585,10 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         footerFileLabel.setForeground(style.getTextMuted());
         footerFileLabel.setAlignmentY(0.5f);
 
-        // Detail scroll controls (R30, rendered in the header since the display-modes rework):
-        // tail follow + go-to-end. Independent of the header's "Auto show progress" (which
-        // governs the row list, not the expanded details).
+        // Detail scroll controls (R30, rendered in the header toolbar's record group): tail
+        // follow + go-to-end. Independent of the header's "Auto show progress" (which governs
+        // the row list, not the expanded details). The go-to-end button is toolbar-managed (its
+        // listener went with the factory); the panel only drives its enabled state.
         detailAutoscrollButton.setEnabled(false);
         detailAutoscrollButton.setToolTipText("Follow the tail of the expanded records (scrolling up pauses it)");
         detailAutoscrollButton.addActionListener(e -> {
@@ -550,9 +604,6 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
                 autoscrollNodeId = 0;
             }
         });
-        detailGoToEndButton.setEnabled(false);
-        detailGoToEndButton.setToolTipText("Jump to the newest record of the expanded node");
-        detailGoToEndButton.addActionListener(e -> goToNewestRecords());
         JPanel footerLeft = UIUtils.boxHorizontal(footerStateLabel, Box.createHorizontalStrut(8), footerStatusLabel);
         footerLeft.setOpaque(false);
 
@@ -594,38 +645,11 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         warningToggleButton.addActionListener(e -> toggleCategory(RecordCategory.WARNING, warningToggleButton.isSelected()));
         errorToggleButton.addActionListener(e -> toggleCategory(RecordCategory.ERROR, errorToggleButton.isSelected()));
         updateCategoryButtons();
-        // The header's Export button doubles as the log actions menu (owner request 2026-12-03):
-        // a popup menu button carrying the export action and the copy actions
-        exportButton.setToolTipText("Export the underlying run data file, or copy the log");
-        JPopupMenu exportMenu = UIUtils.addPopupMenuToButton(exportButton);
-        exportMenu.add(UIUtils.createMenuItem("Export", "Exports the underlying run data file",
-                JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportDataFile));
-        exportMenu.addSeparator();
-        JMenuItem copySelectedRowsItem = UIUtils.createMenuItem("Copy selected rows", "Copies the selected rows",
-                JIPipe.RESOURCES.getIcon16("actions/copy.png"), this::copySelectedRows);
-        exportMenu.add(copySelectedRowsItem);
-        exportMenu.add(UIUtils.createMenuItem("Copy whole log", "Copies the whole rendered log (last "
-                        + NumberFormat.getIntegerInstance().format(COPY_LINE_LIMIT) + " lines)",
-                JIPipe.RESOURCES.getIcon16("actions/copy.png"), this::copyToClipboard));
-        exportMenu.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
-            @Override
-            public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) {
-                copySelectedRowsItem.setEnabled(list.getSelectedIndices().length > 0);
-            }
-
-            @Override
-            public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) {
-            }
-
-            @Override
-            public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) {
-            }
-        });
-        exportButton.setEnabled(false);
 
         // Apply the initial visibility: the host applies the restored RUN_QUEUE_SHOW_LOG setting
         // via setShowLogSelected BEFORE this line (a programmatic setSelected fires no ActionEvent,
         // so the visibility must not rely on the action listener alone)
+        headerToolBar.rebuild();
         updateDetailControls();
         updateShowLogVisibility();
     }
@@ -799,14 +823,16 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     }
 
     /**
-     * Adds a component to the header (right of the Export button).
+     * Adds a component to the header toolbar's custom group (the owner's extension slot). The
+     * group degrades like every toolbar group: it collapses into a labelled menu and finally
+     * into the chevron's drawer when the row is too narrow.
      *
      * @param component the component
      */
     public void addHeaderComponent(Component component) {
-        headerComponentsPanel.add(component);
-        headerComponentsPanel.revalidate();
-        headerComponentsPanel.repaint();
+        JIPipeDesktopToolBar.Group custom = headerToolBar.getOrCreateGroup("custom", "Custom", Tier.TERTIARY);
+        custom.addAction(JIPipeDesktopToolBarAction.labeledControl("", (JComponent) component));
+        headerToolBar.rebuild();
     }
 
     /**
@@ -2875,23 +2901,18 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         boolean anyExpanded = store != null && !expandedNodeIds.isEmpty();
         detailAutoscrollButton.setEnabled(anyExpanded);
         detailGoToEndButton.setEnabled(anyExpanded);
-        // Metal skips its button gradient for disabled controls and paints the raw background,
-        // which the dark styles' near-black button background turns into an unreadable black
-        // pill (owner report 2026-12-03): a disabled control blends into the header. The
-        // disabled text uses a half-blend of the style's muted and normal text colors: some
-        // dark styles ship a very dark secondary text color (#77787b on the near-black
-        // backgrounds), which is unreadable at this size.
+        // The Follow toggle is an opaque Metal toggle: Metal skips its button gradient for
+        // disabled controls and paints the raw background, which the dark styles' near-black
+        // button background turns into an unreadable black pill (owner report 2026-12-03). A
+        // disabled toggle blends into the header with a half-blend disabled text (the theme
+        // applies the same blend to the LAF's disabled text color); an enabled one keeps the
+        // LAF look (the UIResource background re-arms the gradient). The go-to-end button is
+        // toolbar-managed (flat, non-opaque), so only its enabled state is driven here.
         var style = ThemeUtils.getCurrentStyle();
         detailAutoscrollButton.setBackground(anyExpanded
                 ? UIManager.getColor("ToggleButton.background")
                 : style.getPanelBackground());
         detailAutoscrollButton.setForeground(anyExpanded
-                ? style.getTextForeground()
-                : mix(style.getTextMuted(), style.getTextForeground(), 0.5f));
-        detailGoToEndButton.setBackground(anyExpanded
-                ? UIManager.getColor("Button.background")
-                : style.getPanelBackground());
-        detailGoToEndButton.setForeground(anyExpanded
                 ? style.getTextForeground()
                 : mix(style.getTextMuted(), style.getTextForeground(), 0.5f));
         if (detailAutoscrollButton.isSelected() != detailAutoscroll) {
