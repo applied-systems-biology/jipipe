@@ -1050,27 +1050,31 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
 
     /**
      * The pinned-row selection of the progress pinning zone (work item 1432): the RUNNING nodes
-     * that pass the same visibility rules the tree rows use (partitions are squashed away, a
-     * DEBUG-level node is hidden with its subtree while the debug toggle is off, R27), ordered
-     * newest activity first ({@code lastTsOf} descending; equal timestamps break by ascending
-     * node id, so concurrent iterations render deterministically). The run root never pins (its
-     * state is the footer's business), and an id whose state lookup returns null is dropped (the
-     * store dropped the node - the same staleness guard the active-node pick applies). Returns
-     * the ids UNCAPPED: the caller applies the display cap and derives the overflow count.
+     * that report determinate progress (the zone is for progress bars - a spinner-only running
+     * node never pins, owner correction 2026-12-03) and pass the same visibility rules the tree
+     * rows use (partitions are squashed away, a DEBUG-level node is hidden with its subtree
+     * while the debug toggle is off, R27), ordered newest activity first ({@code lastTsOf}
+     * descending; equal timestamps break by ascending node id, so concurrent iterations render
+     * deterministically). The run root never pins (its state is the footer's business), and an
+     * id whose state lookup returns null is dropped (the store dropped the node - the same
+     * staleness guard the active-node pick applies). Returns the ids UNCAPPED: the caller
+     * applies the display cap and derives the overflow count.
      *
-     * @param runningIds   the incremental RUNNING set (already folded from the record deltas)
-     * @param stateOf      the node state per id, or null when the index dropped the node
-     * @param kindOf       the node kind per id
-     * @param levelOf      the node level per id
-     * @param lastTsOf     the node's last activity timestamp per id (0 when unknown)
-     * @param debugVisible whether the debug category toggle is on
-     * @param rootNodeId   the store's root node id (excluded from pinning)
+     * @param runningIds    the incremental RUNNING set (already folded from the record deltas)
+     * @param stateOf       the node state per id, or null when the index dropped the node
+     * @param kindOf        the node kind per id
+     * @param levelOf       the node level per id
+     * @param maxProgressOf the node's maximum progress per id (only values above 0 pin)
+     * @param lastTsOf      the node's last activity timestamp per id (0 when unknown)
+     * @param debugVisible  whether the debug category toggle is on
+     * @param rootNodeId    the store's root node id (excluded from pinning)
      * @return the eligible node ids, newest activity first, uncapped
      */
     static List<Integer> selectPinnedNodeIds(Set<Integer> runningIds,
                                              IntFunction<JIPipeProgressNodeState> stateOf,
                                              IntFunction<JIPipeProgressNodeKind> kindOf,
                                              IntFunction<JIPipeLogLevel> levelOf,
+                                             IntFunction<Integer> maxProgressOf,
                                              IntFunction<Long> lastTsOf,
                                              boolean debugVisible,
                                              int rootNodeId) {
@@ -1087,6 +1091,9 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
                 continue;
             }
             if (!debugVisible && levelOf.apply(id) == JIPipeLogLevel.DEBUG) {
+                continue;
+            }
+            if (maxProgressOf.apply(id) <= 0) {
                 continue;
             }
             result.add(id);
@@ -1177,6 +1184,10 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
                 id -> {
                     JIPipeProgressNode node = s.getNode(id);
                     return node != null ? node.getLevel() : JIPipeLogLevel.INFO;
+                },
+                id -> {
+                    JIPipeProgressNode node = s.getNode(id);
+                    return node != null ? node.getMaxProgress() : 0;
                 },
                 id -> {
                     NodeUiState state = nodeStates.get(id);

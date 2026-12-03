@@ -44,21 +44,21 @@ setting selects the display mode:
 
 ### Pinned items (pure logic, testable)
 
-A node is pinned while it is RUNNING and passes the level filters (the same
-visibility rules the tree rows use: partition kinds are squashed away, a
-DEBUG-level node is hidden with its subtree while the debug toggle is off,
-R27). Order: newest activity first (`NodeUiState.lastTs`, descending; ties by
-node id for determinism). Cap: 6 item rows; when more items are active, one
-additional non-interactive `+N more running` row closes the strip. The selection
-is a static function over the RUNNING set, the node states, and the filter
-state - the same inputs `updateTreeModel` already computes - so it is testable
-without a store or Swing (the `JIPipeDesktopProgressTreePanelNodeIndexTest`
-style).
+A node is pinned while it reports determinate progress (its maximum progress is above 0 -
+the zone is for progress bars; a spinner-only running node never pins, owner correction
+2026-12-03 after the first by-eye run) and passes the level filters (the same visibility
+rules the tree rows use: partition kinds are squashed away, a DEBUG-level node is hidden
+with its subtree while the debug toggle is off, R27). Order: newest activity first
+(`NodeUiState.lastTs`, descending; ties by node id for determinism). Cap: 6 item rows; when
+more items are active, one additional non-interactive `+N more running` row closes the strip.
+The selection is a static function over the RUNNING set, the node states, and the filter
+state - the same inputs `updateTreeModel` already computes - so it is testable without a
+store or Swing (the `JIPipeDesktopProgressTreePanelNodeIndexTest` style).
 
 ### The strip
 
-- A small `JList` with its own model of `NodeRow` snapshots (progress bar when
-  the node reports determinate progress, spinner otherwise), rendered by a
+- A small `JList` with its own model of `NodeRow` snapshots (every pinned row reports
+  determinate progress and renders its bar), rendered by a
   second `JIPipeDesktopProgressTreeRowRenderer` instance whose
   `SpinnerIcon` repaint-parent is the strip (the main renderer's spinner
   repaints the main list).

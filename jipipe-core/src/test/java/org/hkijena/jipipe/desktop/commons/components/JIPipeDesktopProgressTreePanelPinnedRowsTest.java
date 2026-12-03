@@ -38,6 +38,10 @@ class JIPipeDesktopProgressTreePanelPinnedRowsTest {
         return id -> ts.getOrDefault(id, 0L);
     }
 
+    private static IntFunction<Integer> maxProgress(Map<Integer, Integer> mx) {
+        return id -> mx.getOrDefault(id, 0);
+    }
+
     @Test
     void filtersToRunningNonPartitionNonDebug() {
         Set<Integer> running = Set.of(2, 3, 4, 5);
@@ -51,13 +55,34 @@ class JIPipeDesktopProgressTreePanelPinnedRowsTest {
         Map<Integer, JIPipeLogLevel> levelMap = new HashMap<>(Map.of(4, JIPipeLogLevel.DEBUG));
         assertEquals(List.of(2), JIPipeDesktopProgressTreePanel.selectPinnedNodeIds(running,
                 stateOf, id -> kindMap.getOrDefault(id, JIPipeProgressNodeKind.ITEM),
-                id -> levelMap.getOrDefault(id, JIPipeLogLevel.INFO), timestamps(Map.of(2, 10L, 3, 20L, 4, 30L, 5, 40L)),
+                id -> levelMap.getOrDefault(id, JIPipeLogLevel.INFO),
+                maxProgress(Map.of(2, 200, 4, 200)),
+                timestamps(Map.of(2, 10L, 3, 20L, 4, 30L, 5, 40L)),
                 false, 1));
         // With the debug toggle on, the DEBUG-level node pins again
         assertEquals(List.of(4, 2), JIPipeDesktopProgressTreePanel.selectPinnedNodeIds(running,
                 stateOf, id -> kindMap.getOrDefault(id, JIPipeProgressNodeKind.ITEM),
-                id -> levelMap.getOrDefault(id, JIPipeLogLevel.INFO), timestamps(Map.of(2, 10L, 3, 20L, 4, 30L, 5, 40L)),
+                id -> levelMap.getOrDefault(id, JIPipeLogLevel.INFO),
+                maxProgress(Map.of(2, 200, 4, 200)),
+                timestamps(Map.of(2, 10L, 3, 20L, 4, 30L, 5, 40L)),
                 true, 1));
+    }
+
+    @Test
+    void onlyDeterminateProgressPins() {
+        // The pinned zone is for progress bars (owner correction, 2026-12-03): a RUNNING node
+        // without determinate progress (spinner-only, e.g. a squashed iteration wrapper) never
+        // pins, even when it is the most recently active one
+        Set<Integer> running = Set.of(2, 3);
+        assertEquals(List.of(3), JIPipeDesktopProgressTreePanel.selectPinnedNodeIds(running,
+                RUNNING_STATES, kinds(JIPipeProgressNodeKind.ITEM), levels(JIPipeLogLevel.INFO),
+                maxProgress(Map.of(2, 0, 3, 200)),
+                timestamps(Map.of(2, 100L, 3, 10L)), true, 1));
+        // No determinate progress anywhere: nothing pins
+        assertEquals(List.of(), JIPipeDesktopProgressTreePanel.selectPinnedNodeIds(running,
+                RUNNING_STATES, kinds(JIPipeProgressNodeKind.ITEM), levels(JIPipeLogLevel.INFO),
+                maxProgress(Map.of()),
+                timestamps(Map.of(2, 100L, 3, 10L)), true, 1));
     }
 
     @Test
@@ -65,10 +90,12 @@ class JIPipeDesktopProgressTreePanelPinnedRowsTest {
         Set<Integer> running = Set.of(5, 7, 9);
         assertEquals(List.of(9, 7, 5), JIPipeDesktopProgressTreePanel.selectPinnedNodeIds(running,
                 RUNNING_STATES, kinds(JIPipeProgressNodeKind.ITEM), levels(JIPipeLogLevel.INFO),
+                maxProgress(Map.of(5, 10, 7, 10, 9, 10)),
                 timestamps(Map.of(5, 10L, 7, 20L, 9, 30L)), true, 1));
         // Equal timestamps break by ascending node id
         assertEquals(List.of(5, 7, 9), JIPipeDesktopProgressTreePanel.selectPinnedNodeIds(running,
                 RUNNING_STATES, kinds(JIPipeProgressNodeKind.ITEM), levels(JIPipeLogLevel.INFO),
+                maxProgress(Map.of(5, 10, 7, 10, 9, 10)),
                 timestamps(Map.of()), true, 1));
     }
 
@@ -76,6 +103,7 @@ class JIPipeDesktopProgressTreePanelPinnedRowsTest {
     void rootIsNeverPinned() {
         assertEquals(List.of(), JIPipeDesktopProgressTreePanel.selectPinnedNodeIds(Set.of(1),
                 RUNNING_STATES, kinds(JIPipeProgressNodeKind.ITEM), levels(JIPipeLogLevel.INFO),
+                maxProgress(Map.of(1, 50)),
                 timestamps(Map.of(1, 50L)), true, 1));
     }
 
@@ -83,6 +111,7 @@ class JIPipeDesktopProgressTreePanelPinnedRowsTest {
     void emptyRunningSetIsEmpty() {
         assertEquals(List.of(), JIPipeDesktopProgressTreePanel.selectPinnedNodeIds(Set.of(),
                 RUNNING_STATES, kinds(JIPipeProgressNodeKind.ITEM), levels(JIPipeLogLevel.INFO),
+                maxProgress(Map.of()),
                 timestamps(Map.of()), true, 1));
     }
 }
