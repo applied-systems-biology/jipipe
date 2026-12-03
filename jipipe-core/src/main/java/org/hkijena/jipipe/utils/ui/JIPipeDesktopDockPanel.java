@@ -907,6 +907,16 @@ public class JIPipeDesktopDockPanel extends JPanel implements JIPipeDesktopSplit
     }
 
     public void restoreState(State state) {
+        // TEMPORARY DIAGNOSTIC (work item 1432, dock size): log restore calls with the
+        // incoming ratio and the call stack. Remove before merge.
+        System.err.println("[dock-size] DockPanel.restoreState mainPane=" + System.identityHashCode(mainSplitPane)
+                + " ratio=" + state.getMainSplitPaneRatio()
+                + " logVisible=" + state.getVisibilities().get("LOG_v2"));
+        for (StackTraceElement element : new Throwable().getStackTrace()) {
+            if (element.getClassName().startsWith("org.hkijena")) {
+                System.err.println("[dock-size]   at " + element);
+            }
+        }
         for (Panel panel : panels.values()) {
             boolean visible = state.getVisibilities().getOrDefault(panel.getId(), panel.isVisible());
             PanelLocation location = state.getLocations().getOrDefault(panel.getId(), panel.getLocation());

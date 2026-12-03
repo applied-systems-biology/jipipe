@@ -152,6 +152,16 @@ public class JIPipeDesktopSplitPane extends JSplitPane {
         }
 
         public void setRatio(double ratio) {
+            // TEMPORARY DIAGNOSTIC (work item 1432, dock size): log every ratio writer with
+            // its call stack. Remove before merge.
+            if (this.ratio != ratio) {
+                System.err.println("[dock-size] FixedRatio.setRatio " + this.ratio + " -> " + ratio);
+                for (StackTraceElement element : new Throwable().getStackTrace()) {
+                    if (element.getClassName().startsWith("org.hkijena") || element.getClassName().startsWith("javax.swing")) {
+                        System.err.println("[dock-size]   at " + element);
+                    }
+                }
+            }
             this.ratio = ratio;
         }
 
@@ -216,6 +226,9 @@ public class JIPipeDesktopSplitPane extends JSplitPane {
 
             JIPipeDesktopSplitPane splitPane = (JIPipeDesktopSplitPane) getSplitPane();
             if (!splitPane.updating) {
+                // TEMPORARY DIAGNOSTIC (work item 1432, dock size): log the drag absorption. Remove before merge.
+                System.err.println("[dock-size] drag finish pane=" + System.identityHashCode(splitPane)
+                        + " location=" + location + " max=" + splitPane.getMaximumDividerLocation());
                 splitPane.ratio.onUpdated(splitPane, splitPane.getDividerLocation());
                 splitPane.ratioUpdatedEventEmitter.emit(new RatioUpdatedEvent(splitPane, splitPane.ratio));
             }
