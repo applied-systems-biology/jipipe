@@ -41,12 +41,11 @@ import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRun;
 import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRunSettings;
 import org.hkijena.jipipe.desktop.app.running.JIPipeDesktopRunExecuteUI;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopLargeButtonRibbonAction;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallButtonRibbonAction;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeFileChooserApplicationSettings;
-import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.utils.data.WeakStore;
 import org.hkijena.jipipe.utils.debounce.StaticDebouncer;
 import org.hkijena.jipipe.utils.json.JsonUtils;
@@ -135,7 +134,7 @@ public class JIPipeDesktopAlgorithmCacheBrowserUI extends JIPipeDesktopProjectWo
             remove(currentContent);
         }
         JIPipeDesktopExtendedMultiDataTableUI ui = new JIPipeDesktopExtendedMultiDataTableUI(getDesktopProjectWorkbench(), dataTables.stream().map(WeakStore::new).collect(Collectors.toList()), false);
-        initializeDataTableAdditionalRibbon(ui.getRibbon());
+        initializeDataTableAdditionalToolBar(ui.getToolBar());
         add(ui, BorderLayout.CENTER);
         currentContent = ui;
         revalidate();
@@ -146,57 +145,77 @@ public class JIPipeDesktopAlgorithmCacheBrowserUI extends JIPipeDesktopProjectWo
             remove(currentContent);
         }
         JIPipeDesktopExtendedDataTableUI ui = new JIPipeDesktopExtendedDataTableUI(getDesktopProjectWorkbench(), new WeakStore<>(dataTable), true, false);
-        initializeDataTableAdditionalRibbon(ui.getRibbon());
+        initializeDataTableAdditionalToolBar(ui.getToolBar());
 //        initializeTableMenu(ui.getMenuManager());
         add(ui, BorderLayout.CENTER);
         currentContent = ui;
         revalidate();
     }
 
-    private void initializeDataTableAdditionalRibbon(JIPipeDesktopRibbon ribbon) {
-        JIPipeDesktopRibbon.Task cacheTask = ribbon.getOrCreateTask("Cache");
-        JIPipeDesktopRibbon.Task exportTask = ribbon.getOrCreateTask("Export");
-        exportTask.setLabel("Import/Export");
+    /**
+     * Adds the cache browser's groups to the toolbar of the embedded data table UI: the Cache
+     * group (slot selection combo, AI chat attachment, cache update), the Manage group (clear
+     * all and clear outdated), and the cache Import/Export items, which merge into the shared
+     * Export group (the ribbon relabeled that shared task the same way). The group is
+     * menu-only: it renders as one permanent menu containing the export items plus Import
+     * cache and Export cache.
+     *
+     * @param toolBar the toolbar of the embedded data table UI
+     */
+    private void initializeDataTableAdditionalToolBar(JIPipeDesktopToolBar toolBar) {
+        JIPipeDesktopToolBar.Group cache = toolBar.getOrCreateGroup("cache", "Cache", JIPipeDesktopToolBarSolver.Tier.PRIMARY);
 
-        // Cache task
-        JIPipeDesktopRibbon.Band resultsBand = cacheTask.addBand("Displayed results");
+        // Displayed results: the combo alone (it disassembles into selectable rows when the
+        // group renders inside a popup)
         JComboBox<JIPipeDataSlot> slotSelection = new JComboBox<>();
 
         initializeSlotSelectionComboBox(slotSelection);
 
-        resultsBand.add(new JIPipeDesktopRibbon.Action(Arrays.asList(new JLabel("Data slot"), Box.createHorizontalStrut(8), slotSelection), 1, new Insets(2, 2, 2, 2)));
+        cache.addAction(JIPipeDesktopToolBarAction.comboBox(slotSelection));
 
         // Attach to AI chat: a summary of the displayed cached result(s)
         // rides along with the next prompt (the cache itself is in memory).
         if (getDesktopWorkbench() instanceof JIPipeDesktopProjectWorkbench) {
-            resultsBand.add(new JIPipeDesktopSmallButtonRibbonAction("Attach to AI chat",
+            cache.addAction(JIPipeDesktopToolBarAction.button("Attach to AI chat",
                     "Attaches a summary of the displayed result(s) to the AI chat",
-                    JIPipe.RESOURCES.getIcon16("actions/attach-path.png"), this::attachResultsToAIChat));
+                    JIPipe.RESOURCES.getIcon16("actions/mail-attachment.png"), this::attachResultsToAIChat));
         }
 
-        JIPipeDesktopRibbon.Band cacheUpdateBand = cacheTask.addBand("Update");
-        JIPipeDesktopLargeButtonRibbonAction updateCacheAction = new JIPipeDesktopLargeButtonRibbonAction("Update cache", "Updates the cache. Intermediate results are not stored", JIPipe.RESOURCES.getIcon32("actions/update-cache.png"), () -> {
-        });
-        JPopupMenu updateCacheMenu = UIUtils.addPopupMenuToButton(updateCacheAction.getButton());
+        // Update cache: one menu with both update variants
         JMenuItem updateCacheMenuItem = new JMenuItem("Update cache", JIPipe.RESOURCES.getIcon16("actions/update-cache.png"));
         updateCacheMenuItem.addActionListener(e -> updateCache(false));
-        updateCacheMenu.add(updateCacheMenuItem);
         JMenuItem cacheIntermediateResultsItem = new JMenuItem("Cache intermediate results", JIPipe.RESOURCES.getIcon16("actions/cache-intermediate-results.png"));
         cacheIntermediateResultsItem.addActionListener(e -> updateCache(true));
-        updateCacheMenu.add(cacheIntermediateResultsItem);
-        cacheUpdateBand.add(updateCacheAction);
+        cache.addAction(JIPipeDesktopToolBarAction.menuButton("Update cache",
+                "Updates the cache. Intermediate results are not stored",
+                JIPipe.RESOURCES.getIcon16("actions/update-cache.png"),
+                updateCacheMenuItem,
+                cacheIntermediateResultsItem));
 
-        JIPipeDesktopRibbon.Band cacheManageBand = cacheTask.addBand("Data");
-        cacheManageBand.add(new JIPipeDesktopSmallButtonRibbonAction("Clear all", "Clears all cached data of this node", JIPipe.RESOURCES.getIcon16("actions/clear-brush.png"), () -> getProject().getCache().clearAll(this.graphNode.getUUIDInParentGraph(), false, new JIPipeProgressInfo())));
-        cacheManageBand.add(new JIPipeDesktopSmallButtonRibbonAction("Clear outdated", "Clears all cached data of this node that was not generated with the current parameters", JIPipe.RESOURCES.getIcon16("actions/document-open-recent.png"), () -> JIPipeQueuedRunnableExecutor.getInstance().enqueue(new JIPipeCacheClearOutdatedRun(getProject().getCache()))));
+        // Manage the cache
+        JIPipeDesktopToolBar.Group cacheManage = toolBar.getOrCreateGroup("cache-manage", "Manage", JIPipeDesktopToolBarSolver.Tier.TERTIARY);
+        cacheManage.addAction(JIPipeDesktopToolBarAction.button("Clear all",
+                "Clears all cached data of this node",
+                JIPipe.RESOURCES.getIcon16("actions/clear-brush.png"),
+                () -> getProject().getCache().clearAll(this.graphNode.getUUIDInParentGraph(), false, new JIPipeProgressInfo())));
+        cacheManage.addAction(JIPipeDesktopToolBarAction.button("Clear outdated",
+                "Clears all cached data of this node that was not generated with the current parameters",
+                JIPipe.RESOURCES.getIcon16("actions/document-open-recent.png"),
+                () -> JIPipeQueuedRunnableExecutor.getInstance().enqueue(new JIPipeCacheClearOutdatedRun(getProject().getCache()))));
 
-        // Export task
-        JIPipeDesktopRibbon.Band exportCacheBand = exportTask.addBand("Cache");
-        exportCacheBand.add(new JIPipeDesktopLargeButtonRibbonAction("Import", "Imports the whole cache from a directory", JIPipe.RESOURCES.getIcon32("actions/document-import.png"), this::importCache));
-        exportCacheBand.add(new JIPipeDesktopLargeButtonRibbonAction("Export", "Exports the whole cache into a directory", JIPipe.RESOURCES.getIcon32("actions/document-export.png"), this::exportCache));
+        // Cache import/export merges into the shared Export group, rendered permanently as
+        // its menu button
+        JIPipeDesktopToolBar.Group export = toolBar.getOrCreateGroup("export", "Export", JIPipeDesktopToolBarSolver.Tier.SECONDARY);
+        export.setLabel("Import/Export");
+        export.setMenuOnly(true);
+        export.addAction(JIPipeDesktopToolBarAction.button("Import cache",
+                "Imports the whole cache from a directory",
+                JIPipe.RESOURCES.getIcon16("actions/document-import.png"), this::importCache));
+        export.addAction(JIPipeDesktopToolBarAction.button("Export cache",
+                "Exports the whole cache into a directory",
+                JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportCache));
 
-        ribbon.reorderTasks(Collections.singletonList("Cache")); // Will move the cache up
-        ribbon.rebuildRibbon();
+        toolBar.rebuild();
     }
 
     private void initializeSlotSelectionComboBox(JComboBox<JIPipeDataSlot> slotSelection) {

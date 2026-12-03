@@ -18,7 +18,7 @@ import org.hkijena.jipipe.api.data.JIPipeData;
 import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewer;
 import org.hkijena.jipipe.desktop.api.dataviewer.JIPipeDesktopDataViewerWindow;
 import org.hkijena.jipipe.desktop.app.tableeditor.JIPipeDesktopTableEditor;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.plugins.tables.datatypes.ResultsTableData;
 import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
 
@@ -31,8 +31,9 @@ public class ResultsTableDataViewer extends JIPipeDesktopDataViewer {
     }
 
     @Override
-    public void rebuildRibbon(JIPipeDesktopRibbon ribbon) {
-        tableEditor.setRibbon(ribbon);
+    public void rebuildToolBar(JIPipeDesktopToolBar toolBar) {
+        tableEditor.rebuildToolBar();
+        tableEditor.buildToolBarGroups(toolBar);
     }
 
     @Override

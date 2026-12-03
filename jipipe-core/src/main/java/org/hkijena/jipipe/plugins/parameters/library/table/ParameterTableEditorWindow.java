@@ -24,9 +24,8 @@ import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPan
 import org.hkijena.jipipe.desktop.commons.components.parameters.JIPipeDesktopAddParameterDialog;
 import org.hkijena.jipipe.desktop.commons.components.parameters.JIPipeDesktopParameterFormPanel;
 import org.hkijena.jipipe.desktop.commons.components.parameters.JIPipeDesktopParameterKeyPickerUI;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopLargeButtonRibbonAction;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallButtonRibbonAction;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.desktop.commons.components.tabs.JIPipeDesktopTabPane;
 import org.hkijena.jipipe.desktop.commons.dialogs.Button;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
@@ -36,6 +35,8 @@ import org.hkijena.jipipe.utils.UIUtils;
 import org.jdesktop.swingx.JXTable;
 
 import javax.swing.*;
+import javax.swing.event.PopupMenuEvent;
+import javax.swing.event.PopupMenuListener;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.awt.event.WindowAdapter;
@@ -44,12 +45,15 @@ import java.util.*;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
+
 public class ParameterTableEditorWindow extends JFrame {
     private static final Map<ParameterTable, ParameterTableEditorWindow> OPEN_WINDOWS = new HashMap<>();
     private final JIPipeDesktopWorkbench desktopWorkbench;
     private final JIPipeParameterAccess parameterAccess;
     private final ParameterTable parameterTable;
     private final JIPipeDesktopGraphCanvasUI canvasUI;
+    private final JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar();
     private final JLabel emptyColumnsLabel = new JLabel("<html><strong>This table has no columns</strong><br/>Import a parameter type from an existing node or define a new column.</html>",
             JIPipe.RESOURCES.getIcon32("info.png"), JLabel.LEFT);
     private final JLabel emptyRowsLabel = new JLabel("<html><strong>This table has no rows</strong><br/>Click the 'Add' button insert rows.</html>",
@@ -98,7 +102,13 @@ public class ParameterTableEditorWindow extends JFrame {
     private void initialize() {
         getContentPane().setLayout(new BorderLayout());
         JIPipeDesktopFlexContentPanel contentPanel = new JIPipeDesktopFlexContentPanel();
-        getContentPane().add(contentPanel, BorderLayout.CENTER);
+
+        // The window's toolbar is hosted north of the flex content panel: the row that
+        // replaced the ribbon hosting
+        JPanel flexRow = new JPanel(new BorderLayout());
+        flexRow.add(toolBar, BorderLayout.NORTH);
+        flexRow.add(contentPanel, BorderLayout.CENTER);
+        getContentPane().add(flexRow, BorderLayout.CENTER);
 
         // Create palette panel and add to sidebar
         palettePanel = new JIPipeDesktopFormPanel(MarkdownText.fromPluginResource("documentation/documentation-parameter-table.md", new HashMap<>()),
@@ -121,70 +131,140 @@ public class ParameterTableEditorWindow extends JFrame {
         contentPanel.getContentPanel().add(UIUtils.boxVertical(emptyColumnsLabel, emptyRowsLabel, table.getTableHeader()), BorderLayout.NORTH);
         contentPanel.getContentPanel().add(new JScrollPane(table), BorderLayout.CENTER);
 
-        // Init the ribbon
-        initializeRibbon(contentPanel.getRibbon());
+        // Init the toolbar
+        rebuildToolBar();
     }
 
-    private void initializeRibbon(JIPipeDesktopRibbon ribbon) {
-        JIPipeDesktopRibbon.Task columnTask = ribbon.addTask("Targeted parameters (columns)");
-        JIPipeDesktopRibbon.Task rowTask = ribbon.addTask("Parameter sets (rows)");
+    /**
+     * Clears and refills the window's toolbar, then rebuilds the row. Called at initialization
+     * and on every table selection change, so the Generate rows and Replace selected row(s)
+     * menus mirror the current selection also when their group collapsed (the collapsed-menu
+     * presentation copies the current menu content into a submenu).
+     */
+    private void rebuildToolBar() {
+        toolBar.clear();
+        buildToolBarGroups(toolBar);
+        toolBar.rebuild();
+    }
 
-        JIPipeDesktopRibbon.Band addColumnBand = columnTask.addBand("Add");
-        JIPipeDesktopRibbon.Band editColumnBand = columnTask.addBand("Edit");
-        JIPipeDesktopRibbon.Band addRowBand = rowTask.addBand("Add");
-        JIPipeDesktopRibbon.Band editRowBand = rowTask.addBand("Edit");
-        JIPipeDesktopRibbon.Band columnSelectBand = columnTask.addBand("Select");
-        JIPipeDesktopRibbon.Band rowSelectBand = rowTask.addBand("Select");
-
+    /**
+     * Adds the window's toolbar groups into the given toolbar: the column and row groups
+     * (primary tier) and the selection group (secondary tier). The actions, tooltips, and
+     * icons are the ones of the former ribbon.
+     *
+     * @param toolBar the toolbar that receives the groups
+     */
+    private void buildToolBarGroups(JIPipeDesktopToolBar toolBar) {
+        JIPipeDesktopToolBar.Group columns = toolBar.getOrCreateGroup("parameter-columns", "Targeted parameters (columns)", Tier.PRIMARY, 0);
+        JIPipeDesktopToolBar.Group rows = toolBar.getOrCreateGroup("parameter-rows", "Parameter sets (rows)", Tier.PRIMARY, 1);
+        JIPipeDesktopToolBar.Group select = toolBar.getOrCreateGroup("parameter-select", "Select", Tier.SECONDARY, 2);
 
         // Select
-        rowSelectBand.add(new JIPipeDesktopLargeButtonRibbonAction("Whole column", "Selects the whole column", JIPipe.RESOURCES.getIcon32("actions/stock_select-column.png"), this::selectWholeColumn));
-        columnSelectBand.add(new JIPipeDesktopLargeButtonRibbonAction("Whole row", "Selects the whole row", JIPipe.RESOURCES.getIcon32("actions/stock_select-row.png"), this::selectWholeRow));
+        select.addAction(JIPipeDesktopToolBarAction.button("Whole row", "Selects the whole row", JIPipe.RESOURCES.getIcon16("actions/stock_select-row.png"), this::selectWholeRow));
+        select.addAction(JIPipeDesktopToolBarAction.button("Whole column", "Selects the whole column", JIPipe.RESOURCES.getIcon16("actions/stock_select-column.png"), this::selectWholeColumn));
 
         // Columns
-        JIPipeDesktopLargeButtonRibbonAction addFromNodeAction = new JIPipeDesktopLargeButtonRibbonAction("Add from node",
+        JIPipeDesktopToolBarAction addFromNodeAction = JIPipeDesktopToolBarAction.button("Add from node",
                 "Imports a parameter setting from an existing node",
-                JIPipe.RESOURCES.getIcon32("actions/edit-table-insert-column-right.png"),
+                JIPipe.RESOURCES.getIcon16("actions/edit-table-insert-column-right.png"),
                 this::importColumnFromAlgorithm);
-        UIUtils.makeButtonHighlightedSuccess(addFromNodeAction.getButton());
-        addColumnBand.add(addFromNodeAction);
-        addColumnBand.add(new JIPipeDesktopLargeButtonRibbonAction("Define custom", "Defines a parameter type from scratch", JIPipe.RESOURCES.getIcon32("actions/node-add.png"), this::addCustomColumn));
-        editColumnBand.add(new JIPipeDesktopSmallButtonRibbonAction("Delete selected column(s)", "Deletes the selected columns", JIPipe.RESOURCES.getIcon32("actions/delete.png"), this::removeSelectedColumns));
+        UIUtils.makeButtonHighlightedSuccess((JButton) addFromNodeAction.getFirstComponent());
+        columns.addAction(addFromNodeAction);
+        columns.addAction(JIPipeDesktopToolBarAction.button("Define custom", "Defines a parameter type from scratch", JIPipe.RESOURCES.getIcon16("actions/node-add.png"), this::addCustomColumn));
+        columns.addAction(JIPipeDesktopToolBarAction.button("Delete selected column(s)", "Deletes the selected columns", JIPipe.RESOURCES.getIcon16("actions/delete.png"), this::removeSelectedColumns));
 
         // Rows
-        JIPipeDesktopLargeButtonRibbonAction addRowButton = new JIPipeDesktopLargeButtonRibbonAction("Add parameter set",
+        JIPipeDesktopToolBarAction addRowAction = JIPipeDesktopToolBarAction.button("Add parameter set",
                 "Adds a new parameter set/row into the table",
-                JIPipe.RESOURCES.getIcon32("actions/edit-table-insert-row-below.png"),
+                JIPipe.RESOURCES.getIcon16("actions/edit-table-insert-row-below.png"),
                 this::addRow);
-        UIUtils.makeButtonHighlightedSuccess(addRowButton.getButton());
-        addRowBand.add(addRowButton);
+        UIUtils.makeButtonHighlightedSuccess((JButton) addRowAction.getFirstComponent());
+        rows.addAction(addRowAction);
         {
-            JIPipeDesktopLargeButtonRibbonAction action = new JIPipeDesktopLargeButtonRibbonAction("Generate rows", "Generates new rows", JIPipe.RESOURCES.getIcon32("actions/insert-math-expression.png"));
+            JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.button("Generate rows", "Generates new rows",
+                    JIPipe.RESOURCES.getIcon16("actions/insert-math-expression.png"), () -> {
+                    });
+            JButton button = (JButton) action.getFirstComponent();
             JPopupMenu menu = new JPopupMenu();
-            UIUtils.addReloadablePopupMenuToButton(action.getButton(), menu, () -> {
-                int[] selectedColumns = getSelectedColumns(true);
-                createGenerateMenuFor(selectedColumns, menu);
-            });
-            addRowBand.add(action);
-        }
-        {
-            JIPipeDesktopLargeButtonRibbonAction action = new JIPipeDesktopLargeButtonRibbonAction("Replace selected row(s)", "Replaces the selected values by generated values", JIPipe.RESOURCES.getIcon32("actions/edit.png"));
-            JPopupMenu menu = new JPopupMenu();
-            UIUtils.addReloadablePopupMenuToButton(action.getButton(), menu, () -> {
-                menu.removeAll();
-                int[] selectedColumns = getSelectedColumns(true);
-                if (selectedColumns.length > 0) {
-                    createReplaceMenuFor(selectedColumns[0], menu);
+            // Per-show rebuild: the menu is refilled whenever it is about to open (the
+            // listener runs before the popup is realized, so the fresh content defines
+            // the popup size). The fill here keeps the copied submenu of the collapsed-menu
+            // presentation current until the next popup show.
+            menu.addPopupMenuListener(new PopupMenuListener() {
+                @Override
+                public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
+                    reloadGenerateRowsMenu(menu);
+                }
+
+                @Override
+                public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
+
+                }
+
+                @Override
+                public void popupMenuCanceled(PopupMenuEvent e) {
+
                 }
             });
-            editRowBand.add(action);
+            UIUtils.addPopupMenuToButton(button, menu);
+            reloadGenerateRowsMenu(menu);
+            action.setPopupMenu(menu);
+            rows.addAction(action);
         }
-        editRowBand.add(new JIPipeDesktopLargeButtonRibbonAction("Delete selected row(s)", "Deletes the selected rows", JIPipe.RESOURCES.getIcon32("actions/delete.png"), this::removeSelectedRows));
+        {
+            JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.button("Replace selected row(s)", "Replaces the selected values by generated values",
+                    JIPipe.RESOURCES.getIcon16("actions/edit.png"), () -> {
+                    });
+            JButton button = (JButton) action.getFirstComponent();
+            JPopupMenu menu = new JPopupMenu();
+            // Per-show rebuild: the menu is refilled whenever it is about to open (the
+            // listener runs before the popup is realized, so the fresh content defines
+            // the popup size). The fill here keeps the copied submenu of the collapsed-menu
+            // presentation current until the next popup show.
+            menu.addPopupMenuListener(new PopupMenuListener() {
+                @Override
+                public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
+                    reloadReplaceRowsMenu(menu);
+                }
 
-        ribbon.rebuildRibbon();
+                @Override
+                public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
 
-        if (parameterTable.getColumnCount() > 0) {
-            ribbon.getTabPane().getTabbedPane().setSelectedIndex(1);
+                }
+
+                @Override
+                public void popupMenuCanceled(PopupMenuEvent e) {
+
+                }
+            });
+            UIUtils.addPopupMenuToButton(button, menu);
+            reloadReplaceRowsMenu(menu);
+            action.setPopupMenu(menu);
+            rows.addAction(action);
+        }
+        rows.addAction(JIPipeDesktopToolBarAction.button("Delete selected row(s)", "Deletes the selected rows", JIPipe.RESOURCES.getIcon16("actions/delete.png"), this::removeSelectedRows));
+    }
+
+    /**
+     * Rebuilds the content of the Generate rows menu from the currently selected columns.
+     *
+     * @param menu the menu
+     */
+    private void reloadGenerateRowsMenu(JPopupMenu menu) {
+        createGenerateMenuFor(getSelectedColumns(true), menu);
+    }
+
+    /**
+     * Rebuilds the content of the Replace selected row(s) menu from the currently selected
+     * columns.
+     *
+     * @param menu the menu
+     */
+    private void reloadReplaceRowsMenu(JPopupMenu menu) {
+        menu.removeAll();
+        int[] selectedColumns = getSelectedColumns(true);
+        if (selectedColumns.length > 0) {
+            createReplaceMenuFor(selectedColumns[0], menu);
         }
     }
 
@@ -244,6 +324,10 @@ public class ParameterTableEditorWindow extends JFrame {
         emptyRowsLabel.setVisible(table.getModel().getRowCount() <= 0);
 
         palettePanel.addVerticalGlue();
+
+        // The Generate rows and Replace selected row(s) menus mirror the selection also when
+        // their group collapsed
+        rebuildToolBar();
     }
 
     private void createGenerateMenuFor(int[] selectedColumns, JPopupMenu generateMenu) {

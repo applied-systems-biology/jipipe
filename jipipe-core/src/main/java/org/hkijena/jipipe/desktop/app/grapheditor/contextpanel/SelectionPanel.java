@@ -83,7 +83,7 @@ public class SelectionPanel extends JIPipeDesktopGraphEditorContextPanelIsland {
 
         JButton typeButton = new JButton(label + " (" + uiList.size() + ")");
         typeButton.setHorizontalAlignment(SwingConstants.LEFT);
-        typeButton.setIcon(JIPipe.RESOURCES.getIcon16("actions/caret-down.png"));
+        typeButton.setIcon(JIPipe.RESOURCES.getIcon16("actions/menu-drop-down.png"));
         typeButton.setBorder(null);
         JPopupMenu typeMenu = UIUtils.addPopupMenuToButton(typeButton);
         for (JIPipeDesktopGraphInteractiveObjectUI ui : uiList) {

@@ -156,7 +156,7 @@ public class JIPipeDesktopCacheBrowserUI extends JIPipeDesktopProjectWorkbenchPa
         toolBar.setFloatable(false);
         toolBar.setOpaque(false);
 
-        JButton clearOutdatedButton = new JButton("Clear outdated", JIPipe.RESOURCES.getIcon16("actions/clear-brush.png"));
+        JButton clearOutdatedButton = new JButton("Clear outdated", JIPipe.RESOURCES.getIcon16("actions/document-open-recent.png"));
         UIUtils.makeButtonTransparent(clearOutdatedButton);
         clearOutdatedButton.addActionListener(e -> JIPipeQueuedRunnableExecutor.getInstance().enqueue(new JIPipeCacheClearOutdatedRun(getProject().getCache())));
         toolBar.add(clearOutdatedButton);

@@ -611,7 +611,7 @@ public class ImageJAlgorithmsPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerNodeType("ij1-labels-to-roi", LabelsToROIAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/roi.png"));
         registerNodeType("ij1-labels-to-mask", LabelsToMaskAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("data-types/imgplus-2d-greyscale-mask.png"));
         registerNodeType("ij1-labels-get-label-boundaries", GetLabelBoundariesAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/object-stroke.png"));
-        registerNodeType("ij1-labels-remove-border-labels", RemoveBorderLabelsAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/filter.png"));
+        registerNodeType("ij1-labels-remove-border-labels", RemoveBorderLabelsAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/delete.png"));
         registerNodeType("ij1-labels-replace-labels", ReplaceLabelsAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/edit.png"));
         registerNodeType("ij1-labels-replace-labels-by-table", ReplaceLabelsByTableAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/edit.png"));
         registerNodeType("ij1-labels-merge-labels", MergeLabelsAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/merge.png"));
@@ -632,8 +632,8 @@ public class ImageJAlgorithmsPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerNodeType("ij1-labels-overlap-statistics", OverlapMeasureLabelsAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/insert-math-expression.png"));
         registerNodeType("ij1-labels-annotate-with-overlap-statistics", AnnotateWithOverlapMeasureLabelsAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/insert-math-expression.png"));
         registerNodeType("ij1-labels-merge-small-labels", MergeSmallLabelsAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/insert-math-expression.png"));
-        registerNodeType("ij1-labels-merge-labels-to-thickness", MergeLabelsToThicknessAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/insert-math-expression.png"));
-        registerNodeType("ij1-labels-merge-labels-to-bins", MergeLabelsToBinsAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/insert-math-expression.png"));
+        registerNodeType("ij1-labels-merge-labels-to-thickness", MergeLabelsToThicknessAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/merge.png"));
+        registerNodeType("ij1-labels-merge-labels-to-bins", MergeLabelsToBinsAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/merge.png"));
         registerNodeType("ij1-labels-filter-labels-by-thickness", FilterLabelsByThicknessAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/filter.png"));
         registerNodeType("ij1-labels-separate", SeparateLabelsAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/split.png"));
         registerNodeType("ij1-labels-split-connected-components-2d", SplitLabelsConnectedComponents2DAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/split.png"));

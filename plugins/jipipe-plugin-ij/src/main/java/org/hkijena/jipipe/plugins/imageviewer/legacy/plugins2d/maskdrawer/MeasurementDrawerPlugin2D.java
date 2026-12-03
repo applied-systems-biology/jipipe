@@ -27,9 +27,8 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopDummyWorkbench;
 import org.hkijena.jipipe.desktop.app.tableeditor.JIPipeDesktopTableEditor;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
 import org.hkijena.jipipe.desktop.commons.components.parameters.JIPipeDesktopParameterFormPanel;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopLargeButtonRibbonAction;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallButtonRibbonAction;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.plugins.imagejdatatypes.datatypes.Roi2dListData;
 import org.hkijena.jipipe.plugins.imagejdatatypes.util.measure.ImageJMeasurementsSetParameter;
 import org.hkijena.jipipe.plugins.imageviewer.legacy.JIPipeDesktopLegacyImageViewer;
@@ -44,6 +43,8 @@ import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.nio.file.Path;
+
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 
 /**
  * Mask drawer focuses on measurements (different category and icon)
@@ -97,20 +98,20 @@ public class MeasurementDrawerPlugin2D extends MaskDrawerPlugin2D implements Mas
 
     private void initialize() {
         autoMeasureToggle.setSelected(true);
+        autoMeasureToggle.setToolTipText("Determines whether the mask is measured on every change");
     }
 
     @Override
-    public void buildRibbon(JIPipeDesktopRibbon ribbon) {
-        super.buildRibbon(ribbon);
+    public void buildPanelToolBar(JIPipeDesktopToolBar toolBar) {
+        super.buildPanelToolBar(toolBar);
 
-        JIPipeDesktopRibbon.Task maskTask = ribbon.getOrCreateTask("Mask");
-        JIPipeDesktopRibbon.Band measureBand = maskTask.getOrCreateBand("Measure");
-        measureBand.add(new JIPipeDesktopLargeButtonRibbonAction("Measure", "Measures the image/mask now", JIPipe.RESOURCES.getIcon32("actions/statistics.png"), this::measureCurrentMask));
-        measureBand.add(new JIPipeDesktopSmallButtonRibbonAction("Settings ...", "Opens the settings for the measurement tool", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::showSettings));
-        measureBand.add(new JIPipeDesktopRibbon.Action(autoMeasureToggle, 1, new Insets(2, 2, 2, 2)));
+        JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("mask.measure", "Measure", Tier.PRIMARY, 20);
+        measureGroup.addAction(JIPipeDesktopToolBarAction.button("Measure", "Measures the image/mask now", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureCurrentMask));
+        measureGroup.addAction(JIPipeDesktopToolBarAction.button("Settings ...", "Opens the settings for the measurement tool", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::showSettings));
+        measureGroup.addAction(JIPipeDesktopToolBarAction.checkBox(autoMeasureToggle));
 
-        measureBand.add(new JIPipeDesktopSmallButtonRibbonAction("Export to file", "Exports the measurements to *.csv/*.xlsx", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportMeasurementsToFile));
-        measureBand.add(new JIPipeDesktopSmallButtonRibbonAction("Open in editor", "Opens the measurements in a table editor", JIPipe.RESOURCES.getIcon16("actions/open-in-new-window.png"), this::exportMeasurementsToEditor));
+        measureGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports the measurements to *.csv/*.xlsx", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportMeasurementsToFile));
+        measureGroup.addAction(JIPipeDesktopToolBarAction.button("Open in editor", "Opens the measurements in a table editor", JIPipe.RESOURCES.getIcon16("actions/open-in-new-window.png"), this::exportMeasurementsToEditor));
 
     }
 

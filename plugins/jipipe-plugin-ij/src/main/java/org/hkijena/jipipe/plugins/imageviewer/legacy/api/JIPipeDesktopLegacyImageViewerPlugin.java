@@ -19,7 +19,7 @@ import org.hkijena.jipipe.api.data.JIPipeDataSource;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchAccess;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.plugins.imagejdatatypes.datatypes.ImagePlusData;
 import org.hkijena.jipipe.plugins.imageviewer.legacy.JIPipeDesktopLegacyImageViewer;
 import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
@@ -29,6 +29,7 @@ import javax.swing.*;
 
 public abstract class JIPipeDesktopLegacyImageViewerPlugin implements JIPipeDesktopWorkbenchAccess, Disposable {
     private final JIPipeDesktopLegacyImageViewer viewerPanel;
+    private JIPipeDesktopToolBar panelToolBar;
 
     public JIPipeDesktopLegacyImageViewerPlugin(JIPipeDesktopLegacyImageViewer viewerPanel) {
         this.viewerPanel = viewerPanel;
@@ -111,7 +112,16 @@ public abstract class JIPipeDesktopLegacyImageViewerPlugin implements JIPipeDesk
 
     }
 
-    public abstract void buildRibbon(JIPipeDesktopRibbon ribbon);
+    /**
+     * Adds the groups of this plugin to the main toolbar of the image viewer. Plugins no longer
+     * contribute operation groups to the main row (work item #1400): their operation sets live in
+     * the panel toolbar of their dock panel ({@link #buildPanelToolBar(JIPipeDesktopToolBar)}).
+     *
+     * @param toolBar the toolbar
+     */
+    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
+
+    }
 
     public abstract void buildDock(JIPipeDesktopDockPanel dockPanel);
 
@@ -131,5 +141,39 @@ public abstract class JIPipeDesktopLegacyImageViewerPlugin implements JIPipeDesk
 
     public boolean isBuildingCustomPanel() {
         return false;
+    }
+
+    /**
+     * Adds the groups of this plugin to its panel toolbar (work item #1400): an INLINE-mode
+     * toolbar that the dock renders directly above the plugin's dock panel, in one row. When the
+     * panel is too narrow, the toolbar solver degrades the groups by tier (round-5 ruling 2:
+     * expanded, collapsed menu, drawer), so the groups that must stay visible are anchored
+     * (Tier.ANCHOR) and the rest collapse. Called once when the toolbar is first requested, so the
+     * implementation must not rely on being repeated. Groups follow the former ribbon bands
+     * (labels keep the band names).
+     *
+     * @param toolBar the panel toolbar
+     */
+    public void buildPanelToolBar(JIPipeDesktopToolBar toolBar) {
+
+    }
+
+    /**
+     * Returns the panel toolbar of this plugin, building it once via
+     * {@link #buildPanelToolBar(JIPipeDesktopToolBar)}. The toolbar is created in INLINE mode:
+     * one row, collapsing by tier when the dock panel is too narrow (round-5 ruling 2). The dock
+     * picks the toolbar up when the plugin's panel is registered (via the dock panel's
+     * setPanelToolBar) and renders it above the panel component; the toolbar itself is stable, so
+     * toggle states and the registrations of canvas tools survive panel re-registrations.
+     *
+     * @return the panel toolbar
+     */
+    public JIPipeDesktopToolBar getPanelToolBar() {
+        if (panelToolBar == null) {
+            panelToolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+            buildPanelToolBar(panelToolBar);
+            panelToolBar.rebuild();
+        }
+        return panelToolBar;
     }
 }

@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WI #1400: Dynamic toolbar - 03: grading ranking (P1)</title>
+<style>
+  :root {
+    --panel: #f7f7f7;
+    --panel-dark: #eeeeee;
+    --border: #cfcfcf;
+    --border-soft: #e0e0e0;
+    --text: #262626;
+    --text-dim: #6b6b6b;
+    --accent: #1976d2;
+    --accent-soft: #e3f0fb;
+    --note-yellow: #fff8d6;
+    --note-yellow-border: #e6d98a;
+    --note-green: #e6f4ea;
+    --note-green-border: #a8d5b5;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", system-ui, sans-serif;
+    background: #ffffff;
+    color: var(--text);
+    padding: 24px;
+    font-size: 13px;
+  }
+  h1 { font-size: 18px; margin-bottom: 4px; }
+  h2 { font-size: 14px; margin: 30px 0 4px; display: flex; align-items: center; gap: 8px; }
+  .badge { background: var(--accent); color: #fff; border-radius: 10px; font-size: 11px; padding: 2px 8px; font-weight: 600; }
+  .badge.gray { background: #9e9e9e; }
+  .intro { color: var(--text-dim); margin-bottom: 6px; max-width: 1000px; line-height: 1.5; }
+  .option-desc { color: var(--text-dim); margin: 4px 0 10px; max-width: 900px; line-height: 1.5; }
+
+  .rank { max-width: 980px; margin: 6px 0 14px; border: 1px solid var(--border-soft); border-radius: 6px; overflow: hidden; }
+  .rankrow { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid #f2f2f2; font-size: 12px; }
+  .rankrow:last-child { border-bottom: none; }
+  .rankrow .n { width: 20px; height: 20px; border-radius: 10px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .rankrow.anchor .n { background: #2e7d32; }
+  .rankrow .gname { width: 120px; font-weight: 600; flex: none; }
+  .rankrow .gitems { color: var(--text-dim); }
+  .rankrow .gwhy { margin-left: auto; color: var(--text-dim); font-style: italic; font-size: 11px; }
+
+  .wlabel { font-size: 11px; color: var(--text-dim); margin: 14px 0 4px; letter-spacing: .04em; text-transform: uppercase; }
+
+  .frame {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel);
+    overflow: hidden;
+    box-shadow: 0 1px 4px rgba(0,0,0,.08);
+    margin-bottom: 6px;
+  }
+  .titlebar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 5px 10px; background: #ffffff; border-bottom: 1px solid var(--border-soft);
+    color: var(--text-dim); font-size: 12px;
+  }
+  .titlebar .winbtns { margin-left: auto; display: flex; gap: 6px; color: #b5b5b5; font-size: 11px; }
+
+  .tb {
+    display: flex; align-items: center; gap: 1px;
+    padding: 3px 8px; background: var(--panel);
+    border-bottom: 1px solid var(--border-soft);
+    min-height: 36px; overflow: hidden; white-space: nowrap;
+  }
+  .tb-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 26px; padding: 0 8px; border-radius: 4px;
+    font-size: 12px; color: #3c3c3c; white-space: nowrap; cursor: default; flex: none;
+    position: relative;
+  }
+  .tb-btn:hover { background: #e8e8e8; }
+  .tb-btn.icon { padding: 0 5px; }
+  .tb-btn.toggle-on { background: var(--accent-soft); color: var(--accent); }
+  .tb-btn .ck {
+    width: 12px; height: 12px; border: 1px solid currentColor; border-radius: 3px;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 9px;
+  }
+  .tb-btn.toggle-on .ck { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .tb-btn .caret { font-size: 8px; opacity: .7; }
+  .tb-btn .prio {
+    position: absolute; top: -8px; right: -2px;
+    font-size: 9px; font-weight: 700; color: #fff;
+    background: #9e9e9e; border-radius: 7px; padding: 0 4px; line-height: 13px;
+  }
+  .tb-btn .prio.anchor { background: #2e7d32; }
+  .sep { width: 1px; height: 18px; background: var(--border); margin: 0 5px; flex: none; }
+  .chev {
+    margin-left: auto; flex: none;
+    display: inline-flex; align-items: center; gap: 4px;
+    height: 26px; padding: 0 7px; border-radius: 4px; color: #3c3c3c; font-size: 12px;
+  }
+  .chev .count { background: var(--accent); color: #fff; font-size: 10px; font-weight: 600; border-radius: 8px; padding: 1px 6px; }
+
+  .i { width: 15px; height: 15px; flex: none; color: #555; }
+  .tb-btn.toggle-on .i { color: var(--accent); }
+
+  .content { background: #ffffff; }
+  .content table { border-collapse: collapse; width: 100%; font-size: 11px; }
+  .content th { text-align: left; font-weight: 600; color: #555; background: var(--panel); border-bottom: 1px solid var(--border-soft); padding: 4px 10px; }
+  .content td { padding: 4px 10px; border-bottom: 1px solid #f2f2f2; color: #777; }
+  .statusbar { display: flex; gap: 16px; padding: 3px 10px; background: var(--panel); border-top: 1px solid var(--border-soft); color: var(--text-dim); font-size: 11px; }
+
+  .tradeoffs { margin: 4px 0 10px 2px; color: var(--text-dim); font-size: 12px; line-height: 1.6; max-width: 900px; }
+  .tradeoffs b { color: var(--text); font-weight: 600; }
+  .footer-note {
+    max-width: 900px; margin-top: 22px; padding: 12px 14px;
+    background: var(--note-yellow); border: 1px solid var(--note-yellow-border); border-radius: 6px;
+    color: #5a5340; font-size: 12px; line-height: 1.6;
+  }
+  .footer-note.green { background: var(--note-green); border-color: var(--note-green-border); color: #2d4a35; }
+</style>
+</head>
+<body>
+
+<h1>WI #1400: Dynamic toolbar - P1 grading ranking</h1>
+<p class="intro">
+  P1 needs one priority number per group. Before the design doc, this screen fixes that ranking for the data viewer
+  window, the pilot consumer, and the method by which every other window gets its ranking. The numbers on the
+  buttons are the group priorities; green is an anchor (never collapses).
+</p>
+
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <symbol id="i-left" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-right" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-db" viewBox="0 0 16 16"><ellipse cx="8" cy="4" rx="5" ry="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+    <symbol id="i-trace" viewBox="0 0 16 16"><circle cx="5" cy="12" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="11" cy="4" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6.5 10.8 9.5 5.6" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.6-3.7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M13.2 1.8v3h-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-export" viewBox="0 0 16 16"><path d="M8 2.5v7M5.5 7 8 9.5 10.5 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-open" viewBox="0 0 16 16"><path d="M7 3.5H4a1 1 0 0 0-1 1V12a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M9.5 2.5H13.5V6.5M13.2 2.8 8.5 7.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 16 16"><path d="M2.5 3h11l-4.2 5v3.5l-2.6 1.5V8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 16 16"><path d="M1.5 8h13M4 5.5 1.5 8 4 10.5M12 5.5 14.5 8 12 10.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-compact" viewBox="0 0 16 16"><path d="M5.5 8h5M5.5 8 7 6.5M5.5 8 7 9.5M10.5 8 9 6.5M10.5 8 9 9.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 3.5v9M14 3.5v9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="12.5" cy="8" r="1.4" fill="currentColor"/></symbol>
+  </defs>
+</svg>
+
+<!-- ================= ranking table ================= -->
+<h2><span class="badge">Ranking</span> Data viewer window groups, highest priority first</h2>
+<div class="rank">
+  <div class="rankrow anchor"><span class="n">&#8734;</span><span class="gname">Data</span><span class="gitems">Prev, Row 3/12, Next, Agent control</span><span class="gwhy">anchor: the window's own navigation</span></div>
+  <div class="rankrow"><span class="n">1</span><span class="gname">Cache</span><span class="gitems">Update cache &#9662;, Trace, Auto-refresh, Refresh</span><span class="gwhy">only group that changes the displayed data</span></div>
+  <div class="rankrow"><span class="n">2</span><span class="gname">Export</span><span class="gitems">As files, Into directory, Table as ZIP</span><span class="gwhy">a task-ending action, but still used routinely</span></div>
+  <div class="rankrow"><span class="n">3</span><span class="gname">Table (viewer)</span><span class="gitems">Open as tab, Filter, Fit / Compact columns, Previews</span><span class="gwhy">view tuning, re-reachable from the table's own context menu</span></div>
+</div>
+
+<!-- ================= ranked window ================= -->
+<h2>P1 with that ranking, at three widths</h2>
+<div class="wlabel">Width 980 px: everything on the row</div>
+<div class="frame">
+  <div class="titlebar">Cluster Tables - JIPipe <span class="winbtns">&#9633; &times;</span></div>
+  <div class="tb">
+    <span class="tb-btn icon"><svg class="i"><use href="#i-left"/></svg><span class="prio anchor">&#8734;</span></span>
+    <span class="tb-btn icon"><svg class="i"><use href="#i-right"/></svg></span>
+    <span class="tb-btn">Row 3 / 12 <span class="caret">&#9662;</span></span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Agent control</span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-db"/></svg> Update cache <span class="caret">&#9662;</span><span class="prio">1</span></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-trace"/></svg> Trace</span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Auto-refresh</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-refresh"/></svg> Refresh</span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-export"/></svg> Export <span class="caret">&#9662;</span><span class="prio">2</span></span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-open"/></svg> Open as tab<span class="prio">3</span></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-filter"/></svg> Filter</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-fit"/></svg> Fit columns</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-compact"/></svg> Compact</span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Previews</span>
+    <span class="chev"><svg class="i"><use href="#i-dots"/></svg></span>
+  </div>
+</div>
+
+<div class="wlabel">Width 700 px: Table (3) collapses to a menu</div>
+<div class="frame">
+  <div class="titlebar">Cluster Tables - JIPipe <span class="winbtns">&#9633; &times;</span></div>
+  <div class="tb">
+    <span class="tb-btn icon"><svg class="i"><use href="#i-left"/></svg></span>
+    <span class="tb-btn icon"><svg class="i"><use href="#i-right"/></svg></span>
+    <span class="tb-btn">Row 3 / 12 <span class="caret">&#9662;</span></span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Agent control</span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-db"/></svg> Update cache <span class="caret">&#9662;</span></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-trace"/></svg> Trace</span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Auto-refresh</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-refresh"/></svg> Refresh</span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-export"/></svg> Export <span class="caret">&#9662;</span></span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-open"/></svg> Table <span class="caret">&#9662;</span></span>
+    <span class="chev"><svg class="i"><use href="#i-dots"/></svg></span>
+  </div>
+</div>
+
+<div class="wlabel">Width 520 px: Cache (1) stays; Export (2) collapses too</div>
+<div class="frame">
+  <div class="titlebar">Cluster Tables - JIPipe <span class="winbtns">&#9633; &times;</span></div>
+  <div class="tb">
+    <span class="tb-btn icon"><svg class="i"><use href="#i-left"/></svg></span>
+    <span class="tb-btn icon"><svg class="i"><use href="#i-right"/></svg></span>
+    <span class="tb-btn">Row 3 / 12</span>
+    <span class="tb-btn toggle-on"><span class="ck">&#10003;</span> Agent control</span>
+    <span class="sep"></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-db"/></svg> Update cache <span class="caret">&#9662;</span></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-refresh"/></svg> Refresh</span>
+    <span class="tb-btn"><svg class="i"><use href="#i-export"/></svg> Export <span class="caret">&#9662;</span></span>
+    <span class="tb-btn"><svg class="i"><use href="#i-open"/></svg> Table <span class="caret">&#9662;</span></span>
+    <span class="chev"><svg class="i"><use href="#i-dots"/></svg> <span class="count">2</span></span>
+  </div>
+</div>
+
+<!-- ================= method ================= -->
+<h2><span class="badge gray">Method</span> How other windows get ranked</h2>
+<p class="option-desc">
+  There is no universal ordering; each window's ranking is written explicitly next to its group definitions, once,
+  as part of the conversion of that window. The rule used to derive it:
+  <b>(a)</b> an action that changes what the window displays (navigates, refreshes, edits the data) outranks one that
+  only changes how it is displayed (view toggles, column sizing); <b>(b)</b> among equals, the more frequently used
+  wins. Groups whose actions are all also reachable from a context menu (column actions, table actions) rank lowest,
+  because losing them from the row costs the least. A window with a single group (the table editor's
+  Rows / Select / View / Columns) keeps the internal item order and collapses whole groups from the tail of
+  that window's own priority list.
+</p>
+<div class="tradeoffs">
+  <b>The table editor mapped under this rule:</b> Rows and Columns are data-changing (visible), Select and View
+  collapse first. The Open-as-tab / Filter pair in the data viewer table group are not in this screen's ranking yet;
+  they remain in the Table group's own preferred order.
+</div>
+
+<div class="footer-note">
+  <b>Where the ranking lives at implementation time:</b> the group definitions in `JIPipeDesktopDataViewerWindow`
+  get a priority value per group, and the ranking row above becomes the reference table in the design doc. No user
+  setting is planned for it: priorities are fixed product decisions per window, not preferences.
+</div>
+
+<div class="footer-note green">
+  Confirming this ranking (or naming the one or two orders that should change) closes the last open design question
+  for the pilot. Next I write the design doc covering: the toolbar component, the P1 collapsing algorithm, the drawer,
+  the per-window ranking table, migration of the 14 consumers, the agent-facing text updates for the 'Agent control'
+  control, and the W I #1401 hand-off. Switching to the table-editor consumer first is also fine if it suits you better.
+</div>
+
+</body>
+</html>

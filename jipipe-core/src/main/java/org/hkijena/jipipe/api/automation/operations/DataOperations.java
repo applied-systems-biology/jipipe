@@ -523,7 +523,7 @@ public class DataOperations {
      * canonical open recipe is the default data display operation: a new viewer window is
      * positioned relative to the project window, made visible, and bound to the entry via
      * browseDataTable; revalidateDockLater settles the dock sizes. A newly opened window
-     * has agent control enabled (the user can turn it off in the viewer ribbon); a re-used
+     * has agent control enabled (the user can turn it off in the viewer status bar); a re-used
      * window keeps its current setting. Classified read-only: it opens a window but
      * mutates no project data.
      */
@@ -539,7 +539,7 @@ public class DataOperations {
             return "Open the standard data viewer window for one cached data entry, or re-bind an "
                     + "already open viewer window of the same project window to the entry. A newly "
                     + "opened window has agent control enabled (the user can turn it off in the "
-                    + "viewer ribbon); a re-used window keeps its current setting. Changes no "
+                    + "viewer status bar); a re-used window keeps its current setting. Changes no "
                     + "project data";
         }
 

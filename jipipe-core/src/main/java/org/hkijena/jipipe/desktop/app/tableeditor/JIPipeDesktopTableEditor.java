@@ -25,9 +25,8 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchPanel;
 import org.hkijena.jipipe.desktop.app.ploteditor.JFreeChartPlotEditor;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopLargeButtonRibbonAction;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallButtonRibbonAction;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.desktop.commons.components.tabs.JIPipeDesktopTabPane;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
@@ -44,6 +43,8 @@ import org.jdesktop.swingx.JXTable;
 
 import javax.swing.*;
 import javax.swing.border.LineBorder;
+import javax.swing.event.PopupMenuEvent;
+import javax.swing.event.PopupMenuListener;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableCellRenderer;
 import java.awt.*;
@@ -51,6 +52,8 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.List;
 import java.util.stream.Collectors;
+
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 
 /**
  * Spreadsheet UI
@@ -63,7 +66,7 @@ public class JIPipeDesktopTableEditor extends JIPipeDesktopWorkbenchPanel {
     private ResultsTableData tableModel;
     private JXTable jxTable;
     private boolean isRebuildingSelection = false;
-    private JIPipeDesktopRibbon ribbon = new JIPipeDesktopRibbon();
+    private final JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar();
 
     /**
      * @param workbench  the workbench
@@ -109,7 +112,7 @@ public class JIPipeDesktopTableEditor extends JIPipeDesktopWorkbenchPanel {
         window.setIconImage(UIUtils.getJIPipeIcon128());
         JIPipeDesktopTableEditor editor = new JIPipeDesktopTableEditor(workbench, tableData);
         window.getContentPane().add(editor, BorderLayout.CENTER);
-        window.getContentPane().add(editor.getRibbon(), BorderLayout.NORTH);
+        window.getContentPane().add(editor.getToolBar(), BorderLayout.NORTH);
         window.pack();
         window.setSize(1024, 768);
         window.setLocationRelativeTo(workbench.getWindow());
@@ -122,9 +125,8 @@ public class JIPipeDesktopTableEditor extends JIPipeDesktopWorkbenchPanel {
         setLayout(new BorderLayout());
         add(contentPanel, BorderLayout.CENTER);
 
-        // Generate ribbon
-        ribbon.setNumRows(2);
-        rebuildRibbon();
+        // Generate toolbar
+        rebuildToolBar();
 
         jxTable = new JXTable();
         jxTable.setModel(tableModel);
@@ -140,84 +142,137 @@ public class JIPipeDesktopTableEditor extends JIPipeDesktopWorkbenchPanel {
         getContentPanel().add(new JScrollPane(jxTable), BorderLayout.CENTER);
     }
 
-    public void rebuildRibbon() {
-        initializeTableRibbonTask();
-        initializeSelectRibbonTask();
-        initializeColumnsRibbonTask();
-        initializeRowsRibbonTask();
-        initializeViewRibbonTask();
-        ribbon.rebuildRibbon();
+    /**
+     * Clears and refills the editor's toolbar, then rebuilds the row. Used by the standalone
+     * window (the toolbar is hosted north of the editor) and by the data viewer viewers before
+     * they hand the groups into the window toolbar via
+     * {@link #buildToolBarGroups(JIPipeDesktopToolBar)}.
+     */
+    public void rebuildToolBar() {
+        toolBar.clear();
+        buildToolBarGroups(toolBar);
+        toolBar.rebuild();
     }
 
-    private void initializeRowsRibbonTask() {
-        JIPipeDesktopRibbon.Task rowsTask = ribbon.addTask("Rows");
-        JIPipeDesktopRibbon.Band addBand = rowsTask.addBand("Add/Delete");
-
-        addBand.add(new JIPipeDesktopLargeButtonRibbonAction("Add row", "Adds a new row", JIPipe.RESOURCES.getIcon32("actions/edit-table-insert-row-below.png"), this::addRow));
-        addBand.add(new JIPipeDesktopLargeButtonRibbonAction("Delete selection", "Deletes the selected rows", JIPipe.RESOURCES.getIcon32("actions/delete.png"), this::removeSelectedRows));
+    /**
+     * Adds the editor's toolbar groups into the given toolbar. Called by {@link #rebuildToolBar()}
+     * for the editor's own toolbar, and by the data viewer viewers that embed the editor inside
+     * the data viewer window: there the groups join the window's toolbar row. The {@code file}
+     * group stays its own group in both hosts: the Excel-like family's file handling (Open, Save,
+     * Clone) is never merged into a host's export menu. The ImageJ import/export lives in its own
+     * menu-only {@code import-export} group.
+     *
+     * @param toolBar the toolbar that receives the groups
+     */
+    public void buildToolBarGroups(JIPipeDesktopToolBar toolBar) {
+        initializeEditToolBarGroups(toolBar);
+        initializeRowsToolBarGroups(toolBar);
+        initializeColumnsToolBarGroups(toolBar);
+        initializeSelectToolBarGroups(toolBar);
+        initializeViewToolBarGroups(toolBar);
     }
 
-    private void initializeSelectRibbonTask() {
-        JIPipeDesktopRibbon.Task selectTask = ribbon.addTask("Select");
-        JIPipeDesktopRibbon.Band generalBand = selectTask.addBand("General");
-        JIPipeDesktopRibbon.Band rowsBand = selectTask.addBand("Rows");
-        JIPipeDesktopRibbon.Band columnsBand = selectTask.addBand("Columns");
-
-        generalBand.add(new JIPipeDesktopLargeButtonRibbonAction("Invert selection", "Inverts the selection", JIPipe.RESOURCES.getIcon32("actions/edit-select-invert.png"), this::invertSelection));
-
-        rowsBand.add(new JIPipeDesktopLargeButtonRibbonAction("Select whole row", "Expands the selection to the whole row", JIPipe.RESOURCES.getIcon32("actions/stock_select-row.png"), this::selectWholeRow));
-        rowsBand.add(new JIPipeDesktopLargeButtonRibbonAction("Select equivalent rows", "Select all rows that contain the selection of values", JIPipe.RESOURCES.getIcon32("actions/view-filter.png"), this::selectEquivalent));
-
-        columnsBand.add(new JIPipeDesktopLargeButtonRibbonAction("Select whole column", "Expands the selection to the whole column", JIPipe.RESOURCES.getIcon32("actions/stock_select-column.png"), this::selectWholeColumn));
+    private void initializeRowsToolBarGroups(JIPipeDesktopToolBar toolBar) {
+        JIPipeDesktopToolBar.Group rows = toolBar.getOrCreateGroup("rows", "Rows", Tier.PRIMARY, 2);
+        rows.addAction(JIPipeDesktopToolBarAction.button("Add row", "Adds a new row",
+                JIPipe.RESOURCES.getIcon16("actions/edit-table-insert-row-below.png"), this::addRow));
+        rows.addAction(JIPipeDesktopToolBarAction.button("Delete selection", "Deletes the selected rows",
+                JIPipe.RESOURCES.getIcon16("actions/delete.png"), this::removeSelectedRows));
     }
 
-    private void initializeViewRibbonTask() {
-        JIPipeDesktopRibbon.Task viewTask = ribbon.addTask("View");
-        JIPipeDesktopRibbon.Band columnBand = viewTask.addBand("Columns");
-        columnBand.add(new JIPipeDesktopLargeButtonRibbonAction("Auto-size columns", "Resizes the selected columns, so they fit their contents.", JIPipe.RESOURCES.getIcon32("actions/resizecol.png"), this::autoSizeColumns));
+    private void initializeSelectToolBarGroups(JIPipeDesktopToolBar toolBar) {
+        JIPipeDesktopToolBar.Group select = toolBar.getOrCreateGroup("select", "Select", Tier.SECONDARY, 4);
+        select.addAction(JIPipeDesktopToolBarAction.button("Invert selection", "Inverts the selection",
+                JIPipe.RESOURCES.getIcon16("actions/edit-select-invert.png"), this::invertSelection));
+        select.addAction(JIPipeDesktopToolBarAction.button("Select whole row", "Expands the selection to the whole row",
+                JIPipe.RESOURCES.getIcon16("actions/stock_select-row.png"), this::selectWholeRow));
+        select.addAction(JIPipeDesktopToolBarAction.button("Select equivalent rows",
+                "Select all rows that contain the selection of values",
+                JIPipe.RESOURCES.getIcon16("actions/view-filter.png"), this::selectEquivalent));
+        select.addAction(JIPipeDesktopToolBarAction.button("Select whole column", "Expands the selection to the whole column",
+                JIPipe.RESOURCES.getIcon16("actions/stock_select-column.png"), this::selectWholeColumn));
     }
 
-    private void initializeColumnsRibbonTask() {
-        JIPipeDesktopRibbon.Task columnsTask = ribbon.addTask("Columns");
-        JIPipeDesktopRibbon.Band addBand = columnsTask.addBand("Add/Delete");
-        JIPipeDesktopRibbon.Band modifyBand = columnsTask.addBand("Modify");
-
-        addBand.add(new JIPipeDesktopLargeButtonRibbonAction("New string column", "Adds a new string column", JIPipe.RESOURCES.getIcon32("actions/edit-table-insert-column-right.png"), () -> addColumn(true)));
-        addBand.add(new JIPipeDesktopLargeButtonRibbonAction("New numeric column", "Adds a new numeric column", JIPipe.RESOURCES.getIcon32("actions/edit-table-insert-column-right.png"), () -> addColumn(false)));
-        addBand.add(new JIPipeDesktopSmallButtonRibbonAction("Duplicate", "Duplicates the selected columns", JIPipe.RESOURCES.getIcon16("actions/edit-duplicate.png"), this::copyColumn));
-        addBand.add(new JIPipeDesktopSmallButtonRibbonAction("Delete", "Deletes the selected columns", JIPipe.RESOURCES.getIcon16("actions/delete.png"), this::removeSelectedColumns));
-
-        modifyBand.add(new JIPipeDesktopLargeButtonRibbonAction("Rename", "Renames the selected column", JIPipe.RESOURCES.getIcon32("actions/tag.png"), this::renameColumn));
-//        modifyBand.add(new LargeButtonAction("Combine", "Creates a new column that contains the values of the selected columns assigned by the pattern colum0=row0, column1=row0, ... for each row.", JIPipe.RESOURCES.getIcon32("actions/rabbitvcs-merge.png"), this::addNewCombinedColumn));
-        modifyBand.add(new JIPipeDesktopSmallButtonRibbonAction("To string column", "Converts the column to a string column", JIPipe.RESOURCES.getIcon16("actions/edit-select-text.png"), this::selectedColumnsToString));
-        modifyBand.add(new JIPipeDesktopSmallButtonRibbonAction("To numeric column", "Converts the column to a numeric column", JIPipe.RESOURCES.getIcon16("actions/edit-select-number.png"), this::selectedColumnsToNumeric));
+    private void initializeViewToolBarGroups(JIPipeDesktopToolBar toolBar) {
+        JIPipeDesktopToolBar.Group view = toolBar.getOrCreateGroup("view", "View", Tier.TERTIARY, 5);
+        view.addAction(JIPipeDesktopToolBarAction.button("Auto-size columns",
+                "Resizes the selected columns, so they fit their contents.",
+                JIPipe.RESOURCES.getIcon16("actions/resizecol.png"), this::autoSizeColumns));
     }
 
-    private void initializeTableRibbonTask() {
-        JIPipeDesktopRibbon.Task tableTask = ribbon.getOrCreateTask("General");
-        JIPipeDesktopRibbon.Band generalBand = tableTask.addBand("Edit");
-        JIPipeDesktopRibbon.Band fileBand = tableTask.addBand("File");
-        JIPipeDesktopRibbon.Band importExportBand = tableTask.addBand("Import/Export");
-        JIPipeDesktopRibbon.Band dataBand = tableTask.addBand("Data");
+    private void initializeColumnsToolBarGroups(JIPipeDesktopToolBar toolBar) {
+        JIPipeDesktopToolBar.Group columns = toolBar.getOrCreateGroup("columns", "Columns", Tier.PRIMARY, 3);
+        columns.addAction(JIPipeDesktopToolBarAction.button("New string column", "Adds a new string column",
+                JIPipe.RESOURCES.getIcon16("actions/draw-text.png"), () -> addColumn(true)));
+        columns.addAction(JIPipeDesktopToolBarAction.button("New numeric column", "Adds a new numeric column",
+                JIPipe.RESOURCES.getIcon16("actions/format-number-percent.png"), () -> addColumn(false)));
+        columns.addAction(JIPipeDesktopToolBarAction.button("Duplicate", "Duplicates the selected columns",
+                JIPipe.RESOURCES.getIcon16("actions/edit-duplicate.png"), this::copyColumn));
+        columns.addAction(JIPipeDesktopToolBarAction.button("Delete", "Deletes the selected columns",
+                JIPipe.RESOURCES.getIcon16("actions/delete.png"), this::removeSelectedColumns));
+        columns.addAction(JIPipeDesktopToolBarAction.button("Rename", "Renames the selected column",
+                JIPipe.RESOURCES.getIcon16("actions/tag.png"), this::renameColumn));
+        columns.addAction(JIPipeDesktopToolBarAction.button("To string column", "Converts the column to a string column",
+                JIPipe.RESOURCES.getIcon16("actions/edit-select-text.png"), this::selectedColumnsToString));
+        columns.addAction(JIPipeDesktopToolBarAction.button("To numeric column", "Converts the column to a numeric column",
+                JIPipe.RESOURCES.getIcon16("actions/edit-select-number.png"), this::selectedColumnsToNumeric));
+    }
 
-        generalBand.add(new JIPipeDesktopLargeButtonRibbonAction("Undo", "Reverts the last operation", JIPipe.RESOURCES.getIcon32("actions/edit-undo.png"), this::undo));
-
-        fileBand.add(new JIPipeDesktopLargeButtonRibbonAction("Open", "Opens a table from a file", JIPipe.RESOURCES.getIcon32("actions/fileopen.png"), this::openTableFromFile));
-        fileBand.add(new JIPipeDesktopLargeButtonRibbonAction("Save", "Saves the table to a file", JIPipe.RESOURCES.getIcon32("actions/document-save.png"), this::exportTableToFile));
-
-        importExportBand.add(new JIPipeDesktopLargeButtonRibbonAction("Clone", "Creates a copy of the table in a new window", JIPipe.RESOURCES.getIcon32("actions/entry-clone.png"), this::cloneTableToNewWindow));
-        importExportBand.add(new JIPipeDesktopSmallButtonRibbonAction("From ImageJ", "Imports a table from ImageJ", JIPipe.RESOURCES.getIcon16("apps/imagej.png"), this::importTableFromImageJ));
-        importExportBand.add(new JIPipeDesktopSmallButtonRibbonAction("To ImageJ", "Exports the table to ImageJ", JIPipe.RESOURCES.getIcon16("apps/imagej.png"), this::exportTableToImageJ));
-
-        dataBand.add(new JIPipeDesktopLargeButtonRibbonAction("Summarize", "Collapses the table into a one-row table by applying a sum operation on each column", JIPipe.RESOURCES.getIcon32("actions/statistics.png"), this::summarizeColumns));
+    private void initializeEditToolBarGroups(JIPipeDesktopToolBar toolBar) {
+        JIPipeDesktopToolBar.Group edit = toolBar.getOrCreateGroup("edit", "Edit", Tier.PRIMARY, 0);
+        edit.addAction(JIPipeDesktopToolBarAction.button("Undo", "Reverts the last operation",
+                JIPipe.RESOURCES.getIcon16("actions/edit-undo.png"), this::undo));
+        edit.addAction(JIPipeDesktopToolBarAction.button("Summarize",
+                "Collapses the table into a one-row table by applying a sum operation on each column",
+                JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::summarizeColumns));
         {
-            JIPipeDesktopLargeButtonRibbonAction convertButton = new JIPipeDesktopLargeButtonRibbonAction("Apply function", "Applies a function to the selected table cells", JIPipe.RESOURCES.getIcon32("actions/insert-math-expression.png"), () -> {
+            JIPipeDesktopToolBarAction convertAction = JIPipeDesktopToolBarAction.menuButton("Apply function",
+                    "Applies a function to the selected table cells",
+                    JIPipe.RESOURCES.getIcon16("actions/insert-math-expression.png"));
+            JPopupMenu convertMenu = convertAction.getPopupMenu();
+            // Per-show rebuild: the menu is refilled whenever it is about to open (the listener
+            // runs before the popup is realized, so the fresh content defines the popup size)
+            convertMenu.addPopupMenuListener(new PopupMenuListener() {
+                @Override
+                public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
+                    updateConvertMenu((JButton) convertAction.getFirstComponent(), convertMenu);
+                }
+
+                @Override
+                public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
+
+                }
+
+                @Override
+                public void popupMenuCanceled(PopupMenuEvent e) {
+
+                }
             });
-            JPopupMenu convertMenu = new JPopupMenu();
-            UIUtils.addReloadablePopupMenuToButton(convertButton.getButton(), convertMenu, () -> updateConvertMenu(convertButton.getButton(), convertMenu));
-            dataBand.add(convertButton);
+            edit.addAction(convertAction);
         }
-        dataBand.add(new JIPipeDesktopLargeButtonRibbonAction("Plot", "Creates a plot from this table", JIPipe.RESOURCES.getIcon32("actions/labplot-xy-plot-two-axes.png"), this::createNewPlot));
+        edit.addAction(JIPipeDesktopToolBarAction.button("Plot", "Creates a plot from this table",
+                JIPipe.RESOURCES.getIcon16("actions/labplot-xy-plot-two-axes.png"), this::createNewPlot));
+
+        // The file group is the Excel-like family's own file handling. It is never merged into
+        // a host's export group: it coexists with it (e.g. with the data viewer window's Export
+        // menu that handles the displayed data)
+        JIPipeDesktopToolBar.Group file = toolBar.getOrCreateGroup("file", "File", Tier.SECONDARY, 1);
+        file.addAction(JIPipeDesktopToolBarAction.button("Open", "Opens a table from a file",
+                JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::openTableFromFile));
+        file.addAction(JIPipeDesktopToolBarAction.button("Save", "Saves the table to a file",
+                JIPipe.RESOURCES.getIcon16("actions/document-save.png"), this::exportTableToFile));
+        file.addAction(JIPipeDesktopToolBarAction.button("Clone", "Creates a copy of the table in a new window",
+                JIPipe.RESOURCES.getIcon16("actions/entry-clone.png"), this::cloneTableToNewWindow));
+
+        // ImageJ import/export as a menu-only group (the established pattern of the cache
+        // browser's and mask drawer's Import/Export menus): the collapsed menu button shows the
+        // first item's icon plus caret
+        JIPipeDesktopToolBar.Group importExport = toolBar.getOrCreateGroup("import-export", "Import/Export", Tier.SECONDARY, 2);
+        importExport.setMenuOnly(true);
+        importExport.addAction(JIPipeDesktopToolBarAction.button("From ImageJ", "Imports a table from ImageJ",
+                JIPipe.RESOURCES.getIcon16("actions/document-import.png"), this::importTableFromImageJ));
+        importExport.addAction(JIPipeDesktopToolBarAction.button("To ImageJ", "Exports the table to ImageJ",
+                JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportTableToImageJ));
     }
 
     private void exportTableToImageJ() {
@@ -606,13 +661,11 @@ public class JIPipeDesktopTableEditor extends JIPipeDesktopWorkbenchPanel {
         return contentPanel;
     }
 
-    public JIPipeDesktopRibbon getRibbon() {
-        return ribbon;
-    }
-
-    public void setRibbon(JIPipeDesktopRibbon ribbon) {
-        this.ribbon = ribbon;
-        rebuildRibbon();
+    /**
+     * @return the editor's toolbar (the row that replaced the ribbon)
+     */
+    public JIPipeDesktopToolBar getToolBar() {
+        return toolBar;
     }
 
     /**

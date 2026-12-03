@@ -45,7 +45,7 @@ public class SplitButton extends JPanel {
         mainButton.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 5));
 
         // Arrow button
-        arrowButton = new JButton(JIPipe.RESOURCES.getIcon16("actions/caret-down.png"));
+        arrowButton = new JButton(JIPipe.RESOURCES.getIcon16("actions/menu-drop-down.png"));
         arrowButton.setFocusPainted(false);
         arrowButton.setOpaque(false);
         arrowButton.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 1, 0, 0, borderColor),

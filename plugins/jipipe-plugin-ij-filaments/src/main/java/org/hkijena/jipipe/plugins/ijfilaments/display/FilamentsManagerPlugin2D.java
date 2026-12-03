@@ -24,9 +24,8 @@ import org.hkijena.jipipe.desktop.app.tableeditor.JIPipeDesktopTableEditor;
 import org.hkijena.jipipe.desktop.commons.components.parameters.JIPipeDesktopParameterFormPanel;
 import org.hkijena.jipipe.desktop.commons.dialogs.Button;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallButtonRibbonAction;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallToggleButtonRibbonAction;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.plugins.ijfilaments.FilamentsPlugin;
 import org.hkijena.jipipe.plugins.ijfilaments.datatypes.Filaments3DGraphData;
 import org.hkijena.jipipe.plugins.ijfilaments.settings.ImageViewerUIFilamentDisplayApplicationSettings;
@@ -42,6 +41,8 @@ import org.hkijena.jipipe.plugins.settings.application.JIPipeFileChooserApplicat
 import org.hkijena.jipipe.plugins.tables.datatypes.ResultsTableData;
 import org.hkijena.jipipe.utils.PathUtils;
 import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
+
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 import org.jgrapht.alg.connectivity.ConnectivityInspector;
 
 import javax.swing.*;
@@ -56,7 +57,8 @@ import java.util.stream.Collectors;
 
 public class FilamentsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D {
     private final JList<Filaments3DGraphData> filamentsListControl = new JList<>();
-    private final JIPipeDesktopSmallToggleButtonRibbonAction displayFilamentsViewMenuItem = new JIPipeDesktopSmallToggleButtonRibbonAction("Display filaments", "Determines whether filaments are displayed", JIPipe.RESOURCES.getIcon16("actions/eye.png"));
+    private final JToggleButton displayFilamentsViewMenuItem = (JToggleButton) JIPipeDesktopToolBarAction.toggle("Display filaments", "Determines whether filaments are displayed", JIPipe.RESOURCES.getIcon16("actions/eye.png"), false, button -> {
+    }).getFirstComponent();
     private final List<SelectionContextPanel> selectionContextPanels = new ArrayList<>();
     private final JPanel selectionContentPanelUI = new JPanel();
     private final List<Filaments3DGraphData> filamentsList = new ArrayList<>();
@@ -73,7 +75,7 @@ public class FilamentsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlug
     private void initializeDefaults() {
         ImageViewerUIFilamentDisplayApplicationSettings settings = ImageViewerUIFilamentDisplayApplicationSettings.getInstance();
         filamentsDrawer = new FilamentsDrawer(settings.getFilamentDrawer());
-        displayFilamentsViewMenuItem.setState(settings.isShowFilaments());
+        displayFilamentsViewMenuItem.setSelected(settings.isShowFilaments());
     }
 
     @Override
@@ -97,37 +99,30 @@ public class FilamentsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlug
     }
 
     @Override
-    public void buildRibbon(JIPipeDesktopRibbon ribbon) {
-        JIPipeDesktopRibbon.Task filamentsTask = ribbon.getOrCreateTask("Filaments");
-        {
-            JIPipeDesktopRibbon.Band generalBand = filamentsTask.getOrCreateBand("General");
-            JIPipeDesktopRibbon.Band modifyBand = filamentsTask.getOrCreateBand("Modify");
-            JIPipeDesktopRibbon.Band measureBand = filamentsTask.getOrCreateBand("Measure");
+    public void buildPanelToolBar(JIPipeDesktopToolBar toolBar) {
+        JIPipeDesktopToolBar.Group generalGroup = toolBar.getOrCreateGroup("filaments.general", "General", Tier.PRIMARY, 0);
+        JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("filaments.modify", "Modify", Tier.PRIMARY, 1);
+        JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("filaments.measure", "Measure", Tier.PRIMARY, 2);
 
-            generalBand.add(new JIPipeDesktopSmallButtonRibbonAction("Select all", "Selects all filaments", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
-            generalBand.add(new JIPipeDesktopSmallButtonRibbonAction("Clear selection", "Deselects all filaments", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
-            generalBand.add(new JIPipeDesktopSmallButtonRibbonAction("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::invertSelection));
+        generalGroup.addAction(JIPipeDesktopToolBarAction.button("Select all", "Selects all filaments", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
+        generalGroup.addAction(JIPipeDesktopToolBarAction.button("Clear selection", "Deselects all filaments", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
+        generalGroup.addAction(JIPipeDesktopToolBarAction.button("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-invert.png"), this::invertSelection));
 
-            modifyBand.add(new JIPipeDesktopSmallButtonRibbonAction("Delete", "Deletes the selected filaments", JIPipe.RESOURCES.getIcon16("actions/delete.png"), () -> removeSelectedSpots(false)));
+        modifyGroup.addAction(JIPipeDesktopToolBarAction.button("Delete", "Deletes the selected filaments", JIPipe.RESOURCES.getIcon16("actions/delete.png"), () -> removeSelectedSpots(false)));
 
-            JIPipeDesktopSmallButtonRibbonAction measureAction = new JIPipeDesktopSmallButtonRibbonAction("Measure", "Measures the filaments and displays the results as table", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureSelectedFilaments);
-            measureBand.add(measureAction);
-        }
-        {
-            JIPipeDesktopRibbon.Band generalBand = filamentsTask.getOrCreateBand("View");
-            JIPipeDesktopRibbon.Band visualizationBand = filamentsTask.getOrCreateBand("View");
+        measureGroup.addAction(JIPipeDesktopToolBarAction.button("Measure", "Measures the filaments and displays the results as table", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureSelectedFilaments));
 
-            generalBand.add(displayFilamentsViewMenuItem);
+        JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("filaments.view", "View", Tier.PRIMARY, 3);
 
-            visualizationBand.add(new JIPipeDesktopSmallButtonRibbonAction("More settings ...", "Opens a dialog where all available visualization settings can be changed", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openDrawingSettings));
-            visualizationBand.add(new JIPipeDesktopSmallButtonRibbonAction("Save settings", "Saves the current settings as default", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveDefaults));
-        }
-        {
-            JIPipeDesktopRibbon.Band fileBand = filamentsTask.getOrCreateBand("Import/Export");
+        viewGroup.addAction(JIPipeDesktopToolBarAction.toggle(displayFilamentsViewMenuItem));
 
-            fileBand.add(new JIPipeDesktopSmallButtonRibbonAction("Import from file", "Imports filaments from a file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importFilamentsFromFile));
-            fileBand.add(new JIPipeDesktopSmallButtonRibbonAction("Export to file", "Exports filaments to a file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportFilamentsToFile));
-        }
+        viewGroup.addAction(JIPipeDesktopToolBarAction.button("More settings ...", "Opens a dialog where all available visualization settings can be changed", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openDrawingSettings));
+        viewGroup.addAction(JIPipeDesktopToolBarAction.button("Save settings", "Saves the current settings as default", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveDefaults));
+
+        JIPipeDesktopToolBar.Group fileGroup = toolBar.getOrCreateGroup("filaments.import-export", "Import/Export", Tier.PRIMARY, 4);
+        fileGroup.setMenuOnly(true);
+        fileGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports filaments from a file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importFilamentsFromFile));
+        fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports filaments to a file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportFilamentsToFile));
     }
 
     @Override
@@ -233,7 +228,7 @@ public class FilamentsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlug
                 "Do you want to save the filament display settings as default?")) {
             ImageViewerUIFilamentDisplayApplicationSettings settings = ImageViewerUIFilamentDisplayApplicationSettings.getInstance();
             settings.getFilamentDrawer().copyFrom(filamentsDrawer);
-            settings.setShowFilaments(displayFilamentsViewMenuItem.getState());
+            settings.setShowFilaments(displayFilamentsViewMenuItem.isSelected());
             JIPipe.autoSaveSettings();
         }
     }
@@ -245,7 +240,7 @@ public class FilamentsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlug
 
     private void importFilamentsFromFile() {
         Path path = JIPipeDesktop.openFile(getViewerPanel(), getWorkbench(), JIPipeFileChooserApplicationSettings.LastDirectoryKey.Data, "Import filaments", HTMLText.EMPTY, PathUtils.EXTENSION_FILTER_ZIP);
-        if (path != null && displayFilamentsViewMenuItem.getState()) {
+        if (path != null && displayFilamentsViewMenuItem.isSelected()) {
             JIPipeProgressInfo progressInfo = new JIPipeProgressInfo();
             try (JIPipeZIPReadDataStorage storage = new JIPipeZIPReadDataStorage(progressInfo, path)) {
                 Filaments3DGraphData filaments3DGraphData = Filaments3DGraphData.importData(storage, progressInfo);
@@ -276,7 +271,7 @@ public class FilamentsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlug
 
     @Override
     public void postprocessDraw(Graphics2D graphics2D, Rectangle renderArea, ImageSliceIndex sliceIndex) {
-        if (displayFilamentsViewMenuItem.getState()) {
+        if (displayFilamentsViewMenuItem.isSelected()) {
             ImmutableList<Filaments3DGraphData> copy = ImmutableList.copyOf(filamentsList);
             List<Filaments3DGraphData> selectedValuesList = filamentsListControl.getSelectedValuesList();
             if (selectedValuesList.isEmpty()) {
@@ -301,7 +296,7 @@ public class FilamentsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlug
 
     @Override
     public void postprocessDrawForExport(BufferedImage image, ImageSliceIndex sliceIndex, double magnification) {
-        if (displayFilamentsViewMenuItem.getState()) {
+        if (displayFilamentsViewMenuItem.isSelected()) {
             for (Filaments3DGraphData data : filamentsList) {
                 Graphics2D graphics2D = image.createGraphics();
                 filamentsDrawer.drawFilamentsOnGraphics(data, graphics2D, new Rectangle(0, 0, (int) (image.getWidth() * magnification), (int) (image.getHeight() * magnification)),
@@ -358,8 +353,8 @@ public class FilamentsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlug
         selectionContentPanelUI.setLayout(new BoxLayout(selectionContentPanelUI, BoxLayout.Y_AXIS));
         mainPanel.add(selectionContentPanelUI, BorderLayout.SOUTH);
 
-        // Ribbon actions
-        displayFilamentsViewMenuItem.addActionListener(this::uploadSliceToCanvas);
+        // Toolbar actions
+        displayFilamentsViewMenuItem.addActionListener(e -> uploadSliceToCanvas());
     }
 
     @Override

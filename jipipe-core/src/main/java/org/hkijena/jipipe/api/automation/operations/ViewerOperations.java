@@ -35,7 +35,7 @@ import java.util.List;
  * Built-in data viewer operations: report what the open data viewer windows show
  * (get_viewer_state), navigate a viewer to a data table row (goto_viewer_row), and close
  * a viewer (close_viewer). Navigation and closing require the window's agent-control
- * flag: the user toggles it in the data viewer ribbon ("Agent control" in the Data band),
+ * flag: the user toggles it in the data viewer status bar (the "Agent control" icon),
  * so an agent can only drive viewers the user handed over (a viewer opened by
  * open_data_viewer starts with the flag on). get_viewer_state is a pure read and needs no
  * flag. All three run on the EDT: they read and act on Swing windows.
@@ -54,7 +54,7 @@ public class ViewerOperations {
      */
     private static ObjectNode agentControlDisabledError() {
         return error("Agent control is disabled for this data viewer window: the user must enable "
-                + "it first with the 'Agent control' toggle in the window's ribbon (Data band)");
+                + "it first with the 'Agent control' toggle in the window's status bar (bottom of the window)");
     }
 
     /**
@@ -212,7 +212,7 @@ public class ViewerOperations {
             return getDescription() + ". Pass viewer to report a single window. The viewer_id of "
                     + "each window is what goto_viewer_row, close_viewer, and open_data_viewer "
                     + "(result) use; agent_controlled tells whether that window can be navigated "
-                    + "or closed by an agent (the user enables it in the data viewer ribbon)";
+                    + "or closed by an agent (the user enables it in the data viewer status bar)";
         }
 
         private static final AutomationSchemaSpec SPEC = AutomationSchemaSpec.object()
@@ -284,8 +284,8 @@ public class ViewerOperations {
         public String getDescription() {
             return "Navigate a data viewer window to a data table row (1-based). Changes view "
                     + "state only, never project data. Requires agent control to be enabled on "
-                    + "the viewer window; the user toggles it in the data viewer ribbon "
-                    + "('Agent control' in the Data band)";
+                    + "the viewer window; the user toggles it in the data viewer status bar "
+                    + "(the 'Agent control' icon, bottom of the window)";
         }
 
         @Override
@@ -366,7 +366,7 @@ public class ViewerOperations {
         public String getDescription() {
             return "Close a data viewer window (disposes it). Requires agent control to be "
                     + "enabled on the viewer window; the user toggles it in the data viewer "
-                    + "ribbon ('Agent control' in the Data band)";
+                    + "status bar (the 'Agent control' icon, bottom of the window)";
         }
 
         @Override

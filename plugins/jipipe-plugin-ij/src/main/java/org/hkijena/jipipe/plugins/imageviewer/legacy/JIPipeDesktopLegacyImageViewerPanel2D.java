@@ -25,13 +25,14 @@ import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
 import org.hkijena.jipipe.desktop.JIPipeDesktop;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchAccess;
+import org.hkijena.jipipe.desktop.app.datatable.JIPipeDesktopDataTableToolBarGroups;
 import org.hkijena.jipipe.desktop.app.running.JIPipeDesktopRunExecuteUI;
 import org.hkijena.jipipe.desktop.app.running.queue.JIPipeDesktopCompactRunnableQueueButton;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopCheckBoxRibbonAction;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallButtonRibbonAction;
 import org.hkijena.jipipe.desktop.commons.components.textfield.JIPipeDesktopPathEditorComponent;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
+import org.hkijena.jipipe.desktop.commons.components.zoom.JIPipeDesktopZoomControlUI;
 import org.hkijena.jipipe.desktop.commons.dialogs.Button;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.imagejdatatypes.datatypes.ImagePlusData;
@@ -57,6 +58,8 @@ import org.hkijena.jipipe.utils.*;
 import org.hkijena.jipipe.utils.ui.CopyImageToClipboard;
 import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
 
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
+
 import javax.imageio.ImageIO;
 import javax.swing.*;
 import javax.swing.Timer;
@@ -71,8 +74,6 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
 
     public static final String DOCK_PANEL_PREFIX = "LEGACY_IMAGE_VIEWER2D_";
     private final JIPipeDesktopLegacyImageViewer imageViewer;
-    private final JIPipeDesktopSmallButtonRibbonAction zoomStatusButton = new JIPipeDesktopSmallButtonRibbonAction("100%", "The status of the zoom",
-            JIPipe.RESOURCES.getIcon16("actions/transform-move-vertical.png"));
     private final LegacyImageViewer2DUIApplicationSettings settings;
     private final JLabel stackSliderLabel = new JLabel("Slice (Z)");
     private final JLabel channelSliderLabel = new JLabel("Channel (C)");
@@ -86,9 +87,7 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
     private final JToggleButton animationFrameToggle = new JToggleButton(JIPipe.RESOURCES.getIcon16("actions/play.png"));
     private final JSpinner animationFPSControl = new JSpinner(new SpinnerNumberModel(24, 0.01, 1000, 0.1));
     private final JIPipeDesktopWorkbench workbench;
-    private final JIPipeDesktopCheckBoxRibbonAction exportDisplayedScaleToggle = new JIPipeDesktopCheckBoxRibbonAction("Export as displayed", "If enabled, " +
-            "the snapshot is exported exactly as displayed (including the size)", true, cb -> {
-    });
+    private final JCheckBox exportDisplayedScaleToggle = createExportDisplayedScaleToggle();
     private final Map<ImageSliceIndex, ImageViewer2DSliceStatistics> statisticsMap = new HashMap<>();
     private final JPanel viewerPanel = new JPanel(new BorderLayout());
     private final JIPipeQueuedRunnableExecutor viewerRunnerQueue = new JIPipeQueuedRunnableExecutor("Image Viewer 2D");
@@ -100,6 +99,7 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
     private ImageCanvas exportDummyCanvas;
     private ImageProcessor currentSlice;
     private ImageViewerPanelCanvas2D canvas;
+    private JIPipeDesktopZoomControlUI zoomControl;
     private JIPipeDesktopFormPanel bottomPanel;
     private long lastTimeZoomed;
     private boolean isUpdatingSliders = false;
@@ -120,9 +120,8 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
         } else {
             settings = new LegacyImageViewer2DUIApplicationSettings();
         }
-        exportDisplayedScaleToggle.setState(settings.isExportAsDisplayed());
+        exportDisplayedScaleToggle.setSelected(settings.isExportAsDisplayed());
         initialize();
-        updateZoomStatus();
     }
 
     private static void incrementSlider(JSlider slider) {
@@ -139,6 +138,19 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
         if (newIndex < 1)
             newIndex += maximum;
         slider.setValue(newIndex);
+    }
+
+    /**
+     * The "Export as displayed" check box of the export group
+     */
+    private static JCheckBox createExportDisplayedScaleToggle() {
+        JCheckBox checkBox = new JCheckBox();
+        checkBox.setOpaque(false);
+        checkBox.setSelected(true);
+        checkBox.setToolTipText("If enabled, the snapshot is exported exactly as displayed (including the size)");
+        checkBox.setText("Export as displayed");
+        checkBox.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+        return checkBox;
     }
 
     public JIPipeDesktopWorkbench getDesktopWorkbench() {
@@ -226,7 +238,7 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
         // Export
         exportDisplayedScaleToggle.addActionListener(e -> {
             if (settings != null) {
-                settings.setExportAsDisplayed(exportDisplayedScaleToggle.getState());
+                settings.setExportAsDisplayed(exportDisplayedScaleToggle.isSelected());
                 JIPipe.autoSaveSettings();
             }
         });
@@ -234,7 +246,10 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
         initializeAnimationControls();
         add(viewerPanel, BorderLayout.CENTER);
 
-        createZoomMenu(zoomStatusButton.getButton());
+        zoomControl = new JIPipeDesktopZoomControlUI(new ZoomControlBinding());
+        // The label the toolbar reads from the control: titles the mirrored submenu rows when
+        // the View group collapses or draws, and populates the accessible name
+        zoomControl.setToolTipText("Zoom");
     }
 
     public boolean isComposite() {
@@ -365,89 +380,152 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
         bottomPanel.addToForm(contentPanel, descriptionPanel, null);
     }
 
-    public void buildRibbon(JIPipeDesktopRibbon ribbon) {
-        buildViewRibbon(ribbon);
-        buildExportRibbon(ribbon);
-        buildAnimationRibbon(ribbon);
+    public void buildToolBar(JIPipeDesktopToolBar toolBar) {
+        buildViewToolBarGroup(toolBar);
+        buildExportToolBarGroup(toolBar);
 
-        // Build plugin ribbons
-        for (JIPipeDesktopLegacyImageViewerPlugin2D plugin : imageViewer.getPlugins2D()) {
-            plugin.buildRibbon(ribbon);
+        // Plugins no longer contribute groups to the main row (work item #1400): their
+        // operation sets live in the panel toolbars of their dock panels (refreshFormPanel)
+    }
+
+    private void buildViewToolBarGroup(JIPipeDesktopToolBar toolBar) {
+        JIPipeDesktopToolBar.Group view = toolBar.getOrCreateGroup("view", "View", Tier.PRIMARY);
+        view.addAction(JIPipeDesktopToolBarAction.button("Fit", "Fits the image into the view", JIPipe.RESOURCES.getIcon16("actions/zoom-select-fit.png"), this::fitImageToScreen));
+        view.addAction(JIPipeDesktopToolBarAction.button("Center", "Centers the image into the view", JIPipe.RESOURCES.getIcon16("actions/zoom-center-page.png"), () -> canvas.centerImage()));
+
+        // Zoom control
+        view.addAction(JIPipeDesktopToolBarAction.zoomControl(zoomControl));
+    }
+
+    /**
+     * The binding of the view group's zoom control: reads and writes the canvas zoom,
+     * steps it with the viewer's dynamic-speed zoom methods, and carries the viewer's
+     * zoom menu rows.
+     */
+    private class ZoomControlBinding implements JIPipeDesktopZoomControlUI.Binding {
+
+        @Override
+        public double getZoom() {
+            return canvas.getZoom();
         }
-    }
 
-    private void buildAnimationRibbon(JIPipeDesktopRibbon ribbon) {
-        JIPipeDesktopRibbon.Task animationTask = ribbon.getOrCreateTask("Animation");
-        JIPipeDesktopRibbon.Band exportBand = animationTask.getOrCreateBand("Export");
-        exportBand.addLargeButton("To movie", "Exports the all slices as image file", JIPipe.RESOURCES.getIcon32("actions/filmgrain.png"), this::exportVideo);
-        exportBand.addComponent(UIUtils.boxHorizontal(new JLabel("FPS"), Box.createHorizontalStrut(8), animationFPSControl), 1, new Insets(2, 2, 2, 2));
-    }
+        @Override
+        public void setZoom(double zoom) {
+            canvas.setZoom(zoom);
+        }
 
-    private void buildViewRibbon(JIPipeDesktopRibbon ribbon) {
-        JIPipeDesktopRibbon.Task generalTask = ribbon.getOrCreateTask("General");
-        JIPipeDesktopRibbon.Band viewBand = generalTask.getOrCreateBand("View");
-        viewBand.addLargeButton("Fit", "Fits the image into the view", JIPipe.RESOURCES.getIcon32("actions/zoom-select-fit.png"), this::fitImageToScreen);
-        viewBand.addLargeButton("Center", "Centers the image into the view", JIPipe.RESOURCES.getIcon32("actions/zoom-center-page.png"), () -> canvas.centerImage());
+        @Override
+        public void zoomIn() {
+            increaseZoom();
+        }
 
-        // Zoom buttons
-        viewBand.addSmallButton("Zoom in", "Increases the zoom", JIPipe.RESOURCES.getIcon16("actions/magnifying-glass-plus.png"), this::increaseZoom);
-        viewBand.add(zoomStatusButton);
-        viewBand.addSmallButton("Zoom out", "Decreases the zoom", JIPipe.RESOURCES.getIcon16("actions/magnifying-glass-minus.png"), this::decreaseZoom);
-    }
+        @Override
+        public void zoomOut() {
+            decreaseZoom();
+        }
 
-    private void createZoomMenu(JButton button) {
-        JPopupMenu zoomMenu = UIUtils.addPopupMenuToButton(button);
-        for (double zoom = 0.5; zoom <= 2; zoom += 0.25) {
-            JMenuItem changeZoomItem = new JMenuItem((int) (zoom * 100) + "%", JIPipe.RESOURCES.getIcon16("actions/zoom.png"));
-            double finalZoom = zoom;
-            changeZoomItem.addActionListener(e -> {
-                canvas.setZoom(finalZoom);
-                updateZoomStatus();
+        @Override
+        public String getStatusText() {
+            return (int) Math.round(canvas.getZoom() * 100) + "%";
+        }
+
+        @Override
+        public void populateMenu(JPopupMenu menu) {
+            for (double zoom = 0.5; zoom <= 2; zoom += 0.25) {
+                JMenuItem changeZoomItem = new JMenuItem((int) (zoom * 100) + "%", JIPipe.RESOURCES.getIcon16("actions/zoom.png"));
+                double finalZoom = zoom;
+                changeZoomItem.addActionListener(e -> canvas.setZoom(finalZoom));
+                menu.add(changeZoomItem);
+            }
+            menu.addSeparator();
+            JMenuItem changeZoomToItem = new JMenuItem("Set zoom value ...");
+            changeZoomToItem.addActionListener(e -> {
+                // String input (not inputInteger): the value carries a "%" suffix
+                JIPipeDesktopDialogs.inputText(JIPipeDesktopLegacyImageViewerPanel2D.this, "Input", "Please enter a new zoom value (in %)", (int) (canvas.getZoom() * 100) + "%")
+                        .ifPresent(zoomInput -> {
+                            String percentageString = zoomInput.replace("%", "");
+                            try {
+                                int percentage = Integer.parseInt(percentageString);
+                                canvas.setZoom(percentage / 100.0);
+                            } catch (NumberFormatException ex) {
+                                ex.printStackTrace();
+                            }
+                        });
             });
-            zoomMenu.add(changeZoomItem);
+            menu.add(changeZoomToItem);
         }
-        zoomMenu.addSeparator();
-        JMenuItem changeZoomToItem = new JMenuItem("Set zoom value ...");
-        changeZoomToItem.addActionListener(e -> {
-            // String input (not inputInteger): the value carries a "%" suffix
-            JIPipeDesktopDialogs.inputText(this, "Input", "Please enter a new zoom value (in %)", (int) (canvas.getZoom() * 100) + "%")
-                    .ifPresent(zoomInput -> {
-                        String percentageString = zoomInput.replace("%", "");
-                        try {
-                            int percentage = Integer.parseInt(percentageString);
-                            canvas.setZoom(percentage / 100.0);
-                            updateZoomStatus();
-                        } catch (NumberFormatException ex) {
-                            ex.printStackTrace();
-                        }
-                    });
-        });
-        zoomMenu.add(changeZoomToItem);
+
+        @Override
+        public void addZoomChangedListener(Runnable listener) {
+            canvas.getZoomChangedEventEmitter().subscribeLambda((emitter, event) -> listener.run());
+        }
+
+        @Override
+        public String getStatusTooltip() {
+            // Parity with the status button the zoom control replaced
+            return "The status of the zoom";
+        }
     }
 
-    private void buildExportRibbon(JIPipeDesktopRibbon ribbon) {
-        JIPipeDesktopRibbon.Task exportTask = ribbon.getOrCreateTask("Export");
-        JIPipeDesktopRibbon.Band imageBand = exportTask.getOrCreateBand("Image");
-        JIPipeDesktopRibbon.Band snapshotBand = exportTask.getOrCreateBand("Snapshot");
+    private void buildExportToolBarGroup(JIPipeDesktopToolBar toolBar) {
+        // The items of the former Image, Snapshot, and Animation bands live in the one Export
+        // menu button that the shared convention composes (hosts like the data viewer window
+        // merge their items into the same button's popup)
+        JIPipeDesktopDataTableToolBarGroups.buildExportMenu(toolBar, this::createExportMenuItems);
 
-        imageBand.addLargeMenuButton("ImageJ", "Open the image in ImageJ", JIPipe.RESOURCES.getIcon32("apps/imagej2.png"),
-                UIUtils.createMenuItem("Raw image", "Use the raw image", JIPipe.RESOURCES.getIcon16("actions/image.png"), this::exportRawImageToImageJ),
-                UIUtils.createMenuItem("Rendered image", "Render the image (as displayed) and export that to ImageJ", JIPipe.RESOURCES.getIcon16("actions/image.png"), this::exportRenderedImageToImageJ));
-        imageBand.addLargeMenuButton("3D viewer", "Opens the image in the ImageJ 3D viewer", JIPipe.RESOURCES.getIcon32("apps/imagej2.png"),
-                UIUtils.createMenuItem("Raw image", "Use the raw image", JIPipe.RESOURCES.getIcon16("actions/image.png"), this::exportRawImageToImageJ3DViewer),
-                UIUtils.createMenuItem("Rendered image", "Render the image (as displayed) and export that to ImageJ", JIPipe.RESOURCES.getIcon16("actions/image.png"), this::exportRenderedImageToImageJ3DViewer));
-        imageBand.addLargeMenuButton("Napari", "Opens the image in Napari", JIPipe.RESOURCES.getIcon32("apps/napari.png"),
-                UIUtils.createMenuItem("Raw image", "Use the raw image", JIPipe.RESOURCES.getIcon16("actions/image.png"), this::exportToRawImageNapari),
-                UIUtils.createMenuItem("Rendered image", "Render the image (as displayed) and export that to Napari", JIPipe.RESOURCES.getIcon16("actions/image.png"), this::exportRenderedImageToNapari));
+        // The check box and the FPS control render as component items next to the menu button
+        JIPipeDesktopToolBar.Group export = toolBar.getGroup("export");
+        export.addAction(JIPipeDesktopToolBarAction.checkBox(exportDisplayedScaleToggle));
+        export.addAction(JIPipeDesktopToolBarAction.labeledControl("FPS", animationFPSControl));
+    }
 
-        imageBand.addLargeMenuButton("Save TIFF", "Exports the image as *.tif", JIPipe.RESOURCES.getIcon32("actions/filesave.png"),
-                UIUtils.createMenuItem("Raw image", "Save the raw image", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveRawImageToTiff),
-                UIUtils.createMenuItem("Rendered image", "Save the rendered image (as displayed)", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveRenderedImageToTiff));
-        snapshotBand.addLargeButton("To clipboard", "Exports a snapshot of the current slice to the clipboard", JIPipe.RESOURCES.getIcon32("actions/edit-copy.png"), this::copyCurrentSliceToClipboard);
-        snapshotBand.addSmallButton("To PNG (current)", "Exports the current slice as image file", JIPipe.RESOURCES.getIcon16("actions/viewimage.png"), this::exportCurrentSliceToPNG);
-        snapshotBand.addSmallButton("To PNG (all)", "Exports the all slices as image file", JIPipe.RESOURCES.getIcon16("actions/qlipper.png"), this::exportAllSlicesToPNG);
-        snapshotBand.addSmallButton("To movie", "Exports the all slices as image file", JIPipe.RESOURCES.getIcon16("actions/filmgrain.png"), this::exportVideo);
-        snapshotBand.add(exportDisplayedScaleToggle);
+    /**
+     * Builds the items of the one Export menu button: the former Image band (ImageJ, 3D viewer,
+     * Napari, Save TIFF as raw/rendered submenus), the former Snapshot band (clipboard, PNG
+     * current/all), and the former Animation band (To movie). Null entries mark the former band
+     * boundaries and render as separators.
+     *
+     * @return the export menu items (null entries become separators)
+     */
+    private List<JMenuItem> createExportMenuItems() {
+        List<JMenuItem> exportItems = new ArrayList<>();
+
+        // Former Image band
+        JMenu imageJMenu = new JMenu("ImageJ");
+        imageJMenu.setIcon(JIPipe.RESOURCES.getIcon16("apps/imagej2.png"));
+        imageJMenu.setToolTipText("Open the image in ImageJ");
+        imageJMenu.add(UIUtils.createMenuItem("Raw image", "Use the raw image", JIPipe.RESOURCES.getIcon16("actions/image.png"), this::exportRawImageToImageJ));
+        imageJMenu.add(UIUtils.createMenuItem("Rendered image", "Render the image (as displayed) and export that to ImageJ", JIPipe.RESOURCES.getIcon16("actions/image.png"), this::exportRenderedImageToImageJ));
+        exportItems.add(imageJMenu);
+        JMenu imageJ3DViewerMenu = new JMenu("3D viewer");
+        imageJ3DViewerMenu.setIcon(JIPipe.RESOURCES.getIcon16("apps/imagej2.png"));
+        imageJ3DViewerMenu.setToolTipText("Opens the image in the ImageJ 3D viewer");
+        imageJ3DViewerMenu.add(UIUtils.createMenuItem("Raw image", "Use the raw image", JIPipe.RESOURCES.getIcon16("actions/image.png"), this::exportRawImageToImageJ3DViewer));
+        imageJ3DViewerMenu.add(UIUtils.createMenuItem("Rendered image", "Render the image (as displayed) and export that to ImageJ", JIPipe.RESOURCES.getIcon16("actions/image.png"), this::exportRenderedImageToImageJ3DViewer));
+        exportItems.add(imageJ3DViewerMenu);
+        JMenu napariMenu = new JMenu("Napari");
+        napariMenu.setIcon(JIPipe.RESOURCES.getIcon16("apps/napari.png"));
+        napariMenu.setToolTipText("Opens the image in Napari");
+        napariMenu.add(UIUtils.createMenuItem("Raw image", "Use the raw image", JIPipe.RESOURCES.getIcon16("actions/image.png"), this::exportToRawImageNapari));
+        napariMenu.add(UIUtils.createMenuItem("Rendered image", "Render the image (as displayed) and export that to Napari", JIPipe.RESOURCES.getIcon16("actions/image.png"), this::exportRenderedImageToNapari));
+        exportItems.add(napariMenu);
+        JMenu saveTiffMenu = new JMenu("Save TIFF");
+        saveTiffMenu.setIcon(JIPipe.RESOURCES.getIcon16("actions/filesave.png"));
+        saveTiffMenu.setToolTipText("Exports the image as *.tif");
+        saveTiffMenu.add(UIUtils.createMenuItem("Raw image", "Save the raw image", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveRawImageToTiff));
+        saveTiffMenu.add(UIUtils.createMenuItem("Rendered image", "Save the rendered image (as displayed)", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveRenderedImageToTiff));
+        exportItems.add(saveTiffMenu);
+
+        // Former Snapshot band
+        exportItems.add(null);
+        exportItems.add(UIUtils.createMenuItem("To clipboard", "Exports a snapshot of the current slice to the clipboard", JIPipe.RESOURCES.getIcon16("actions/edit-copy.png"), this::copyCurrentSliceToClipboard));
+        exportItems.add(UIUtils.createMenuItem("To PNG (current)", "Exports the current slice as image file", JIPipe.RESOURCES.getIcon16("actions/viewimage.png"), this::exportCurrentSliceToPNG));
+        exportItems.add(UIUtils.createMenuItem("To PNG (all)", "Exports the all slices as image file", JIPipe.RESOURCES.getIcon16("actions/qlipper.png"), this::exportAllSlicesToPNG));
+
+        // Former Animation band
+        exportItems.add(null);
+        exportItems.add(UIUtils.createMenuItem("To movie", "Exports the all slices as image file", JIPipe.RESOURCES.getIcon16("actions/filmgrain.png"), this::exportVideo));
+        return exportItems;
     }
 
 
@@ -549,7 +627,7 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
      * @return the magnification
      */
     public double getExportedMagnification() {
-        return exportDisplayedScaleToggle.getState() ? canvas.getZoom() : 1.0;
+        return exportDisplayedScaleToggle.isSelected() ? canvas.getZoom() : 1.0;
     }
 
     public void exportCurrentSliceToPNG() {
@@ -662,10 +740,6 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
         }
     }
 
-    private void updateZoomStatus() {
-        zoomStatusButton.getButton().setText((int) Math.round(canvas.getZoom() * 100) + "%");
-    }
-
     /**
      * A dummy {@link ImageCanvas} that is needed by some visualization algorithms for magnification
      * It is updated by {@link ImageViewerPanelCanvas2D}
@@ -706,13 +780,11 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
     private void increaseZoom() {
         double modifier = calculateZoomModifier(1);
         canvas.setZoom(canvas.getZoom() * modifier);
-        updateZoomStatus();
     }
 
     private void decreaseZoom() {
         double modifier = calculateZoomModifier(-1);
         canvas.setZoom(canvas.getZoom() * modifier);
-        updateZoomStatus();
     }
 
     private void refreshSliders() {
@@ -761,24 +833,28 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
         for (int i = 0; i < plugins2D.size(); i++) {
             JIPipeDesktopLegacyImageViewerPlugin2D plugin = plugins2D.get(i);
             if (plugin.isBuildingCustomPanel()) {
-                currentDockPanel.addDockPanel("CUSTOM__" + DOCK_PANEL_PREFIX + plugin.getPanelName(),
+                String panelId = "CUSTOM__" + DOCK_PANEL_PREFIX + plugin.getPanelName();
+                currentDockPanel.addDockPanel(panelId,
                         plugin.getPanelName(),
                         plugin.getPanelIcon(),
                         plugin.getPanelLocation(),
                         false,
                         i,
                         plugin.buildCustomPanel());
+                registerPanelToolBar(plugin, panelId);
             } else {
-                JIPipeDesktopFormPanel formPanel = currentDockPanel.getPanelComponent(DOCK_PANEL_PREFIX + plugin.getPanelName(), JIPipeDesktopFormPanel.class);
+                String panelId = DOCK_PANEL_PREFIX + plugin.getPanelName();
+                JIPipeDesktopFormPanel formPanel = currentDockPanel.getPanelComponent(panelId, JIPipeDesktopFormPanel.class);
                 if (formPanel == null) {
                     formPanel = new JIPipeDesktopFormPanel(null, JIPipeDesktopFormPanel.WITH_SCROLLING);
-                    currentDockPanel.addDockPanel(DOCK_PANEL_PREFIX + plugin.getPanelName(),
+                    currentDockPanel.addDockPanel(panelId,
                             plugin.getPanelName(),
                             plugin.getPanelIcon(),
                             plugin.getPanelLocation(),
                             false,
                             i,
                             formPanel);
+                    registerPanelToolBar(plugin, panelId);
                 }
                 plugin.buildPanel(formPanel);
             }
@@ -794,6 +870,48 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
                 });
             }
         }
+    }
+
+    /**
+     * Registers the panel toolbar of a plugin on its dock panel (work item #1400): the toolbar is
+     * built once by the plugin ({@link JIPipeDesktopLegacyImageViewerPlugin2D#getPanelToolBar()})
+     * and stored on the panel, so the next display assembly renders it directly above the panel
+     * component. Callers of this method register the panel first (addDockPanel); the registration
+     * runs on every refreshFormPanel, but the toolbar instance is stable, so its groups and toggle
+     * states survive. Plugins without groups (no operation set) stay without a panel toolbar, so
+     * their panels render exactly as before.
+     *
+     * @param plugin  the plugin
+     * @param panelId the ID the plugin's panel was registered under
+     */
+    private void registerPanelToolBar(JIPipeDesktopLegacyImageViewerPlugin2D plugin, String panelId) {
+        JIPipeDesktopToolBar panelToolBar = plugin.getPanelToolBar();
+        if (panelToolBar.getGroups().isEmpty()) {
+            return;
+        }
+        JIPipeDesktopDockPanel.Panel panel = currentDockPanel.getPanels().get(panelId);
+        if (panel != null) {
+            currentDockPanel.setPanelToolBar(panel, panelToolBar);
+        }
+    }
+
+    /**
+     * Displays the dock panel of the plugin with the given panel name (work item #1400): the
+     * plugin's operation groups live in the panel toolbar of its own dock panel, so hosts that
+     * show a plugin-centric dialog (the mask and ROI drawer forms) display the panel to keep the
+     * operations reachable. Plugin panels are registered hidden by {@link #refreshFormPanel()};
+     * activating an unregistered panel name is a no-op, so callers can invoke this method before
+     * the first image was set (the panel then stays hidden until it is registered and activated
+     * again).
+     *
+     * @param panelName the panel name of the plugin ({@code getPanelName()})
+     */
+    public void activatePluginPanel(String panelName) {
+        if (currentDockPanel == null) {
+            return;
+        }
+        currentDockPanel.activatePanel("CUSTOM__" + DOCK_PANEL_PREFIX + panelName, false);
+        currentDockPanel.activatePanel(DOCK_PANEL_PREFIX + panelName, false);
     }
 
     public JSpinner getAnimationFPSControl() {
@@ -950,7 +1068,6 @@ public class JIPipeDesktopLegacyImageViewerPanel2D extends JPanel implements JIP
             double zoomy = canvasScrollPane.getViewport().getHeight() / (1.0 * image.getHeight());
             canvas.setZoom(Math.min(zoomx, zoomy));
             canvas.centerImage();
-            updateZoomStatus();
         }
     }
 

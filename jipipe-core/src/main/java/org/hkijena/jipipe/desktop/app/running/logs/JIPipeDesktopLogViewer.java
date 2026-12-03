@@ -70,7 +70,7 @@ public class JIPipeDesktopLogViewer extends JIPipeDesktopProjectWorkbenchPanel i
         // Attach the shown run's log to the AI chat: the agent reads the
         // NDJSON file directly (fewer turns than asking the user where it is).
         leftToolbar.add(UIUtils.createButton("Attach to AI chat",
-                JIPipe.RESOURCES.getIcon16("actions/attach-path.png"),
+                JIPipe.RESOURCES.getIcon16("actions/mail-attachment.png"),
                 this::attachShownLogToAIChat));
 
         // Split pane

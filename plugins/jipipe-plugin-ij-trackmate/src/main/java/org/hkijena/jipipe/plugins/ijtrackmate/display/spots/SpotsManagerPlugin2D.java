@@ -30,9 +30,8 @@ import org.hkijena.jipipe.desktop.app.tableeditor.JIPipeDesktopTableEditor;
 import org.hkijena.jipipe.desktop.commons.components.parameters.JIPipeDesktopParameterFormPanel;
 import org.hkijena.jipipe.desktop.commons.dialogs.Button;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopRibbon;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallButtonRibbonAction;
-import org.hkijena.jipipe.desktop.commons.components.ribbon.JIPipeDesktopSmallToggleButtonRibbonAction;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.plugins.ijtrackmate.TrackMatePlugin;
 import org.hkijena.jipipe.plugins.ijtrackmate.datatypes.SpotsCollectionData;
 import org.hkijena.jipipe.plugins.ijtrackmate.nodes.spots.MeasureSpotsNode;
@@ -51,6 +50,8 @@ import org.hkijena.jipipe.utils.PathUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
 
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
+
 import javax.swing.*;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.*;
@@ -63,8 +64,10 @@ import java.util.stream.Collectors;
 
 public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D {
     private final JList<Spot> spotsListControl = new JList<>();
-    private final JIPipeDesktopSmallToggleButtonRibbonAction displaySpotsViewMenuItem = new JIPipeDesktopSmallToggleButtonRibbonAction("Display spots", "Determines whether spots are displayed", JIPipe.RESOURCES.getIcon16("actions/eye.png"));
-    private final JIPipeDesktopSmallToggleButtonRibbonAction displayLabelsViewMenuItem = new JIPipeDesktopSmallToggleButtonRibbonAction("Display labels", "Determines whether spot labels are displayed", JIPipe.RESOURCES.getIcon16("actions/tag.png"));
+    private final JToggleButton displaySpotsViewMenuItem = (JToggleButton) JIPipeDesktopToolBarAction.toggle("Display spots", "Determines whether spots are displayed", JIPipe.RESOURCES.getIcon16("actions/eye.png"), false, button -> {
+    }).getFirstComponent();
+    private final JToggleButton displayLabelsViewMenuItem = (JToggleButton) JIPipeDesktopToolBarAction.toggle("Display labels", "Determines whether spot labels are displayed", JIPipe.RESOURCES.getIcon16("actions/tag.png"), false, button -> {
+    }).getFirstComponent();
     private final List<SelectionContextPanel> selectionContextPanels = new ArrayList<>();
     private final JPanel selectionContentPanelUI = new JPanel();
     private SpotsCollectionData spotsCollection;
@@ -82,8 +85,8 @@ public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D
     private void initializeDefaults() {
         ImageViewerUISpotsDisplayApplicationSettings settings = ImageViewerUISpotsDisplayApplicationSettings.getInstance();
         spotDrawer = new SpotDrawer(settings.getSpotDrawer());
-        displaySpotsViewMenuItem.setState(settings.isShowSpots());
-        displayLabelsViewMenuItem.setState(spotDrawer.getLabelSettings().isDrawLabels());
+        displaySpotsViewMenuItem.setSelected(settings.isShowSpots());
+        displayLabelsViewMenuItem.setSelected(spotDrawer.getLabelSettings().isDrawLabels());
     }
 
     @Override
@@ -102,87 +105,79 @@ public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D
     }
 
     @Override
-    public void buildRibbon(JIPipeDesktopRibbon ribbon) {
-        JIPipeDesktopRibbon.Task spotsTask = ribbon.getOrCreateTask("Spots");
+    public void buildPanelToolBar(JIPipeDesktopToolBar toolBar) {
+        JIPipeDesktopToolBar.Group generalGroup = toolBar.getOrCreateGroup("spots.general", "General", Tier.PRIMARY, 0);
+        JIPipeDesktopToolBar.Group modifyGroup = toolBar.getOrCreateGroup("spots.modify", "Modify", Tier.PRIMARY, 1);
+        JIPipeDesktopToolBar.Group measureGroup = toolBar.getOrCreateGroup("spots.measure", "Measure", Tier.PRIMARY, 2);
+
+        generalGroup.addAction(JIPipeDesktopToolBarAction.button("Select all", "Selects all spots", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
+        generalGroup.addAction(JIPipeDesktopToolBarAction.button("Clear selection", "Deselects all spots", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
+        generalGroup.addAction(JIPipeDesktopToolBarAction.button("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-invert.png"), this::invertSelection));
+
+        modifyGroup.addAction(JIPipeDesktopToolBarAction.button("Delete", "Deletes the selected spots", JIPipe.RESOURCES.getIcon16("actions/delete.png"), () -> removeSelectedSpots(false)));
+
+        measureGroup.addAction(JIPipeDesktopToolBarAction.button("Measure", "Measures the spots and displays the results as table", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureSelectedSpots));
+
+        JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("spots.view", "View", Tier.PRIMARY, 3);
+
+        viewGroup.addAction(JIPipeDesktopToolBarAction.toggle(displaySpotsViewMenuItem));
+        viewGroup.addAction(JIPipeDesktopToolBarAction.toggle(displayLabelsViewMenuItem));
+
+        JIPipeDesktopToolBarAction colorButton = JIPipeDesktopToolBarAction.button("Color by ...", "Allows to change how spots are colored", JIPipe.RESOURCES.getIcon16("actions/colors-rgb.png"), () -> {
+        });
+        viewGroup.addAction(colorButton);
         {
-            JIPipeDesktopRibbon.Band generalBand = spotsTask.getOrCreateBand("General");
-            JIPipeDesktopRibbon.Band modifyBand = spotsTask.getOrCreateBand("Modify");
-            JIPipeDesktopRibbon.Band measureBand = spotsTask.getOrCreateBand("Measure");
-
-//            ROIPickerTool pickerTool = new ROIPickerTool(this);
-//            LargeToggleButtonAction pickerToggle = new LargeToggleButtonAction("Pick", "Allows to select ROI via the mouse", JIPipe.RESOURCES.getIcon32("actions/followmouse.png"));
-//            pickerTool.addToggleButton(pickerToggle.getButton(), getViewerPanel().getCanvas());
-//            generalBand.add(pickerToggle);
-
-            generalBand.add(new JIPipeDesktopSmallButtonRibbonAction("Select all", "Selects all spots", JIPipe.RESOURCES.getIcon16("actions/edit-select-all.png"), this::selectAll));
-            generalBand.add(new JIPipeDesktopSmallButtonRibbonAction("Clear selection", "Deselects all spots", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::selectNone));
-            generalBand.add(new JIPipeDesktopSmallButtonRibbonAction("Invert selection", "Inverts the current selection", JIPipe.RESOURCES.getIcon16("actions/edit-select-none.png"), this::invertSelection));
-
-            modifyBand.add(new JIPipeDesktopSmallButtonRibbonAction("Delete", "Deletes the selected spots", JIPipe.RESOURCES.getIcon16("actions/delete.png"), () -> removeSelectedSpots(false)));
-
-            JIPipeDesktopSmallButtonRibbonAction measureAction = new JIPipeDesktopSmallButtonRibbonAction("Measure", "Measures the spots and displays the results as table", JIPipe.RESOURCES.getIcon16("actions/statistics.png"), this::measureSelectedSpots);
-            measureBand.add(measureAction);
-        }
-        {
-            JIPipeDesktopRibbon.Band generalBand = spotsTask.getOrCreateBand("View");
-            JIPipeDesktopRibbon.Band visualizationBand = spotsTask.getOrCreateBand("View");
-
-            generalBand.add(displaySpotsViewMenuItem);
-            generalBand.add(displayLabelsViewMenuItem);
-
-            JIPipeDesktopSmallButtonRibbonAction colorButton = new JIPipeDesktopSmallButtonRibbonAction("Color by ...", "Allows to change how spots are colored", JIPipe.RESOURCES.getIcon16("actions/colors-rgb.png"));
-            visualizationBand.add(colorButton);
-            {
-                JPopupMenu colorByMenu = UIUtils.addPopupMenuToButton(colorButton.getButton());
-                SpotFeature.VALUE_LABELS.keySet().stream().sorted(NaturalOrderComparator.INSTANCE).forEach(key -> {
-                    String name = SpotFeature.VALUE_LABELS.get(key);
-                    JMenuItem colorByMenuEntry = new JMenuItem(name);
-                    colorByMenuEntry.setToolTipText("Colors the spots by their " + name.toLowerCase(Locale.ROOT));
-                    colorByMenuEntry.addActionListener(e -> {
-                        spotDrawer.setStrokeColorFeature(new SpotFeature(key));
-                        spotDrawer.setUniformStrokeColor(false);
-                        spotsListCellRenderer.updateColorMaps();
-                        uploadSliceToCanvas();
-                    });
-                    colorByMenu.add(colorByMenuEntry);
+            JPopupMenu colorByMenu = UIUtils.addPopupMenuToButton((JButton) colorButton.getFirstComponent());
+            SpotFeature.VALUE_LABELS.keySet().stream().sorted(NaturalOrderComparator.INSTANCE).forEach(key -> {
+                String name = SpotFeature.VALUE_LABELS.get(key);
+                JMenuItem colorByMenuEntry = new JMenuItem(name);
+                colorByMenuEntry.setToolTipText("Colors the spots by their " + name.toLowerCase(Locale.ROOT));
+                colorByMenuEntry.addActionListener(e -> {
+                    spotDrawer.setStrokeColorFeature(new SpotFeature(key));
+                    spotDrawer.setUniformStrokeColor(false);
+                    spotsListCellRenderer.updateColorMaps();
+                    uploadSliceToCanvas();
                 });
-            }
-
-            JIPipeDesktopSmallButtonRibbonAction labelButton = new JIPipeDesktopSmallButtonRibbonAction("Set label to ...", "Allows to change how spots are labeled", JIPipe.RESOURCES.getIcon16("actions/colors-rgb.png"));
-            visualizationBand.add(labelButton);
-            {
-                JPopupMenu setLabelMenu = UIUtils.addPopupMenuToButton(labelButton.getButton());
-                {
-                    JMenuItem nameItem = new JMenuItem("Name");
-                    nameItem.addActionListener(e -> {
-                        spotDrawer.getLabelSettings().setDrawName(true);
-                        uploadSliceToCanvas();
-                    });
-                    setLabelMenu.add(nameItem);
-                }
-                SpotFeature.VALUE_LABELS.keySet().stream().sorted(NaturalOrderComparator.INSTANCE).forEach(key -> {
-                    String name = SpotFeature.VALUE_LABELS.get(key);
-                    JMenuItem setLabelMenuEntry = new JMenuItem(name);
-                    setLabelMenuEntry.setToolTipText("Set the displayed label to " + name.toLowerCase(Locale.ROOT));
-                    setLabelMenuEntry.addActionListener(e -> {
-                        spotDrawer.getLabelSettings().setDrawName(false);
-                        spotDrawer.getLabelSettings().setDrawnFeature(new SpotFeature(key));
-                        uploadSliceToCanvas();
-                    });
-                    setLabelMenu.add(setLabelMenuEntry);
-                });
-            }
-            visualizationBand.add(new JIPipeDesktopRibbon.Action(new JPanel(), 1, new Insets(2, 2, 2, 2)));
-
-            visualizationBand.add(new JIPipeDesktopSmallButtonRibbonAction("More settings ...", "Opens a dialog where all available visualization settings can be changed", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openDrawingSettings));
-            visualizationBand.add(new JIPipeDesktopSmallButtonRibbonAction("Save settings", "Saves the current settings as default", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveDefaults));
+                colorByMenu.add(colorByMenuEntry);
+            });
+            colorButton.setPopupMenu(colorByMenu);
         }
+
+        JIPipeDesktopToolBarAction labelButton = JIPipeDesktopToolBarAction.button("Set label to ...", "Allows to change how spots are labeled", JIPipe.RESOURCES.getIcon16("actions/draw-text.png"), () -> {
+        });
+        viewGroup.addAction(labelButton);
         {
-            JIPipeDesktopRibbon.Band fileBand = spotsTask.getOrCreateBand("Import/Export");
-
-            fileBand.add(new JIPipeDesktopSmallButtonRibbonAction("Import from file", "Imports spots from a file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importSpotsFromFile));
-            fileBand.add(new JIPipeDesktopSmallButtonRibbonAction("Export to file", "Exports ROI to a file", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::exportSpotsToFile));
+            JPopupMenu setLabelMenu = UIUtils.addPopupMenuToButton((JButton) labelButton.getFirstComponent());
+            {
+                JMenuItem nameItem = new JMenuItem("Name");
+                nameItem.addActionListener(e -> {
+                    spotDrawer.getLabelSettings().setDrawName(true);
+                    uploadSliceToCanvas();
+                });
+                setLabelMenu.add(nameItem);
+            }
+            SpotFeature.VALUE_LABELS.keySet().stream().sorted(NaturalOrderComparator.INSTANCE).forEach(key -> {
+                String name = SpotFeature.VALUE_LABELS.get(key);
+                JMenuItem setLabelMenuEntry = new JMenuItem(name);
+                setLabelMenuEntry.setToolTipText("Set the displayed label to " + name.toLowerCase(Locale.ROOT));
+                setLabelMenuEntry.addActionListener(e -> {
+                    spotDrawer.getLabelSettings().setDrawName(false);
+                    spotDrawer.getLabelSettings().setDrawnFeature(new SpotFeature(key));
+                    uploadSliceToCanvas();
+                });
+                setLabelMenu.add(setLabelMenuEntry);
+            });
+            labelButton.setPopupMenu(setLabelMenu);
         }
+
+        viewGroup.addAction(JIPipeDesktopToolBarAction.button("More settings ...", "Opens a dialog where all available visualization settings can be changed", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openDrawingSettings));
+        viewGroup.addAction(JIPipeDesktopToolBarAction.button("Save settings", "Saves the current settings as default", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::saveDefaults));
+
+        JIPipeDesktopToolBar.Group fileGroup = toolBar.getOrCreateGroup("spots.import-export", "Import/Export", Tier.PRIMARY, 4);
+        fileGroup.setMenuOnly(true);
+
+        fileGroup.addAction(JIPipeDesktopToolBarAction.button("Import from file", "Imports spots from a file", JIPipe.RESOURCES.getIcon16("actions/fileopen.png"), this::importSpotsFromFile));
+        fileGroup.addAction(JIPipeDesktopToolBarAction.button("Export to file", "Exports spots to a file", JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportSpotsToFile));
     }
 
     @Override
@@ -290,7 +285,7 @@ public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D
                 "Do you want to save the spot display settings as default?")) {
             ImageViewerUISpotsDisplayApplicationSettings settings = ImageViewerUISpotsDisplayApplicationSettings.getInstance();
             settings.getSpotDrawer().copyFrom(spotDrawer);
-            settings.setShowSpots(displaySpotsViewMenuItem.getState());
+            settings.setShowSpots(displaySpotsViewMenuItem.isSelected());
             JIPipe.autoSaveSettings();
         }
     }
@@ -302,7 +297,7 @@ public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D
 
     private void importSpotsFromFile() {
         Path path = JIPipeDesktop.openFile(getViewerPanel(), getWorkbench(), JIPipeFileChooserApplicationSettings.LastDirectoryKey.Data, "Import spots", HTMLText.EMPTY, PathUtils.EXTENSION_FILTER_ZIP);
-        if (path != null && displaySpotsViewMenuItem.getState()) {
+        if (path != null && displaySpotsViewMenuItem.isSelected()) {
             JIPipeProgressInfo progressInfo = new JIPipeProgressInfo();
             try (JIPipeZIPReadDataStorage storage = new JIPipeZIPReadDataStorage(progressInfo, path)) {
                 SpotsCollectionData spotsCollectionData = SpotsCollectionData.importData(storage, progressInfo);
@@ -328,7 +323,7 @@ public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D
 
     @Override
     public void postprocessDraw(Graphics2D graphics2D, Rectangle renderArea, ImageSliceIndex sliceIndex) {
-        if (spotsCollection != null && displaySpotsViewMenuItem.getState()) {
+        if (spotsCollection != null && displaySpotsViewMenuItem.isSelected()) {
             spotDrawer.drawOnGraphics(spotsCollection, graphics2D, renderArea, getCurrentSlicePosition(), spotsListControl.getSelectedValuesList());
         }
     }
@@ -387,12 +382,12 @@ public class SpotsManagerPlugin2D extends JIPipeDesktopLegacyImageViewerPlugin2D
         selectionContentPanelUI.setLayout(new BoxLayout(selectionContentPanelUI, BoxLayout.Y_AXIS));
         mainPanel.add(selectionContentPanelUI, BorderLayout.SOUTH);
 
-        // Ribbon actions
+        // Toolbar actions
         displayLabelsViewMenuItem.addActionListener(e -> {
-            spotDrawer.getLabelSettings().setDrawLabels(displayLabelsViewMenuItem.getState());
+            spotDrawer.getLabelSettings().setDrawLabels(displayLabelsViewMenuItem.isSelected());
         });
-        displayLabelsViewMenuItem.addActionListener(this::uploadSliceToCanvas);
-        displaySpotsViewMenuItem.addActionListener(this::uploadSliceToCanvas);
+        displayLabelsViewMenuItem.addActionListener(e -> uploadSliceToCanvas());
+        displaySpotsViewMenuItem.addActionListener(e -> uploadSliceToCanvas());
     }
 
     @Override
