@@ -260,7 +260,7 @@ public class JIPipeDesktopGraphCanvasNodeManager {
 
         // Add to graph
         if (canvasUI.getHistoryJournal() != null) {
-            canvasUI.getHistoryJournal().snapshotBeforePasteNodes(graph.getGraphNodes(), canvasUI.getCompartmentUUID());
+            canvasUI.getHistoryJournal().snapshotBeforePasteNodes(graph.getGraphNodes(), canvasUI.journalContext(canvasUI.getCompartmentUUID()));
         }
         Map<UUID, JIPipeGraphNode> merged = canvasUI.getGraph().mergeWith(graph);
         canvasUI.updateInteractiveObjects(true);

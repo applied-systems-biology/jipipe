@@ -113,7 +113,7 @@ public class JIPipeProject implements JIPipeValidatable {
     /**
      * Whether the project's file carried a non-empty {@code "settings"} member
      * when it was loaded. A project whose file had none (or an empty member)
-     * keeps writing an <em>empty</em> member — no {@code $schema}/{@code $meta}
+     * keeps writing an <em>empty</em> member: no {@code $schema}/{@code $meta}
      * document is invented for it. This keeps the save a fixpoint for
      * settings-less projects: the first save writes {@code {}} and the reloaded
      * project (whose member is then present but empty) writes {@code {}} again
@@ -1294,7 +1294,7 @@ public class JIPipeProject implements JIPipeValidatable {
 
     /**
      * Re-serializes every live registered sheet into its block of the project
-     * settings document and returns the document as JSON — the content of the
+     * settings document and returns the document as JSON: the content of the
      * project's {@code "settings"} member.
      * <p>
      * Every live registered sheet is re-serialized into its

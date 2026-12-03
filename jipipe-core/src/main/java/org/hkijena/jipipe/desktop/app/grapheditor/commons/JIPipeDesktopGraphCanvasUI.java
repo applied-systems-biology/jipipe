@@ -473,7 +473,7 @@ public class JIPipeDesktopGraphCanvasUI extends JLayeredPane implements JIPipeDe
                 if (!updated) {
                     getHistoryJournal().snapshot("Send selected nodes to foreground",
                             "Sent a selection of graph annotations to the foreground",
-                            getCompartmentUUID(),
+                            journalContext(getCompartmentUUID()),
                             JIPipe.RESOURCES.getIcon16("actions/object-order-front.png"));
                 }
 
@@ -495,7 +495,7 @@ public class JIPipeDesktopGraphCanvasUI extends JLayeredPane implements JIPipeDe
                 if (!updated) {
                     getHistoryJournal().snapshot("Send selected nodes to background",
                             "Sent a selection of graph annotations to the background",
-                            getCompartmentUUID(),
+                            journalContext(getCompartmentUUID()),
                             JIPipe.RESOURCES.getIcon16("actions/object-order-back.png"));
                 }
 
@@ -526,7 +526,7 @@ public class JIPipeDesktopGraphCanvasUI extends JLayeredPane implements JIPipeDe
         if (!selectedAnnotationGraphNodes.isEmpty()) {
             getHistoryJournal().snapshot("Raise selected nodes",
                     "Raised a selection of graph annotations",
-                    getCompartmentUUID(),
+                    journalContext(getCompartmentUUID()),
                     JIPipe.RESOURCES.getIcon16("actions/object-order-raise.png"));
         } else {
             return;
@@ -573,7 +573,7 @@ public class JIPipeDesktopGraphCanvasUI extends JLayeredPane implements JIPipeDe
         if (!selectedAnnotationGraphNodes.isEmpty()) {
             getHistoryJournal().snapshot("Lowered selected nodes",
                     "Lowered a selection of graph annotations",
-                    getCompartmentUUID(),
+                    journalContext(getCompartmentUUID()),
                     JIPipe.RESOURCES.getIcon16("actions/object-order-lower.png"));
         } else {
             return;
@@ -1376,7 +1376,7 @@ public class JIPipeDesktopGraphCanvasUI extends JLayeredPane implements JIPipeDe
      * @param siteContext the compartment resolved at the call site. can be null.
      * @return the entry's editing context. can be null when no editor supplies a context either.
      */
-    private UUID journalContext(UUID siteContext) {
+    public UUID journalContext(UUID siteContext) {
         if (siteContext != null) {
             return siteContext;
         }
