@@ -1211,7 +1211,8 @@ public final class UITestScreenshotDriver {
      * Renders a {@link JIPipeDesktopToolBar} with the island design applied (the theme window
      * background strip, one white chip per group, the fixed side paddings, the 6 px chip gap,
      * and the unboxed drawer chevron) on a top-level window with the theme window background,
-     * like the data viewer window's main toolbar. The toolbar is composed like that host's:
+     * like the data viewer window's main toolbar (whose composition is data-type-conditional;
+     * this mode builds a fixed representative set in the spirit of that host). The groups:
      * the Data anchor group (plain buttons plus the row indicator), the Cache group (a menu
      * button and a toggle among plain buttons), the Display group (plain buttons), the View
      * group (a toggle among plain buttons), the menu-only Import/Export group (its permanent
@@ -1268,13 +1269,14 @@ public final class UITestScreenshotDriver {
     }
 
     /**
-     * Assembles the island toolbar like the data viewer window's main toolbar: the Data
-     * anchor group (plain buttons plus the row indicator), the Cache group (a menu button
-     * and a toggle among plain buttons), the Display group (plain buttons), the View group
-     * (a toggle among plain buttons), the menu-only Import/Export group (its collapsed menu
-     * button is on the row at every width), and the Zoom group (a plain
-     * {@link JIPipeDesktopZoomControlUI}; the island design sheds its control border at
-     * compose time, the chip being the border there). The group set is sized so the three
+     * Assembles the island toolbar as a fixed representative set in the spirit of the data
+     * viewer window's main toolbar (whose composition is data-type-conditional and differs
+     * from this set): the Data anchor group (plain buttons plus the row indicator), the
+     * Cache group (a menu button and a toggle among plain buttons), the Display group (plain
+     * buttons), the View group (a toggle among plain buttons), the menu-only Import/Export
+     * group (its collapsed menu button is on the row at every width), and the Zoom group (a
+     * plain {@link JIPipeDesktopZoomControlUI}; the island design sheds its control border
+     * at compose time, the chip being the border there). The group set is sized so the three
      * capture widths exercise the three solver states (all expanded, a collapsed group,
      * groups in the drawer). The island design is applied on the EDT (the same thread the
      * mode runs on): an on-EDT {@code setDesign} applies the visual state and recomposes the
@@ -1436,7 +1438,7 @@ public final class UITestScreenshotDriver {
         List<String> states = (List<String>) out[2];
         StringBuilder text = new StringBuilder();
         text.append("Island row at frame width " + frame.getWidth()
-                + " (toolbar width " + out[0] + ", insets left=" + insets.left + " right=" + insets.right + ")");
+                + " (toolbar width " + out[0] + ", insets left=" + insets.left + " right=" + insets.right + ") ");
         for (int i = 0; i < states.size(); i++) {
             if (i > 0) {
                 text.append("; ");
@@ -1453,6 +1455,9 @@ public final class UITestScreenshotDriver {
      * chevron is up) is in the drawer. Runs on the EDT.
      */
     private static List<String> describeIslandRow(JIPipeDesktopToolBar toolBar) {
+        // The row panel is the toolbar's first child (BorderLayout.CENTER, added in the
+        // toolbar's constructor and never removed); a structural change that breaks this
+        // invariant must fail loudly at this cast, not as silently wrong state labels
         JPanel rowPanel = (JPanel) toolBar.getComponent(0);
         boolean chevronOnRow = false;
         for (Component rowEntry : rowPanel.getComponents()) {
