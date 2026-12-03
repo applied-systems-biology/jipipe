@@ -13,6 +13,10 @@
 
 package org.hkijena.jipipe.desktop.app.grapheditor.commons.nodeui;
 
+import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.parameters.JIPipeParameterTypeInfo;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeGraphEditorUIApplicationSettings;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -29,6 +33,11 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class JIPipeCacheIndicatorViewModeTest {
 
+    @BeforeAll
+    static void boot() {
+        JIPipe.ensureInstance();
+    }
+
     @Test
     void compactCountFormatsAbbreviated() {
         assertEquals("0", JIPipeCacheIndicatorViewMode.formatCompactCount(0));
@@ -44,5 +53,24 @@ class JIPipeCacheIndicatorViewModeTest {
         assertEquals("999M", JIPipeCacheIndicatorViewMode.formatCompactCount(999999999));
         assertEquals("1B", JIPipeCacheIndicatorViewMode.formatCompactCount(1000000000));
         assertEquals("2.1B", JIPipeCacheIndicatorViewMode.formatCompactCount(Integer.MAX_VALUE));
+    }
+
+    /**
+     * Presence, not exact counts: plugins may register more parameter types.
+     */
+    @Test
+    void viewModeIsRegisteredAsParameterType() {
+        JIPipeParameterTypeInfo info = JIPipe.getParameterTypes()
+                .getInfoById("jipipe:ui:cache-indicator-view-mode");
+        assertNotNull(info, "the cache indicator view mode parameter type is not registered");
+        assertEquals(JIPipeCacheIndicatorViewMode.class, info.getFieldClass(),
+                "the parameter type is bound to the wrong field class");
+    }
+
+    @Test
+    void settingsDefaultIsCompactCount() {
+        assertEquals(JIPipeCacheIndicatorViewMode.CompactCount,
+                JIPipeGraphEditorUIApplicationSettings.getInstance().getCacheIndicatorViewMode(),
+                "compact count is the new default mode");
     }
 }
