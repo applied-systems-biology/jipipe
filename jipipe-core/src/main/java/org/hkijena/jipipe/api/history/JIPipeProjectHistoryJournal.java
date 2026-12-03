@@ -322,7 +322,7 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
             List<JIPipeHistoryEntry> stack = stackOf(undoStacks, member);
             if (settings.getMaxEntries() > 0) {
                 while (stack.size() >= settings.getMaxEntries()) {
-                    discardEntry(stack.remove(0));
+                    evictFromStack(stack.remove(0), stack);
                 }
             }
             stack.add(entry);
@@ -331,9 +331,51 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
     }
 
     /**
+     * Evicts the entry from the given member stack (retention). The entry leaves the journal
+     * (the global entry list and {@link #getSnapshots()}) only when it no longer belongs to
+     * any member stack (undo or redo side): a cross-listed entry evicted from one context's
+     * stack stays in the journal and in the other contexts' stacks, where it is still undoable.
+     * The entry is not removed from the other member stacks here: each member stack keeps its
+     * own retention, so the same entry is evicted from each of its stacks independently when
+     * that stack overflows. Emits a {@link HistoryChangedEvent} only when the entry actually
+     * left the journal (the last member stack was emptied of it).
+     *
+     * @param entry the entry evicted from the stack
+     * @param stack the member stack the entry was just removed from
+     */
+    private void evictFromStack(JIPipeHistoryEntry entry, List<JIPipeHistoryEntry> stack) {
+        if (stillInAnyMemberStack(entry, stack)) {
+            return;
+        }
+        discardEntry(entry);
+    }
+
+    /**
+     * True if the entry is still a member of any undo or redo stack other than the given one
+     * (the stack it was just evicted from). A cross-listed entry survives its first eviction
+     * because one of its other member stacks still holds it.
+     *
+     * @param entry          the entry
+     * @param evictedFrom    the stack the entry was just removed from (excluded from the check)
+     */
+    private boolean stillInAnyMemberStack(JIPipeHistoryEntry entry, List<JIPipeHistoryEntry> evictedFrom) {
+        for (Map<UUID, List<JIPipeHistoryEntry>> stacks : List.of(undoStacks, redoStacks)) {
+            for (UUID member : entry.getMemberContexts()) {
+                List<JIPipeHistoryEntry> memberStack = stacks.get(member);
+                if (memberStack != evictedFrom && memberStack != null && memberStack.contains(entry)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
      * Removes the entry from the journal: from the global entry list and from the undo and
-     * redo stacks of all of its member contexts. Emits a {@link HistoryChangedEvent} when the
-     * entry was actually in the journal (a double discard is a no-op).
+     * redo stacks of all of its member contexts. Used when the entry no longer belongs to any
+     * member stack (an empty-delta close, a zero-membership discard, or the last retention
+     * eviction). Emits a {@link HistoryChangedEvent} when the entry was actually in the
+     * journal (a double discard is a no-op).
      */
     private void discardEntry(JIPipeHistoryEntry entry) {
         boolean inJournal = entries.remove(entry);
@@ -421,7 +463,8 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
     /**
      * Adds the compartments of both endpoints of an edge change to the member set: the
      * endpoints are parsed from the edge key ({@code <srcNodeUuid>|<srcSlot>-><tgtNodeUuid>|<tgtSlot>})
-     * and looked up in the stored state.
+     * and looked up in the stored state. A malformed key is skipped without crashing the close
+     * of the entry (the member computation must never take down a user interaction).
      */
     private static void addEdgeEndpointCompartments(Set<UUID> members, JIPipeGraphState state, JIPipeGraphElementChange change) {
         if (state == null) {
@@ -430,21 +473,24 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
         String[] endpoints;
         try {
             endpoints = parseEdgeKey(change.getKey());
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | ArrayIndexOutOfBoundsException e) {
             return;
         }
         UUID sourceCompartment = state.getCompartmentOfNode(endpoints[0]);
         if (sourceCompartment != null) {
             members.add(sourceCompartment);
         }
-        UUID targetCompartment = state.getCompartmentOfNode(endpoints[2]);
+        UUID targetCompartment = state.getCompartmentOfNode(endpoints[1]);
         if (targetCompartment != null) {
             members.add(targetCompartment);
         }
     }
 
     /**
-     * Parses the two endpoint node UUIDs of an edge key ({@code <srcNodeUuid>|<srcSlot>-><tgtNodeUuid>|<tgtSlot>}).
+     * Parses the two endpoint node UUIDs of an edge key
+     * ({@code <srcNodeUuid>|<srcSlot>-><tgtNodeUuid>|<tgtSlot>}) as a 2-element array:
+     * {@code [0] = source node UUID, [1] = target node UUID}. The slot names are not needed
+     * for the member computation, so the array is shorter than the differ's 4-part parse.
      */
     private static String[] parseEdgeKey(String edgeKey) {
         int arrow = edgeKey.indexOf("->");

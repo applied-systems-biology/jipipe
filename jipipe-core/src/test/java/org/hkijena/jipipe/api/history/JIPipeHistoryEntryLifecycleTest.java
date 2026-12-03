@@ -15,6 +15,9 @@ package org.hkijena.jipipe.api.history;
 
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
+import org.hkijena.jipipe.api.data.JIPipeDataSlot;
+import org.hkijena.jipipe.api.data.JIPipeInputDataSlot;
+import org.hkijena.jipipe.api.data.JIPipeOutputDataSlot;
 import org.hkijena.jipipe.api.history.diff.JIPipeGraphElementChange;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
@@ -58,6 +61,61 @@ public class JIPipeHistoryEntryLifecycleTest {
             } catch (Exception ignored) {
                 // Uninstantiable node types are skipped
             }
+        }
+        return null;
+    }
+
+    /**
+     * The connected slot pair of {@link #connectNodesInCompartments}: the source output slot and
+     * the target input slot that were connected.
+     */
+    private static final class EdgeConnection {
+        final JIPipeDataSlot source;
+        final JIPipeDataSlot target;
+
+        EdgeConnection(JIPipeDataSlot source, JIPipeDataSlot target) {
+            this.source = source;
+            this.target = target;
+        }
+    }
+
+    /**
+     * Inserts one node of a candidate type into each of the two given compartments and connects a
+     * compatible slot pair (an output slot of the first node to an input slot of the second),
+     * trying candidate node types until a compatible pair is found (the first registered type with
+     * input and output slots is not guaranteed to be self-connectable). Returns the connected
+     * slots, or null if no registered node type offers a compatible pair (the test then skips via
+     * assumeTrue). When a candidate type is not connectable, its two nodes are removed again so the
+     * project is clean for the next candidate; the nodes of the connectable type stay in the
+     * project and the caller owns them.
+     */
+    private static EdgeConnection connectNodesInCompartments(JIPipeProject project, UUID contextA, UUID contextB) {
+        for (JIPipeNodeInfo info : JIPipe.getNodes().getRegisteredNodeInfos().values()) {
+            JIPipeGraphNode first;
+            JIPipeGraphNode second;
+            try {
+                first = info.newInstance();
+                second = info.newInstance();
+            } catch (Exception ignored) {
+                continue;
+            }
+            if (first.getInputSlots().isEmpty() || first.getOutputSlots().isEmpty()
+                    || second.getInputSlots().isEmpty() || second.getOutputSlots().isEmpty()) {
+                continue;
+            }
+            project.getGraph().insertNode(first, contextA);
+            project.getGraph().insertNode(second, contextB);
+            for (JIPipeOutputDataSlot out : first.getOutputSlots()) {
+                for (JIPipeInputDataSlot in : second.getInputSlots()) {
+                    if (project.getGraph().canConnectFast(out, in, true)) {
+                        project.getGraph().connect(out, in, true);
+                        return new EdgeConnection(out, in);
+                    }
+                }
+            }
+            // Not connectable: remove the two nodes so the project is clean for the next candidate
+            project.getGraph().removeNode(first, false);
+            project.getGraph().removeNode(second, false);
         }
         return null;
     }
@@ -280,6 +338,101 @@ public class JIPipeHistoryEntryLifecycleTest {
                 "the newest not-yet-undone entry (the pending one is skipped) is the undo hint");
         assertNull(journal.getRedoSnapshot(), "nothing is undone, so there is no redo hint");
         assertNull(journal.getCurrentSnapshot(), "the current-position hint is null until a restore");
+    }
+
+    /**
+     * An entry whose delta contains an edge change closes without crashing, and the member
+     * computation reads both endpoint compartments from the before and after states: an entry
+     * that disconnects an edge between two compartments belongs to both contexts. (This pins
+     * the edge-endpoint parsing: a wrong endpoint index used to throw an
+     * ArrayIndexOutOfBoundsException out of the close path.)
+     */
+    @Test
+    void edgeChangeClosesCleanlyAndCrossListsBothEndpointCompartments() {
+        JIPipeProject project = new JIPipeProject();
+        JIPipeProjectCompartment compartmentA = project.addCompartment("A");
+        JIPipeProjectCompartment compartmentB = project.addCompartment("B");
+        UUID contextA = compartmentA.getProjectCompartmentUUID();
+        UUID contextB = compartmentB.getProjectCompartmentUUID();
+        JIPipeProjectHistoryJournal journal = (JIPipeProjectHistoryJournal) project.getHistoryJournal();
+
+        EdgeConnection connection = connectNodesInCompartments(project, contextA, contextB);
+        assumeTrue(connection != null, "no node type with a compatible slot pair found in this environment");
+        assertEquals(1, project.getGraph().getSlotEdges().size(), "the edge was created");
+
+        journal.snapshot("Connect", "Entry that removes a cross edge", contextA, null);
+        assertTrue(project.getGraph().disconnect(connection.source, connection.target, true), "the edge was disconnected");
+        journal.snapshot("Close", "Closes the edge entry", contextA, null);
+
+        List<JIPipeHistoryJournalSnapshot> snapshots = journal.getSnapshots();
+        assertEquals(2, snapshots.size(), "the closed edge entry and the pending close entry exist");
+        JIPipeHistoryEntry edgeEntry = (JIPipeHistoryEntry) snapshots.get(0);
+        assertFalse(edgeEntry.isPending(), "the edge entry was closed by the next snapshot");
+        assertNotNull(edgeEntry.getDelta(), "the closed entry holds its delta");
+        assertFalse(edgeEntry.getDelta().isEmpty(), "the edge change is not an empty delta");
+        assertEquals(1, edgeEntry.getDelta().getGraph().getEdgeChanges().size(),
+                "the delta holds exactly the removed edge");
+        assertEquals(JIPipeGraphElementChange.Type.Removed,
+                edgeEntry.getDelta().getGraph().getEdgeChanges().get(0).getType());
+        assertTrue(edgeEntry.getDelta().getGraph().getNodeChanges().isEmpty(),
+                "no node changed, only the edge");
+        assertTrue(edgeEntry.getMemberContexts().contains(contextA),
+                "the entry belongs to the source node's compartment");
+        assertTrue(edgeEntry.getMemberContexts().contains(contextB),
+                "the entry belongs to the target node's compartment");
+    }
+
+    /**
+     * Retention eviction is per member stack: an entry evicted from one context's stack because
+     * of that stack's max-entries cap stays on the other contexts' stacks and in getSnapshots()
+     * until it is evicted from its LAST member stack. (This pins the cross-listed retention: a
+     * first eviction from one stack used to drop the entry from the journal entirely.)
+     */
+    @Test
+    void retentionEvictionKeepsCrossListedEntriesOnTheirOtherStacks() {
+        JIPipeHistoryJournalApplicationSettings settings = JIPipeHistoryJournalApplicationSettings.getInstance();
+        int previousMaxEntries = settings.getMaxEntries();
+        try {
+            settings.setMaxEntries(2);
+            JIPipeProject project = new JIPipeProject();
+            JIPipeProjectCompartment compartmentA = project.addCompartment("A");
+            JIPipeProjectCompartment compartmentB = project.addCompartment("B");
+            UUID contextA = compartmentA.getProjectCompartmentUUID();
+            UUID contextB = compartmentB.getProjectCompartmentUUID();
+            JIPipeProjectHistoryJournal journal = (JIPipeProjectHistoryJournal) project.getHistoryJournal();
+
+            EdgeConnection connection = connectNodesInCompartments(project, contextA, contextB);
+            assumeTrue(connection != null, "no node type with a compatible slot pair found in this environment");
+            JIPipeNodeInfo fillInfo = findInstantiableNodeInfoWithInputAndOutputSlot();
+            assumeTrue(fillInfo != null, "no instantiable node type with input and output slots found in this environment");
+
+            // X: a cross-listed entry (attributed to A, touching B through the edge)
+            journal.snapshot("X", "Cross-listed entry in A", contextA, null);
+            assertTrue(project.getGraph().disconnect(connection.source, connection.target, true), "the edge was disconnected");
+            // A1 and A2: single-member entries in A, each with a real mutation
+            journal.snapshot("A1", "Entry in A", contextA, null);
+            project.getGraph().insertNode(fillInfo.newInstance(), contextA);
+            journal.snapshot("A2", "Entry in A", contextA, null);
+            project.getGraph().insertNode(fillInfo.newInstance(), contextA);
+            // A3: closing A2 fills A's stack to max-entries and evicts its oldest member, X
+            journal.snapshot("A3", "Entry in A", contextA, null);
+            project.getGraph().insertNode(fillInfo.newInstance(), contextA);
+
+            List<JIPipeHistoryJournalSnapshot> snapshots = journal.getSnapshots();
+            assertEquals(4, snapshots.size(),
+                    "X was evicted from A's stack but stays in the journal on B's stack");
+            assertEquals("X", snapshots.get(0).getName(), "the entries are in creation order");
+            JIPipeHistoryEntry x = (JIPipeHistoryEntry) snapshots.get(0);
+            assertFalse(x.isPending(), "X was closed by the A1 snapshot");
+            assertEquals(2, x.getMemberContexts().size(), "X belongs to A and B");
+            assertTrue(x.getMemberContexts().contains(contextA));
+            assertTrue(x.getMemberContexts().contains(contextB));
+            assertEquals("A1", snapshots.get(1).getName());
+            assertEquals("A2", snapshots.get(2).getName());
+            assertTrue(((JIPipeHistoryEntry) snapshots.get(3)).isPending(), "A3 is still pending");
+        } finally {
+            settings.setMaxEntries(previousMaxEntries);
+        }
     }
 
     /**
