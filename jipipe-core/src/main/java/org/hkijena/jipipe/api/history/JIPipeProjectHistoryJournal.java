@@ -13,6 +13,7 @@
 
 package org.hkijena.jipipe.api.history;
 
+import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.history.diff.JIPipeGraphDiffer;
 import org.hkijena.jipipe.api.history.diff.JIPipeGraphElementChange;
 import org.hkijena.jipipe.api.history.diff.JIPipeGraphState;
@@ -31,6 +32,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -50,8 +52,11 @@ import java.util.UUID;
  * undo, the forward one for redo) against a fresh capture of the live state, applies it,
  * and moves the entry between the undo and redo stacks of ALL of its member contexts at
  * once (a shared entry applies exactly once, no matter which member acts). The go-to
- * (restore) body is re-wired in Task 8 of wave C1; until then it throws
- * {@link UnsupportedOperationException}.
+ * (restore) walks a validated chain of deltas from the current state to the target's state
+ * as one bulk operation: the unattributed entries (entry context null, argument null) take
+ * the wave-A movement semantics on the null pseudo-stack, and the attributed entries record
+ * a "Restore to ..." entry (the jump's inverse, undone on the acting context's redo side)
+ * so the jump itself is one deterministic undo/redo step.
  */
 public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
 
@@ -277,16 +282,245 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
     }
 
     /**
-     * Placeholder for wave C1 Task 8: the restore (go-to) body is re-wired there.
+     * Attempts to go to the given entry of the acting context. The context is resolved from the
+     * argument, falling back to the entry's own attribution. An entry whose attribution differs
+     * from the requested context is refused: restoring it from a foreign context would silently
+     * revert changes the acting context cannot see. An entry without any attribution together
+     * with a null context (for example an agent mutation entry, which does not know an editing
+     * surface) takes the legacy unattributed path: the unattributed entries act as their own
+     * context (the null pseudo-stack), and the restore is the wave-A movement semantics - the
+     * chain of deltas from the current state to the entry's state is validated and applied as
+     * ONE bulk operation and the walked entries move between the pseudo-stack's undo and redo
+     * sides. No restore entry is recorded on this path.
+     * <p>
+     * The attributed path (the design's "restore") computes the chain from the current state to
+     * the target's state: undo direction (the target is applied) - the target's context-stack
+     * entries above the target plus the target itself, newest-first inverse; redo direction (the
+     * target is undone) - the redo-side entries from the oldest up to and including the target,
+     * oldest-first forward. The whole chain is validated by folding
+     * ({@link JIPipeGraphDiffer#validateChain}); a failure refuses the attempt atomically (the
+     * stacks, the entries, and the graphs are untouched). On success a NEW restore entry is
+     * recorded FIRST (never pending, closed immediately, flagged undone on the acting context's
+     * redo side): name {@code "Restore to '<target name>'"}, description
+     * {@code "Restored the state of entry '<target name>'"}, icon {@code actions/go-jump.png},
+     * delta = the diff from the folded target state back to the pre-restore capture, members =
+     * the acting context. Then the chain is applied to the live graphs, and the chain entries
+     * are moved: the entries above the target are discarded for the acting context (undoing the
+     * restore entry is the way back; cross-listed entries keep their other contexts' stacks,
+     * where they move to the side their undone flag now indicates), and the target takes the
+     * acting-context stack position the restore entry used to occupy (the redo side, directly
+     * below the restore entry, in the undo direction) or moves to the undo side its re-applied
+     * state indicates (the redo direction). The restore entry is the acting context's newest
+     * redo-side entry: {@code redo(actingContext)} re-applies the restore entry's own delta in
+     * one deterministic operation (toward the pre-restore state, preserving later mutations),
+     * {@code undo(actingContext)} inverts it (back to the restored state). No jump-time captures
+     * exist: the wave-A muddle (redo re-restoring jump-time state for middle entries) is
+     * structurally gone. An empty chain (the target is not on the acting context's stacks
+     * anymore, for example it was already restored to) succeeds without recording anything.
      *
      * @param snapshot the entry to restore
      * @param context  the acting context. can be null to use the entry's own attribution.
-     * @return never
-     * @throws UnsupportedOperationException until Task 8 rewires the go-to
+     * @return if the entry was restored
      */
     @Override
     public boolean goToSnapshot(JIPipeHistoryJournalSnapshot snapshot, UUID context) {
-        throw new UnsupportedOperationException("rewired in Task 8");
+        refusalReason = null;
+        if (!(snapshot instanceof JIPipeHistoryEntry) || ((JIPipeHistoryEntry) snapshot).journal != this) {
+            return refuse("the entry does not belong to this journal");
+        }
+        JIPipeHistoryEntry target = (JIPipeHistoryEntry) snapshot;
+        UUID effectiveContext = context != null ? context : target.getCompartment();
+        if (!Objects.equals(effectiveContext, target.getCompartment())) {
+            if (target.getCompartment() == null) {
+                return refuse("the entry has no editing context");
+            }
+            return refuse("the entry belongs to a different editing context");
+        }
+        closePending();
+        if (!entries.contains(target)) {
+            return refuse("the entry is not part of the journal");
+        }
+        if (target.getCompartment() == null && context == null) {
+            return legacyGoTo(target);
+        }
+        return attributedRestore(target, effectiveContext);
+    }
+
+    /**
+     * The unattributed legacy path of the go-to: the null pseudo-stack (the unattributed entries
+     * act as their own context). Undo direction (the target is on the null undo side): the
+     * entries from the top of the pseudo-stack down to and including the target are validated
+     * and applied newest-first inverse as ONE bulk operation, and then move onto the redo side,
+     * appended top-first, so the oldest of them becomes the next redo. Redo direction: mirrored
+     * (the redo-side entries from the oldest up to and including the target, oldest-first
+     * forward). No restore entry is recorded: the agent/parity contract restores in both
+     * directions through this path.
+     *
+     * @param target the entry to restore
+     * @return if the restore succeeded
+     */
+    private boolean legacyGoTo(JIPipeHistoryEntry target) {
+        List<JIPipeHistoryEntry> undoStack = stackOf(undoStacks, null);
+        List<JIPipeHistoryEntry> redoStack = stackOf(redoStacks, null);
+        boolean undoDirection = undoStack.contains(target);
+        boolean redoDirection = !undoDirection && redoStack.contains(target);
+        if (!undoDirection && !redoDirection) {
+            return refuse("the entry is not part of the journal");
+        }
+        List<JIPipeHistoryEntry> sourceStack = undoDirection ? undoStack : redoStack;
+        int targetIndex = sourceStack.indexOf(target);
+        List<JIPipeHistoryEntry> moved = new ArrayList<>();
+        List<JIPipeGraphDiffer.ChainStep> steps = new ArrayList<>();
+        for (int i = sourceStack.size() - 1; i >= targetIndex; i--) {
+            JIPipeHistoryEntry entry = sourceStack.get(i);
+            moved.add(entry);
+            steps.add(new JIPipeGraphDiffer.ChainStep(entry.getDelta(), redoDirection));
+        }
+        JIPipeProjectState liveState = JIPipeProjectState.capture(project);
+        String validation = JIPipeGraphDiffer.validateChain(liveState, steps);
+        if (validation != null) {
+            refusalReason = validation;
+            return false;
+        }
+        boolean previousApplying = applying;
+        applying = true;
+        try {
+            for (JIPipeGraphDiffer.ChainStep step : steps) {
+                JIPipeGraphDiffer.applyToProject(project, step.delta, step.forward);
+            }
+        } finally {
+            applying = previousApplying;
+        }
+        // Wave-A movement semantics: the walked entries flip sides on the pseudo-stack, appended
+        // top-first, so the oldest of them (the target) becomes the next undo/redo
+        for (JIPipeHistoryEntry entry : moved) {
+            entry.setUndone(undoDirection);
+            moveEntryBetweenStacks(entry);
+        }
+        currentSnapshot = target;
+        historyChangedEventEmitter.emit(new HistoryChangedEvent(this));
+        return true;
+    }
+
+    /**
+     * The attributed path of the go-to (the design's "restore"): validates the chain from the
+     * current state to the target's state by folding, records the restore entry (undone, on the
+     * acting context's redo side, delta = the jump's inverse), applies the chain as one bulk
+     * operation, and moves the chain entries (the entries above the target are discarded for
+     * the acting context; the target takes the restore entry's used-to-occupy position on the
+     * acting context's redo side in the undo direction, or moves to the undo side in the redo
+     * direction; cross-listed entries keep their other contexts' stacks).
+     *
+     * @param target          the entry to restore
+     * @param actingContext   the acting editing context
+     * @return if the restore succeeded
+     */
+    private boolean attributedRestore(JIPipeHistoryEntry target, UUID actingContext) {
+        List<JIPipeHistoryEntry> undoStack = stackOf(undoStacks, actingContext);
+        List<JIPipeHistoryEntry> redoStack = stackOf(redoStacks, actingContext);
+        boolean undoDirection = undoStack.contains(target);
+        boolean redoDirection = !undoDirection && redoStack.contains(target);
+        if (!undoDirection && !redoDirection) {
+            // Empty chain: the target has no walked entries in this context (it was already
+            // restored to and discarded for this context). Succeeds without recording anything.
+            currentSnapshot = target;
+            historyChangedEventEmitter.emit(new HistoryChangedEvent(this));
+            return true;
+        }
+        List<JIPipeHistoryEntry> sourceStack = undoDirection ? undoStack : redoStack;
+        int targetIndex = sourceStack.indexOf(target);
+        boolean forward = redoDirection;
+        List<JIPipeHistoryEntry> chain = new ArrayList<>();
+        List<JIPipeGraphDiffer.ChainStep> steps = new ArrayList<>();
+        for (int i = sourceStack.size() - 1; i >= targetIndex; i--) {
+            JIPipeHistoryEntry entry = sourceStack.get(i);
+            chain.add(entry);
+            steps.add(new JIPipeGraphDiffer.ChainStep(entry.getDelta(), forward));
+        }
+        JIPipeProjectState preRestoreCapture = JIPipeProjectState.capture(project);
+        String validation = JIPipeGraphDiffer.validateChain(preRestoreCapture, steps);
+        if (validation != null) {
+            refusalReason = validation;
+            return false;
+        }
+        JIPipeProjectState foldedTargetState = preRestoreCapture;
+        for (JIPipeGraphDiffer.ChainStep step : steps) {
+            foldedTargetState = JIPipeGraphDiffer.fold(foldedTargetState, step.delta, step.forward);
+        }
+        // Record the restore entry FIRST: never pending, closed immediately, flagged undone on
+        // the acting context's redo side. Its delta is the jump's inverse: redo re-applies it
+        // (toward the pre-restore state), undo inverts it (back to the restored state).
+        JIPipeProjectDelta restoreDelta = JIPipeGraphDiffer.diff(foldedTargetState, preRestoreCapture);
+        JIPipeHistoryEntry restoreEntry = new JIPipeHistoryEntry(this, LocalDateTime.now(),
+                "Restore to '" + target.getName() + "'",
+                "Restored the state of entry '" + target.getName() + "'",
+                JIPipe.RESOURCES.getIcon16("actions/go-jump.png"), actingContext);
+        restoreEntry.close(restoreDelta, Set.of(actingContext), null);
+        restoreEntry.setUndone(true);
+        entries.add(restoreEntry);
+        stackOf(redoStacks, actingContext).add(restoreEntry);
+        // Apply the chain to the live graphs (echo suppression)
+        boolean previousApplying = applying;
+        applying = true;
+        try {
+            for (JIPipeGraphDiffer.ChainStep step : steps) {
+                JIPipeGraphDiffer.applyToProject(project, step.delta, step.forward);
+            }
+        } finally {
+            applying = previousApplying;
+        }
+        // Move the chain entries. The entries above the target are discarded for the acting
+        // context (undoing the restore entry is the way back); cross-listed entries keep their
+        // other contexts' stacks, where they move to the side their undone flag indicates. The
+        // target takes the acting-context stack position the restore entry used to occupy (the
+        // redo side, directly below the restore entry) in the undo direction, or moves to the
+        // undo side its re-applied state indicates in the redo direction.
+        for (JIPipeHistoryEntry entry : chain) {
+            entry.setUndone(undoDirection);
+            undoStack.remove(entry);
+            redoStack.remove(entry);
+            boolean isTarget = entry == target;
+            for (UUID member : entry.getMemberContexts()) {
+                if (Objects.equals(member, actingContext)) {
+                    continue;
+                }
+                List<JIPipeHistoryEntry> memberUndoStack = undoStacks.get(member);
+                if (memberUndoStack != null) {
+                    memberUndoStack.remove(entry);
+                }
+                List<JIPipeHistoryEntry> memberRedoStack = redoStacks.get(member);
+                if (memberRedoStack != null) {
+                    memberRedoStack.remove(entry);
+                }
+                stackOf(entry.isUndone() ? redoStacks : undoStacks, member).add(entry);
+            }
+            if (isTarget) {
+                List<JIPipeHistoryEntry> targetStack = stackOf(entry.isUndone() ? redoStacks : undoStacks, actingContext);
+                if (entry.isUndone()) {
+                    // Take the restore entry's used-to-occupy position: directly below it
+                    targetStack.add(targetStack.indexOf(restoreEntry), entry);
+                } else {
+                    targetStack.add(entry);
+                }
+            } else if (!stillInAnyMemberStack(entry, null)) {
+                // The entry's only member stack was the acting context's: it leaves the journal
+                entries.remove(entry);
+            }
+        }
+        currentSnapshot = target;
+        historyChangedEventEmitter.emit(new HistoryChangedEvent(this));
+        return true;
+    }
+
+    /**
+     * Sets the refusal reason and returns false (the shared refusal return of the go-to paths).
+     *
+     * @param reason the refusal reason
+     * @return always false
+     */
+    private boolean refuse(String reason) {
+        refusalReason = reason;
+        return false;
     }
 
     /**

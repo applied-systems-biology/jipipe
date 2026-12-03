@@ -21,7 +21,6 @@ import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeHistoryJournalApplicationSettings;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -172,40 +171,73 @@ public class JIPipeProjectHistoryJournalScopingTest {
                 "the surviving node's name is back to the post-entry state");
     }
 
-    @Disabled("rewired in Task 8")
+    /**
+     * Restore to an older entry (the attributed path, undo direction): the acting context's
+     * mutations above the target revert as one bulk chain, the foreign compartment's entry is
+     * untouched, a new "Restore to 'A1'" entry records the pre-restore state on the acting
+     * context, and the current-position hint points at the restored entry. Redoing the restore
+     * entry (the acting context's only redo-side entry) returns the pre-restore state: all
+     * three nodes back.
+     */
     @Test
-    void goToSnapshotMovesOnlyContextEntries() {
+    void restoreToOlderEntryJumpsAndRecordsThePreRestoreState() {
         JIPipeNodeInfo info = findInstantiableNodeInfoWithInputAndOutputSlot();
         assumeTrue(info != null, "no instantiable node type with input and output slots found in this environment");
         JIPipeProject project = new JIPipeProject();
         JIPipeProjectCompartment compartmentA = project.addCompartment("A");
+        JIPipeProjectCompartment compartmentB = project.addCompartment("B");
         UUID contextA = compartmentA.getProjectCompartmentUUID();
-        UUID contextB = UUID.randomUUID();
+        UUID contextB = compartmentB.getProjectCompartmentUUID();
         JIPipeProjectHistoryJournal journal = (JIPipeProjectHistoryJournal) project.getHistoryJournal();
 
         journal.snapshot("A1", "Entry A1", contextA, null);
-        JIPipeHistoryJournalSnapshot a1 = journal.getUndoSnapshot();
+        JIPipeHistoryJournalSnapshot a1 = newestEntry(journal);
         project.getGraph().insertNode(info.newInstance(), contextA);
         journal.snapshot("B1", "Entry B1", contextB, null);
         project.getGraph().insertNode(info.newInstance(), contextB);
         journal.snapshot("A2", "Entry A2", contextA, null);
-        JIPipeHistoryJournalSnapshot a2 = journal.getUndoSnapshot();
+        JIPipeHistoryJournalSnapshot a2 = newestEntry(journal);
         project.getGraph().insertNode(info.newInstance(), contextA);
 
-        assertTrue(journal.goToSnapshot(a1, contextA), "the go-to to A1 restores");
-        // Task 8 re-pins this as restoreToOlderEntryJumpsAndRecordsThePreRestoreState:
-        // the foreign entry stays, the A-mutations revert, a "Restore to 'A1'" entry is
-        // recorded, and getCurrentSnapshot points at the restored entry
+        assertTrue(journal.goToSnapshot(a1, contextA), "the restore to A1 succeeds");
+        assertNull(journal.getRefusalReason(), "the successful restore leaves no refusal reason");
+        // The B1 mutation survives (foreign entries untouched), the A-mutations are reverted
+        assertEquals(1, project.getGraph().getNodesWithinCompartment(contextB).size(),
+                "B's mutation survives the restore in A");
+        assertTrue(project.getGraph().getNodesWithinCompartment(contextA).isEmpty(),
+                "the A-mutations are reverted");
+        // The restore entry is recorded, attributed to contextA, and the target is current
+        JIPipeHistoryEntry restoreEntry = (JIPipeHistoryEntry) newestEntry(journal);
+        assertEquals("Restore to 'A1'", restoreEntry.getName(), "the restore entry is recorded");
+        assertEquals("Restored the state of entry 'A1'", restoreEntry.getDescription(),
+                "the restore entry describes the jump");
+        assertEquals(contextA, restoreEntry.getCompartment(), "the restore entry is attributed to contextA");
         assertSame(a1, journal.getCurrentSnapshot(), "the current-position hint points at the restored entry");
+        // The jumped-over A2 entry was discarded for this context: it left the journal (its only
+        // member stack was A's) and its inverse was applied
+        assertTrue(journal.getSnapshots().stream().noneMatch(s -> "A2".equals(s.getName())),
+                "the jumped-over entry is discarded for this context");
+        assertTrue(((JIPipeHistoryEntry) a2).isUndone(), "the jumped-over entry's inverse was applied");
+        assertTrue(((JIPipeHistoryEntry) a1).isUndone(), "the restored target was inverse-applied (undone)");
+        // The restore entry is the acting context's newest redo-side entry: redo returns the
+        // pre-restore state (all three nodes back)
+        assertTrue(journal.redo(contextA), "redo re-applies the restore entry's delta");
+        assertEquals(2, project.getGraph().getNodesWithinCompartment(contextA).size(),
+                "the pre-restore A-nodes are back");
+        assertEquals(1, project.getGraph().getNodesWithinCompartment(contextB).size(),
+                "B is untouched by the redo of the restore");
+        // undo inverts it again (back to the restored state)
+        assertTrue(journal.undo(contextA), "undo inverts the restore entry");
+        assertTrue(project.getGraph().getNodesWithinCompartment(contextA).isEmpty(),
+                "the restored state is back");
     }
 
     /**
-     * A go-to whose scoped restore is refused is atomic: the sibling entries of the context move
-     * between the stacks only after the restore succeeded, so a refused go-to leaves both stacks
-     * exactly as they were, the graphs untouched, and the next plain undo of the context targets
-     * the same newest entry as before the attempt.
+     * A go-to is refused when the entry belongs to a different editing context, and the refusal
+     * is atomic: the graphs are untouched, the stacks are untouched, and the next plain undo of
+     * the context still targets the same newest entry as before the attempt. A restore-direction
+     * go-to (the target is undone) forward-applies the chain and records the restore entry.
      */
-    @Disabled("rewired in Task 8")
     @Test
     void refusedGoToLeavesStacksAndGraphUntouched() {
         JIPipeNodeInfo info = findInstantiableNodeInfoWithInputAndOutputSlot();
@@ -225,28 +257,58 @@ public class JIPipeProjectHistoryJournalScopingTest {
         UUID b1Uuid = project.getGraph().insertNode(b1, contextB);
         project.getGraph().connect(a1.getFirstOutputSlot(), b1.getFirstInputSlot());
 
-        journal.snapshot("Cross edge", "Entry in A", contextA, null);
-        JIPipeHistoryJournalSnapshot target = journal.getUndoSnapshot();
-        project.getGraph().disconnect(a1.getFirstOutputSlot(), b1.getFirstInputSlot(), true);
-        journal.snapshot("Add a2", "Newer entry in A", contextA, null);
+        journal.snapshot("Add a2", "Entry in A", contextA, null);
         JIPipeGraphNode a2 = info.newInstance();
         UUID a2Uuid = project.getGraph().insertNode(a2, contextA);
-        journal.snapshot("Remove b1", "Entry in B", contextB, null);
-        project.getGraph().removeNode(project.getGraph().getNodeByUUID(b1Uuid), false);
+        journal.snapshot("Entry B", "Entry in B", contextB, null);
+        JIPipeHistoryJournalSnapshot b1Entry = newestEntry(journal);
+        project.getGraph().getNodeByUUID(b1Uuid).setCustomName("B1-renamed");
 
-        assertFalse(journal.goToSnapshot(target, contextA),
-                "the go-to is refused: the restore needs the removed b1");
-        assertNotNull(journal.getRefusalReason(), "the refusal carries an explanation");
-        // Task 8 re-pins the stack assertions via the public API (the refusal changes nothing)
-        assertNotNull(project.getGraph().getNodeByUUID(a2Uuid), "the graphs are untouched: a2 is still there");
-        assertTrue(project.getGraph().getSlotEdges().isEmpty(),
-                "the graphs are untouched: no edge is re-created");
-
+        // The attribution refusal: the entry belongs to a different editing context
+        assertFalse(journal.goToSnapshot(b1Entry, contextA),
+                "the go-to is refused: the entry belongs to a different editing context");
+        assertEquals("the entry belongs to a different editing context", journal.getRefusalReason(),
+                "the refusal carries an explanation");
+        // The graphs are untouched (the setup state: a1, b1, and a2)
+        assertEquals(3, project.getGraph().getGraphNodes().size(), "the graphs are untouched");
+        assertEquals("B1-renamed", project.getGraph().getNodeByUUID(b1Uuid).getName(),
+                "B's rename is untouched");
+        assertNotNull(project.getGraph().getNodeByUUID(a2Uuid), "a2 is still there");
+        assertEquals(1, project.getGraph().getSlotEdges().size(), "the edge is still there");
+        // The stacks are untouched: the next plain undo still targets A's newest entry
         assertTrue(journal.undo(contextA), "the next plain undo still targets A's newest entry");
         assertTrue(project.getGraph().getNodesWithinCompartment(contextA).stream()
                         .noneMatch(n -> n.getUUIDInParentGraph().equals(a2Uuid)),
-                "the plain undo removed a2");
+                "the plain undo removed a2 (the newest A entry)");
         assertNotNull(project.getGraph().getNodeByUUID(a1Uuid), "a1 is untouched by the plain undo");
+        assertTrue(journal.redo(contextA), "the redo side of A is untouched by the refusal");
+
+        // The restore direction: undo the entry, then restore to it (a redo-direction jump
+        // forward-applies the chain and records the restore entry)
+        assertTrue(journal.undo(contextA), "the A entry is undone");
+        JIPipeHistoryEntry undoneEntry = (JIPipeHistoryEntry) journal.getSnapshots().stream()
+                .filter(s -> "Add a2".equals(s.getName()) && s instanceof JIPipeHistoryEntry
+                        && ((JIPipeHistoryEntry) s).isUndone())
+                .findFirst().orElseThrow();
+        int nodeCount = project.getGraph().getGraphNodes().size();
+
+        assertTrue(journal.goToSnapshot(undoneEntry, contextA),
+                "the restore-direction go-to forward-applies the chain");
+        assertNull(journal.getRefusalReason(), "the successful restore leaves no refusal reason");
+        assertFalse(undoneEntry.isUndone(), "the target entry was forward-applied (not undone anymore)");
+        assertEquals(3, project.getGraph().getGraphNodes().size(),
+                "the live state is the target entry's after-state: a2 is back");
+        JIPipeHistoryEntry restoreEntry = (JIPipeHistoryEntry) newestEntry(journal);
+        assertEquals("Restore to 'Add a2'", restoreEntry.getName(), "the restore entry is recorded");
+        assertEquals(contextA, restoreEntry.getCompartment(), "the restore entry is attributed to contextA");
+        assertSame(undoneEntry, journal.getCurrentSnapshot(),
+                "the current-position hint points at the restored entry");
+        assertTrue(journal.redo(contextA), "redo re-applies the restore entry's delta");
+        assertEquals(nodeCount, project.getGraph().getGraphNodes().size(),
+                "the pre-restore state is back: the same node count");
+        assertTrue(project.getGraph().getNodesWithinCompartment(contextA).stream()
+                        .noneMatch(n -> n.getUUIDInParentGraph().equals(a2Uuid)),
+                "the pre-restore state is back: a2 is gone again");
     }
 
     /**
@@ -360,7 +422,6 @@ public class JIPipeProjectHistoryJournalScopingTest {
      * attribution, and the unattributed entries act as their own context. This is the contract
      * AutomationHistoryParityTest relies on.
      */
-    @Disabled("rewired in Task 8")
     @Test
     void unattributedEntriesRestoreViaTheLegacyPath() {
         JIPipeNodeInfo info = findInstantiableNodeInfoWithInputAndOutputSlot();
@@ -373,7 +434,7 @@ public class JIPipeProjectHistoryJournalScopingTest {
         project.getGraph().insertNode(seed, context);
 
         journal.snapshot("Agent: add_node", "unattributed entry", null, null);
-        JIPipeHistoryJournalSnapshot entry = journal.getUndoSnapshot();
+        JIPipeHistoryJournalSnapshot entry = newestEntry(journal);
         JIPipeGraphNode added = info.newInstance();
         UUID addedUuid = project.getGraph().insertNode(added, context);
         assertEquals(2, project.getGraph().getGraphNodes().size());
