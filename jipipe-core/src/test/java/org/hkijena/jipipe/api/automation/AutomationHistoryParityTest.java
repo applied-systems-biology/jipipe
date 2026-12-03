@@ -23,7 +23,6 @@ import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.automation.operations.ArrangeOperations;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -107,13 +106,11 @@ public class AutomationHistoryParityTest {
      * The parity core: the entry written before an agent mutation restores the PRE-mutation
      * state. Capture is synchronous (Task 1 of #1420 removed the asynchronous queue that used
      * to race with the mutation following the call), so the entry deterministically holds the
-     * pre-mutation state.
-     * <p>
-     * Disabled while the goToSnapshot body of wave C1 is a placeholder (Task 6 rewired the
-     * journal to delta-based entries; the restore machinery comes back in Task 8, which removes
-     * this annotation).
+     * pre-mutation state. The restore is the unattributed legacy path of the delta journal
+     * (wave C1 Task 8): the entry context and the argument are both null, the chain of deltas
+     * from the current state to the entry's state is applied as one bulk operation, and no
+     * restore entry is recorded.
      */
-    @Disabled("rewired in Task 8")
     @Test
     void agentMutationSnapshotRestoresThePreMutationState() {
         JIPipeNodeInfo info = findInstantiableNodeInfo();
@@ -178,13 +175,10 @@ public class AutomationHistoryParityTest {
      * The rapid-fire agent case: two mutations back to back (the second starts microseconds
      * after the first) keep every entry restorable, because each synchronous capture completes
      * before snapshotSync returns: no queue coalescing can drop intermediate entries, and the
-     * first entry restores the state BEFORE the first mutation.
-     * <p>
-     * Disabled while the goToSnapshot body of wave C1 is a placeholder (Task 6 rewired the
-     * journal to delta-based entries; the restore machinery comes back in Task 8, which removes
-     * this annotation).
+     * first entry restores the state BEFORE the first mutation. The restore is the unattributed
+     * legacy path of the delta journal (wave C1 Task 8): the walked entries (both mutations'
+     * entries) are validated and applied newest-first inverse as one bulk operation.
      */
-    @Disabled("rewired in Task 8")
     @Test
     void rapidFireMutationsKeepEveryEntryRestorable() {
         JIPipeNodeInfo info = findInstantiableNodeInfo();
