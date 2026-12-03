@@ -634,7 +634,7 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
      * are already at the convention. Every other control keeps the normalized height only.
      * The 25x25 box is set on the control, not on the wrapper: the expanded wrappers
      * (the group wrapper panels filled by the toolbar's {@code fillExpandedWrapper}) are
-     * borderless BoxLayout panels that add the item components as-is, with no decoration
+     * borderless preferred-size panels that add the item components as-is, with no decoration
      * around them, so the control itself defines its 25x25 footprint in the row.
      *
      * @param control the live control

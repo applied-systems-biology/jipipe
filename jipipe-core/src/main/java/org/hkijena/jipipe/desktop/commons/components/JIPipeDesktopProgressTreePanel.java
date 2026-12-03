@@ -2901,34 +2901,13 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         boolean anyExpanded = store != null && !expandedNodeIds.isEmpty();
         detailAutoscrollButton.setEnabled(anyExpanded);
         detailGoToEndButton.setEnabled(anyExpanded);
-        // The Follow toggle is an opaque Metal toggle: Metal skips its button gradient for
-        // disabled controls and paints the raw background, which the dark styles' near-black
-        // button background turns into an unreadable black pill (owner report 2026-12-03). A
-        // disabled toggle blends into the header with a half-blend disabled text (the theme
-        // applies the same blend to the LAF's disabled text color); an enabled one keeps the
-        // LAF look (the UIResource background re-arms the gradient). The go-to-end button is
-        // toolbar-managed (flat, non-opaque), so only its enabled state is driven here.
-        var style = ThemeUtils.getCurrentStyle();
-        detailAutoscrollButton.setBackground(anyExpanded
-                ? UIManager.getColor("ToggleButton.background")
-                : style.getPanelBackground());
-        detailAutoscrollButton.setForeground(anyExpanded
-                ? style.getTextForeground()
-                : mix(style.getTextMuted(), style.getTextForeground(), 0.5f));
+        // The disabled look is the theme's own treatment (the outline plus the flat disabled
+        // text color, the same for every modern toggle): the per-component colors the panel
+        // used to set here only fed the engraved disabled text of the Basic toggle UI with a
+        // near-black background (owner report 2026-12-03: the unreadable Follow button)
         if (detailAutoscrollButton.isSelected() != detailAutoscroll) {
             detailAutoscrollButton.setSelected(detailAutoscroll);
         }
-    }
-
-    /**
-     * Linear interpolation between two colors (the renderer's mix, mirrored here for panel
-     * chrome): {@code t = 0} returns {@code a}, {@code t = 1} returns {@code b}.
-     */
-    private static Color mix(Color a, Color b, float t) {
-        int r = Math.round(a.getRed() + (b.getRed() - a.getRed()) * t);
-        int g = Math.round(a.getGreen() + (b.getGreen() - a.getGreen()) * t);
-        int bl = Math.round(a.getBlue() + (b.getBlue() - a.getBlue()) * t);
-        return new Color(r, g, bl);
     }
 
     private VirtualBlock blockOfNode(int nodeId) {
@@ -2979,8 +2958,23 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
      * labels per the literal R22 design.
      */
     private void updateCategoryButtons() {
-        warningToggleButton.setText("warning (" + formatCount(categoryCounts[RecordCategory.WARNING.ordinal()].get()) + ")");
-        errorToggleButton.setText("error (" + formatCount(categoryCounts[RecordCategory.ERROR.ordinal()].get()) + ")");
+        setCategoryCountText(warningToggleButton, "warning", categoryCounts[RecordCategory.WARNING.ordinal()].get());
+        setCategoryCountText(errorToggleButton, "error", categoryCounts[RecordCategory.ERROR.ordinal()].get());
+    }
+
+    /**
+     * Updates a level toggle's count label. The text only re-sets when it changed: the row
+     * layout re-reads the preferred sizes on every validation (the wider label applies
+     * without clipping), and the toolbar's re-solve (the wider row can force a group to
+     * degrade) must not run on ticks that changed nothing.
+     */
+    private void setCategoryCountText(JToggleButton button, String label, long count) {
+        String text = label + " (" + formatCount(count) + ")";
+        if (text.equals(button.getText())) {
+            return;
+        }
+        button.setText(text);
+        headerToolBar.refresh();
     }
 
     private static String formatCount(long count) {
