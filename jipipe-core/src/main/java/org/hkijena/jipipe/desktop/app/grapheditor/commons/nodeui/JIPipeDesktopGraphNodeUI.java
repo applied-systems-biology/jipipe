@@ -147,7 +147,10 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
         this.nodeFramework = node.getInfo().getFramework();
         this.zoom = graphCanvasUI.getZoom();
         this.nodeGeneratesIterationSteps = node instanceof JIPipeIterationStepAlgorithm;
-        this.updateViewOnCacheUpdatedDebouncer = new StaticDebouncer(500, () -> updateView(false, true, true));
+        // Cache events re-run updateSlots + updateSize through the slots path
+        // (updateView re-layouts whenever slots is true), so exact-mode badge
+        // widths follow count changes; the size flag adds nothing here.
+        this.updateViewOnCacheUpdatedDebouncer = new StaticDebouncer(500, () -> updateView(false, true, false));
 
         this.getNode().getParameterChangedEventEmitter().subscribeWeak(this);
         this.getNode().getNodeSlotsChangedEventEmitter().subscribeWeak(this);
@@ -1388,15 +1391,23 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
 
     /**
      * The badge width of the widest possible compact label, in NATIVE units.
-     * The compact format produces at most 4 characters; the reference set
-     * covers every shape it can produce.
+     * The compact format produces either three digits plus a suffix or digit
+     * dot digit plus a suffix, so the bound is computed from the widest digit
+     * and the widest suffix glyph instead of a fixed reference set (which
+     * would assume uniform digit widths).
      */
     private static int compactBadgeReferenceNativeWidth(FontMetrics fontMetrics) {
-        int max = 0;
-        for (String label : new String[]{"999K", "9.9K", "999M", "9.9M", "999B", "9.9B"}) {
-            max = Math.max(max, fontMetrics.stringWidth(label));
+        int maxDigit = 0;
+        for (char c = '0'; c <= '9'; c++) {
+            maxDigit = Math.max(maxDigit, fontMetrics.stringWidth(String.valueOf(c)));
         }
-        return max + 8;
+        int maxSuffix = 0;
+        for (String suffix : new String[]{"K", "M", "B", "T"}) {
+            maxSuffix = Math.max(maxSuffix, fontMetrics.stringWidth(suffix));
+        }
+        int widestForm = Math.max(3 * maxDigit + maxSuffix,
+                maxDigit + fontMetrics.stringWidth(".") + maxDigit + maxSuffix);
+        return widestForm + 8;
     }
 
     /**
@@ -1407,6 +1418,13 @@ public class JIPipeDesktopGraphNodeUI extends JIPipeDesktopWorkbenchPanel implem
      * of the slot's own count (22 when the slot is not cached and shows no
      * badge), so nodes may resize to fit the badge. Every result keeps the
      * badge right-aligned with a minimum gap to the slot name.
+     * <p>
+     * Note for headless footprint measurements (the agent placement
+     * protocol): a measurement graph has no project, so counts are always
+     * null there and an exact-mode slot reserves the 22px zone. A cached
+     * slot's real width can then exceed the measured footprint by a grid
+     * cell or two; grid rounding usually absorbs this. Compact mode, the
+     * default, measures exactly.
      */
     public static int outputIndicatorZoneNativeWidth(FontMetrics badgeFontMetrics,
                                                      JIPipeCacheIndicatorViewMode mode,

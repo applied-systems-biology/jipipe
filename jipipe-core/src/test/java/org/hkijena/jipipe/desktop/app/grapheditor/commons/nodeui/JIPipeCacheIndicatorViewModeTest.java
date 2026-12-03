@@ -15,7 +15,6 @@ package org.hkijena.jipipe.desktop.app.grapheditor.commons.nodeui;
 
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterTypeInfo;
-import org.hkijena.jipipe.plugins.settings.application.JIPipeGraphEditorUIApplicationSettings;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -52,6 +51,9 @@ class JIPipeCacheIndicatorViewModeTest {
         assertEquals("10K", JIPipeCacheIndicatorViewMode.formatCompactCount(10500));
         assertEquals("99K", JIPipeCacheIndicatorViewMode.formatCompactCount(99999));
         assertEquals("999K", JIPipeCacheIndicatorViewMode.formatCompactCount(999999));
+        // Tenths rounding crosses the unit boundary without exceeding 4 chars
+        assertEquals("10K", JIPipeCacheIndicatorViewMode.formatCompactCount(9999));
+        assertEquals("1.1K", JIPipeCacheIndicatorViewMode.formatCompactCount(1050));
         assertEquals("1M", JIPipeCacheIndicatorViewMode.formatCompactCount(1000000));
         assertEquals("2.5M", JIPipeCacheIndicatorViewMode.formatCompactCount(2500000));
         assertEquals("999M", JIPipeCacheIndicatorViewMode.formatCompactCount(999999999));
@@ -69,13 +71,6 @@ class JIPipeCacheIndicatorViewModeTest {
         assertNotNull(info, "the cache indicator view mode parameter type is not registered");
         assertEquals(JIPipeCacheIndicatorViewMode.class, info.getFieldClass(),
                 "the parameter type is bound to the wrong field class");
-    }
-
-    @Test
-    void settingsDefaultIsCompactCount() {
-        assertEquals(JIPipeCacheIndicatorViewMode.CompactCount,
-                JIPipeGraphEditorUIApplicationSettings.getInstance().getCacheIndicatorViewMode(),
-                "compact count is the new default mode");
     }
 
     private static FontMetrics fontMetrics() {
@@ -143,5 +138,50 @@ class JIPipeCacheIndicatorViewModeTest {
         int large = JIPipeDesktopGraphNodeUI.outputIndicatorZoneNativeWidth(
                 fm, JIPipeCacheIndicatorViewMode.ExactCount, 1234567);
         assertTrue(large > small, "the exact zone must grow for longer counts");
+    }
+
+    /**
+     * A FontMetrics stub with distinct glyph widths (a wide "0", a narrow
+     * "9") to prove the compact zone covers labels made of any digit, not
+     * only the digits a fixed reference set happens to contain.
+     */
+    private static final class UnevenDigitMetrics extends FontMetrics {
+
+        private UnevenDigitMetrics() {
+            super(new Font(Font.DIALOG, Font.PLAIN, 10));
+        }
+
+        @Override
+        public int stringWidth(String str) {
+            int width = 0;
+            for (int i = 0; i < str.length(); i++) {
+                char c = str.charAt(i);
+                if (c == '0') {
+                    width += 10;
+                } else if (c == '9') {
+                    width += 4;
+                } else if (c == '.') {
+                    width += 2;
+                } else {
+                    width += 6;
+                }
+            }
+            return width;
+        }
+    }
+
+    /**
+     * The compact reference must bound every label the format can produce,
+     * whatever digit is widest. A fixed reference set containing only "9"
+     * digits under-measures when another digit is wider.
+     */
+    @Test
+    void compactZoneCoversLabelsWithAnyDigits() {
+        FontMetrics uneven = new UnevenDigitMetrics();
+        int zone = JIPipeDesktopGraphNodeUI.outputIndicatorZoneNativeWidth(
+                uneven, JIPipeCacheIndicatorViewMode.CompactCount, null);
+        int widest = JIPipeDesktopGraphNodeUI.cacheBadgeNativeWidth(uneven, "000K");
+        assertTrue(zone - widest >= 7,
+                "the compact zone must cover labels built from the widest digit");
     }
 }

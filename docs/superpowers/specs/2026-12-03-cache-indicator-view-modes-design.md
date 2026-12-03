@@ -15,8 +15,10 @@ indicator modes for output slot cache state:
 
 ### Icon mode
 
-The current behavior, unchanged: a database icon is drawn when the cache is present,
-nothing otherwise. The green bar behavior is unchanged.
+The legacy display: a database icon is drawn when the cache is present, nothing
+otherwise. The 0-row rule below applies to every mode, so a cached output with 0
+rows shows no green bar here either (before this change it did); for caches with
+data the green bar behaves exactly as before.
 
 ### Compact count (new default)
 
@@ -32,8 +34,8 @@ The badge shows the exact item count. Nodes may resize as needed to fit the badg
 
 Grey is displayed if there are 0 rows in the cached table: a badge with the count `0`
 on a grey fill instead of the green fill. This applies to the count modes. The green
-slot bar is only drawn for cached slots with more than 0 rows (matching the mockup,
-where the 0-row node has no green bar).
+slot bar is only drawn for cached slots with more than 0 rows, in every mode
+(matching the mockup, where the 0-row node has no green bar).
 
 ## Sizing contract (caution from the work item)
 
