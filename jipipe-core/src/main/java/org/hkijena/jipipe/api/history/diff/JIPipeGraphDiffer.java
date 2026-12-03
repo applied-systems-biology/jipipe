@@ -16,8 +16,15 @@ package org.hkijena.jipipe.api.history.diff;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.hkijena.jipipe.api.data.JIPipeDataSlot;
+import org.hkijena.jipipe.api.nodes.JIPipeGraph;
+import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
+import org.hkijena.jipipe.api.project.JIPipeProject;
+import org.hkijena.jipipe.api.validation.JIPipeValidationReport;
+import org.hkijena.jipipe.api.validation.JIPipeValidationReportContext;
 import org.hkijena.jipipe.utils.json.JsonUtils;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -25,6 +32,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -505,5 +513,468 @@ public final class JIPipeGraphDiffer {
         }
         return nodeKeys.contains(edgeKey.substring(0, sourcePipe))
                 && nodeKeys.contains(edgeKey.substring(arrow + 2, targetPipe));
+    }
+
+    // ---------------------------------------------------------------------
+    // Live apply
+    // ---------------------------------------------------------------------
+
+    /**
+     * Applies a project delta to a live project: the compartment-graph delta first, then the
+     * project-graph delta, so compartment memberships of the project-graph changes always
+     * reference a compartment the live compartment graph holds. Any apply whose
+     * compartment-graph delta is non-empty, or whose project-graph delta changes any node's
+     * compartment, runs inside {@link JIPipeProject#runWithDeferredCompartmentMaintenance(Runnable)}
+     * and calls {@link JIPipeProject#rebuildCompartmentsFromGraph()} afterwards, so the
+     * compartment visibility maintenance never evaluates the intermediate state.
+     *
+     * @param project the project to apply the delta to
+     * @param delta   the delta to apply
+     * @param forward true to apply the delta forward (the after-states), false to apply it
+     *                inverse (the before-states)
+     */
+    public static void applyToProject(JIPipeProject project, JIPipeProjectDelta delta, boolean forward) {
+        boolean compartmentChanges = !delta.getCompartmentGraph().isEmpty();
+        boolean nodeCompartmentChanges = nodeCompartmentChanges(delta.getGraph());
+        if (compartmentChanges || nodeCompartmentChanges) {
+            project.runWithDeferredCompartmentMaintenance(() -> {
+                applyToGraph(project.getCompartmentGraph(), delta.getCompartmentGraph(), forward);
+                applyToGraph(project.getGraph(), delta.getGraph(), forward);
+            });
+            project.rebuildCompartmentsFromGraph();
+        } else {
+            applyToGraph(project.getGraph(), delta.getGraph(), forward);
+        }
+    }
+
+    /**
+     * Applies a graph delta to a live graph, mutating it through the graph's own primitives so
+     * the same events fire that user mutations fire (insertNode, removeNode, connect,
+     * disconnect, moveNodeToCompartment). No project-level compartment maintenance runs: the
+     * single-graph journal has no project, and the project-level entry point
+     * ({@link #applyToProject(JIPipeProject, JIPipeProjectDelta, boolean)}) wraps the
+     * two-graph apply in it.
+     * <p>
+     * The ordering is dependency-safe for both directions: Added and Changed nodes first
+     * (a Changed node is removed and re-inserted under the same UUID, so any edge it holds is
+     * re-established by the edge pass that follows), then edges, then Removed nodes. A
+     * Changed node is applied in place when the stored trees differ only in the
+     * {@code jipipe:graph-compartment} field (a membership-only change keeps the instance) or
+     * only in the stamped visibility set (a visibility-only change replaces the set in place);
+     * any other change removes the live node and inserts a deserialized one under the same
+     * UUID, restoring the stored alias and visibility set. A Removed node re-registered by an
+     * inverse apply uses the retained live instance when the change holds one (the identity
+     * contract) and clears the reference, else it deserializes from the before-JSON. Every
+     * apply that removes a live node stores the detached instance as the change's
+     * {@link JIPipeGraphElementChange#setRetainedInstance(JIPipeGraphNode) retained instance}.
+     *
+     * @param graph   the graph to apply the delta to
+     * @param delta   the delta to apply
+     * @param forward true to apply the delta forward (the after-states), false to apply it
+     *                inverse (the before-states)
+     */
+    public static void applyToGraph(JIPipeGraph graph, JIPipeGraphDelta delta, boolean forward) {
+        JIPipeValidationReportContext context = JIPipeValidationReportContext.UNSPECIFIED;
+        JIPipeValidationReport issues = new JIPipeValidationReport();
+
+        // Pass 1: the nodes that appear (forward Added, inverse Removed) and the Changed
+        // nodes (removed and re-inserted under the same UUID), so every edge applied later
+        // has both endpoints present
+        for (JIPipeGraphElementChange change : delta.getNodeChanges()) {
+            if (isReinserted(change, forward)) {
+                applyNodeReinserted(graph, change, forward, context, issues);
+            } else if (change.getType() == JIPipeGraphElementChange.Type.Changed) {
+                applyNodeChanged(graph, change, forward, context, issues);
+            }
+        }
+
+        // Pass 2: the edges. An edge whose endpoint is a node this direction removes in
+        // pass 3 is skipped: the endpoint's removal disconnects the edge through the graph
+        // primitives (removeNode fires the same NodeDisconnected events), so applying the
+        // edge here would disconnect it twice (an extra NodeDisconnected event).
+        Set<String> removedNodeKeys = new HashSet<>();
+        for (JIPipeGraphElementChange change : delta.getNodeChanges()) {
+            if (isRemoved(change, forward)) {
+                removedNodeKeys.add(change.getKey());
+            }
+        }
+        for (JIPipeGraphElementChange change : delta.getEdgeChanges()) {
+            if (endpointIn(removedNodeKeys, change.getKey())) {
+                continue;
+            }
+            applyEdge(graph, change, forward, context, issues);
+        }
+
+        // Pass 3: the node removals (forward Removed, inverse Added)
+        for (JIPipeGraphElementChange change : delta.getNodeChanges()) {
+            if (isRemoved(change, forward)) {
+                applyNodeRemoved(graph, change, forward, context, issues);
+            }
+        }
+    }
+
+    /**
+     * True if this direction of the apply re-inserts the node of the change: forward
+     * Added, inverse Removed. These re-insertions happen in the first pass, before the
+     * edges, so the edges of the re-inserted node resolve in the edge pass.
+     */
+    private static boolean isReinserted(JIPipeGraphElementChange change, boolean forward) {
+        return forward
+                ? change.getType() == JIPipeGraphElementChange.Type.Added
+                : change.getType() == JIPipeGraphElementChange.Type.Removed;
+    }
+
+    /**
+     * True if this direction of the apply removes the node of the change: forward Removed,
+     * inverse Added. These removals happen in the last pass, after the edges, so the edges
+     * of the removed node are dropped by the removal itself (skipped by the edge pass).
+     */
+    private static boolean isRemoved(JIPipeGraphElementChange change, boolean forward) {
+        return forward
+                ? change.getType() == JIPipeGraphElementChange.Type.Removed
+                : change.getType() == JIPipeGraphElementChange.Type.Added;
+    }
+
+    /**
+     * Re-inserts the node that a re-inserted change (forward Added, inverse Removed)
+     * introduces: the after-JSON in the forward direction, the before-JSON in the inverse
+     * one. When the change holds the retained live instance (a previous apply removed
+     * this node and stored it), that instance is re-registered instead of a deserialized
+     * copy (the identity contract) and the reference is cleared; otherwise the node is
+     * deserialized from the stored tree. The stored alias and visibility set are restored
+     * afterwards.
+     */
+    private static void applyNodeReinserted(JIPipeGraph graph, JIPipeGraphElementChange change, boolean forward,
+                                            JIPipeValidationReportContext context, JIPipeValidationReport issues) {
+        JsonNode storedTree = forward ? change.getAfter() : change.getBefore();
+        UUID uuid = UUID.fromString(change.getKey());
+        JIPipeGraphNode retained = change.getRetainedInstance();
+        if (retained != null) {
+            change.setRetainedInstance(null);
+            graph.insertNode(uuid, retained, storedCompartmentOf(storedTree));
+            // removeNode drops the alias entry, so re-insertion regenerates one: restore
+            // the stored alias and force the stored visibility set
+            restoreAliasAndVisibility(graph, retained, storedTree);
+            return;
+        }
+        JIPipeGraphNode node = deserializeStoredNode(storedTree, context, issues);
+        graph.insertNode(uuid, node, storedCompartmentOf(storedTree));
+        restoreAliasAndVisibility(graph, node, storedTree);
+    }
+
+    /**
+     * Applies a node Changed change by aspect, derived from the stored trees: only the
+     * {@code jipipe:graph-compartment} field differs -> the node is moved in place (the
+     * instance is kept); only the stamped visibility set differs -> the set is replaced in
+     * place; anything else -> the live node is removed and a deserialized one is inserted
+     * under the same UUID, with the stored alias and visibility set restored.
+     */
+    private static void applyNodeChanged(JIPipeGraph graph, JIPipeGraphElementChange change, boolean forward,
+                                         JIPipeValidationReportContext context, JIPipeValidationReport issues) {
+        JsonNode before = change.getBefore();
+        JsonNode after = change.getAfter();
+        JsonNode storedTree = forward ? after : before;
+        UUID uuid = UUID.fromString(change.getKey());
+        JIPipeGraphNode liveNode = graph.getNodeByUUID(uuid);
+        // Membership-only: the compartment field differs and nothing else in the raw trees
+        // does. (The stamped visibility field is stripped before comparison: the diff does
+        // not compare the stamp, so a membership-only change never differs in it either.)
+        boolean membershipOnly = !Objects.equals(storedCompartmentOf(before), storedCompartmentOf(after))
+                && equalExceptField(before, after, JIPipeGraphState.COMPARTMENT_FIELD);
+        if (membershipOnly) {
+            graph.moveNodeToCompartment(uuid, storedCompartmentOf(storedTree));
+            return;
+        }
+        // Visibility-only: the membership agrees, nothing else in the trees differs (the
+        // diff compares the stamped trees, so the only difference is the stamped visibility
+        // set itself), and the stamped sets differ.
+        boolean visibilityOnly = Objects.equals(storedCompartmentOf(before), storedCompartmentOf(after))
+                && equalExceptField(before, after, VISIBLE_COMPARTMENTS_FIELD)
+                && !readStampedVisibility(before).equals(readStampedVisibility(after));
+        if (visibilityOnly) {
+            Set<UUID> stored = readStampedVisibility(storedTree);
+            Set<UUID> live = graph.getVisibleCompartmentUUIDsOf(liveNode);
+            live.clear();
+            live.addAll(stored);
+            return;
+        }
+        // The replacement disconnects the node's live edges (removeNode), so the edges of
+        // the stored state that the delta does not carry as changes are recorded first and
+        // re-established after the re-insertion: an unchanged edge of a renamed node is not
+        // in the delta, but it must survive the apply
+        List<TouchingEdge> touchingEdges = captureTouchingEdges(graph, liveNode);
+        graph.removeNode(liveNode, false);
+        JIPipeGraphNode node = deserializeStoredNode(storedTree, context, issues);
+        graph.insertNode(uuid, node, storedCompartmentOf(storedTree));
+        restoreAliasAndVisibility(graph, node, storedTree);
+        reconnectTouchingEdges(graph, touchingEdges, issues);
+    }
+
+    /**
+     * Removes the node that a removed change (forward Removed, inverse Added) drops: the
+     * detached instance is stored as the change's retained instance, so a later inverse
+     * apply can re-register it (the identity contract).
+     */
+    private static void applyNodeRemoved(JIPipeGraph graph, JIPipeGraphElementChange change, boolean forward,
+                                         JIPipeValidationReportContext context, JIPipeValidationReport issues) {
+        UUID uuid = UUID.fromString(change.getKey());
+        JIPipeGraphNode liveNode = graph.getNodeByUUID(uuid);
+        graph.removeNode(liveNode, false);
+        change.setRetainedInstance(liveNode);
+    }
+
+    /**
+     * Applies an edge change symmetrically in both directions: the record of the target
+     * state (after forward, before inverse) decides. A non-null record means the edge is
+     * present in the target state: the connection is established with the stored
+     * user-can-disconnect flag if it is not there yet, and the stored metadata is
+     * restored (so an edge whose only change is its flag or metadata is brought to the
+     * target state in place). A null record means the edge is absent in the target
+     * state: it is disconnected (a no-op if it is not there). The slots are resolved by
+     * name through the endpoint nodes' slot maps (the edgesFromJson precedent).
+     */
+    private static void applyEdge(JIPipeGraph graph, JIPipeGraphElementChange change, boolean forward,
+                                  JIPipeValidationReportContext context, JIPipeValidationReport issues) {
+        JsonNode record = forward ? change.getAfter() : change.getBefore();
+        String[] endpoints = parseEdgeKey(change.getKey());
+        JIPipeGraphNode sourceNode = graph.getNodeByUUID(UUID.fromString(endpoints[0]));
+        JIPipeGraphNode targetNode = graph.getNodeByUUID(UUID.fromString(endpoints[2]));
+        JIPipeDataSlot source = sourceNode.getOutputSlotMap().get(endpoints[1]);
+        JIPipeDataSlot target = targetNode.getInputSlotMap().get(endpoints[3]);
+        if (source == null || target == null) {
+            context.warning()
+                    .title("Unable to resolve the slots of edge '" + change.getKey() + "'. Skipping it.")
+                    .report(issues);
+            return;
+        }
+        if (record == null) {
+            graph.disconnect(source, target, false);
+            return;
+        }
+        if (!graph.getGraph().containsEdge(source, target)) {
+            graph.connect(source, target, record.get("user-can-disconnect").asBoolean());
+        }
+        restoreEdgeMetadata(graph, source, target, record, issues);
+    }
+
+    /**
+     * Restores the alias and the visibility set stored in a node tree: the alias from the
+     * {@code jipipe:alias-id} field (empty or absent = leave the generated one), the
+     * visibility set from the stamped {@link #VISIBLE_COMPARTMENTS_FIELD} field (absent =
+     * empty). The visibility set is always force-set (clear + addAll), so a re-inserted
+     * node whose lingering or regenerated set disagrees with the stored state is brought
+     * back to it.
+     */
+    private static void restoreAliasAndVisibility(JIPipeGraph graph, JIPipeGraphNode node, JsonNode storedTree) {
+        if (storedTree == null) {
+            return;
+        }
+        JsonNode alias = storedTree.get("jipipe:alias-id");
+        if (alias != null && alias.isTextual() && !alias.asText().isEmpty()) {
+            graph.setAliasIdOf(node, alias.asText());
+        }
+        Set<UUID> stored = readStampedVisibility(storedTree);
+        Set<UUID> live = graph.getVisibleCompartmentUUIDsOf(node);
+        live.clear();
+        live.addAll(stored);
+    }
+
+    /**
+     * One live edge that touches a replaced node, recorded for re-establishment: the
+     * identity key of the edge and its state-format record (so the re-apply goes through
+     * the same path as a delta edge).
+     */
+    private record TouchingEdge(String key, JsonNode record) {
+    }
+
+    /**
+     * Records the identity key and the state-format edge record of every live edge that
+     * touches the given node: the edges the node's replacement disconnects and that no
+     * delta change re-establishes.
+     */
+    private static List<TouchingEdge> captureTouchingEdges(JIPipeGraph graph, JIPipeGraphNode node) {
+        List<TouchingEdge> edges = new ArrayList<>();
+        for (Map.Entry<JIPipeDataSlot, JIPipeDataSlot> edge : graph.getSlotEdges()) {
+            JIPipeDataSlot source = edge.getKey();
+            JIPipeDataSlot target = edge.getValue();
+            if (source.getNode() != node && target.getNode() != node) {
+                continue;
+            }
+            String key = JIPipeGraphState.edgeKey(graph.getUUIDOf(source.getNode()), source.getName(),
+                    graph.getUUIDOf(target.getNode()), target.getName());
+            ObjectNode record = JsonUtils.getObjectMapper().createObjectNode();
+            record.put("user-can-disconnect", graph.canUserDisconnect(source, target));
+            record.set("metadata", JsonUtils.toJsonNode(graph.getGraph().getEdge(source, target)));
+            edges.add(new TouchingEdge(key, record));
+        }
+        return edges;
+    }
+
+    /**
+     * Re-establishes the recorded touching edges of a replaced node: each edge is applied
+     * as an Added edge change, so the same primitives (and events) fire as for a delta
+     * edge. An edge whose endpoint is not (or no longer) resolvable, or that the graph
+     * rejects, is skipped with a warning.
+     */
+    private static void reconnectTouchingEdges(JIPipeGraph graph, List<TouchingEdge> edges,
+                                               JIPipeValidationReport issues) {
+        for (TouchingEdge edge : edges) {
+            JIPipeGraphElementChange change = new JIPipeGraphElementChange(
+                    JIPipeGraphElementChange.Type.Added, JIPipeGraphElementChange.ElementKind.Edge,
+                    edge.key(), null, edge.record());
+            try {
+                applyEdge(graph, change, true, JIPipeValidationReportContext.UNSPECIFIED, issues);
+            } catch (RuntimeException e) {
+                JIPipeValidationReportContext.UNSPECIFIED.warning()
+                        .title("Unable to re-establish an edge of a replaced node: " + edge.key())
+                        .explanation(e.getMessage())
+                        .report(issues);
+            }
+        }
+    }
+
+    /**
+     * Deserializes a stored node tree, reporting and returning a fresh node for the issue:
+     * the tree never materializes a node on its own, the graph registration does.
+     */
+    private static JIPipeGraphNode deserializeStoredNode(JsonNode storedTree, JIPipeValidationReportContext context,
+                                                         JIPipeValidationReport issues) {
+        JIPipeGraphNode node = JIPipeGraphState.deserializeNode(storedTree, context, issues);
+        if (node == null) {
+            throw new IllegalStateException("the stored node JSON does not deserialize to a known node type: "
+                    + storedTree.path("jipipe:node-info-id").asText());
+        }
+        return node;
+    }
+
+    /**
+     * Restores the stored metadata of a connected edge (the ui-shape and control points):
+     * the readerForUpdating pattern of edgesFromJson.
+     */
+    private static void restoreEdgeMetadata(JIPipeGraph graph, JIPipeDataSlot source, JIPipeDataSlot target,
+                                            JsonNode record, JIPipeValidationReport issues) {
+        JsonNode metadata = record.get("metadata");
+        if (metadata == null || metadata.isMissingNode()) {
+            return;
+        }
+        try {
+            JsonUtils.getObjectMapper().readerForUpdating(graph.getGraph().getEdge(source, target))
+                    .readValue(metadata);
+        } catch (IOException e) {
+            JIPipeValidationReportContext.UNSPECIFIED.warning()
+                    .title("Unable to deserialize the metadata of edge '"
+                            + JIPipeGraphState.edgeKey(graph.getUUIDOf(source.getNode()), source.getName(),
+                            graph.getUUIDOf(target.getNode()), target.getName()) + "'")
+                    .explanation("Metadata does not contain critical information. You can ignore this message.")
+                    .report(issues);
+        }
+    }
+
+    /**
+     * True if one of the edge's endpoint node UUIDs is in the given set of removed node
+     * keys: the edge is then dropped by the endpoint's removal (which fires the same
+     * NodeDisconnected events) and is not applied by the edge pass.
+     */
+    private static boolean endpointIn(Set<String> nodeKeys, String edgeKey) {
+        String[] endpoints = parseEdgeKey(edgeKey);
+        return nodeKeys.contains(endpoints[0]) || nodeKeys.contains(endpoints[2]);
+    }
+
+    /**
+     * Parses an edge key into its four parts: the source node UUID string, the source slot
+     * name, the target node UUID string, and the target slot name. The key format is
+     * {@code <srcNodeUuid>|<srcSlot>-><tgtNodeUuid>|<tgtSlot>}; a malformed key fails.
+     */
+    private static String[] parseEdgeKey(String edgeKey) {
+        int arrow = edgeKey.indexOf("->");
+        int sourcePipe = edgeKey.indexOf('|');
+        int targetPipe = arrow >= 0 ? edgeKey.indexOf('|', arrow + 2) : -1;
+        if (arrow < 0 || sourcePipe < 0 || targetPipe < arrow + 1) {
+            throw new IllegalArgumentException("Malformed edge key: " + edgeKey);
+        }
+        return new String[]{
+                edgeKey.substring(0, sourcePipe),
+                edgeKey.substring(sourcePipe + 1, arrow),
+                edgeKey.substring(arrow + 2, targetPipe),
+                edgeKey.substring(targetPipe + 1)
+        };
+    }
+
+    /**
+     * Reads the stamped visibility set of a stored node tree: the
+     * {@link #VISIBLE_COMPARTMENTS_FIELD} array field (compartment UUID strings), or the
+     * empty set when the field is absent.
+     */
+    private static Set<UUID> readStampedVisibility(JsonNode storedTree) {
+        return foldVisibilitySet(storedTree);
+    }
+
+    /**
+     * The compartment UUID a stored node tree assigns to its node, or null for the default
+     * location (empty or missing field).
+     */
+    private static UUID storedCompartmentOf(JsonNode storedTree) {
+        if (storedTree == null) {
+            return null;
+        }
+        JsonNode compartment = storedTree.get(JIPipeGraphState.COMPARTMENT_FIELD);
+        if (compartment == null || !compartment.isTextual() || compartment.asText().isEmpty()) {
+            return null;
+        }
+        return UUID.fromString(compartment.asText());
+    }
+
+    /**
+     * True if two node trees are equal except for the given field.
+     */
+    private static boolean equalExceptField(JsonNode a, JsonNode b, String field) {
+        return withoutField(a, field).equals(withoutField(b, field));
+    }
+
+    /**
+     * Returns a copy of the node tree without the given field, or the tree itself if it does
+     * not carry the field.
+     */
+    private static JsonNode withoutField(JsonNode tree, String field) {
+        if (tree == null || !tree.has(field)) {
+            return tree;
+        }
+        ObjectNode copy = (ObjectNode) tree.deepCopy();
+        copy.remove(field);
+        return copy;
+    }
+
+    /**
+     * True if the project-graph delta changes the compartment of any of its nodes: a
+     * Changed node whose stored trees differ in the {@code jipipe:graph-compartment} field,
+     * or an Added node (the compartment the after-JSON or before-JSON assigns differs from
+     * no compartment in the live graph - conservatively, any Added node whose stored tree
+     * carries a non-default compartment).
+     */
+    private static boolean nodeCompartmentChanges(JIPipeGraphDelta delta) {
+        for (JIPipeGraphElementChange change : delta.getNodeChanges()) {
+            switch (change.getType()) {
+                case Changed:
+                    if (!Objects.equals(storedCompartmentOf(change.getBefore()), storedCompartmentOf(change.getAfter()))) {
+                        return true;
+                    }
+                    break;
+                case Added:
+                    JsonNode addedTree = change.getBefore() != null ? change.getBefore() : change.getAfter();
+                    if (storedCompartmentOf(addedTree) != null) {
+                        return true;
+                    }
+                    break;
+                case Removed:
+                    JsonNode removedTree = change.getAfter() != null ? change.getAfter() : change.getBefore();
+                    if (storedCompartmentOf(removedTree) != null) {
+                        return true;
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+        return false;
     }
 }
