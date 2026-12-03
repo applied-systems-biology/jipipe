@@ -64,6 +64,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.IntFunction;
 
 /**
  * The v2 progress tree panel - the Swing implementation of the approved design contract
@@ -941,6 +942,54 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
      * "Pipeline setup"/"Pipeline finished" phase rows) show their node and phase rows directly at
      * the top level with no "Pipeline run" grouping row.
      */
+    /**
+     * The pinned-row selection of the progress pinning zone (work item 1432): the RUNNING nodes
+     * that pass the same visibility rules the tree rows use (partitions are squashed away, a
+     * DEBUG-level node is hidden with its subtree while the debug toggle is off, R27), ordered
+     * newest activity first ({@code lastTsOf} descending; equal timestamps break by ascending
+     * node id, so concurrent iterations render deterministically). The run root never pins (its
+     * state is the footer's business), and an id whose state lookup returns null is dropped (the
+     * store dropped the node - the same staleness guard the active-node pick applies). Returns
+     * the ids UNCAPPED: the caller applies the display cap and derives the overflow count.
+     *
+     * @param runningIds   the incremental RUNNING set (already folded from the record deltas)
+     * @param stateOf      the node state per id, or null when the index dropped the node
+     * @param kindOf       the node kind per id
+     * @param levelOf      the node level per id
+     * @param lastTsOf     the node's last activity timestamp per id (0 when unknown)
+     * @param debugVisible whether the debug category toggle is on
+     * @param rootNodeId   the store's root node id (excluded from pinning)
+     * @return the eligible node ids, newest activity first, uncapped
+     */
+    static List<Integer> selectPinnedNodeIds(Set<Integer> runningIds,
+                                             IntFunction<JIPipeProgressNodeState> stateOf,
+                                             IntFunction<JIPipeProgressNodeKind> kindOf,
+                                             IntFunction<JIPipeLogLevel> levelOf,
+                                             IntFunction<Long> lastTsOf,
+                                             boolean debugVisible,
+                                             int rootNodeId) {
+        List<Integer> result = new ArrayList<>(runningIds.size());
+        for (Integer id : runningIds) {
+            if (id == rootNodeId) {
+                continue;
+            }
+            JIPipeProgressNodeState state = stateOf.apply(id);
+            if (state != JIPipeProgressNodeState.RUNNING) {
+                continue;
+            }
+            if (kindOf.apply(id) == JIPipeProgressNodeKind.PARTITION) {
+                continue;
+            }
+            if (!debugVisible && levelOf.apply(id) == JIPipeLogLevel.DEBUG) {
+                continue;
+            }
+            result.add(id);
+        }
+        result.sort(Comparator.comparingLong((Integer id) -> lastTsOf.apply(id)).reversed()
+                .thenComparing(id -> id));
+        return result;
+    }
+
     /**
      * The rebuild-stable identity of a row (fix round 1, R46): the shape of the former
      * tooltip-era row key derivation. Node rows key by node id, detail rows by node id + detail
