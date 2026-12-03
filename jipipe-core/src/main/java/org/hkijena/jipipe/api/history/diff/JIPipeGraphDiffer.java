@@ -197,6 +197,55 @@ public final class JIPipeGraphDiffer {
     }
 
     /**
+     * Validates a single-graph delta against a captured graph state. Delegates to the
+     * project-level {@link #validate(JIPipeProjectState, JIPipeProjectDelta, boolean)} with
+     * an empty compartment graph and an empty-compartment-graph state: the project
+     * validation's compartment-orphan and structural passes are no-ops when the compartment
+     * graph holds no elements, so the result is exactly the presence expectations and the
+     * edge-endpoint soundness of the single graph. This keeps the single-graph journal on
+     * the SAME validation code path as the project journal (no second validation engine).
+     *
+     * @param liveState the captured live graph state to validate against
+     * @param delta     the single-graph delta to validate
+     * @param forward   true to validate the forward application, false the inverse one
+     * @return null if the delta is applicable, otherwise the refusal reason
+     */
+    public static String validate(JIPipeGraphState liveState, JIPipeGraphDelta delta, boolean forward) {
+        return validate(
+                new JIPipeProjectState(liveState, emptyGraphState()),
+                new JIPipeProjectDelta(delta, emptyGraphDelta()),
+                forward);
+    }
+
+    /**
+     * Validates a chain of single-graph deltas against a captured graph state: the
+     * single-graph mirror of {@link #validateChain(JIPipeProjectState, List)}, each step
+     * lifted to the project level with an empty compartment graph (same rationale as
+     * {@link #validate(JIPipeGraphState, JIPipeGraphDelta, boolean)}).
+     *
+     * @param liveState the captured live graph state to validate against
+     * @param chain     the single-graph steps to fold in order
+     * @return null if the whole chain is applicable, otherwise the refusal reason of the
+     * first failing step
+     */
+    public static String validateChain(JIPipeGraphState liveState, List<JIPipeGraphDelta> chain, boolean forward) {
+        JIPipeProjectState lifted = new JIPipeProjectState(liveState, emptyGraphState());
+        List<ChainStep> liftedSteps = new ArrayList<>(chain.size());
+        for (JIPipeGraphDelta step : chain) {
+            liftedSteps.add(new ChainStep(new JIPipeProjectDelta(step, emptyGraphDelta()), forward));
+        }
+        return validateChain(lifted, liftedSteps);
+    }
+
+    private static JIPipeGraphState emptyGraphState() {
+        return new JIPipeGraphState(new LinkedHashMap<>(), new LinkedHashMap<>(), new LinkedHashMap<>());
+    }
+
+    private static JIPipeGraphDelta emptyGraphDelta() {
+        return new JIPipeGraphDelta(new ArrayList<>(), new ArrayList<>());
+    }
+
+    /**
      * Validates a chain of deltas against a captured project state: folds the steps in
      * order, each validated against the state the previous step folded to, and returns the
      * first violation (the first failing step wins).

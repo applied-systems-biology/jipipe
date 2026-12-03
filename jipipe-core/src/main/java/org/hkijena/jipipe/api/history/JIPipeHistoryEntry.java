@@ -44,10 +44,12 @@ import java.util.UUID;
 public class JIPipeHistoryEntry implements JIPipeHistoryJournalSnapshot {
 
     /**
-     * The journal this entry belongs to, the target of {@link #restore()}. Package-private:
-     * entries are created by the journal.
+     * The journal an entry is created for: both history journals (the project journal and the
+     * dedicated graph journal) create entries, so the field type is the shared
+     * {@link JIPipeHistoryJournal} interface. The target of {@link #restore()} is resolved
+     * through it. Package-private: entries are created by the journals.
      */
-    final JIPipeProjectHistoryJournal journal;
+    final JIPipeHistoryJournal journal;
 
     private final String id;
     private final LocalDateTime creationTime;
@@ -71,7 +73,7 @@ public class JIPipeHistoryEntry implements JIPipeHistoryJournalSnapshot {
      * @param primaryContext the editing context the entry was opened in. can be null for
      *                       unattributed entries (for example agent mutations).
      */
-    JIPipeHistoryEntry(JIPipeProjectHistoryJournal journal, LocalDateTime creationTime, String name,
+    JIPipeHistoryEntry(JIPipeHistoryJournal journal, LocalDateTime creationTime, String name,
                        String description, Icon icon, UUID primaryContext) {
         this.journal = journal;
         this.id = UUID.randomUUID().toString();
