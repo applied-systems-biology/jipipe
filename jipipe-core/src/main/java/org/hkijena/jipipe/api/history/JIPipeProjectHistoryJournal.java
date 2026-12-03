@@ -16,7 +16,6 @@ package org.hkijena.jipipe.api.history;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.history.diff.JIPipeGraphDiffer;
 import org.hkijena.jipipe.api.history.diff.JIPipeGraphElementChange;
-import org.hkijena.jipipe.api.history.diff.JIPipeGraphElementChange;
 import org.hkijena.jipipe.api.history.diff.JIPipeGraphState;
 import org.hkijena.jipipe.api.history.diff.JIPipeProjectDelta;
 import org.hkijena.jipipe.api.history.diff.JIPipeProjectState;
@@ -210,8 +209,10 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
         }
         refusalReason = null;
         closePending();
-        List<JIPipeHistoryEntry> sourceStack = stackOf(isUndo ? undoStacks : redoStacks, context);
-        if (sourceStack.isEmpty()) {
+        // Peek with a null-safe get (no creation): a context without a stack is a refusal,
+        // and this read path must not materialize an empty junk stack for it
+        List<JIPipeHistoryEntry> sourceStack = (isUndo ? undoStacks : redoStacks).get(context);
+        if (sourceStack == null || sourceStack.isEmpty()) {
             refusalReason = isUndo ? "no changes to undo in this context"
                     : "no changes to redo in this context";
             return false;

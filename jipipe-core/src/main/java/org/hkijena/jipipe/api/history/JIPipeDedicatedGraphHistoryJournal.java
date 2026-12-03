@@ -67,6 +67,17 @@ import java.util.UUID;
  * standalone-graph editor passes a compartment context (for example the owning compartment's
  * UUID), which does not apply to a project-less graph, and the journal's entries are
  * unattributed by construction (their {@code getCompartment()} is always null).
+ * <p>
+ * <b>Project-less contract.</b> This journal is valid for a STANDALONE graph (a graph whose
+ * {@code getProject()} is null): every node's serialized {@code jipipe:graph-compartment}
+ * field is empty, so the lifted validation (empty compartment graph) never over-refuses. If
+ * it is constructed on a graph that BELONGS TO A PROJECT (for example the render command's
+ * canvas), the lifted validation over-refuses (a fail-safe refusal): a project node inside a
+ * compartment serializes a non-empty {@code jipipe:graph-compartment}, which the structural
+ * check rejects against the journal's empty lifted compartment graph. The live construction
+ * sites are the pipeline editor's no-project fallback and the render path (which exposes no
+ * undo), so the over-refusal is never reachable in practice; a project-backed graph should
+ * use {@link JIPipeProjectHistoryJournal} instead.
  */
 public class JIPipeDedicatedGraphHistoryJournal implements JIPipeHistoryJournal {
 

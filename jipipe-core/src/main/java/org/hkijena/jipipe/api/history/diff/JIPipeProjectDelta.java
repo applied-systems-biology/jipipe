@@ -99,13 +99,16 @@ public class JIPipeProjectDelta {
      * Restores a project delta from the pinned JSON envelope (see the class
      * Javadoc). An unknown {@code format} identifier or {@code version}
      * refuses with an {@link IllegalArgumentException} naming the offending
-     * value.
+     * value, and a missing {@code graph} or {@code compartment-graph}
+     * section refuses with an {@link IllegalArgumentException} naming the
+     * missing section.
      *
      * @param json the envelope
      * @return the restored project delta
      * @throws IllegalArgumentException if the {@code format} or {@code version}
      * field does not match {@link JIPipeGraphDelta#FORMAT_ID} /
-     * {@link JIPipeGraphDelta#FORMAT_VERSION}
+     * {@link JIPipeGraphDelta#FORMAT_VERSION}, or if the {@code graph} or
+     * {@code compartment-graph} section is missing
      */
     public static JIPipeProjectDelta fromJson(JsonNode json) {
         String format = json.get("format").asText();
@@ -116,8 +119,16 @@ public class JIPipeProjectDelta {
         if (version != JIPipeGraphDelta.FORMAT_VERSION) {
             throw new IllegalArgumentException("Unknown delta envelope version " + version + " (expected " + JIPipeGraphDelta.FORMAT_VERSION + ")");
         }
+        JsonNode graph = json.get("graph");
+        if (graph == null || graph.isMissingNode()) {
+            throw new IllegalArgumentException("The delta envelope is missing the 'graph' section");
+        }
+        JsonNode compartmentGraph = json.get("compartment-graph");
+        if (compartmentGraph == null || compartmentGraph.isMissingNode()) {
+            throw new IllegalArgumentException("The delta envelope is missing the 'compartment-graph' section");
+        }
         return new JIPipeProjectDelta(
-                JIPipeGraphDelta.fromJson(json.get("graph")),
-                JIPipeGraphDelta.fromJson(json.get("compartment-graph")));
+                JIPipeGraphDelta.fromJson(graph),
+                JIPipeGraphDelta.fromJson(compartmentGraph));
     }
 }

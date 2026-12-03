@@ -201,9 +201,18 @@ public final class JIPipeGraphDiffer {
      * project-level {@link #validate(JIPipeProjectState, JIPipeProjectDelta, boolean)} with
      * an empty compartment graph and an empty-compartment-graph state: the project
      * validation's compartment-orphan and structural passes are no-ops when the compartment
-     * graph holds no elements, so the result is exactly the presence expectations and the
-     * edge-endpoint soundness of the single graph. This keeps the single-graph journal on
-     * the SAME validation code path as the project journal (no second validation engine).
+     * graph holds no elements AND every node's serialized {@code jipipe:graph-compartment}
+     * is empty (the standalone-graph case), so the result is exactly the presence
+     * expectations and the edge-endpoint soundness of the single graph. This keeps the
+     * single-graph journal on the SAME validation code path as the project journal (no
+     * second validation engine).
+     * <p>
+     * <b>Project-less contract.</b> If the graph state was captured from a graph that
+     * BELONGS TO A PROJECT, its nodes carry a non-empty {@code jipipe:graph-compartment}
+     * pointing at a compartment the empty lifted compartment graph does not hold, so the
+     * structural check REFUSES (fail-safe over-refusal). This overload is therefore valid
+     * only for standalone graphs (the dedicated journal's construction sites); a
+     * project-backed graph must be validated through the project-level entry point.
      *
      * @param liveState the captured live graph state to validate against
      * @param delta     the single-graph delta to validate
@@ -220,8 +229,10 @@ public final class JIPipeGraphDiffer {
     /**
      * Validates a chain of single-graph deltas against a captured graph state: the
      * single-graph mirror of {@link #validateChain(JIPipeProjectState, List)}, each step
-     * lifted to the project level with an empty compartment graph (same rationale as
-     * {@link #validate(JIPipeGraphState, JIPipeGraphDelta, boolean)}).
+     * lifted to the project level with an empty compartment graph (same rationale and same
+     * project-less contract as {@link #validate(JIPipeGraphState, JIPipeGraphDelta,
+     * boolean)}: valid only for standalone graphs; a project-backed graph state over-refuses
+     * fail-safe against the empty lifted compartment graph).
      *
      * @param liveState the captured live graph state to validate against
      * @param chain     the single-graph steps to fold in order
@@ -817,13 +828,16 @@ public final class JIPipeGraphDiffer {
      * Applies an edge change symmetrically in both directions: the record of the target
      * state (after forward, before inverse) decides. A non-null record means the edge is
      * present in the target state: the connection is established with the stored
-     * user-can-disconnect flag if it is not there yet (the flag is applied only when the
-     * connection is created; an edge that already exists keeps its live flag, and a flag-only
-     * change cannot arise in the first place, because the flag is not part of the serialized
-     * edge metadata the diff compares), and the stored metadata is restored in place (so an
-     * edge whose only change is its metadata is brought to the target state). A null record
-     * means the edge is absent in the target state: it is disconnected (a no-op if it is not
-     * there). The slots are resolved by name through the endpoint nodes' slot maps (the
+     * user-can-disconnect flag if it is not there yet, and the stored metadata is restored
+     * in place (so an edge whose only change is its metadata is brought to the target
+     * state). The stored flag applies ONLY when {@code connect} creates the edge: an edge
+     * that already exists keeps its live flag. The edge record DOES carry
+     * user-can-disconnect and {@code diffRecords} deep-compares it, so a flag-only
+     * {@code Changed} edge is a real delta; it is applied as the metadata-only in-place
+     * update above and the live flag is deliberately preserved (an accepted wave-A parity
+     * limitation: the flag is not force-set on an existing edge). A null record means the
+     * edge is absent in the target state: it is disconnected (a no-op if it is not there).
+     * The slots are resolved by name through the endpoint nodes' slot maps (the
      * edgesFromJson precedent).
      */
     private static void applyEdge(JIPipeGraph graph, JIPipeGraphElementChange change, boolean forward,

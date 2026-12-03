@@ -26,14 +26,15 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * One entry of the state-diff project history journal: the identity of the action that opened
- * it (id, creation time, name, description, icon, primary editing context), the delta between
- * the state captured at open and the state captured when the entry closed, and the lifecycle
- * flags. The entry is created when {@link JIPipeProjectHistoryJournal#snapshot} is called, is
- * visible in {@link JIPipeProjectHistoryJournal#getSnapshots()} from that moment on
- * ({@link #isPending()} until the next journal interaction closes it), and then holds the
- * delta. A delta that is empty at close discards the entry entirely: no-op mutations write
- * nothing.
+ * One entry of the state-diff history journals (shared by the project journal and the
+ * dedicated graph journal): the identity of the action that opened it (id, creation time,
+ * name, description, icon, primary editing context), the delta between the state captured at
+ * open and the state captured when the entry closed, and the lifecycle flags. The entry is
+ * created when a journal's {@code snapshot} is called ({@link
+ * JIPipeProjectHistoryJournal#snapshot} for the project journal), is visible in that journal's
+ * {@code getSnapshots()} from that moment on ({@link #isPending()} until the next journal
+ * interaction closes it), and then holds the delta. A delta that is empty at close discards
+ * the entry entirely: no-op mutations write nothing.
  * <p>
  * An entry belongs to the undo stacks of all of its member contexts (the primary context plus,
  * for attributed entries, every compartment the delta touches): one entry object, several
