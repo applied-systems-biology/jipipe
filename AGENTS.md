@@ -169,8 +169,9 @@ rank first on an empty query.
 
 ### Current Test Infrastructure
 
-Only the [`contrib/jipipe-ro-crate-java-2.1.0`](contrib/jipipe-ro-crate-java-2.1.0/pom.xml) module has JUnit 5 tests
-configured.
+[`jipipe-core`](jipipe-core/pom.xml) and
+[`contrib/jipipe-ro-crate-java-2.1.0`](contrib/jipipe-ro-crate-java-2.1.0/pom.xml) have JUnit 5 tests
+configured; CI compiles and runs them during the package stage.
 
 ```bash
 # Run all available tests
@@ -208,6 +209,31 @@ interaction tests" rule - the user verifies the Swing UI by eye in the app:
 - **Heuristic:** if deleting the test would not make it harder to catch a
   regression the user actually cares about, do not write it. When in doubt,
   skip the test.
+
+### UI Tests Never Gate CI (IMPORTANT; ruling 2026-12-03)
+
+**CI is unreliable for UI, so UI is never permanently tested there.** The
+user verifies the running app by eye; automated UI verification is at most a
+temporary development tool.
+
+- **No permanent UI or AWT-machinery tests.** A test that asserts painted
+  output, component structure, or layout results, or that couples to the
+  AWT/Swing rendering, layout-pass, peer, or event-dispatch machinery must
+  not become part of the permanent suite. Headless does not make these
+  reliable: a peerless container's `validate()` is a no-op, font metrics and
+  timing differ between machines, and faithfully simulating a real frame
+  needs a real frame. This extends "Swing UI structure: no tests" above to
+  layout-dependent and AWT-machinery tests generally.
+- **Temporary instead.** When a UI defect needs mechanical verification,
+  verify it with a temporary harness (replay of real data against the real
+  components on a display), use it to prove the fix, and delete it before
+  merge - keeping at most the pure-logic assertions that stay meaningful
+  headless (model state, counters, constraints, serialized forms).
+- **Verify before you push (incident 2026-12-03).** A test change counts as
+  verified only when the full test tree compiles and the affected tests ran:
+  check the command's exit code or the surefire summary, never grepped
+  `mvn -q` output (quiet mode prints neither a success line nor the failure
+  banner, so a compile error looks like silence).
 
 ### Plugin-Aware Registry Tests: Presence, Not Exact Counts (IMPORTANT)
 
