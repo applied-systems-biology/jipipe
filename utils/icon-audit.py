@@ -632,11 +632,15 @@ def build_report(files_scanned, icon_refs, jbutton_sites, top):
                 elif ctx:
                     suffix = "  label: " + ctx
                 out.append(f"    [JButton {kind}] {rel}:{line}  {method}{suffix}")
-            r = entry["ref"]
-            if r is not None:
-                method, ctx = r[4], r[5]
-                suffix = "  label: " + ctx if ctx else ""
-                out.append(f"    {rel}:{line}  {method}{suffix}")
+            else:
+                # Precedence guard (docstring promise): a static ref that shares
+                # the line with a JButton entry is the same site, and the JButton
+                # entry already printed it, so the static ref is suppressed here.
+                r = entry["ref"]
+                if r is not None:
+                    method, ctx = r[4], r[5]
+                    suffix = "  label: " + ctx if ctx else ""
+                    out.append(f"    {rel}:{line}  {method}{suffix}")
     out.append("")
     return "\n".join(out)
 

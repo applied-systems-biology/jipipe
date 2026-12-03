@@ -55,8 +55,8 @@ class JIPipeDesktopToolBarSolverTest {
         List<DegradableGroup> list = new ArrayList<>(List.of(
                 new DegradableGroup(Tier.PRIMARY, 0, 300, 110, false),
                 new DegradableGroup(Tier.PRIMARY, 1, 300, 110, false)));
-        // 611 painted, 390 available: one collapse to 399 painted still overflows, so the
-        // second collapses (209 painted) before any drawer
+        // 589 painted (600 measured), 390 available: one collapse to 399 painted still
+        // overflows, so the second collapses (209 painted) before any drawer
         assertArrayEquals(new GroupState[]{GroupState.COLLAPSED_MENU, GroupState.COLLAPSED_MENU},
                 solve(390, list));
     }
@@ -88,7 +88,8 @@ class JIPipeDesktopToolBarSolverTest {
         List<DegradableGroup> list = new ArrayList<>(List.of(
                 new DegradableGroup(Tier.PRIMARY, 0, 300, 110, false),
                 new DegradableGroup(Tier.TERTIARY, 0, 300, 110, false)));
-        // 600 needed, 300 available: TERTIARY collapses to 110 (410 still too wide), then drawers; PRIMARY must not hit the drawer first
+        // 589 painted (600 measured), 300 available: TERTIARY collapses to 110 (399
+        // painted, still too wide), then drawers; PRIMARY must not hit the drawer first
         assertArrayEquals(new GroupState[]{GroupState.COLLAPSED_MENU, GroupState.DRAWER},
                 solve(300, list));
     }
@@ -145,8 +146,9 @@ class JIPipeDesktopToolBarSolverTest {
         List<DegradableGroup> list = List.of(
                 new DegradableGroup(Tier.PRIMARY, 0, 300, 110, true),
                 new DegradableGroup(Tier.ANCHOR, 1, 300, 110, false));
-        // 410 needed, 350 available: the anchor can never degrade, so the menu-only group
-        // is the only victim and goes to the drawer (300 + 24 chevron = 324 <= 350)
+        // 410 measured, 350 available: the anchor can never degrade, so the menu-only
+        // group is the only victim and goes to the drawer (the drawer-state row paints
+        // 300 + 24 chevron - 11 = 313 <= 350)
         assertArrayEquals(new GroupState[]{GroupState.DRAWER, GroupState.EXPANDED},
                 solve(350, list));
     }
@@ -167,8 +169,8 @@ class JIPipeDesktopToolBarSolverTest {
                 new DegradableGroup(Tier.PRIMARY, 0, 300, 110, true),
                 new DegradableGroup(Tier.PRIMARY, 1, 300, 110, false));
         // The menu-only group counts at its collapsed width (110) in the budget: the
-        // normal group collapses (collapse beats drawer within a tier) and 110 + 110
-        // fits exactly at 220
+        // normal group collapses (collapse beats drawer within a tier), leaving the
+        // row to paint 110 + 110 - 11 = 209, which fits at 220
         assertArrayEquals(new GroupState[]{GroupState.COLLAPSED_MENU, GroupState.COLLAPSED_MENU},
                 solve(220, list));
     }
