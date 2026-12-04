@@ -85,6 +85,11 @@ public class AutomationOperationsSchemaTest {
             "rename_compartment",
             "graph.remove_compartment",
             "graph.disconnect_compartment",
+            // History operations
+            "undo",
+            "redo",
+            "list_history",
+            "diff_history",
             // Canvas-space operations
             "expand_canvas",
             "crop_canvas",

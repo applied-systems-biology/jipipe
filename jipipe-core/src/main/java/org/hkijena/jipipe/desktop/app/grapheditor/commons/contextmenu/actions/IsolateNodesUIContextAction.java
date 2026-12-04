@@ -15,7 +15,6 @@ package org.hkijena.jipipe.desktop.app.grapheditor.commons.contextmenu.actions;
 
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.data.JIPipeDataSlot;
-import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.shortcuts.JIPipeShortcutActions;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphCanvasUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.contextmenu.NodeUIContextAction;
@@ -25,8 +24,6 @@ import javax.swing.*;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
-import java.util.stream.Collectors;
 
 public class IsolateNodesUIContextAction implements NodeUIContextAction {
 
@@ -44,9 +41,10 @@ public class IsolateNodesUIContextAction implements NodeUIContextAction {
     @Override
     public void runNodes(JIPipeDesktopGraphCanvasUI canvasUI, Set<JIPipeDesktopGraphNodeUI> selection) {
         if (canvasUI.getHistoryJournal() != null) {
-            Set<JIPipeGraphNode> nodes = selection.stream().map(JIPipeDesktopGraphNodeUI::getNode).collect(Collectors.toSet());
-            UUID compartment = nodes.stream().map(JIPipeGraphNode::getUUIDInParentGraph).findFirst().orElse(null);
-            canvasUI.getHistoryJournal().snapshot("Isolate nodes", "Isolated nodes", compartment, JIPipe.RESOURCES.getIcon16("actions/network-disconnect.png"));
+            // The journal context is the canvas's editing context (the displayed compartment,
+            // or the containing editor's context when the canvas has none): a node's own UUID
+            // would attribute the entry to a bogus per-node stack
+            canvasUI.getHistoryJournal().snapshot("Isolate nodes", "Isolated nodes", canvasUI.journalContext(canvasUI.getCompartmentUUID()), JIPipe.RESOURCES.getIcon16("actions/network-disconnect.png"));
         }
         Set<JIPipeDataSlot> slots = new HashSet<>();
         for (JIPipeDesktopGraphNodeUI ui : selection) {

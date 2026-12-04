@@ -128,6 +128,15 @@ public class AutomationPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         getService().getAutomation().getPermissionService()
                 .setDefaultState("graph.disconnect_compartment", AutomationPermissionState.Ask);
 
+        // History operations (the project history journal's undo/redo, the same
+        // inverse/forward delta semantics the editor's Ctrl+Z / Ctrl+Shift+Z use, and
+        // the read-only list/diff access so an agent can compare its own history before
+        // deciding to undo)
+        registerAutomationOperation("undo", new HistoryOperations.Undo());
+        registerAutomationOperation("redo", new HistoryOperations.Redo());
+        registerAutomationOperation("list_history", new HistoryOperations.ListHistory());
+        registerAutomationOperation("diff_history", new HistoryOperations.DiffHistory());
+
         // Canvas-space operations (the placement protocol's canvas space)
         registerAutomationOperation("expand_canvas", new CanvasOperations.ExpandCanvas());
         registerAutomationOperation("crop_canvas", new CanvasOperations.CropCanvas());

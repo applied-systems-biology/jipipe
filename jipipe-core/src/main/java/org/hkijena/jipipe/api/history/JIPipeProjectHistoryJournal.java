@@ -68,6 +68,26 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
      */
     public static final UUID COMPARTMENTS_CONTEXT = UUID.fromString("5f1e8c6a-3b7d-4e92-a1c4-8d2b6f0a9e37");
 
+    /**
+     * Session-scope sentinel context for entries attributed to the project overview (metadata)
+     * surface. The literal UUID is fixed: the journal is in-memory and this constant is
+     * persisted nowhere, so the value only needs to be stable within a session and distinct
+     * from every real compartment UUID. The delta model has no metadata section, so no entry
+     * is ever produced for this context (it resolves to empty stacks); it exists so the
+     * editor's context selectors and the agent's undo/redo operations can name it.
+     */
+    public static final UUID PROJECT_OVERVIEW_CONTEXT = UUID.fromString("54d11e06-aa38-4ac7-8cc1-14a8ce05bfb1");
+
+    /**
+     * Session-scope sentinel context for entries attributed to the project settings surface.
+     * The literal UUID is fixed: the journal is in-memory and this constant is persisted
+     * nowhere, so the value only needs to be stable within a session and distinct from every
+     * real compartment UUID. The delta model has no metadata section, so no entry is ever
+     * produced for this context (it resolves to empty stacks); it exists so the editor's
+     * context selectors and the agent's undo/redo operations can name it.
+     */
+    public static final UUID PROJECT_SETTINGS_CONTEXT = UUID.fromString("1aa808ec-dc2c-4dd3-9019-a2a474ed82a0");
+
     private final HistoryChangedEventEmitter historyChangedEventEmitter = new HistoryChangedEventEmitter();
     private final JIPipeProject project;
     private final JIPipeHistoryJournalApplicationSettings settings;
@@ -80,6 +100,7 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
     private boolean applying = false;
     private String refusalReason;
     private JIPipeHistoryJournalSnapshot currentSnapshot;
+    private Runnable flushHook;
 
     public JIPipeProjectHistoryJournal(JIPipeProject project) {
         this.project = project;
@@ -88,6 +109,20 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
 
     public JIPipeProject getProject() {
         return project;
+    }
+
+    /**
+     * Sets the flush hook, invoked at the TOP of the journal's funnel points (undo, redo,
+     * go-to, and snapshot) before any of their work. The hook is the parameter-burst
+     * coalescer's {@code flushAll()}, wired by the owning project (it owns both the journal
+     * and the coalescer): it records any open parameter burst as a closed entry before the
+     * operation proceeds, so an undo right after typing undoes the typing, not an older entry.
+     * Passing null clears the hook. Internal, set by the owning project.
+     *
+     * @param flushHook the flush hook, or null to clear it
+     */
+    public void setFlushHook(Runnable flushHook) {
+        this.flushHook = flushHook;
     }
 
     /**
@@ -106,6 +141,7 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
      */
     @Override
     public void snapshot(String name, String description, UUID compartment, Icon icon) {
+        invokeFlushHook();
         if (applying) {
             return;
         }
@@ -203,6 +239,7 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
      * @return if the attempt succeeded
      */
     private boolean moveNewestEntry(UUID context, boolean isUndo) {
+        invokeFlushHook();
         if (context == null) {
             refusalReason = "no editing context given";
             return false;
@@ -334,6 +371,7 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
      */
     @Override
     public boolean goToSnapshot(JIPipeHistoryJournalSnapshot snapshot, UUID context) {
+        invokeFlushHook();
         refusalReason = null;
         if (!(snapshot instanceof JIPipeHistoryEntry) || ((JIPipeHistoryEntry) snapshot).journal != this) {
             return refuse("the entry does not belong to this journal");
@@ -440,35 +478,27 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
      * @return if the restore succeeded
      */
     private boolean attributedRestore(JIPipeHistoryEntry target, UUID actingContext) {
-        List<JIPipeHistoryEntry> undoStack = stackOf(undoStacks, actingContext);
-        List<JIPipeHistoryEntry> redoStack = stackOf(redoStacks, actingContext);
-        boolean undoDirection = undoStack.contains(target);
-        boolean redoDirection = !undoDirection && redoStack.contains(target);
-        if (!undoDirection && !redoDirection) {
+        RestoreWalk walk = buildRestoreWalk(target, actingContext);
+        if (walk.isEmpty()) {
             // Empty chain: the target has no walked entries in this context (it was already
             // restored to and discarded for this context). Succeeds without recording anything.
             currentSnapshot = target;
             historyChangedEventEmitter.emit(new HistoryChangedEvent(this));
             return true;
         }
-        List<JIPipeHistoryEntry> sourceStack = undoDirection ? undoStack : redoStack;
-        int targetIndex = sourceStack.indexOf(target);
-        boolean forward = redoDirection;
-        List<JIPipeHistoryEntry> chain = new ArrayList<>();
-        List<JIPipeGraphDiffer.ChainStep> steps = new ArrayList<>();
-        for (int i = sourceStack.size() - 1; i >= targetIndex; i--) {
-            JIPipeHistoryEntry entry = sourceStack.get(i);
-            chain.add(entry);
-            steps.add(new JIPipeGraphDiffer.ChainStep(entry.getDelta(), forward));
-        }
+        boolean undoDirection = !walk.forward();
+        // The acting context's stacks (created if needed): the walked entries are moved between
+        // them and removed from them below.
+        List<JIPipeHistoryEntry> undoStack = stackOf(undoStacks, actingContext);
+        List<JIPipeHistoryEntry> redoStack = stackOf(redoStacks, actingContext);
         JIPipeProjectState preRestoreCapture = JIPipeProjectState.capture(project);
-        String validation = JIPipeGraphDiffer.validateChain(preRestoreCapture, steps);
+        String validation = JIPipeGraphDiffer.validateChain(preRestoreCapture, walk.steps());
         if (validation != null) {
             refusalReason = validation;
             return false;
         }
         JIPipeProjectState foldedTargetState = preRestoreCapture;
-        for (JIPipeGraphDiffer.ChainStep step : steps) {
+        for (JIPipeGraphDiffer.ChainStep step : walk.steps()) {
             foldedTargetState = JIPipeGraphDiffer.fold(foldedTargetState, step.delta, step.forward);
         }
         // The restore delta is the jump's inverse (before = the restored state, after = the
@@ -514,7 +544,7 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
             boolean previousApplying = applying;
             applying = true;
             try {
-                for (JIPipeGraphDiffer.ChainStep step : steps) {
+                for (JIPipeGraphDiffer.ChainStep step : walk.steps()) {
                     JIPipeGraphDiffer.applyToProject(project, step.delta, step.forward);
                 }
             } finally {
@@ -529,7 +559,7 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
         // their undone flag indicates; an entry with no remaining member stack leaves the
         // journal. The target's content stays reachable through the restore toggle and the
         // older entries (the documented "state, not per-entry granularity" trade-off).
-        for (JIPipeHistoryEntry entry : chain) {
+        for (JIPipeHistoryEntry entry : walk.chain()) {
             entry.setUndone(undoDirection);
             undoStack.remove(entry);
             redoStack.remove(entry);
@@ -612,6 +642,285 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
     @Override
     public boolean isApplying() {
         return applying;
+    }
+
+    /**
+     * Runs the flush hook if one is set (a no-op otherwise). Invoked at the TOP of the journal's
+     * funnel points (undo, redo, go-to, and snapshot) so the parameter-burst coalescer records
+     * any open burst before the operation proceeds. The hook's own journal work is recorded
+     * through {@link #recordDelta}, which does NOT invoke the flush hook, so there is no
+     * recursion.
+     */
+    private void invokeFlushHook() {
+        if (flushHook != null) {
+            flushHook.run();
+        }
+    }
+
+    /**
+     * Records a precomputed delta as a closed entry, the recording API of the parameter-burst
+     * coalescer (wave C2). Validates the delta against a fresh capture of the live state with
+     * the SAME validator as undo/redo ({@link JIPipeGraphDiffer#validate} over the inverse: the
+     * delta's after-state must be the live state, so an undo inverts it). On refusal or an empty
+     * delta it returns null and changes nothing (a burst whose node vanished mid-burst dies
+     * silently; the removing entry's before-state already contains the parameter changes). When
+     * journaling is disabled (max-entries 0) the call is ignored entirely, mirroring
+     * {@link #snapshot}. On success it closes any open pending entry (WITHOUT invoking the flush
+     * hook, so there is no recursion), computes the members uniformly via
+     * {@link #computeMembers} using the folded before/after states (cross-listing for free),
+     * registers with per-stack retention, and fires a {@link HistoryChangedEvent}. The entry is
+     * never pending: it is created closed, carrying the delta and its members, and is appended
+     * to the undo stacks of all of its members.
+     *
+     * @param delta          the precomputed delta to record (the before-state to the after-state)
+     * @param name           the display name of the entry
+     * @param description    the description of the entry
+     * @param icon           the icon of the entry. can be null.
+     * @param primaryContext the editing context the entry is attributed to. can be null for
+     *                       unattributed entries (members {null}).
+     * @return the closed entry, or null if journaling is disabled (max-entries 0), the delta is
+     * empty, or its validation refused
+     */
+    public JIPipeHistoryEntry recordDelta(JIPipeProjectDelta delta, String name, String description,
+                                          Icon icon, UUID primaryContext) {
+        // Journaling disabled (max-entries 0): the call is ignored entirely (mirrors snapshot),
+        // so no unbounded entry growth happens while the history is off.
+        if (settings.getMaxEntries() == 0) {
+            return null;
+        }
+        if (delta == null || delta.isEmpty()) {
+            return null;
+        }
+        // Validate the inverse (forward = false): the delta's after-state must be the live
+        // state, so an undo can invert it. Same validator as undo/redo. On refusal the burst
+        // dies silently: null is returned and NO journal state changes (no entry, no stack, no
+        // graph, and no refusal reason: the pending close is skipped, so nothing is folded, and
+        // the reason would otherwise leak as a stale refusal from a pure recording call).
+        JIPipeProjectState liveState = JIPipeProjectState.capture(project);
+        if (JIPipeGraphDiffer.validate(liveState, delta, false) != null) {
+            return null;
+        }
+        // Close any open pending entry WITHOUT invoking the flush hook (no recursion). This
+        // must happen before the new entry is added so the pending entry's after-state does
+        // not fold into the recorded delta.
+        closePending();
+        // The folded before/after states for the member computation: the delta's after-state
+        // is the live state, so fold the delta inverse over it to recover the before-state.
+        JIPipeProjectState afterState = liveState;
+        JIPipeProjectState beforeState = JIPipeGraphDiffer.fold(liveState, delta, false);
+        JIPipeHistoryEntry entry = new JIPipeHistoryEntry(this, LocalDateTime.now(), name, description, icon, primaryContext);
+        Set<UUID> members = computeMembers(delta, primaryContext, beforeState, afterState);
+        entry.close(delta, members, null);
+        entries.add(entry);
+        registerEntryOnStacks(entry, members, undoStacks);
+        historyChangedEventEmitter.emit(new HistoryChangedEvent(this));
+        return entry;
+    }
+
+    /**
+     * Gets the newest entry of the given editing context's UNDO stack without mutating anything
+     * (a pure peek): the entry an undo in this context would take. Null when the context has no
+     * undo stack or it is empty, and null for a null context (a null context never has a stack).
+     * The peek never closes a pending entry and never moves an entry, so it is safe to call from
+     * the editor's warning gate before dispatching an undo.
+     *
+     * @param context the editing context
+     * @return the newest undo-side entry, or null if there is none
+     */
+    public JIPipeHistoryEntry getNextUndoEntry(UUID context) {
+        if (context == null) {
+            return null;
+        }
+        List<JIPipeHistoryEntry> stack = undoStacks.get(context);
+        if (stack == null || stack.isEmpty()) {
+            return null;
+        }
+        return stack.get(stack.size() - 1);
+    }
+
+    /**
+     * Gets the newest entry of the given editing context's REDO stack without mutating anything
+     * (a pure peek): the entry a redo in this context would take. Null when the context has no
+     * redo stack or it is empty, and null for a null context (a null context never has a stack).
+     * The peek never closes a pending entry and never moves an entry, so it is safe to call from
+     * the editor's warning gate before dispatching a redo.
+     *
+     * @param context the editing context
+     * @return the newest redo-side entry, or null if there is none
+     */
+    public JIPipeHistoryEntry getNextRedoEntry(UUID context) {
+        if (context == null) {
+            return null;
+        }
+        List<JIPipeHistoryEntry> stack = redoStacks.get(context);
+        if (stack == null || stack.isEmpty()) {
+            return null;
+        }
+        return stack.get(stack.size() - 1);
+    }
+
+    /**
+     * A pure, non-mutating preview of restoring the given entry from the acting context: the
+     * answer to "what would a go-to to this entry do?" without doing it. It reproduces
+     * {@link #goToSnapshot}'s refusal checks verbatim (identity, attribution, chain validation)
+     * and, when applicable, reports the union delta that WOULD be applied and the affected
+     * contexts (the members of that union delta with the acting context as primary, via
+     * {@link #computeMembers}). It does NOT mutate the stacks, create any entry, apply the chain,
+     * or change the graph, and it does NOT invoke the flush hook: it is a query the editor's
+     * warning dialog and the agent's preview flow consult before committing to a restore.
+     *
+     * @param entry   the entry to preview restoring
+     * @param context the acting context
+     * Previewing the currently-open pending entry reports its pre-close view; the real
+     * {@link #goToSnapshot} closes the pending entry first, so the two can differ for that one
+     * entry (the preview must stay a pure query and cannot close it).
+     *
+     * @return the preview, whose {@code refusalReason} is null when the restore is applicable
+     */
+    public JIPipeRestorePreview previewRestore(JIPipeHistoryJournalSnapshot entry, UUID context) {
+        // Refusal 1: identity (same check as goToSnapshot).
+        if (!(entry instanceof JIPipeHistoryEntry) || ((JIPipeHistoryEntry) entry).journal != this) {
+            return JIPipeRestorePreview.refusal("the entry does not belong to this journal");
+        }
+        JIPipeHistoryEntry target = (JIPipeHistoryEntry) entry;
+        // Refusal 2: attribution (same checks as goToSnapshot).
+        UUID effectiveContext = context != null ? context : target.getCompartment();
+        if (!Objects.equals(effectiveContext, target.getCompartment())) {
+            if (target.getCompartment() == null) {
+                return JIPipeRestorePreview.refusal("the entry has no editing context");
+            }
+            return JIPipeRestorePreview.refusal("the entry belongs to a different editing context");
+        }
+        // Refusal 3: the entry must still be part of the journal (same check as goToSnapshot).
+        if (!entries.contains(target)) {
+            return JIPipeRestorePreview.refusal("the entry is not part of the journal");
+        }
+        // Walk the chain from the current state to the target, exactly as the real restore does
+        // (the shared walk keeps the preview and the restore from ever disagreeing on which
+        // entries are walked). For the unattributed legacy path the acting context is null and
+        // the walk runs over the null pseudo-stack, so the same code covers both paths.
+        RestoreWalk walk = buildRestoreWalk(target, effectiveContext);
+        if (walk.isEmpty()) {
+            // Empty chain: the target has no walked entries in this context (already restored to
+            // and discarded for it, or the entry is not on a stack). Applicable, nothing to
+            // apply, no affected contexts.
+            return JIPipeRestorePreview.applicable(null, Collections.emptySet());
+        }
+        JIPipeProjectState preRestoreCapture = JIPipeProjectState.capture(project);
+        // Refusal 4: chain validation (the same validator and steps as the real restore).
+        String validation = JIPipeGraphDiffer.validateChain(preRestoreCapture, walk.steps());
+        if (validation != null) {
+            return JIPipeRestorePreview.refusal(validation);
+        }
+        // Fold the chain to the target's state, then diff the pre-restore capture to it: the
+        // union delta is the FORWARD restore effect (before = the live state, after = the
+        // target state), i.e. exactly what the restore would change in the graph. This is the
+        // direction the editor's warning dialog renders (design section 3), NOT the toggle delta
+        // the recorded restore entry carries (which is the jump's inverse).
+        JIPipeProjectState foldedTargetState = preRestoreCapture;
+        for (JIPipeGraphDiffer.ChainStep step : walk.steps()) {
+            foldedTargetState = JIPipeGraphDiffer.fold(foldedTargetState, step.delta, step.forward);
+        }
+        JIPipeProjectDelta unionDelta = JIPipeGraphDiffer.diff(preRestoreCapture, foldedTargetState);
+        // The affected contexts: the members of the union delta with the acting context as
+        // primary, computed uniformly like every entry (the affected contexts are
+        // direction-independent, but the call convention matches the diff above).
+        Set<UUID> affected = computeMembers(unionDelta, effectiveContext, preRestoreCapture, foldedTargetState);
+        return JIPipeRestorePreview.applicable(unionDelta, affected);
+    }
+
+    /**
+     * The pure, non-mutating answer to "what has changed between the given entry's state and
+     * the current live state?" - the delta the {@code diff_history} agent operation returns
+     * (rendered by the caller through {@link JIPipeProjectDelta#toJson()}). The entry's state
+     * is folded from a fresh capture of the live state by reusing the SAME journal-private
+     * chain walk as {@link #goToSnapshot} and {@link #previewRestore} (no duplicated fold
+     * logic): the undo-direction walk folds to the entry's pre-state (the inverse of the
+     * entry's delta and of every entry above it on the stack, i.e. the state a restore to it
+     * would apply), the redo-direction walk folds to the entry's post-state, and an empty
+     * walk (the entry was restored-to and discarded for its context, or it is not on a stack
+     * yet, for example it is still pending: pending entries are never folded, matching the
+     * preview's pre-close view) means the live state IS the entry's state, so the delta is
+     * empty.
+     * <p>
+     * Like {@link #previewRestore}, this is a PURE query: it never closes the pending entry,
+     * never invokes the flush hook, never mutates the stacks, never creates an entry, never
+     * validates or applies the chain, and never changes the graph.
+     *
+     * @param entry the entry to diff against the current live state. Null (an id the journal
+     *              does not know) is treated as an entry that is not part of the journal.
+     * @return the delta from the entry's state to the current live state
+     * @throws IllegalStateException if the entry does not belong to this journal ("the entry
+     *                                does not belong to this journal") or is null or no longer
+     *                                part of it ("the entry is not part of the journal") - the
+     *                                same pinned strings {@link #goToSnapshot} uses, matched
+     *                                to the same places (foreign object vs. absent object)
+     */
+    public JIPipeProjectDelta diffToCurrent(JIPipeHistoryJournalSnapshot entry) {
+        if (entry == null) {
+            throw new IllegalStateException("the entry is not part of the journal");
+        }
+        if (!(entry instanceof JIPipeHistoryEntry) || ((JIPipeHistoryEntry) entry).journal != this) {
+            throw new IllegalStateException("the entry does not belong to this journal");
+        }
+        JIPipeHistoryEntry target = (JIPipeHistoryEntry) entry;
+        if (!entries.contains(target)) {
+            throw new IllegalStateException("the entry is not part of the journal");
+        }
+        JIPipeProjectState liveState = JIPipeProjectState.capture(project);
+        // Fold the shared restore walk to the entry's state (the same walk the restore and
+        // the preview use, so the diff and the restore can never disagree on the entry's
+        // state). An empty walk folds to the live state itself (empty delta).
+        RestoreWalk walk = buildRestoreWalk(target, target.getCompartment());
+        JIPipeProjectState entryState = liveState;
+        for (JIPipeGraphDiffer.ChainStep step : walk.steps()) {
+            entryState = JIPipeGraphDiffer.fold(entryState, step.delta, step.forward);
+        }
+        return JIPipeGraphDiffer.diff(entryState, liveState);
+    }
+
+    /**
+     * The pure walk of a restore to {@code target} from {@code actingContext}: the target's
+     * context-stack entries up to and including the target (newest first), the direction they
+     * are applied in (inverse for an undo-direction restore, forward for a redo-direction one),
+     * and whether the walk is empty (the target has no walked entries in this context: it was
+     * already restored to and discarded for it). The walk is a READ: it peeks the context's
+     * stacks without creating them and without moving or mutating any entry, so it is shared by
+     * {@link #previewRestore} (read-only), {@link #diffToCurrent} (read-only), and the restore
+     * body ({@link #attributedRestore}, which then applies and moves the walked entries).
+     * Keeping the walk in one place is what keeps the preview, the diff, and the real restore
+     * from ever disagreeing on which entries are walked.
+     */
+    private record RestoreWalk(List<JIPipeHistoryEntry> chain, boolean forward, List<JIPipeGraphDiffer.ChainStep> steps) {
+
+        boolean isEmpty() {
+            return chain.isEmpty();
+        }
+    }
+
+    /**
+     * Builds the {@link RestoreWalk} of a restore to {@code target} from {@code actingContext}.
+     * A read: the stacks are peeked, never created or mutated.
+     */
+    private RestoreWalk buildRestoreWalk(JIPipeHistoryEntry target, UUID actingContext) {
+        List<JIPipeHistoryEntry> undoStack = undoStacks.get(actingContext);
+        List<JIPipeHistoryEntry> redoStack = redoStacks.get(actingContext);
+        boolean undoDirection = undoStack != null && undoStack.contains(target);
+        boolean redoDirection = !undoDirection && redoStack != null && redoStack.contains(target);
+        if (!undoDirection && !redoDirection) {
+            return new RestoreWalk(List.of(), false, List.of());
+        }
+        List<JIPipeHistoryEntry> sourceStack = undoDirection ? undoStack : redoStack;
+        boolean forward = redoDirection;
+        int targetIndex = sourceStack.indexOf(target);
+        List<JIPipeHistoryEntry> chain = new ArrayList<>(sourceStack.size() - targetIndex);
+        List<JIPipeGraphDiffer.ChainStep> steps = new ArrayList<>(sourceStack.size() - targetIndex);
+        for (int i = sourceStack.size() - 1; i >= targetIndex; i--) {
+            JIPipeHistoryEntry entry = sourceStack.get(i);
+            chain.add(entry);
+            steps.add(new JIPipeGraphDiffer.ChainStep(entry.getDelta(), forward));
+        }
+        return new RestoreWalk(chain, forward, steps);
     }
 
     /**
@@ -828,13 +1137,14 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
      * Adds the compartment of a node change to the member set, read from the stored side of
      * the change: the before-tree for a removed node, the after-tree for an added node, both
      * for a changed node. Compartment-less locations (empty or missing field) add nothing:
-     * the default location is not a context.
+     * the default location is not a context. The compartment is parsed by the shared
+     * {@link JIPipeGraphState#compartmentOf(com.fasterxml.jackson.databind.JsonNode)} reader.
      */
     private static void addCompartmentOf(Set<UUID> members, JIPipeGraphState state, JIPipeGraphElementChange change) {
         if (state == null) {
             return;
         }
-        UUID compartment = state.getCompartmentOfNode(change.getKey());
+        UUID compartment = JIPipeGraphState.compartmentOf(state.getNodeStates().get(change.getKey()));
         if (compartment != null) {
             members.add(compartment);
         }
@@ -844,7 +1154,8 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
      * Adds the compartments of both endpoints of an edge change to the member set: the
      * endpoints are parsed from the edge key ({@code <srcNodeUuid>|<srcSlot>-><tgtNodeUuid>|<tgtSlot>})
      * and looked up in the stored state. A malformed key is skipped without crashing the close
-     * of the entry (the member computation must never take down a user interaction).
+     * of the entry (the member computation must never take down a user interaction). The
+     * compartments are parsed by the shared {@link JIPipeGraphState#compartmentOf(com.fasterxml.jackson.databind.JsonNode)} reader.
      */
     private static void addEdgeEndpointCompartments(Set<UUID> members, JIPipeGraphState state, JIPipeGraphElementChange change) {
         if (state == null) {
@@ -856,11 +1167,11 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
         } catch (IllegalArgumentException | ArrayIndexOutOfBoundsException e) {
             return;
         }
-        UUID sourceCompartment = state.getCompartmentOfNode(endpoints[0]);
+        UUID sourceCompartment = JIPipeGraphState.compartmentOf(state.getNodeStates().get(endpoints[0]));
         if (sourceCompartment != null) {
             members.add(sourceCompartment);
         }
-        UUID targetCompartment = state.getCompartmentOfNode(endpoints[1]);
+        UUID targetCompartment = JIPipeGraphState.compartmentOf(state.getNodeStates().get(endpoints[1]));
         if (targetCompartment != null) {
             members.add(targetCompartment);
         }
@@ -894,6 +1205,93 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
             return UUID.fromString(value);
         } catch (IllegalArgumentException e) {
             return null;
+        }
+    }
+
+    /**
+     * The pure, non-mutating answer to "what would a restore to the given entry do?" produced by
+     * {@link #previewRestore}. When applicable ({@link #getRefusalReason()} is null), it carries
+     * the union delta of the jump in the FORWARD direction (before = the pre-restore live
+     * state, after = the folded target state), i.e. exactly what the restore would change in
+     * the graph (the direction the editor's warning dialog renders; the toggle delta the
+     * recorded restore entry carries is the jump's inverse and is not leaked here), or null
+     * when the restore walks an empty chain (the target is already current for this context);
+     * and the affected contexts (the members of that union delta with the acting context as
+     * primary, via {@link #computeMembers}, so a restore that reaches other compartments or the
+     * compartment graph reports them; an unattributed preview reports the one-element set
+     * {null}, the unattributed entry's own context). When refused, the refusal reason is the
+     * pinned string (identical to {@link #goToSnapshot}'s) and the delta and affected contexts
+     * are null. A preview never mutates the stacks, creates an entry, applies the chain, or
+     * changes the graph, and it does not invoke the flush hook.
+     */
+    public static final class JIPipeRestorePreview {
+
+        private final String refusalReason;
+        private final JIPipeProjectDelta delta;
+        private final Set<UUID> affectedContexts;
+
+        private JIPipeRestorePreview(String refusalReason, JIPipeProjectDelta delta, Set<UUID> affectedContexts) {
+            this.refusalReason = refusalReason;
+            this.delta = delta;
+            this.affectedContexts = affectedContexts;
+        }
+
+        /**
+         * An applicable preview (no refusal): the restore would proceed.
+         *
+         * @param delta            the union delta that would be applied (the FORWARD restore
+         *                         effect, before = the pre-restore live state, after = the folded
+         *                         target state), or null when the restore applies nothing (an empty
+         *                         chain)
+         * @param affectedContexts the affected contexts (an empty set when the restore applies
+         *                         nothing; a one-element {null} set for an unattributed restore)
+         * @return the preview
+         */
+        static JIPipeRestorePreview applicable(JIPipeProjectDelta delta, Set<UUID> affectedContexts) {
+            return new JIPipeRestorePreview(null, delta, affectedContexts);
+        }
+
+        /**
+         * A refused preview: the restore would be refused for the given reason.
+         *
+         * @param reason the pinned refusal reason (identical to {@link #goToSnapshot}'s)
+         * @return the preview, with a null delta and null affected contexts
+         */
+        static JIPipeRestorePreview refusal(String reason) {
+            return new JIPipeRestorePreview(reason, null, null);
+        }
+
+        /**
+         * Gets the refusal reason of the restore, or null when the restore is applicable.
+         *
+         * @return the refusal reason, or null if the restore is applicable
+         */
+        public String getRefusalReason() {
+            return refusalReason;
+        }
+
+        /**
+         * Gets the union delta that a real restore WOULD apply, in the FORWARD direction (before
+         * = the pre-restore live state, after = the folded target state): exactly what the
+         * restore would change in the graph. Null when the restore is refused or walks an empty
+         * chain (the target is already current for this context).
+         *
+         * @return the union delta, or null
+         */
+        public JIPipeProjectDelta getDelta() {
+            return delta;
+        }
+
+        /**
+         * Gets the affected contexts: the members of the union delta with the acting context as
+         * primary, computed uniformly via {@link #computeMembers}. Null when the restore is
+         * refused; an empty set when the restore applies nothing (an empty chain); and the
+         * one-element set {null} for an unattributed restore (its entry acts as its own context).
+         *
+         * @return the affected contexts, or null
+         */
+        public Set<UUID> getAffectedContexts() {
+            return affectedContexts;
         }
     }
 }

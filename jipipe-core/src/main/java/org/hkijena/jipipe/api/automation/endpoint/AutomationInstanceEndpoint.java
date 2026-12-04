@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import org.hkijena.jipipe.api.automation.AutomationAskAnswer;
 import org.hkijena.jipipe.api.automation.AutomationOperation;
 import org.hkijena.jipipe.api.automation.AutomationOperationRegistry;
 import org.hkijena.jipipe.api.automation.permissions.AutomationPermissionService;
@@ -41,7 +42,22 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * header (constant-time comparison); the secret check runs before any request body byte is read
  * or parsed, so unauthorized requests are rejected without buffering their payload.
  * Responses always use HTTP 200: errors are carried by the JSON envelope
- * ({@code ok:false} plus a code of {@code unauthorized|hidden|denied|unknown|invalid|failed}).
+ * ({@code ok:false} plus a code of
+ * {@code unauthorized|hidden|denied|afk|unknown|invalid|failed}).
+ * {@code afk} is the distinct outcome of an Ask prompt that timed out without a
+ * decision: the user was away, the operation did not run, and the agent may
+ * retry later.
+ * <p>
+ * An approved Ask answer may carry an optional user note (the bubble's free-text
+ * field), which travels in the SUCCESS envelope as {@code "user-note"}
+ * ({@code ok:true} + {@code result} + {@code user-note}). A DENIED answer may carry
+ * the note too (the design's example notes, "don't touch that" and "please verify",
+ * accompany a deny): it then rides the error envelope
+ * ({@code ok:false} + {@code code} + {@code error} + {@code user-note}). When an
+ * approved operation then FAILS at execution, the note rides the {@code failed}
+ * envelope the same way (the user's guidance for the failure is lost if it is
+ * dropped here). The field is OMITTED when the note is blank or null in all
+ * cases, so note-less answers keep the plain shape.
  * <p>
  * Fail-closed schemas: an operation whose input schema is null or not a JSON object is refused
  * with code {@code invalid} instead of being dispatched without validation.
@@ -82,11 +98,15 @@ public class AutomationInstanceEndpoint {
     public static final String ASK_ORIGIN_MCP = "mcp";
 
     /**
-     * Decides one "ask before running" prompt (true = allow once).
+     * Decides one "ask before running" prompt. The handler returns the user's
+     * {@link AutomationAskAnswer} (approved, denied, or afk). The endpoint maps
+     * it to the envelope: approved runs the operation (an optional note becomes
+     * the success envelope's {@code user-note} field), denied produces the
+     * {@code denied} code, and afk produces the distinct {@code afk} code.
      */
     public interface AskPromptHandler {
 
-        boolean ask(String operationId, String projectKey);
+        AutomationAskAnswer ask(String operationId, String projectKey);
 
         /**
          * Same as {@link #ask(String, String)}, with origin metadata naming who asked
@@ -95,8 +115,19 @@ public class AutomationInstanceEndpoint {
          * that do not care about the origin only implement the two-argument form; this
          * default delegates to it.
          */
-        default boolean ask(String operationId, String projectKey, String origin) {
+        default AutomationAskAnswer ask(String operationId, String projectKey, String origin) {
             return ask(operationId, projectKey);
+        }
+
+        /**
+         * Same as {@link #ask(String, String, String)}, additionally carrying the
+         * operation's raw input {@code params} (the request's {@code params} object, or
+         * null when the request carried none) so a presentation can preview them. The
+         * endpoint always calls this form; handlers that do not preview params only
+         * implement the three-argument form; this default delegates to it.
+         */
+        default AutomationAskAnswer ask(String operationId, String projectKey, String origin, JsonNode params) {
+            return ask(operationId, projectKey, origin);
         }
     }
 
@@ -117,17 +148,44 @@ public class AutomationInstanceEndpoint {
     private record DispatchResult(String code, ObjectNode body) {
 
         private static DispatchResult of(String code, String error) {
+            return of(code, error, null);
+        }
+
+        /**
+         * The error envelope with the optional user note of a denied Ask answer:
+         * {@code "user-note"} is set only when the note is non-null and non-blank
+         * (the same field name and blank-omission rule as the success envelope), so a
+         * note-less denial keeps the plain shape ({@code ok} + {@code code} +
+         * {@code error}).
+         */
+        private static DispatchResult of(String code, String error, String userNote) {
             ObjectNode body = JsonUtils.getObjectMapper().createObjectNode();
             body.put("ok", false);
             body.put("code", code);
             body.put("error", error);
+            if (userNote != null && !userNote.isBlank()) {
+                body.put("user-note", userNote);
+            }
             return new DispatchResult(code, body);
         }
 
         private static DispatchResult success(JsonNode result) {
+            return success(result, null);
+        }
+
+        /**
+         * The success envelope with the optional user note of an approved Ask
+         * answer: {@code "user-note"} is set only when the note is non-null and
+         * non-blank, so note-less approvals keep the plain shape
+         * ({@code ok} + {@code result}).
+         */
+        private static DispatchResult success(JsonNode result, String userNote) {
             ObjectNode body = JsonUtils.getObjectMapper().createObjectNode();
             body.put("ok", true);
             body.set("result", result);
+            if (userNote != null && !userNote.isBlank()) {
+                body.put("user-note", userNote);
+            }
             return new DispatchResult("ok", body);
         }
     }
@@ -279,9 +337,27 @@ public class AutomationInstanceEndpoint {
         if (state == AutomationPermissionState.Deny) {
             return new DispatchOutcome(DispatchResult.of("denied", "Operation '" + operationId + "' is denied"), effectiveKey);
         }
-        if (state == AutomationPermissionState.Ask && (askHandler == null
-                || !askHandler.ask(operationId, effectiveKey, ASK_ORIGIN_MCP))) {
-            return new DispatchOutcome(DispatchResult.of("denied", "Operation '" + operationId + "' was not approved"), effectiveKey);
+        AutomationAskAnswer askAnswer = null;
+        if (state == AutomationPermissionState.Ask) {
+            // A null handler (non-GUI wiring, tests without a presenter) cannot ask the
+            // user: fail closed with a plain denial, exactly as before the answer carrier.
+            JsonNode rawParams = body != null && body.isObject() ? body.get("params") : null;
+            askAnswer = askHandler == null ? AutomationAskAnswer.denied(null)
+                    : askHandler.ask(operationId, effectiveKey, ASK_ORIGIN_MCP, rawParams);
+            if (!askAnswer.isApproved()) {
+                if (askAnswer.isAfk()) {
+                    // Distinct from a denial: the user was away, the operation did not
+                    // run, and the agent may retry later. The message names the bound the
+                    // desktop integration waits (300 s, see
+                    // JIPipeDesktopMCPIntegration.ASK_TIMEOUT_SECONDS); the endpoint
+                    // deliberately does not reference that desktop constant.
+                    return new DispatchOutcome(DispatchResult.of("afk",
+                            "User is afk: no decision within 300 seconds"), effectiveKey);
+                }
+                return new DispatchOutcome(DispatchResult.of("denied",
+                        "Operation '" + operationId + "' was not approved",
+                        askAnswer.getNote()), effectiveKey);
+            }
         }
         if (body == null || !body.isObject()) {
             return new DispatchOutcome(DispatchResult.of("invalid", "Request body must be a JSON object"), effectiveKey);
@@ -298,14 +374,24 @@ public class AutomationInstanceEndpoint {
             return new DispatchOutcome(DispatchResult.of("invalid", "Operation '" + operationId + "' does not declare a valid input schema"), effectiveKey);
         }
         try {
-            return new DispatchOutcome(DispatchResult.success(handlers.execute(operationId, effectiveKey, body.get("params"))), effectiveKey);
+            JsonNode result = handlers.execute(operationId, effectiveKey, body.get("params"));
+            // The approved answer's optional user note travels back in the success
+            // envelope as "user-note" (omitted when the note is blank or null).
+            return new DispatchOutcome(DispatchResult.success(result,
+                    askAnswer != null ? askAnswer.getNote() : null), effectiveKey);
         } catch (IllegalArgumentException e) {
             // The registry's validating execute is the single validator; its violations map to
             // invalid, and an IllegalArgumentException from the handler implementation itself
             // is indistinguishable and also maps to invalid (see class Javadoc).
             return new DispatchOutcome(DispatchResult.of("invalid", describe(e)), effectiveKey);
         } catch (Exception e) {
-            return new DispatchOutcome(DispatchResult.of("failed", describe(e)), effectiveKey);
+            // The approved answer's note rides the FAILED envelope too (same field and
+            // blank-omission rule as the success and denied cases): the user approved with
+            // a note, the execution then threw, and the note is the user's guidance for
+            // that failure ("don't touch that") - dropping it here would lose it in exactly
+            // the case it was written for.
+            return new DispatchOutcome(DispatchResult.of("failed", describe(e),
+                    askAnswer != null ? askAnswer.getNote() : null), effectiveKey);
         }
     }
 

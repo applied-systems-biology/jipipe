@@ -15,7 +15,9 @@ package org.hkijena.jipipe.desktop.commons.components.ai.statusbar;
 
 import net.java.balloontip.BalloonTip;
 import net.java.balloontip.styles.EdgedBalloonStyle;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.automation.AutomationOperation;
 import org.hkijena.jipipe.api.microservice.MicroserviceState;
 import org.hkijena.jipipe.api.microservice.MicroserviceStateChangeEvent;
 import org.hkijena.jipipe.api.microservice.MicroserviceStateChangeListener;
@@ -28,15 +30,19 @@ import org.hkijena.jipipe.desktop.app.automation.JIPipeDesktopMCPIntegration;
 import org.hkijena.jipipe.desktop.app.automation.MCPStatusEvent;
 import org.hkijena.jipipe.desktop.app.automation.MCPStatusEventListener;
 import org.hkijena.jipipe.desktop.commons.components.ai.monitor.JIPipeDesktopAIMonitorWindow;
+import org.hkijena.jipipe.desktop.commons.dialogs.Button;
+import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.automation.settings.MCPApplicationSettings;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopAIStoreApplicationSettings;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
+import org.hkijena.jipipe.utils.json.JsonUtils;
 
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.util.Optional;
 
 /**
  * The unified AI status bar item: a flat AI button with the AI activity graph next to it.
@@ -323,14 +329,146 @@ public class JIPipeDesktopAIManager extends JIPipeDesktopProjectWorkbenchPanel
         content.add(UIUtils.createJLabel("MCP asks to run", 16), BorderLayout.NORTH);
         content.add(new JLabel("<html><strong>" + escapeHtml(ask.getOperationId()) + "</strong><br/>Project: "
                 + escapeHtml(displayProjectName(ask.getProjectKey())) + "</html>"), BorderLayout.CENTER);
+        // The quick path (allow/deny without reading the params) plus a Preview button that
+        // opens the modal dialog with the full payload and the optional note field.
         JPanel buttons = UIUtils.boxHorizontal(
                 UIUtils.createButton("Allow once", JIPipe.RESOURCES.getIcon16("actions/dialog-apply.png"), () -> answerAsk(ask, true, false)),
                 UIUtils.createButton("Allow always (this project)", JIPipe.RESOURCES.getIcon16("actions/im-user-online.png"), () -> answerAsk(ask, true, true)),
-                UIUtils.createButton("Deny", JIPipe.RESOURCES.getIcon16("actions/cancel.png"), () -> answerAsk(ask, false, false))
+                UIUtils.createButton("Deny", JIPipe.RESOURCES.getIcon16("actions/cancel.png"), () -> answerAsk(ask, false, false)),
+                UIUtils.createButton("Preview", "Shows the operation, its parameters, and lets you add a note",
+                        JIPipe.RESOURCES.getIcon16("actions/eye.png"), () -> showAskPreviewDialog(ask))
         );
         buttons.setOpaque(false);
         content.add(buttons, BorderLayout.SOUTH);
         return content;
+    }
+
+    /**
+     * The modal preview dialog for one ask: the operation id, description, category, and
+     * target project, the pretty-printed input parameters, an optional single-line note the
+     * agent receives, and the allow-once / allow-always / deny buttons. EDT only.
+     * <p>
+     * A dismissal (Escape or the window close button) leaves the ask pending (it keeps
+     * waiting, and eventually afks out) - only the three decision buttons answer it. The
+     * note field's content travels with WHICHEVER decision the user makes (an approved or
+     * a denied answer can both carry a note).
+     */
+    private void showAskPreviewDialog(JIPipeDesktopMCPIntegration.PendingAsk ask) {
+        AutomationOperation operation = JIPipe.getAutomation().getOperationRegistry().get(ask.getOperationId());
+        JPanel info = new JPanel();
+        info.setLayout(new BoxLayout(info, BoxLayout.Y_AXIS));
+        info.setOpaque(false);
+        info.add(row("Operation:", ask.getOperationId()));
+        info.add(row("Description:", operation != null ? operation.getDescription() : ""));
+        info.add(row("Category:", operation != null ? operation.getCategory().name() : ""));
+        info.add(row("Project:", displayProjectName(ask.getProjectKey())));
+
+        String paramsText;
+        String paramsCaption;
+        JsonNode params = ask.getParams();
+        if (params != null && !params.isNull()) {
+            paramsText = prettyJson(params);
+            paramsCaption = "Parameters:";
+        } else {
+            JsonNode schema = operation != null ? operation.getInputSchema() : null;
+            if (schema != null && schema.isObject()) {
+                paramsText = prettyJson(schema);
+                paramsCaption = "Expected parameters (schema):";
+            } else {
+                paramsText = "(no parameters)";
+                paramsCaption = "Parameters:";
+            }
+        }
+        JTextArea paramsArea = new JTextArea(paramsText);
+        paramsArea.setEditable(false);
+        paramsArea.setLineWrap(false);
+        paramsArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, ThemeUtils.getCurrentStyle().getFontSizeNormal()));
+        paramsArea.setBackground(ThemeUtils.getCurrentStyle().getWindowBackground());
+        JScrollPane paramsPane = new JScrollPane(paramsArea,
+                ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+        paramsPane.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(ThemeUtils.getCurrentStyle().getBorderColor()),
+                BorderFactory.createEmptyBorder(4, 4, 4, 4)));
+        paramsPane.setOpaque(false);
+        paramsPane.getViewport().setOpaque(false);
+        paramsPane.setPreferredSize(new Dimension(480, 180));
+        paramsPane.setAlignmentX(Component.LEFT_ALIGNMENT);
+        paramsCaptionLabel(info, paramsCaption);
+        info.add(paramsPane);
+
+        JTextField noteField = new JTextField(32);
+        JPanel noteRow = new JPanel(new BorderLayout(8, 0));
+        noteRow.setOpaque(false);
+        noteRow.add(new JLabel("Note for the agent (optional):"), BorderLayout.WEST);
+        noteRow.add(noteField, BorderLayout.CENTER);
+        info.add(noteRow);
+
+        Button allowOnce = Button.custom("Allow once", JIPipe.RESOURCES.getIcon16("actions/dialog-apply.png")).asDefault();
+        Button allowAlways = Button.custom("Allow always (this project)", JIPipe.RESOURCES.getIcon16("actions/im-user-online.png"));
+        Button deny = Button.custom("Deny", JIPipe.RESOURCES.getIcon16("actions/cancel.png"));
+        Optional<Button> chosen = JIPipeDesktopDialogs.builder(this, "Preview request")
+                .message("MCP asks to run <strong>" + escapeHtml(ask.getOperationId()) + "</strong>")
+                .content(info)
+                .cancelable(false)
+                .size(520, 480)
+                .buttons(allowOnce, allowAlways, deny)
+                .show();
+        if (chosen.isEmpty()) {
+            // Dismissed: the ask stays pending (it keeps waiting, and eventually afks out).
+            return;
+        }
+        // A stale decision: the ask was already resolved while the dialog was open (it
+        // afked out at the bound, or another window's bubble answered it). The integration
+        // would discard the answer with a warn log only, so surface it on the status bar,
+        // like the dock's "Undo refused: ..." feedback, instead of swallowing it.
+        if (ask.isAnswered()) {
+            getDesktopProjectWorkbench().sendStatusBarText(
+                    "MCP request for '" + ask.getOperationId()
+                            + "' was already resolved; your decision was discarded");
+            return;
+        }
+        String note = noteField.getText();
+        if (note.isBlank()) {
+            note = null;
+        }
+        if (chosen.get() == allowOnce) {
+            answerAsk(ask, true, false, note);
+        } else if (chosen.get() == allowAlways) {
+            answerAsk(ask, true, true, note);
+        } else {
+            answerAsk(ask, false, false, note);
+        }
+    }
+
+    /**
+     * A left-aligned "Label:" value row for the preview dialog's info block.
+     */
+    private static Component row(String label, String value) {
+        JLabel l = new JLabel("<html><strong>" + escapeHtml(label) + "</strong> "
+                + escapeHtml(value != null ? value : "") + "</html>");
+        l.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return l;
+    }
+
+    /**
+     * Appends a left-aligned caption line (e.g. "Parameters:") to the info block.
+     */
+    private static void paramsCaptionLabel(JPanel info, String caption) {
+        JLabel l = new JLabel("<html><strong>" + escapeHtml(caption) + "</strong></html>");
+        l.setAlignmentX(Component.LEFT_ALIGNMENT);
+        info.add(l);
+    }
+
+    /**
+     * Pretty-prints one JSON node for the preview dialog.
+     */
+    private static String prettyJson(JsonNode node) {
+        try {
+            return JsonUtils.getObjectMapper().writerWithDefaultPrettyPrinter().writeValueAsString(node);
+        } catch (Exception e) {
+            return String.valueOf(node);
+        }
     }
 
     /**
@@ -352,10 +490,14 @@ public class JIPipeDesktopAIManager extends JIPipeDesktopProjectWorkbenchPanel
     }
 
     private void answerAsk(JIPipeDesktopMCPIntegration.PendingAsk ask, boolean allow, boolean grantAlways) {
+        answerAsk(ask, allow, grantAlways, null);
+    }
+
+    private void answerAsk(JIPipeDesktopMCPIntegration.PendingAsk ask, boolean allow, boolean grantAlways, String note) {
         hideAskBubble();
         JIPipeDesktopMCPIntegration integration = JIPipeDesktopMCPIntegration.getActive();
         if (integration != null) {
-            integration.answerAsk(ask, allow, grantAlways);
+            integration.answerAsk(ask, allow, grantAlways, note);
         }
     }
 

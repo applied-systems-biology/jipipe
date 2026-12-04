@@ -238,7 +238,7 @@ public class ArrangeOperations {
                 // carries the entry too. Written before the layout is applied, the entry restores
                 // the pre-arrange positions.
                 JIPipeAutomationAPI.snapshotAgentHistory(ctx, "arrange_nodes",
-                        "Arranged " + placements.size() + " nodes in '" + compartment.getName() + "'");
+                        "Arranged " + placements.size() + " nodes in '" + compartment.getName() + "'", compartmentUUID);
                 // The layout math above ran on the caller's thread; only the
                 // writes and the one event after the whole layout are
                 // EDT-confined (an open canvas applies the new positions only

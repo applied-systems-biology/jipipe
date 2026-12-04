@@ -213,7 +213,7 @@ public class SlotOperations {
 
             String description = params.has("description") ? params.get("description").asText() : "";
             JIPipeAutomationAPI.snapshotAgentHistory(ctx, "add_slot",
-                    "Added " + side + " slot '" + name + "' to node '" + nodeId + "'");
+                    "Added " + side + " slot '" + name + "' to node '" + nodeId + "'", graph.getCompartmentUUIDOf(node));
             configuration.addSlot(name, new JIPipeDataSlotInfo(dataClass, slotType, name, description), true);
             ObjectNode result = mapper.createObjectNode();
             result.put("added", true);
@@ -306,7 +306,7 @@ public class SlotOperations {
             }
 
             JIPipeAutomationAPI.snapshotAgentHistory(ctx, "remove_slot",
-                    "Removed " + side + " slot '" + name + "' from node '" + nodeId + "'");
+                    "Removed " + side + " slot '" + name + "' from node '" + nodeId + "'", graph.getCompartmentUUIDOf(node));
             if (slotType == JIPipeSlotType.Input) {
                 configuration.removeInputSlot(name, true);
             } else {

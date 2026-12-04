@@ -13,6 +13,7 @@
 
 package org.hkijena.jipipe.desktop.app.automation;
 
+import org.hkijena.jipipe.api.automation.AutomationAskAnswer;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -48,7 +49,7 @@ class JIPipeDesktopMCPIntegrationAskPresenterTest {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
             // The ask blocks (up to the ask bound) until the uninstall denies it.
-            Future<Boolean> answered = executor.submit(() -> integration.ask("test_operation", null));
+            Future<AutomationAskAnswer> answered = executor.submit(() -> integration.ask("test_operation", null));
 
             long deadline = System.currentTimeMillis() + 10_000;
             while (integration.getPendingAsks().isEmpty() && System.currentTimeMillis() < deadline) {
@@ -62,7 +63,7 @@ class JIPipeDesktopMCPIntegrationAskPresenterTest {
 
             JIPipeDesktopMCPIntegration.uninstall();
 
-            assertFalse(answered.get(10, TimeUnit.SECONDS),
+            assertFalse(answered.get(10, TimeUnit.SECONDS).isApproved(),
                     "an uninstalled integration must deny its pending asks");
             assertTrue(integration.getPendingAsks().isEmpty(), "the denied ask must leave the presentation");
         } finally {
@@ -83,9 +84,9 @@ class JIPipeDesktopMCPIntegrationAskPresenterTest {
         JIPipeDesktopMCPIntegration integration = JIPipeDesktopMCPIntegration.getOrCreate();
         ExecutorService executor = Executors.newFixedThreadPool(3);
         try {
-            Future<Boolean> first = executor.submit(() -> integration.ask("sweep_test_op", "sweep-test-project"));
-            Future<Boolean> second = executor.submit(() -> integration.ask("sweep_test_op", "sweep-test-project"));
-            Future<Boolean> otherOp = executor.submit(() -> integration.ask("sweep_other_op", "sweep-test-project"));
+            Future<AutomationAskAnswer> first = executor.submit(() -> integration.ask("sweep_test_op", "sweep-test-project"));
+            Future<AutomationAskAnswer> second = executor.submit(() -> integration.ask("sweep_test_op", "sweep-test-project"));
+            Future<AutomationAskAnswer> otherOp = executor.submit(() -> integration.ask("sweep_other_op", "sweep-test-project"));
 
             long deadline = System.currentTimeMillis() + 10_000;
             while (integration.getPendingAsks().size() < 3 && System.currentTimeMillis() < deadline) {
@@ -98,8 +99,8 @@ class JIPipeDesktopMCPIntegrationAskPresenterTest {
 
             integration.answerAsk(head, true, true);
 
-            assertTrue(first.get(10, TimeUnit.SECONDS), "the clicked ask resolves allowed");
-            assertTrue(second.get(10, TimeUnit.SECONDS),
+            assertTrue(first.get(10, TimeUnit.SECONDS).isApproved(), "the clicked ask resolves allowed");
+            assertTrue(second.get(10, TimeUnit.SECONDS).isApproved(),
                     "the sibling ask of the same operation and project resolves allowed (the field repro's stuck agent)");
             // The grant is recorded: a fresh dispatch of the same operation and project
             // no longer asks.

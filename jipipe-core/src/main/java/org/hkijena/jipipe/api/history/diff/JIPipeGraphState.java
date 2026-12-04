@@ -147,16 +147,40 @@ public class JIPipeGraphState {
      * compartment (empty string, i.e. the default location), or the field is missing
      */
     public UUID getCompartmentOfNode(String nodeUuid) {
-        JsonNode json = nodeStates.get(nodeUuid);
-        if (json == null)
+        return compartmentOf(nodeStates.get(nodeUuid));
+    }
+
+    /**
+     * The single reader of the {@link #COMPARTMENT_FIELD} on a serialized node tree: the
+     * compartment the node is a member of, or null for the default location (missing or empty
+     * field) and for a malformed value (a compartment reference is always a well-formed UUID in
+     * practice; returning null on a malformed one keeps the readers of the field - the journal's
+     * member computation and the delta summarizer - from taking down a user interaction over a
+     * corrupt value). Shared by the state's {@link #getCompartmentOfNode(String)}, the journal's
+     * {@code computeMembers} (a different package, hence public), and the delta summarizer, so
+     * the field is parsed in exactly one place.
+     *
+     * @param nodeJson a serialized node tree, or null
+     * @return the compartment UUID, or null when the node is absent, has no compartment (missing
+     * or empty field), or carries a malformed value
+     */
+    public static UUID compartmentOf(JsonNode nodeJson) {
+        if (nodeJson == null) {
             return null;
-        JsonNode compartment = json.get(COMPARTMENT_FIELD);
-        if (compartment == null)
+        }
+        JsonNode compartment = nodeJson.get(COMPARTMENT_FIELD);
+        if (compartment == null || !compartment.isTextual()) {
             return null;
+        }
         String value = compartment.asText();
-        if (value.isEmpty())
+        if (value.isEmpty()) {
             return null;
-        return UUID.fromString(value);
+        }
+        try {
+            return UUID.fromString(value);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /**
