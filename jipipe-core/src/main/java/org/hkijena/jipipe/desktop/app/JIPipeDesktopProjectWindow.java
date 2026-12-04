@@ -933,10 +933,14 @@ public class JIPipeDesktopProjectWindow extends JFrame {
         project.setWorkDirectory(savePath.getParent());
         project.getAdditionalMetadata().put(JIPipeDesktopJIPipeProjectTabMetadata.METADATA_KEY,
                 new JIPipeDesktopJIPipeProjectTabMetadata(getProjectWorkbench()));
-        // Flush pending parameter bursts before the container is written:
-        // the GUI save calls the JIPX writer DIRECTLY, bypassing
-        // JIPipeProject.saveProject(Path) which does this flush, so without
-        // it a save would snapshot the pre-flush document state. Runs on the
+        // Flush pending parameter bursts before the container is written.
+        // The document model is ALREADY current while a burst is open: the
+        // coalescer only delays the session JOURNAL entries, the node's
+        // parameters were applied as they were typed. The flush's real effect
+        // here is the C2 session-journal commit-point contract: a save is a
+        // commit point, so no open burst is left unrecorded in the journal.
+        // The GUI save calls the JIPX writer DIRECTLY, bypassing
+        // JIPipeProject.saveProject(Path) which does this flush. Runs on the
         // EDT (marshals to a direct flush), before the queue's background write.
         project.flushParameterHistory();
 

@@ -97,6 +97,14 @@ public class JsonUtils {
         }
     }
 
+    /**
+     * Writes one JSON document as pretty-printed text (the workspace container
+     * file format, e.g. {@code jipx.json}; {@code IOException} propagates).
+     */
+    public static void writeJsonPretty(Path file, JsonNode node) throws IOException {
+        getObjectMapper().writerWithDefaultPrettyPrinter().writeValue(file.toFile(), node);
+    }
+
     public static <T> T readFromString(String json, Class<T> klass) {
         try {
             return getObjectMapper().readerFor(klass).readValue(json);

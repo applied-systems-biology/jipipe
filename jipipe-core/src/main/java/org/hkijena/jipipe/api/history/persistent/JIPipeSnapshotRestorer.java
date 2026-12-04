@@ -146,15 +146,6 @@ public class JIPipeSnapshotRestorer {
     }
 
     /**
-     * Gets the store this restorer resolves entries against.
-     *
-     * @return the store
-     */
-    public JIPipePersistentHistory getStore() {
-        return store;
-    }
-
-    /**
      * The full snapshot-vs-live delta (both graphs): the delta from the snapshot's
      * assembled state to the current live state, in the direction documented on the
      * class (before = the snapshot, after = the live state; the document jump
@@ -353,6 +344,14 @@ public class JIPipeSnapshotRestorer {
      * must be present (its absence would fail the deserialization mid-apply).
      * Changes for elements the caller excluded are not in the delta and never
      * reach this check, so a selective restore around a broken node keeps working.
+     * <p>
+     * Known residual (documented): a node change whose before-tree is a non-object
+     * JSON value (a corrupt container with a non-object document at
+     * {@code graph/nodes/<uuid>}) slips past this gate's {@code isObject} guard and is
+     * not refused here, so it could fail mid-apply instead. That is external corruption
+     * only: the tree and every object are hash-verified on load
+     * ({@link #contentOf}), so a well-formed snapshot always carries object documents
+     * for its node paths and this residual is unreachable for a valid container.
      */
     private static String unknownNodeTypeRefusal(JIPipeProjectDelta delta, JIPipePersistentHistoryEntry entry) {
         String refusal = unknownNodeTypeIn(delta.getGraph(), "graph", entry);
@@ -700,15 +699,6 @@ public class JIPipeSnapshotRestorer {
             this.compartmentGraphNodes = copy(compartmentGraphNodes);
             this.compartmentGraphEdges = copy(compartmentGraphEdges);
             this.documentPaths = copy(documentPaths);
-        }
-
-        /**
-         * True if nothing is selected (the delta of an empty selection is empty).
-         */
-        public boolean isEmpty() {
-            return graphNodes.isEmpty() && graphEdges.isEmpty()
-                    && compartmentGraphNodes.isEmpty() && compartmentGraphEdges.isEmpty()
-                    && documentPaths.isEmpty();
         }
 
         private static Set<String> copy(Set<String> set) {

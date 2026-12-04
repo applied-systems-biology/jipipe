@@ -1172,8 +1172,15 @@ public class JIPipeProject implements JIPipeValidatable {
     }
 
     private void writeParameterDocumentationJson(JsonGenerator generator) throws IOException {
-        Map<String, String> parameterAssignment = new HashMap<>();
-        Map<String, Map<String, Object>> parameterDocumentation = new HashMap<>();
+        // Byte-stable (wave D, #1419 deferred minor): the derived doc is a
+        // snapshot object, so its bytes must be a pure function of the
+        // parameter STATE, not of node-instance replacement history (a
+        // document jump replaces node instances; a doc-only byte churn would
+        // show up as a spurious parameter-documentation change in the diff).
+        // TreeMap = sorted keys; the ref set is iterated sorted as well. The
+        // consumers of this part parse it (no ordering-sensitive reader).
+        Map<String, String> parameterAssignment = new TreeMap<>();
+        Map<String, Map<String, Object>> parameterDocumentation = new TreeMap<>();
 
         // Global parameters
         for (JIPipeParameterAccess access : getMetadata().getGlobalParameters().getParameters().values()) {
@@ -1213,7 +1220,7 @@ public class JIPipeProject implements JIPipeValidatable {
         generator.writeObjectField("docs", parameterDocumentation);
 
         generator.writeObjectFieldStart("ref");
-        for (String parameterTypeId : new HashSet<>(parameterAssignment.values())) {
+        for (String parameterTypeId : new TreeSet<>(parameterAssignment.values())) {
             JIPipeParameterTypeInfo info = JIPipe.getParameterTypes().getInfoById(parameterTypeId);
             generator.writeObjectFieldStart(parameterTypeId);
             generator.writeStringField("name", info.getName());

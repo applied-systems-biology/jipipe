@@ -181,6 +181,20 @@ Four read-only tools were added after v1 (work item #1369 follow-up wave; regist
 | Data | `get_thumbnail` (thumbnail of one data entry as PNG, at a requested size), `open_data_viewer` (opens or re-binds the standard data viewer window for one entry; opens a window but mutates no project data) | A |
 | UI state | `get_ui_state` (active tab, compartment, canvas cursor/mouse/zoom, and selection of a project window), `navigate_to_node` (find-panel-style navigation: opens the compartment editor tab, selects, scrolls) | A |
 
+### 5.2 Follow-up additions (2026-12-04, wave D #1419)
+
+One read-only tool was added after v1 (the persistent-document-history wave; registered in
+`AutomationPlugin` alongside the built-ins, so plugin-extensibility is unchanged):
+
+| Group | Tools | Default |
+|---|---|---|
+| History | `snapshot` (takes a full-document snapshot of the project into the persistent document history; written into the .jipx container with the next save; a saved .jip project never persists history) | A |
+
+The companion read-only history operations from the prior wave (`undo`, `redo`,
+`list_history`, `diff_history`) are registered in the same group; `snapshot` is the one
+added by wave D and is the read-only (Allow-by-default) producer of the document entries
+`list_history`/`diff_history` report with `source: document`.
+
 ## 6. Permissions
 
 Per tool, four states:

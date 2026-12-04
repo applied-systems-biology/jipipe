@@ -494,6 +494,41 @@ public class JIPipePersistentHistoryIOTest {
                 "a .jip save must not append to the persistent history store");
     }
 
+    /**
+     * The jipx-save-then-jip-save hardening: a project that already holds a
+     * NON-EMPTY persistent history (from a .jipx save) then saves to a legacy
+     * .jip. The .jip save must neither APPEND a snapshot (the store's entry
+     * count is unchanged) nor CLOBBER the existing store (the original entry's
+     * id and tree hash survive). The .jip monolith has no history slot, so a
+     * .jip save is not a document-history producer at all.
+     */
+    @Test
+    void jipSaveAfterJipxNeitherAppendsNorClobbers() throws IOException {
+        Fixture f = fixture();
+        Path jipxTarget = tmp.resolve("mixed.jipx");
+        saveAsJipx(f.project, jipxTarget);
+        // Establish a non-empty store.
+        assertEquals(1, f.project.getPersistentHistory().getEntries().size(),
+                "precondition: one entry after the .jipx save");
+        JIPipePersistentHistoryEntry original = f.project.getPersistentHistory().getEntries().get(0);
+        String originalId = original.getId();
+        String originalTree = original.getTreeHash();
+
+        // Now save to a legacy .jip path (dispatched by extension).
+        Path jipTarget = tmp.resolve("mixed.jip");
+        f.project.saveProject(jipTarget, false);
+        assertTrue(Files.isRegularFile(jipTarget), "the legacy .jip file exists");
+
+        // The store is UNCHANGED: no append, no clobber.
+        List<JIPipePersistentHistoryEntry> after = f.project.getPersistentHistory().getEntries();
+        assertEquals(1, after.size(),
+                "a .jip save must not append to a non-empty store (still " + after.size() + " entries)");
+        assertEquals(originalId, after.get(0).getId(),
+                "a .jip save must not clobber the original entry's id");
+        assertEquals(originalTree, after.get(0).getTreeHash(),
+                "a .jip save must not clobber the original entry's tree hash");
+    }
+
     // ---------------------------------------------------------------------
     // 7. failedSaveSelfHealsOnNextSave
     // ---------------------------------------------------------------------

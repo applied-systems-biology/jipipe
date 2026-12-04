@@ -80,7 +80,7 @@ public class JIPipeLocalProjectWorkspace implements JIPipeProjectWorkspace {
     }
 
     private static void writeJson(Path file, JsonNode node) throws IOException {
-        JsonUtils.getObjectMapper().writerWithDefaultPrettyPrinter().writeValue(file.toFile(), node);
+        JsonUtils.writeJsonPretty(file, node);
     }
 
     private static String nowIso8601() {

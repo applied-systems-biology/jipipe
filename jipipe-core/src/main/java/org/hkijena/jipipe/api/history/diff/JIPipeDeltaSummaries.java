@@ -90,6 +90,18 @@ public final class JIPipeDeltaSummaries {
             "jipipe:node-info-id",
             JIPipeGraphDiffer.VISIBLE_COMPARTMENTS_FIELD);
 
+    /**
+     * True if the given top-level field of a serialized node tree is a structural
+     * field (everything the journal's {@link JIPipeGraphDiffer} treats as a node
+     * structural field rather than a user parameter): a changed top-level field
+     * outside this set is a parameter. The single source of this classification -
+     * the time-machine dialog's aspect rendering asks this instead of keeping its
+     * own copy.
+     */
+    public static boolean isStructuralField(String topLevel) {
+        return topLevel != null && STRUCTURAL_FIELDS.contains(topLevel);
+    }
+
     private JIPipeDeltaSummaries() {
     }
 
@@ -480,7 +492,7 @@ public final class JIPipeDeltaSummaries {
             }
             int dot = path.indexOf('.');
             String topLevel = dot < 0 ? path : path.substring(0, dot);
-            if (!STRUCTURAL_FIELDS.contains(topLevel)) {
+            if (!isStructuralField(topLevel)) {
                 keys.add(topLevel);
             }
         }

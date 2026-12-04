@@ -99,6 +99,11 @@ public class JIPipePersistentHistory {
      */
     private final Map<String, JIPipeSnapshotContent> contents = new LinkedHashMap<>();
     private JIPipePersistentHistoryEntry queuedPreRestoreEntry;
+    /**
+     * The queue's retention handle: the queued content is readable through the
+     * contents map (keyed by tree hash, see {@link #getEntryContent}), and this
+     * field marks the queue. Do not simplify it away.
+     */
     private JIPipeSnapshotContent queuedPreRestoreContent;
     /**
      * The directory the persistent history's files live in (the JIPX
@@ -345,7 +350,7 @@ public class JIPipePersistentHistory {
      * {@code history/objects/} and {@code history/trees/} files is Task 3's IO
      * concern.
      *
-     * @return the number of removed object/tree hashes
+     * @return the number of removed snapshot contents (each a tree document plus its objects)
      */
     public int gcUnreferenced() {
         int removed = 0;

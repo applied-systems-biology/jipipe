@@ -22,6 +22,7 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.utils.PathUtils;
 import org.hkijena.jipipe.utils.StringUtils;
+import org.scijava.Disposable;
 
 import javax.swing.*;
 import java.awt.*;
@@ -56,8 +57,14 @@ import java.util.Optional;
  * the save-time append, which runs on the save queue inside the writer's
  * {@code synchronized (workspace)} block (Task 3's design: the append is part of the
  * atomic container write).
+ * <p>
+ * Known staleness case: a snapshot taken by the agent or the MCP layer does NOT refresh
+ * an already-open timeline tab (it is an {@code append} the panel never hears about);
+ * only a save of THIS window's project, a tab re-activation, or one of the panel's own
+ * actions does. Re-selecting the tab (or saving) refreshes it. An event-emitter
+ * follow-up that pushes every append into open panels is tracked outside wave D.
  */
-public class JIPipeDesktopDocumentHistoryPanel extends JPanel implements JIPipeDesktopProjectWorkbench.ProjectSavedEventListener {
+public class JIPipeDesktopDocumentHistoryPanel extends JPanel implements Disposable, JIPipeDesktopProjectWorkbench.ProjectSavedEventListener {
 
     private static final String MANUAL_SNAPSHOT_LABEL = "Manual snapshot";
 
@@ -122,6 +129,24 @@ public class JIPipeDesktopDocumentHistoryPanel extends JPanel implements JIPipeD
         add(toolBar, BorderLayout.NORTH);
         add(centerPanel, BorderLayout.CENTER);
         refresh();
+    }
+
+    /**
+     * Releases the panel's strong subscription to the workbench's project-saved event.
+     * <p>
+     * The tab pane calls this on the panel's content when the tab is closed
+     * ({@code JIPipeDesktopTabPane.forceCloseTab}) and on window teardown
+     * ({@code JIPipeDesktopProjectWorkbench.dispose} calls the tab pane's
+     * {@code dispose()}). Without it, closing the timeline tab drops the cached panel
+     * instance WITHOUT unsubscribing, and re-opening it builds a fresh panel that
+     * re-subscribes - leaving every previously closed panel still strongly held by the
+     * emitter, refreshing on every save forever (the #753 self-unsubscribe cure, applied
+     * here via the tab pane's Disposable hook). Re-opening after a close is safe: the
+     * old panel unsubscribed itself, so the new panel is the only live subscriber.
+     */
+    @Override
+    public void dispose() {
+        workbench.getProjectSavedEventEmitter().unsubscribe(this);
     }
 
     /**

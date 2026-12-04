@@ -401,7 +401,8 @@ public class HistoryOperations {
         public String getDescription() {
             return "Take a snapshot of the whole project document into the persistent document "
                     + "history (a bookmark you can list and diff later; it is written into the "
-                    + "container with the next save when the project is not saved yet). Call it "
+                    + ".jipx container with the next save when the project is not saved yet - "
+                    + "a saved .jip project never persists history). Call it "
                     + "before a block of larger changes, so the pre-change state is restorable "
                     + "and diffable. Takes an optional label (default 'Agent snapshot') and an "
                     + "optional description. Returns the snapshot id (list_history reports it "

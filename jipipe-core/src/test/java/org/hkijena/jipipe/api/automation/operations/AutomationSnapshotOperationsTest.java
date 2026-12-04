@@ -111,6 +111,20 @@ public class AutomationSnapshotOperationsTest {
         return null;
     }
 
+    /**
+     * The index of the merged-list entry with the given id, or -1 when absent.
+     */
+    private static int indexOf(JsonNode list, String id) {
+        int index = 0;
+        for (JsonNode entry : list) {
+            if (entry.has("id") && id.equals(entry.get("id").asText())) {
+                return index;
+            }
+            index++;
+        }
+        return -1;
+    }
+
     // ---------------------------------------------------------------------
     // 1. snapshotSchemaIsClosedAndDocumentsDefaults
     // ---------------------------------------------------------------------
@@ -272,14 +286,20 @@ public class AutomationSnapshotOperationsTest {
 
     /**
      * With an absent selector, list_history merges the session journal and the document
-     * history in timestamp order: every entry carries a source field, the document entries
-     * are present with their ids and labels, the session entries keep their session-only
-     * fields, and the array is non-decreasing in timestamp.
+     * history in TRUE timestamp order (an interleave, not a block concatenation): a
+     * document snapshot, then a session entry, then a second document snapshot, and the
+     * merged list must place the session entry STRICTLY BETWEEN the two document entries
+     * (its timestamp is between theirs). Every entry carries a source field, the session
+     * entry keeps its session-only fields, and the array is strictly increasing in
+     * timestamp.
+     * <p>
+     * The session entry is created with a single {@code journal.snapshot} call (no prior
+     * pending entry), so it is the ONE session entry in the merged view and its position
+     * is unambiguous: index 1 of 3. A block concatenation (all session rows, then all
+     * document rows, or the reverse) would put the session entry at an end, not the middle.
      */
     @Test
     void listHistoryMergesSessionAndDocument() throws Exception {
-        JIPipeNodeInfo info = findInstantiableNodeInfo();
-        assumeTrue(info != null, "no instantiable node type found in this environment");
         JIPipeProject project = new JIPipeProject();
         JIPipeProjectCompartment compartment = project.addCompartment("Merge");
         UUID context = compartment.getProjectCompartmentUUID();
@@ -287,49 +307,65 @@ public class AutomationSnapshotOperationsTest {
         JIPipeProjectHistoryJournal journal = project.getHistoryJournal();
         JIPipePersistentHistory store = project.getPersistentHistory();
 
-        // One closed session entry, then one document snapshot
-        JIPipeAutomationAPI.addNode(ctx, context.toString(), info.getId(), 0, 0);
-        journal.snapshot("Close", "closes the agent entry", context, null);
+        // A true interleave: document snapshot, then session entry, then a second
+        // document snapshot. The session entry's timestamp lands BETWEEN the two
+        // document timestamps, so a correct merge places it between them. The
+        // sleeps force the clock (millisecond resolution) to advance between
+        // captures, so the three timestamps are strictly increasing (a tie would
+        // let the stable sort place the session entry at an end).
+        JsonNode doc1 = new HistoryOperations.Snapshot().execute(ctx, mapper.createObjectNode().put("label", "Doc one"));
+        String doc1Id = doc1.get("snapshot-id").asText();
+        LocalDateTime doc1Time = store.getEntries().get(store.getEntries().size() - 1).getTimestamp();
+        Thread.sleep(2);
+        journal.snapshot("Session", "a session entry between two document snapshots", context, null);
         JIPipeHistoryEntry sessionEntry = (JIPipeHistoryEntry) journal.getSnapshots().get(0);
-        assertFalse(sessionEntry.isPending(), "the session entry is closed (sanity)");
-        int sessionCount = journal.getSnapshots().size();
-        new HistoryOperations.Snapshot().execute(ctx, mapper.createObjectNode().put("label", "Merged snapshot"));
-        int docCount = store.getEntries().size();
-        JIPipePersistentHistoryEntry docEntry = store.getEntries().get(store.getEntries().size() - 1);
+        LocalDateTime sessionTime = sessionEntry.getCreationTime();
+        Thread.sleep(2);
+        JsonNode doc2 = new HistoryOperations.Snapshot().execute(ctx, mapper.createObjectNode().put("label", "Doc two"));
+        String doc2Id = doc2.get("snapshot-id").asText();
+        LocalDateTime doc2Time = store.getEntries().get(store.getEntries().size() - 1).getTimestamp();
+        // The timestamps must be strictly ordered, or the interleave is not observable.
+        assertTrue(doc1Time.isBefore(sessionTime) && sessionTime.isBefore(doc2Time),
+                "the three entries must have strictly increasing timestamps so the interleave is observable: "
+                        + doc1Time + " < " + sessionTime + " < " + doc2Time);
 
         JsonNode merged = new HistoryOperations.ListHistory().execute(ctx, mapper.createObjectNode());
-        assertEquals(sessionCount + docCount, merged.size(),
+        assertEquals(3, merged.size(),
                 "the merged view lists every session and document entry: " + merged);
 
-        boolean sawSession = false;
-        boolean sawDocument = false;
+        // The interleave: the session entry sorts BETWEEN the two document entries.
+        int indexDoc1 = indexOf(merged, doc1Id);
+        int indexSession = indexOf(merged, sessionEntry.getId());
+        int indexDoc2 = indexOf(merged, doc2Id);
+        assertEquals(0, indexDoc1, "the first document entry comes first: " + merged);
+        assertEquals(1, indexSession, "the session entry sorts BETWEEN the document entries: " + merged);
+        assertEquals(2, indexDoc2, "the second document entry comes last: " + merged);
+
+        // Every entry carries a valid source; the session entry keeps its
+        // session-only fields; the array is strictly increasing in timestamp.
         LocalDateTime previous = null;
         for (JsonNode entry : merged) {
             assertTrue(entry.has("source") && (entry.get("source").asText().equals("session")
                     || entry.get("source").asText().equals("document")),
                     "every merged entry carries a valid source: " + entry);
             if (entry.get("source").asText().equals("session")) {
-                sawSession = true;
                 assertTrue(entry.has("pending") && entry.has("undone"),
                         "the session entry keeps its session-only fields: " + entry);
-            } else {
-                sawDocument = true;
             }
             LocalDateTime timestamp = LocalDateTime.parse(entry.get("timestamp").asText());
             if (previous != null) {
-                assertTrue(!timestamp.isBefore(previous),
-                        "the merged view is non-decreasing in timestamp: " + entry.get("timestamp"));
+                assertTrue(timestamp.isAfter(previous),
+                        "the merged view is strictly increasing in timestamp: " + entry.get("timestamp"));
             }
             previous = timestamp;
         }
-        assertTrue(sawSession, "the merged view includes the session entries");
-        assertTrue(sawDocument, "the merged view includes the document entries");
 
-        assertEquals("session", findEntry(merged, sessionEntry.getId()).get("source").asText(),
-                "the session entry is tagged 'session'");
-        JsonNode doc = findEntry(merged, docEntry.getId());
-        assertEquals("document", doc.get("source").asText(), "the document entry is tagged 'document'");
-        assertEquals("Merged snapshot", doc.get("name").asText(), "the document entry renders its label");
+        JsonNode doc1Node = findEntry(merged, doc1Id);
+        assertEquals("document", doc1Node.get("source").asText(), "the first document entry is tagged 'document'");
+        assertEquals("Doc one", doc1Node.get("name").asText(), "the document entry renders its label");
+        JsonNode doc2Node = findEntry(merged, doc2Id);
+        assertEquals("document", doc2Node.get("source").asText(), "the second document entry is tagged 'document'");
+        assertEquals("Doc two", doc2Node.get("name").asText(), "the second document entry renders its label");
     }
 
     // ---------------------------------------------------------------------

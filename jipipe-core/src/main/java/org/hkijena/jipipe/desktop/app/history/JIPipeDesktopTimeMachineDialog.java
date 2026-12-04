@@ -18,7 +18,6 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
 import org.hkijena.jipipe.api.history.JIPipeProjectHistoryJournal;
 import org.hkijena.jipipe.api.history.diff.JIPipeDeltaSummaries;
-import org.hkijena.jipipe.api.history.diff.JIPipeGraphDiffer;
 import org.hkijena.jipipe.api.history.diff.JIPipeGraphElementChange;
 import org.hkijena.jipipe.api.history.diff.JIPipeGraphState;
 import org.hkijena.jipipe.api.history.diff.JIPipeProjectDelta;
@@ -100,20 +99,6 @@ public class JIPipeDesktopTimeMachineDialog extends JDialog {
      * overflow (the dialog never derives its size from the content).
      */
     private static final Dimension DIALOG_SIZE = new Dimension(1000, 640);
-
-    /**
-     * The structural top-level fields of a serialized node tree, mirroring the
-     * classification of {@code JIPipeDeltaSummaries} (its set is private): a changed
-     * top-level field outside this set is a parameter. The dialog renders the
-     * aspects of a changed node from the same classification.
-     */
-    private static final Set<String> STRUCTURAL_ASPECT_FIELDS = Set.of(
-            "jipipe:graph-compartment",
-            "jipipe:alias-id",
-            "jipipe:slot-configuration",
-            "jipipe:metadata-v1",
-            "jipipe:node-info-id",
-            JIPipeGraphDiffer.VISIBLE_COMPARTMENTS_FIELD);
 
     /**
      * The maximum number of aspect phrases rendered in one changed row; a longer
@@ -478,7 +463,7 @@ public class JIPipeDesktopTimeMachineDialog extends JDialog {
             }
             int dot = path.indexOf('.');
             String topLevel = dot < 0 ? path : path.substring(0, dot);
-            if (STRUCTURAL_ASPECT_FIELDS.contains(topLevel)) {
+            if (JIPipeDeltaSummaries.isStructuralField(topLevel)) {
                 String phrase = structuralAspectPhrase(topLevel);
                 if (!structural.contains(phrase)) {
                     structural.add(phrase);

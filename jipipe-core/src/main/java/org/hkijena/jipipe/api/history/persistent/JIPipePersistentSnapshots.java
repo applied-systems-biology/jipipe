@@ -175,6 +175,13 @@ public final class JIPipePersistentSnapshots {
      * the output node of compartment X named S is visible in every compartment T with a
      * compartment-graph edge {@code X|S -> T}.
      *
+     * <p>
+     * A legacy compartment-output node whose serialized
+     * {@code jipipe:compartment:output-slot-name} is empty is not indexed and therefore
+     * not stamped: in the wave D flow this is unreachable, because snapshots attach to
+     * .jipx saves, which serialize the project's fixed-up state (empty slot names are
+     * filled in before serialization).
+     *
      * @return graph node UUID string to derived visibility set (empty for nodes without a
      * derived set)
      */
@@ -234,6 +241,10 @@ public final class JIPipePersistentSnapshots {
      * array of a monolith graph field) into per-element objects under the given tree path
      * prefix. Nodes with a derived visibility set are stored with the set stamped into
      * their JSON (the engine's comparison form).
+     * <p>
+     * The slicer slices {@code nodes} and {@code edges} only: the graph-level
+     * {@code additional-metadata} field (currently always empty, no production writer)
+     * is not carried into the snapshot.
      */
     private static void sliceGraph(Map<String, String> tree, Map<String, byte[]> objects, String prefix,
                                    JsonNode graphDocument, Map<String, Set<UUID>> derivedVisibility) {
@@ -266,6 +277,8 @@ public final class JIPipePersistentSnapshots {
                 // The engine capture's record shape; the value is the reloaded-document
                 // default (see the class Javadoc's normalization notes)
                 record.put("user-can-disconnect", true);
+                // Defensive, unreachable for writer output: a serialized edge always
+                // carries a metadata field (null when empty)
                 record.set("metadata", edge.has("metadata") ? edge.get("metadata") : NullNode.getInstance());
                 putObject(tree, objects, prefix + "/edges/" + key, record);
             }

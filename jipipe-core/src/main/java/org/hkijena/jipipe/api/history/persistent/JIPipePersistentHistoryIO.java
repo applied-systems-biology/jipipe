@@ -115,6 +115,10 @@ public final class JIPipePersistentHistoryIO {
         for (JIPipePersistentHistoryEntry entry : store.getEntries()) {
             entriesByHash.putIfAbsent(entry.getTreeHash(), entry);
         }
+        // Public-API belt-and-braces: the only production call site (the JIPX
+        // writer) consumes the queue BEFORE calling this, so a queued snapshot
+        // is already a timeline entry here. Do not infer a second caller from
+        // this branch.
         JIPipePersistentHistoryEntry queued = store.peekQueuedPreRestoreSnapshot();
         if (queued != null) {
             entriesByHash.putIfAbsent(queued.getTreeHash(), queued);
@@ -146,9 +150,22 @@ public final class JIPipePersistentHistoryIO {
                 }
             } else if (Files.isRegularFile(treeFile)) {
                 // Loaded tree: enumerate its object references from disk.
-                JsonNode treeNode = mapper.readTree(treeFile.toFile());
-                for (JsonNode value : treeNode) {
-                    referencedObjectHashes.add(value.asText());
+                // A present but UNPARSEABLE tree document is treated as
+                // referenced-but-unenumerable: the tree itself stays
+                // referenced (so it is not deleted), its objects cannot be
+                // enumerated and therefore are not protected from GC, and
+                // the siblings of the broken tree are still written and
+                // registered. Without this, one corrupt file would make
+                // every subsequent save fail.
+                try {
+                    JsonNode treeNode = mapper.readTree(treeFile.toFile());
+                    if (treeNode != null && treeNode.isObject()) {
+                        for (JsonNode value : treeNode) {
+                            referencedObjectHashes.add(value.asText());
+                        }
+                    }
+                } catch (IOException e) {
+                    // Corrupt on-disk tree (external corruption): keep going.
                 }
             }
         }
@@ -192,7 +209,24 @@ public final class JIPipePersistentHistoryIO {
         }
 
         ObjectMapper mapper = JsonUtils.getObjectMapper();
-        JsonNode manifest = mapper.readTree(manifestFile.toFile());
+        JsonNode manifest;
+        try {
+            manifest = mapper.readTree(manifestFile.toFile());
+        } catch (IOException e) {
+            // A present but UNPARSEABLE manifest is treated as absent (the
+            // same tolerance the entry-level skips use below): the project
+            // loads with an empty history instead of the whole load failing.
+            // The slot's files stay on disk and the next save overwrites the
+            // manifest with the store's timeline.
+            store.loadEntries(List.of());
+            return;
+        }
+        if (manifest == null || !manifest.isObject()) {
+            // A manifest that is not an object document (external
+            // corruption) is tolerated the same way.
+            store.loadEntries(List.of());
+            return;
+        }
         JsonNode entriesNode = manifest.get("entries");
         List<JIPipePersistentHistoryEntry> loaded = new ArrayList<>();
         if (entriesNode != null && entriesNode.isArray()) {
@@ -303,6 +337,10 @@ public final class JIPipePersistentHistoryIO {
             }
         }
 
-        mapper.writeValue(jipxManifestFile.toFile(), jipx);
+        // The same pretty-printed format the workspace's own manifest write
+        // uses (JIPipeLocalProjectWorkspace#writeJson -> JsonUtils.writeJsonPretty):
+        // the manifest is container-level text, not a content-addressed object,
+        // so re-registering it must not flip its formatting.
+        JsonUtils.writeJsonPretty(jipxManifestFile, jipx);
     }
 }
