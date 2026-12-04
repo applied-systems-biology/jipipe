@@ -199,7 +199,7 @@ public class JIPipeDesktopCompartmentsGraphEditorUI extends JIPipeDesktopGraphEd
                 JIPipe.RESOURCES.getIcon24("actions/edit-undo-history.png"),
                 JIPipeDesktopDockPanel.PanelLocation.TopLeft,
                 false,
-                0, new JIPipeDesktopHistoryJournalUI(getHistoryJournal(), () -> JIPipeProjectHistoryJournal.COMPARTMENTS_CONTEXT, getDesktopWorkbench()::sendStatusBarText));
+                0, new JIPipeDesktopHistoryJournalUI(getHistoryJournal(), () -> JIPipeProjectHistoryJournal.COMPARTMENTS_CONTEXT, getDesktopWorkbench()));
         getDockPanel().addDockPanel(JIPipeDesktopGraphEditorUI.DOCK_LOG,
                 "Log",
                 JIPipe.RESOURCES.getIcon24("actions/rabbitvcs-show_log.png"),

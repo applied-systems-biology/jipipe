@@ -19,14 +19,24 @@ import org.hkijena.jipipe.api.history.JIPipeHistoryJournal;
 import org.hkijena.jipipe.api.history.JIPipeHistoryJournalSnapshot;
 import org.hkijena.jipipe.api.history.JIPipeProjectHistoryJournal;
 import org.hkijena.jipipe.api.history.diff.JIPipeDeltaSummaries;
+import org.hkijena.jipipe.api.history.persistent.JIPipePersistentHistoryEntry;
+import org.hkijena.jipipe.api.history.persistent.JIPipePersistentSnapshots;
+import org.hkijena.jipipe.api.history.persistent.JIPipeSnapshotContent;
+import org.hkijena.jipipe.api.project.JIPipeProject;
+import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
+import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
+import org.hkijena.jipipe.utils.PathUtils;
 
 import javax.swing.*;
 import java.awt.*;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -42,6 +52,13 @@ public class JIPipeDesktopHistoryJournalUI extends JPanel implements JIPipeHisto
     private final Supplier<UUID> contextSupplier;
     private final Consumer<String> statusFeedback;
     /**
+     * The desktop workbench this dock belongs to (the host editors pass it): it opens
+     * the document history timeline tab and decides whether the Snapshot button is the
+     * persisted producer. Null for a host without a workbench (the dock then keeps the
+     * session-only behavior).
+     */
+    private final JIPipeDesktopWorkbench workbench;
+    /**
      * The delta summary lines of the closed entries, keyed by the session-stable entry id.
      * Pruned to the journal's current entries on every reload (an entry's delta never
      * changes after it closed).
@@ -56,18 +73,25 @@ public class JIPipeDesktopHistoryJournalUI extends JPanel implements JIPipeHisto
      * does not silently change the state of other editing contexts. An action whose entry
      * belongs to several editing contexts is confirmed in the cross-context warning dialog
      * before it runs; a refusal is reported through the status feedback.
+     * <p>
+     * When the workbench is given and the journal is a project journal, the dock also
+     * opens the workbench's document history timeline ("Timeline" button), and the
+     * Snapshot button becomes the persisted producer for projects that record a document
+     * history (a .jipx save path, or no save path yet: the snapshot lands with the first
+     * save); a legacy .jip save path keeps the session snapshot.
      *
      * @param historyJournal  the journal
      * @param contextSupplier provides the editing context (a compartment UUID or a sentinel context such as
      *                        {@link org.hkijena.jipipe.api.history.JIPipeProjectHistoryJournal#COMPARTMENTS_CONTEXT});
      *                        a null context is passed to the journal as-is, which fails closed
-     * @param statusFeedback  receives human-readable outcome messages for refused actions; may be null to
-     *                        discard them
+     * @param workbench       the desktop workbench (used for the status feedback, the timeline tab, and the
+     *                        persisted snapshot producer); may be null for a host without a workbench
      */
-    public JIPipeDesktopHistoryJournalUI(JIPipeHistoryJournal historyJournal, Supplier<UUID> contextSupplier, Consumer<String> statusFeedback) {
+    public JIPipeDesktopHistoryJournalUI(JIPipeHistoryJournal historyJournal, Supplier<UUID> contextSupplier, JIPipeDesktopWorkbench workbench) {
         this.historyJournal = historyJournal;
         this.contextSupplier = contextSupplier;
-        this.statusFeedback = statusFeedback;
+        this.workbench = workbench;
+        this.statusFeedback = workbench != null ? workbench::sendStatusBarText : null;
         initialize();
         reloadList();
         historyJournal.getHistoryChangedEventEmitter().subscribeWeak(this);
@@ -96,7 +120,17 @@ public class JIPipeDesktopHistoryJournalUI extends JPanel implements JIPipeHisto
 
         toolBar.add(Box.createHorizontalGlue());
 
+        if (historyJournal instanceof JIPipeProjectHistoryJournal) {
+            // The document history belongs to a project: the dock opens its timeline
+            // tab on the workbench (a dedicated journal has no document history)
+            JButton timelineButton = new JButton("Timeline", JIPipe.RESOURCES.getIcon16("actions/view-history.png"));
+            timelineButton.setToolTipText("Opens the document history timeline: the snapshots stored in the project file with every save");
+            timelineButton.addActionListener(e -> openTimeline());
+            toolBar.add(timelineButton);
+        }
+
         JButton createSnapshotButton = new JButton("Snapshot", JIPipe.RESOURCES.getIcon16("actions/filesave.png"));
+        createSnapshotButton.setToolTipText("Records a snapshot of the current state: in the document history for a project in the .jipx format, as a session entry otherwise");
         createSnapshotButton.addActionListener(e -> createSnapshot());
         toolBar.add(createSnapshotButton);
 
@@ -168,7 +202,68 @@ public class JIPipeDesktopHistoryJournalUI extends JPanel implements JIPipeHisto
     }
 
     private void createSnapshot() {
+        if (isPersistentHistoryProject()) {
+            createPersistentSnapshot();
+            return;
+        }
         historyJournal.snapshot("Manual snapshot", "Created via the Journal interface", contextSupplier.get(), JIPipe.RESOURCES.getIcon16("actions/filesave.png"));
+    }
+
+    /**
+     * True if the project records a document history: a project journal whose save
+     * path is a .jipx file, or that has no save path yet (the snapshot lands with
+     * the first save). A legacy .jip save path keeps the session snapshot (the
+     * legacy format has no document history).
+     */
+    private boolean isPersistentHistoryProject() {
+        if (workbench == null || !(historyJournal instanceof JIPipeProjectHistoryJournal projectJournal)) {
+            return false;
+        }
+        Path projectFile = projectJournal.getProject().getProjectFile();
+        return projectFile == null || PathUtils.isJipxPath(projectFile);
+    }
+
+    /**
+     * The persisted producer of a manual snapshot (wave D, #1419): prompts for a
+     * label (default "Manual snapshot"), materializes the current state, and appends
+     * it to the project's persistent history. The entry is stored in the project
+     * file with the next save.
+     */
+    private void createPersistentSnapshot() {
+        JIPipeProject project = ((JIPipeProjectHistoryJournal) historyJournal).getProject();
+        Optional<String> label = JIPipeDesktopDialogs.inputText(this,
+                "Manual snapshot",
+                "Enter a label for the snapshot:",
+                "Manual snapshot");
+        if (label.isEmpty()) {
+            return;
+        }
+        try {
+            // The flush commit point (spec: immediately before any manual snapshot):
+            // open parameter bursts commit before the state is materialized, so the
+            // snapshot and the session journal agree on the current state
+            project.flushParameterHistory();
+            JIPipeSnapshotContent content = JIPipePersistentSnapshots.materialize(project);
+            JIPipePersistentHistoryEntry entry = project.getPersistentHistory().append(label.get(), "Created via the Journal interface", content);
+            boolean queued = project.getProjectFile() == null;
+            if (statusFeedback != null) {
+                statusFeedback.accept("Snapshot '" + entry.getLabel() + "' recorded in the document history"
+                        + (queued ? ". It is stored in the project file with the next save." : "."));
+            }
+        } catch (IOException e) {
+            JIPipeDesktopDialogs.error(this, "Manual snapshot", "The snapshot could not be created.", e);
+        }
+    }
+
+    /**
+     * Opens the document history timeline tab of the workbench. A legacy .jip
+     * project records no document history: the timeline tab explains this.
+     */
+    private void openTimeline() {
+        if (workbench == null) {
+            return;
+        }
+        workbench.getDocumentTabPane().selectSingletonTab(JIPipeDesktopProjectWorkbench.TAB_DOCUMENT_HISTORY);
     }
 
     /**
