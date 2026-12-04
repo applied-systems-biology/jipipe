@@ -16,6 +16,9 @@ package org.hkijena.jipipe.api.project.jipx;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
+import org.hkijena.jipipe.api.history.persistent.JIPipePersistentHistory;
+import org.hkijena.jipipe.api.history.persistent.JIPipePersistentHistoryIO;
+import org.hkijena.jipipe.api.history.persistent.JIPipePersistentSnapshots;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.project.io.JIPipeProjectWriter;
 import org.hkijena.jipipe.api.validation.JIPipeValidationRuntimeException;
@@ -330,6 +333,37 @@ public class JIPipeXProjectWriter implements JIPipeProjectWriter {
             // (2) Materialize the workspace from the model (idempotent;
             // unknown/payload entries survive).
             workspace.materializeFromModel(progressInfo.resolve("Materialize JIPX workspace"));
+
+            // (2b) Append the persistent document history and persist it into
+            // the reserved history/ slot (wave D, #1419). Pinned commit order:
+            // append the queued pre-restore snapshot (if any), then the save's
+            // own snapshot (sliced from the parts just materialized - no second
+            // serialization), then write the slot (manifest + objects + trees
+            // + GC + unknown-map registration) so both entries land in one
+            // manifest write that the zip below picks up. The append lives in
+            // THIS writer (not in materializeFromModel, which the backup
+            // snapshots share, and not in the stream overloads, which the .jip
+            // backup path uses) so only real .jipx container saves append.
+            // No rollback on a later move failure (self-healing, Review Focus
+            // 1): the in-memory store may briefly hold an entry the container
+            // lacks; the next successful save persists it.
+            //
+            // The whole sequence runs under the STORE's lock (synchronized
+            // history): the store is also mutated on the EDT (manual snapshots,
+            // the agent snapshot operation, the time machine's pre-restore
+            // queue, the timeline's clear), and the final-review ruling holds
+            // the lock across the queued append, the save's append, and the
+            // slot write so the persisted manifest is one consistent snapshot
+            // of the timeline. Lock order: the workspace lock is already held
+            // here, the store lock is taken inside it; the EDT takes the store
+            // lock alone, so there is no cycle.
+            JIPipePersistentHistory history = project.getPersistentHistory();
+            synchronized (history) {
+                history.appendQueuedPreRestoreSnapshot();
+                Map<String, JsonNode> historyParts = workspace.readParts();
+                history.append("Saved", target.getFileName().toString(), JIPipePersistentSnapshots.materialize(historyParts));
+                JIPipePersistentHistoryIO.write(history, workspace.getBaseDirectory());
+            }
 
             // (3) Build the crate and write its metadata + the generated
             // README into the workspace.

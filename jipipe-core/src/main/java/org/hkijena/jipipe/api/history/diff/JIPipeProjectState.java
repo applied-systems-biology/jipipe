@@ -53,6 +53,22 @@ public class JIPipeProjectState {
     }
 
     /**
+     * Builds a project state from pre-existing graph states: the reconstruction seam
+     * for states that were not captured from a live project, the project-level
+     * mirror of {@link JIPipeGraphState#assemble}. The primary consumer is the
+     * persistent document history (wave D): a snapshot's per-element objects
+     * assemble into per-graph states ({@link JIPipeGraphState#assemble}) that pair
+     * into a project state which diffs against captures like any captured state.
+     *
+     * @param graph            the state of the project graph
+     * @param compartmentGraph the state of the compartment graph
+     * @return the project state over the given graph states
+     */
+    public static JIPipeProjectState assemble(JIPipeGraphState graph, JIPipeGraphState compartmentGraph) {
+        return new JIPipeProjectState(graph, compartmentGraph);
+    }
+
+    /**
      * @return the state of the project's node graph
      */
     public JIPipeGraphState getGraph() {

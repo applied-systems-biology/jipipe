@@ -73,6 +73,7 @@ import org.hkijena.jipipe.desktop.app.ai.assistant.JIPipeDesktopAcpPermissionPre
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.JIPipeDesktopGraphEditorUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.flavors.compartments.JIPipeDesktopCompartmentsGraphEditorUI;
 import org.hkijena.jipipe.desktop.app.grapheditor.flavors.pipeline.JIPipeDesktopPipelineGraphEditorUI;
+import org.hkijena.jipipe.desktop.app.history.JIPipeDesktopDocumentHistoryPanel;
 import org.hkijena.jipipe.desktop.app.plugins.JIPipeDesktopPluginValidityCheckerPanel;
 import org.hkijena.jipipe.desktop.app.plugins.artifactsmanager.JIPipeDesktopArtifactManagerUI;
 import org.hkijena.jipipe.desktop.app.plugins.pluginsmanager.JIPipeDesktopPluginManagerUI;
@@ -161,6 +162,7 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
     public static final String TAB_STATISTICS = "STATISTICS";
     public static final String TAB_LOG = "LOG";
     public static final String TAB_SETTINGS = "SETTINGS";
+    public static final String TAB_DOCUMENT_HISTORY = "DOCUMENT_HISTORY";
     private final JIPipeDesktopProjectWindow window;
     private final JIPipeProject project;
     private final Context context;
@@ -638,6 +640,11 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
                 "Settings",
                 JIPipe.RESOURCES.getIcon16("actions/configure.png"),
                 () -> new JIPipeDesktopSettingsTab(this),
+                JIPipeDesktopTabPane.SingletonTabMode.Hidden);
+        documentTabPane.registerSingletonTab(TAB_DOCUMENT_HISTORY,
+                "Document history",
+                JIPipe.RESOURCES.getIcon16("actions/view-history.png"),
+                () -> new JIPipeDesktopDocumentHistoryPanel(this),
                 JIPipeDesktopTabPane.SingletonTabMode.Hidden);
         add(documentTabPane, BorderLayout.CENTER);
 
@@ -1563,6 +1570,11 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
         projectMenu.add(restoreMenuItem);
 
         projectMenu.add(UIUtils.createMenuItem("Create backup now", "Creates a backup of the current project", JIPipe.RESOURCES.getIcon16("actions/backup.png"), () -> JIPipe.getInstance().getProjectBackup().backup(getProjectWindow())));
+
+        JMenuItem documentHistoryMenuItem = new JMenuItem("Document history ...", JIPipe.RESOURCES.getIcon16("actions/view-history.png"));
+        documentHistoryMenuItem.setToolTipText("Opens the persistent document history timeline. It records a snapshot with every save of a project in the .jipx format.");
+        documentHistoryMenuItem.addActionListener(e -> documentTabPane.selectSingletonTab(TAB_DOCUMENT_HISTORY));
+        projectMenu.add(documentHistoryMenuItem);
 
         projectMenu.addSeparator();
 

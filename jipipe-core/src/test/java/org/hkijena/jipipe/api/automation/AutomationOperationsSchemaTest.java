@@ -90,6 +90,7 @@ public class AutomationOperationsSchemaTest {
             "redo",
             "list_history",
             "diff_history",
+            "snapshot",
             // Canvas-space operations
             "expand_canvas",
             "crop_canvas",

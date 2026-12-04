@@ -29,6 +29,7 @@ public class JIPipeHistoryJournalApplicationSettings extends JIPipeDefaultApplic
 
     public static String ID = "org.hkijena.jipipe:history-journal";
     private int maxEntries = 50;
+    private int persistentHistoryMaxSnapshots = 200;
 
     public static JIPipeHistoryJournalApplicationSettings getInstance() {
         return JIPipe.getSettings().getById(ID, JIPipeHistoryJournalApplicationSettings.class);
@@ -44,6 +45,17 @@ public class JIPipeHistoryJournalApplicationSettings extends JIPipeDefaultApplic
     @JIPipeParameter("max-entries")
     public void setMaxEntries(int maxEntries) {
         this.maxEntries = maxEntries;
+    }
+
+    @SetJIPipeDocumentation(name = "Maximum number of snapshots", description = "Maximum number of snapshots kept in the document history. Set to zero or a negative value to keep everything.")
+    @JIPipeParameter("persistent-history-max-snapshots")
+    public int getPersistentHistoryMaxSnapshots() {
+        return persistentHistoryMaxSnapshots;
+    }
+
+    @JIPipeParameter("persistent-history-max-snapshots")
+    public void setPersistentHistoryMaxSnapshots(int persistentHistoryMaxSnapshots) {
+        this.persistentHistoryMaxSnapshots = persistentHistoryMaxSnapshots;
     }
 
     @Override

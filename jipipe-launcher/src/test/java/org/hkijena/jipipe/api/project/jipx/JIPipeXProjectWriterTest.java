@@ -16,10 +16,15 @@ package org.hkijena.jipipe.api.project.jipx;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
+import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
+import org.hkijena.jipipe.api.data.JIPipeDataSlot;
+import org.hkijena.jipipe.api.data.JIPipeInputDataSlot;
+import org.hkijena.jipipe.api.data.JIPipeOutputDataSlot;
 import org.hkijena.jipipe.api.metadata.JIPipeAuthorMetadata;
 import org.hkijena.jipipe.api.metadata.JIPipeOrganizationMetadata;
 import org.hkijena.jipipe.api.nodes.JIPipeGraph;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
+import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
 import org.hkijena.jipipe.api.notifications.JIPipeNotificationInbox;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.project.io.JIPipeProjectIOs;
@@ -47,6 +52,7 @@ import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Tests for {@link JIPipeXProjectWriter}, the JIPX container writer.
@@ -255,6 +261,57 @@ class JIPipeXProjectWriterTest {
         assertEquals("ij1-blur-gaussian2d", node.getInfo().getId());
         assertEquals(nodeIdMapping(project.getGraph()), nodeIdMapping(reloaded.getGraph()),
                 "Round-tripped node id mapping differs from the original fixture load");
+    }
+
+    /**
+     * The user-can-disconnect edge flag survives the JIPX round trip (#1435): an
+     * edge connected with {@code connect(slot, slot, false)} is serialized (inside
+     * the edge's metadata, omit-when-default), and the reloaded project reconnects
+     * it with the stored flag, so {@code canUserDisconnect} is false after the
+     * reload. The container-level proof of the flag's serialization: the real
+     * writer and the real read dispatch are in the loop.
+     */
+    @Test
+    void falseFlagEdgeRoundTripsThroughJipx() throws IOException {
+        JIPipeNodeInfo info = JIPipe.getNodes().getRegisteredNodeInfos().get("ij1-blur-gaussian2d");
+        assumeTrue(info != null, "the fixture node type is not registered in this environment");
+
+        JIPipeProject project = new JIPipeProject();
+        JIPipeProjectCompartment compartment = project.addCompartment("A");
+        JIPipeGraphNode source = info.newInstance();
+        project.getGraph().insertNode(source, compartment.getProjectCompartmentUUID());
+        JIPipeGraphNode target = info.newInstance();
+        project.getGraph().insertNode(target, compartment.getProjectCompartmentUUID());
+
+        JIPipeDataSlot sourceSlot = null;
+        JIPipeDataSlot targetSlot = null;
+        outer:
+        for (JIPipeOutputDataSlot out : source.getOutputSlots()) {
+            for (JIPipeInputDataSlot in : target.getInputSlots()) {
+                if (project.getGraph().canConnectFast(out, in, true)) {
+                    project.getGraph().connect(out, in, false);
+                    sourceSlot = out;
+                    targetSlot = in;
+                    break outer;
+                }
+            }
+        }
+        assumeTrue(sourceSlot != null, "no compatible slot pair for the fixture node type");
+        assertFalse(project.getGraph().canUserDisconnect(sourceSlot, targetSlot), "fixture: the live edge is connected with false");
+
+        Path jipx = tmp.resolve("false-flag.jipx");
+        new JIPipeXProjectWriter().write(project, jipx, JIPipeProgressInfo.SILENT);
+
+        JIPipeProject reloaded = JIPipeProject.loadProject(jipx, new UnspecifiedValidationReportContext(),
+                new JIPipeValidationReport(), new JIPipeNotificationInbox(), JIPipeProgressInfo.SILENT);
+        JIPipeGraphNode reloadedSource = reloaded.getGraph().getNodeByUUID(source.getUUIDInParentGraph());
+        JIPipeGraphNode reloadedTarget = reloaded.getGraph().getNodeByUUID(target.getUUIDInParentGraph());
+        assertNotNull(reloadedSource, "the source node round-trips");
+        assertNotNull(reloadedTarget, "the target node round-trips");
+        assertFalse(reloaded.getGraph().canUserDisconnect(
+                        reloadedSource.getOutputSlotMap().get(sourceSlot.getName()),
+                        reloadedTarget.getInputSlotMap().get(targetSlot.getName())),
+                "the false flag survives the .jipx round trip");
     }
 
     @Test

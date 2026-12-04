@@ -29,6 +29,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -68,6 +69,68 @@ public class JIPipeGraphState {
         this.nodeStates = Collections.unmodifiableMap(nodeStates);
         this.edgeStates = Collections.unmodifiableMap(edgeStates);
         this.visibilitySets = Collections.unmodifiableMap(visibilitySets);
+    }
+
+    /**
+     * Builds a graph state from pre-existing element maps: the reconstruction seam for
+     * states that were not captured from a live graph. The primary consumer is the
+     * persistent document history (wave D): a snapshot's per-element objects (the
+     * materialized form of the engine's capture, see the {@code
+     * org.hkijena.jipipe.api.history.persistent} package) assemble into a state that
+     * diffs against captures ({@link org.hkijena.jipipe.api.history.diff.JIPipeGraphDiffer#diff
+     * JIPipeGraphDiffer.diff}) like any captured state.
+     * <p>
+     * The maps are shallow-copied into the state (the element trees are shared, never
+     * modified: the same read-only contract the differ applies to captured states).
+     * The visibility sets are given per node as compartment UUID STRINGS - the form
+     * the {@code jipipe:visible-compartments} stamp of a snapshot's node objects
+     * holds - and are parsed to UUIDs; a node without an entry gets the empty set.
+     * This parse is MORE LENIENT than the fold's stamp reader ({@code
+     * JIPipeGraphDiffer.foldVisibilitySet}, which throws on a malformed UUID value):
+     * the assembler skips malformed and empty strings, so a corrupted stamp degrades
+     * to a visibility difference the diff surfaces instead of an assembly failure.
+     *
+     * @param nodeStates     node UUID string to serialized node JSON
+     * @param edgeStates     edge key to edge record ({@code user-can-disconnect} +
+     *                       {@code metadata}, the capture's record shape)
+     * @param visibilitySets node UUID string to the set of compartment UUID strings
+     *                       the node was visible in
+     * @return the graph state over the given elements
+     */
+    public static JIPipeGraphState assemble(Map<String, JsonNode> nodeStates, Map<String, JsonNode> edgeStates,
+                                            Map<String, Set<String>> visibilitySets) {
+        Objects.requireNonNull(nodeStates, "nodeStates");
+        Objects.requireNonNull(edgeStates, "edgeStates");
+        Objects.requireNonNull(visibilitySets, "visibilitySets");
+        Map<String, Set<UUID>> visibility = new LinkedHashMap<>();
+        for (Map.Entry<String, Set<String>> entry : visibilitySets.entrySet()) {
+            Set<UUID> set = new HashSet<>();
+            if (entry.getValue() != null) {
+                for (String value : entry.getValue()) {
+                    UUID uuid = parseCompartmentUuid(value);
+                    if (uuid != null) {
+                        set.add(uuid);
+                    }
+                }
+            }
+            visibility.put(entry.getKey(), Collections.unmodifiableSet(set));
+        }
+        return new JIPipeGraphState(new LinkedHashMap<>(nodeStates), new LinkedHashMap<>(edgeStates), visibility);
+    }
+
+    /**
+     * Parses one compartment UUID string of an assembled visibility set, or null for
+     * a malformed or empty value (tolerance, see {@link #assemble}).
+     */
+    private static UUID parseCompartmentUuid(String value) {
+        if (value == null || value.isEmpty()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(value);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /**

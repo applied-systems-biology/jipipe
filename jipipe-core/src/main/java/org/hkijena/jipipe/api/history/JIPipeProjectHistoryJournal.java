@@ -193,6 +193,57 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
     }
 
     /**
+     * Applies the delta of a document-level jump (the time-machine restore of wave D,
+     * #1419) and resets the session: the parameter-burst flush hook runs first (the C2
+     * funnel rule, same as undo, redo, go-to, and snapshot), the delta is validated
+     * against a fresh capture of the live state (a refusal throws an {@link
+     * IllegalStateException} carrying the validator's string and leaves the graphs,
+     * the entries, and the stacks untouched - fail-closed), the delta is applied
+     * inside the {@link #isApplying()} echo-suppression scope, and {@link #clear()}
+     * resets the session ("starts a fresh editing session": the undo and redo stacks,
+     * the entries, and the pending entry are dropped; the clear fires the {@link
+     * HistoryChangedEvent} of the jump).
+     * <p>
+     * <b>Direction.</b> The delta is in the same direction the restorer's {@code
+     * diffAgainstLive} builds (and the journal's {@code diffToCurrent} renders): the
+     * BEFORE-state is the snapshot's state, the AFTER-state is the live state. The
+     * jump applies the delta's INVERSE ({@code forward = false}), so the live project
+     * takes the delta's before-state: the snapshot's state. A caller that queues the
+     * pre-restore snapshot into the persistent store BEFORE calling this method gets
+     * the never-destroy-the-pre-restore-state contract of the time machine.
+     * <p>
+     * An empty delta is a pure session reset (nothing is applied, the stacks are
+     * still cleared). The pre-restore snapshot is the CALLER's concern: this method
+     * touches the persistent store never. A failure DURING the apply (after the
+     * validation passed) can leave the project partially restored with the session
+     * not reset; a fresh jump to the queued pre-restore entry rebuilds a consistent
+     * state (the build-time gates of the restorer remove the main trigger).
+     *
+     * @param delta the validated delta of the jump (before = the snapshot's state,
+     *              after = the live state)
+     * @throws IllegalStateException if the delta does not validate against the fresh
+     *                               capture of the live state (its string is the
+     *                               validator's refusal reason)
+     */
+    public void applyDocumentJump(JIPipeProjectDelta delta) {
+        invokeFlushHook();
+        Objects.requireNonNull(delta, "delta");
+        JIPipeProjectState liveState = JIPipeProjectState.capture(project);
+        String validation = JIPipeGraphDiffer.validate(liveState, delta, false);
+        if (validation != null) {
+            throw new IllegalStateException(validation);
+        }
+        boolean previousApplying = applying;
+        applying = true;
+        try {
+            JIPipeGraphDiffer.applyToProject(project, delta, false);
+        } finally {
+            applying = previousApplying;
+        }
+        clear();
+    }
+
+    /**
      * Undoes the newest entry of the given editing context: takes the newest entry of the
      * context's undo stack, validates the INVERSE of its delta against a fresh capture of
      * the live state (a validation failure refuses the whole attempt and touches nothing),

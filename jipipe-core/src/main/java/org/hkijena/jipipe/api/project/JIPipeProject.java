@@ -42,6 +42,7 @@ import org.hkijena.jipipe.api.events.JIPipeEventEmitter;
 import org.hkijena.jipipe.api.history.ExecutorJIPipeParameterBurstScheduler;
 import org.hkijena.jipipe.api.history.JIPipeParameterJournalCoalescer;
 import org.hkijena.jipipe.api.history.JIPipeProjectHistoryJournal;
+import org.hkijena.jipipe.api.history.persistent.JIPipePersistentHistory;
 import org.hkijena.jipipe.api.metadata.JIPipeAuthorMetadata;
 import org.hkijena.jipipe.api.nodes.*;
 import org.hkijena.jipipe.api.notifications.JIPipeNotification;
@@ -102,6 +103,7 @@ public class JIPipeProject implements JIPipeValidatable {
     private final JIPipeLocalProjectMemoryCache cache;
     private final JIPipeProjectHistoryJournal historyJournal;
     private final JIPipeParameterJournalCoalescer parameterJournalCoalescer;
+    private final JIPipePersistentHistory persistentHistory;
     private final CompartmentAddedEventEmitter compartmentAddedEventEmitter = new CompartmentAddedEventEmitter();
     private final CompartmentRemovedEventEmitter compartmentRemovedEventEmitter = new CompartmentRemovedEventEmitter();
     private final JIPipeGraphNode.BaseDirectoryChangedEventEmitter baseDirectoryChangedEventEmitter = new JIPipeGraphNode.BaseDirectoryChangedEventEmitter();
@@ -165,6 +167,7 @@ public class JIPipeProject implements JIPipeValidatable {
         this.historyJournal = new JIPipeProjectHistoryJournal(this);
         this.parameterJournalCoalescer = new JIPipeParameterJournalCoalescer(this, this.historyJournal, new ExecutorJIPipeParameterBurstScheduler());
         this.historyJournal.setFlushHook(this.parameterJournalCoalescer::flushAll);
+        this.persistentHistory = new JIPipePersistentHistory(this);
         this.cache = new JIPipeLocalProjectMemoryCache(this);
         this.metadata.setDescription(new HTMLText());
         this.graph.attach(JIPipeProject.class, this);
@@ -1169,8 +1172,15 @@ public class JIPipeProject implements JIPipeValidatable {
     }
 
     private void writeParameterDocumentationJson(JsonGenerator generator) throws IOException {
-        Map<String, String> parameterAssignment = new HashMap<>();
-        Map<String, Map<String, Object>> parameterDocumentation = new HashMap<>();
+        // Byte-stable (wave D, #1419 deferred minor): the derived doc is a
+        // snapshot object, so its bytes must be a pure function of the
+        // parameter STATE, not of node-instance replacement history (a
+        // document jump replaces node instances; a doc-only byte churn would
+        // show up as a spurious parameter-documentation change in the diff).
+        // TreeMap = sorted keys; the ref set is iterated sorted as well. The
+        // consumers of this part parse it (no ordering-sensitive reader).
+        Map<String, String> parameterAssignment = new TreeMap<>();
+        Map<String, Map<String, Object>> parameterDocumentation = new TreeMap<>();
 
         // Global parameters
         for (JIPipeParameterAccess access : getMetadata().getGlobalParameters().getParameters().values()) {
@@ -1210,7 +1220,7 @@ public class JIPipeProject implements JIPipeValidatable {
         generator.writeObjectField("docs", parameterDocumentation);
 
         generator.writeObjectFieldStart("ref");
-        for (String parameterTypeId : new HashSet<>(parameterAssignment.values())) {
+        for (String parameterTypeId : new TreeSet<>(parameterAssignment.values())) {
             JIPipeParameterTypeInfo info = JIPipe.getParameterTypes().getInfoById(parameterTypeId);
             generator.writeObjectFieldStart(parameterTypeId);
             generator.writeStringField("name", info.getName());
@@ -1695,6 +1705,17 @@ public class JIPipeProject implements JIPipeValidatable {
      */
     public JIPipeParameterJournalCoalescer getParameterJournalCoalescer() {
         return parameterJournalCoalescer;
+    }
+
+    /**
+     * Gets the persistent document history store (wave D, #1419): the full-state
+     * snapshots that are content-addressed and persisted in the .jipx container's
+     * {@code history/} slot (the session journal is separate and never persisted).
+     * Owned by the project next to the history journal; the JIPX reader and writer
+     * populate and persist it.
+     */
+    public JIPipePersistentHistory getPersistentHistory() {
+        return persistentHistory;
     }
 
     /**

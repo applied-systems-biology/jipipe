@@ -18,6 +18,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
+import org.hkijena.jipipe.api.history.persistent.JIPipePersistentHistory;
 import org.hkijena.jipipe.api.notifications.JIPipeNotificationInbox;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReport;
@@ -122,6 +123,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *   "entries": [
  *     {"file":"&lt;abs path&gt;","outcome":"OK",
  *      "legacyFixpoint":true,"jipxModelEquivalent":true,"jipxCrateValid":true,
+ *      "historyRoundTrips":true,
  *      "loadedNodesM1":0,"jipxViolations":0,"error":null}
  *   ]
  * }
@@ -222,6 +224,21 @@ class JipxRoundTripFixpointTest {
                 return false;
             }
             return true;
+        }
+    }
+
+    /**
+     * Reads a single zip entry's bytes (null when the entry is missing).
+     */
+    private static byte[] readZipEntryBytes(Path zipPath, String entryName) throws IOException {
+        try (ZipFile zip = new ZipFile(zipPath.toFile())) {
+            ZipEntry entry = zip.getEntry(entryName);
+            if (entry == null) {
+                return null;
+            }
+            try (InputStream is = zip.getInputStream(entry)) {
+                return is.readAllBytes();
+            }
         }
     }
 
@@ -370,6 +387,7 @@ class JipxRoundTripFixpointTest {
             boolean legacyFixpoint = false;
             boolean jipxModelEquivalent = false;
             boolean jipxCrateValid = false;
+            boolean historyRoundTrips = false;
             int loadedNodesM1 = 0;
             int jipxViolations = 0;
             JsonNode s1Tree = null;
@@ -427,9 +445,24 @@ class JipxRoundTripFixpointTest {
                 jipxModelEquivalent = canonical(monolithTree(m1)).equals(canonical(monolithTree(m2)));
                 jipxCrateValid = crateValid(jipxPath);
 
+                // History (Design decision 14): the JIPX cycle's single save
+                // appends exactly one snapshot to the container's reserved
+                // history/ slot, and the load restores that timeline
+                // losslessly (append-only, byte-identical manifest). The
+                // model-equivalence comparison above already normalizes the
+                // history/ slot out of the byte comparison (history is
+                // container-level, not in the project monolith); this asserts
+                // the append-only contract instead.
+                JsonNode historyManifest = JsonUtils.getObjectMapper()
+                        .readTree(readZipEntryBytes(jipxPath, JIPipePersistentHistory.MANIFEST_PATH));
+                int savedHistoryEntries = historyManifest.path("entries").size();
+                int loadedHistoryEntries = m2.getPersistentHistory().getEntries().size();
+                historyRoundTrips = savedHistoryEntries == 1 && loadedHistoryEntries == savedHistoryEntries;
+
                 entry.put("legacyFixpoint", legacyFixpoint);
                 entry.put("jipxModelEquivalent", jipxModelEquivalent);
                 entry.put("jipxCrateValid", jipxCrateValid);
+                entry.put("historyRoundTrips", historyRoundTrips);
                 entry.put("loadedNodesM1", loadedNodesM1);
                 entry.put("jipxViolations", jipxViolations);
                 entry.putNull("error");
@@ -468,6 +501,7 @@ class JipxRoundTripFixpointTest {
                 entry.put("legacyFixpoint", legacyFixpoint);
                 entry.put("jipxModelEquivalent", jipxModelEquivalent);
                 entry.put("jipxCrateValid", jipxCrateValid);
+                entry.put("historyRoundTrips", historyRoundTrips);
                 entry.put("loadedNodesM1", loadedNodesM1);
                 entry.put("jipxViolations", jipxViolations);
                 entry.put("error", error);
@@ -515,6 +549,9 @@ class JipxRoundTripFixpointTest {
             }
             if (entry.path("jipxViolations").asInt(0) != 0) {
                 jipxGateFailures.add(file + " - jipxViolations=" + entry.path("jipxViolations").asInt());
+            }
+            if (!entry.path("historyRoundTrips").asBoolean(false)) {
+                jipxGateFailures.add(file + " - historyRoundTrips=false");
             }
         }
         assertTrue(jipxGateFailures.isEmpty(),
