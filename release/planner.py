@@ -168,7 +168,12 @@ class ReleasePlanner:
                 continue
             attribution = report.attributions[unit.sha]
             if attribution.release_class == "master-only":
-                report.excluded[unit.sha] = "master-only"
+                if attribution.milestone_ids:
+                    # mixed master-only/releasable unit: must never enter
+                    # stable silently; block for reviewed handling (brief 12)
+                    report.blocked[unit.sha] = ["master-only-unit-with-milestones"]
+                else:
+                    report.excluded[unit.sha] = "master-only"
                 continue
             reasons = [
                 flag
@@ -266,17 +271,12 @@ class ReleasePlanner:
 
         reasons = []
         for unit in report.units:
-            attribution = report.attributions[unit.sha]
-            unit_reasons = [
-                flag
-                for flag in _BLOCKING_UNIT_FLAGS + _BLOCKING_ATTRIBUTION_FLAGS
-                if flag in unit.flags or flag in attribution.flags
-            ]
+            if unit.sha in report.excluded:
+                continue
+            unit_reasons = report.blocked.get(unit.sha)
             if not unit_reasons:
                 continue
-            if unit.sha in excluded:
-                continue
-            milestones = set(attribution.milestone_ids)
+            milestones = set(report.attributions[unit.sha].milestone_ids)
             if not milestones or milestones & include:
                 reasons.append(f"unit {unit.sha[:12]} blocked: {', '.join(unit_reasons)}")
 
