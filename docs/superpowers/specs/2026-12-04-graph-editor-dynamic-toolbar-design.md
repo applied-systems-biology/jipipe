@@ -75,21 +75,28 @@ left-packed, so the toolbar gains a right-alignment concept:
   the next `rebuild()`, as every group property does).
 - INLINE mode composes the row from the usual flat `(tier, order, insertion)` order, split
   into a left run (the non-right-aligned on-row groups, in that order) and a right run
-  (the right-aligned on-row groups, in that order). When both runs are non-empty, a
-  horizontal glue is inserted between them instead of a group separator; the glue absorbs
-  all surplus width, so the right run stays at the right edge at every width.
-- The glue is a row component, not a group: it is never measured by the solver (zero
-  preferred width, unbounded maximum - it does not change the fit math), never collapsed,
-  never drawn into the drawer, and carries no chip in the island design. It is dropped on
-  `clear()` with the row.
+  (the right-aligned on-row groups, in that order). The runs compose like one row
+  (separators within each run), and the row's layout pass ends with a shift: the toolbar
+  moves the right run, with everything that follows it (the chevron), right by the surplus
+  between the row's width and the laid-out content edge, so the right run ends flush at
+  the right edge at every width.
+- The shift is computed from the laid-out bounds, so it is independent of the row layout
+  manager's surplus behavior: no rigidity is required of the entries (a flexible entry
+  that absorbs the surplus leaves less of it, and the row still ends flush right), and no
+  flexible filler component is on the row (the solver's fit math is untouched; the shift
+  adds no width). Amended by final-review ruling 2026-12-04: the first implementation
+  used a BoxLayout glue component, which silently stopped right-aligning under a
+  left-packed row layout (the parallel work item #1432 replaces the row's BoxLayout with
+  exactly such a layout); the shift mechanism replaced it before merge.
 - The run split is a pure partition of the on-row groups by the flag, preserving the flat
-  order within each run. It is factored into a small package-private helper so it can be
-  unit-tested without Swing (the solver itself is unchanged: it sees the flat list and
-  the glue contributes no width).
-- PANEL mode ignores the flag (the wrap layout has no surplus to absorb); no PANEL host
+  order within each run (`partitionRuns`); the compose loop and the shift are its
+  semantic counterpart. Unit-tested without Swing (the solver itself is unchanged: it
+  sees the flat list, and the shift adds no width).
+- PANEL mode ignores the flag (the wrap layout has no right edge to hold); no PANEL host
   sets it today.
-- The drawer chevron is appended after the right run, so it sits at the right edge as
-  today; when the right run is entirely in the drawer it follows the left run.
+- The drawer chevron follows the right run, so it sits at the right edge as today; when
+  the right run is entirely in the drawer it follows the left run and no shift happens
+  (the row is left-packed with trailing surplus, as any plain solver row).
 
 ### Groups and per-window ranking
 
@@ -110,8 +117,9 @@ groups: `zoom`, `edit`, `view`.
 Flat sort (left to right): tools, zoom, edit, view, context. Partitioned by the flag into
 the left run `tools`, `context` and the right run `zoom`, `edit`, `view`.
 
-Row at ample width: `tools` | `context` | **glue** | `zoom` | `edit` | `view` - the same
-two clusters as today.
+Row at ample width: `tools` | `context` | **gap** | `zoom` | `edit` | `view` - the same
+two clusters as today (the right cluster carries its leading group separator, as the old
+row did).
 
 Degradation order (highest tier first, larger order within a tier first): `context`
 collapses to its menu button first, then `view`, then `edit`, then `zoom`; `tools`
@@ -139,10 +147,13 @@ most-used control of the right cluster.
 
 ### The two toolbar API additions
 
-1. **Right-aligned groups** (above): `Group.setRightAligned(boolean)` plus the glue
-   composition in INLINE mode. Unit-tested via the pure partition helper: a mixed flag
-   set partitions into the two runs preserving flat order, single-run inputs yield no
-   glue, hidden groups participate in neither run.
+1. **Right-aligned groups** (above): `Group.setRightAligned(boolean)` plus the run split
+   and the post-layout right-edge shift in INLINE mode. Unit-tested via the pure
+   partition helper: a mixed flag set partitions into the two runs preserving flat order,
+   and a single-run input yields an empty counterpart. Hidden groups never reach the
+   partition (the caller composes the on-row groups only, the pre-existing
+   `getVisibleGroups` filter); the shift itself is layout machinery and is verified by eye
+   per the UI test policy.
 2. **The popup refill hook.** A collapsed-menu or drawer popup mirrors an item's popup
    rows by reading them at fill time. A host that refills its popup only in a
    `PopupMenuListener` (fired when that popup itself is shown) leaves a collapsed mirror
@@ -151,8 +162,8 @@ most-used control of the right cluster.
    refill hook (`setPopupRefill(Runnable)`): `JIPipeDesktopToolBarMenus` invokes it before
    reading an item's rows when mirroring into a collapsed-menu or drawer popup, so the
    mirror is as fresh as the expanded popup. The layout menu registers its existing refill
-   there; the snapshot menu needs no refill. Unit-tested: a group popup fill runs the
-   hook and mirrors the refilled rows.
+   there; the snapshot menu needs no refill. Unit-tested: a collapsed-menu popup fill runs
+   the hook and mirrors the refilled rows (the drawer path shares the same fill code).
 
 ## What is left to the builder
 
@@ -169,3 +180,9 @@ most-used control of the right cluster.
   right cluster at the right edge), narrow width (context/view collapse, then edit; zoom
   and tools stay on the row; the right cluster keeps its right alignment), collapsed-menu
   popups, drawer, selection changes, tool switching, map toggle, zoom.
+- Eye-pass checklist from the final review (adjudicate explicitly, they are conscious
+  deltas from the old row):
+  - The tools group no longer draws separators between tool categories (the old row
+    separated the core tools from the notes tools inside the left cluster).
+  - The row's right padding is the flat design's 2 px instead of the old trailing
+    8 px strut, so the right cluster sits closer to the window edge.
