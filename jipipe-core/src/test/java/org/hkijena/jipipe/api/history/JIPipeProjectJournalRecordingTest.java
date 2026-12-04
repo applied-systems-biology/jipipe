@@ -24,6 +24,7 @@ import org.hkijena.jipipe.api.history.diff.JIPipeProjectState;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
 import org.hkijena.jipipe.api.project.JIPipeProject;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeHistoryJournalApplicationSettings;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -446,5 +447,101 @@ public class JIPipeProjectJournalRecordingTest {
         assertTrue(affected.contains(JIPipeProjectHistoryJournal.COMPARTMENTS_CONTEXT),
                 "the compartments context is affected (the delta touches the compartment graph)");
         assertTrue(affected.contains(contextA), "the acting context is affected");
+    }
+
+    /**
+     * The preview union delta is the FORWARD restore effect (before = the pre-restore live
+     * state, after = the folded target state), i.e. exactly what the restore would change in the
+     * graph (design section 3), NOT the toggle delta the recorded restore entry carries (the
+     * jump's inverse, which would list the same nodes as ADDED). Restoring to a middle entry
+     * reports the nodes added by the target and every entry above it as REMOVED (the restore
+     * deletes them), while the node added below the target survives.
+     */
+    @Test
+    void previewRestoreDeltaIsTheForwardRestoreEffect() {
+        JIPipeNodeInfo info = findInstantiableNodeInfoWithInputAndOutputSlot();
+        assumeTrue(info != null, "no instantiable node type with input and output slots found in this environment");
+        JIPipeProject project = new JIPipeProject();
+        JIPipeProjectCompartment compartment = project.addCompartment("A");
+        UUID contextA = compartment.getProjectCompartmentUUID();
+        JIPipeProjectHistoryJournal journal = (JIPipeProjectHistoryJournal) project.getHistoryJournal();
+
+        // E1 adds n1, E2 adds n2, E3 adds n3, E4 adds n4 (E4 pending, the rest closed).
+        journal.snapshot("E1", "adds n1", contextA, null);
+        UUID n1Uuid = project.getGraph().insertNode(info.newInstance(), contextA);
+        journal.snapshot("E2", "adds n2", contextA, null);
+        UUID n2Uuid = project.getGraph().insertNode(info.newInstance(), contextA);
+        journal.snapshot("E3", "adds n3", contextA, null);
+        UUID n3Uuid = project.getGraph().insertNode(info.newInstance(), contextA);
+        journal.snapshot("E4", "adds n4", contextA, null);
+        UUID n4Uuid = project.getGraph().insertNode(info.newInstance(), contextA);
+        JIPipeHistoryJournalSnapshot e2 = journal.getSnapshots().get(1);
+
+        // Preview the restore to E2 (a middle entry): the restore reverts E2 and the entries
+        // above it (E3) but not the entry below it (E1). The pending E4 is not walked (the pure
+        // preview reports its pre-close view).
+        JIPipeProjectHistoryJournal.JIPipeRestorePreview preview = journal.previewRestore(e2, contextA);
+        assertNull(preview.getRefusalReason(), "the restore to E2 is applicable");
+        JIPipeProjectDelta delta = preview.getDelta();
+        assertNotNull(delta, "the preview carries the union delta");
+        assertEquals(2, delta.getGraph().getNodeChanges().size(),
+                "the restore removes the nodes added by E2 and E3");
+        assertTrue(delta.getGraph().getNodeChanges().stream()
+                        .allMatch(c -> c.getType() == JIPipeGraphElementChange.Type.Removed),
+                "the preview delta is the FORWARD restore effect (the reverted nodes are REMOVED, not ADDED)");
+        assertTrue(delta.getGraph().getNodeChanges().stream()
+                        .map(JIPipeGraphElementChange::getKey)
+                        .anyMatch(n2Uuid.toString()::equals),
+                "n2 (added by the target E2) is removed by the restore");
+        assertTrue(delta.getGraph().getNodeChanges().stream()
+                        .map(JIPipeGraphElementChange::getKey)
+                        .anyMatch(n3Uuid.toString()::equals),
+                "n3 (added above the target by E3) is removed by the restore");
+        assertTrue(delta.getGraph().getNodeChanges().stream()
+                        .noneMatch(c -> c.getKey().equals(n1Uuid.toString())),
+                "n1 (added below the target by E1) survives the restore");
+        assertTrue(delta.getGraph().getNodeChanges().stream()
+                        .noneMatch(c -> c.getKey().equals(n4Uuid.toString())),
+                "n4 (the pending E4) is not walked by the pure preview (its pre-close view)");
+    }
+
+    /**
+     * recordDelta honors the journal's disabled mode (max-entries 0): it returns null and records
+     * nothing, so an open parameter burst cannot grow the stacks unboundedly while the history is
+     * off (mirrors snapshot()'s early return). The setting is restored in a finally.
+     */
+    @Test
+    void recordDeltaWritesNothingWhenMaxEntriesIsZero() {
+        JIPipeNodeInfo info = findInstantiableNodeInfoWithInputAndOutputSlot();
+        assumeTrue(info != null, "no instantiable node type with input and output slots found in this environment");
+        JIPipeHistoryJournalApplicationSettings settings = JIPipeHistoryJournalApplicationSettings.getInstance();
+        int previousMaxEntries = settings.getMaxEntries();
+        try {
+            settings.setMaxEntries(0);
+            JIPipeProject project = new JIPipeProject();
+            JIPipeProjectCompartment compartment = project.addCompartment("A");
+            UUID contextA = compartment.getProjectCompartmentUUID();
+            JIPipeProjectHistoryJournal journal = (JIPipeProjectHistoryJournal) project.getHistoryJournal();
+
+            JIPipeGraphNode node = info.newInstance();
+            node.setCustomName("Before");
+            UUID nodeUuid = project.getGraph().insertNode(node, contextA);
+
+            // A real, non-empty, valid delta (rename the node)
+            JIPipeProjectState before = JIPipeProjectState.capture(project);
+            node.setCustomName("After");
+            JIPipeProjectState after = JIPipeProjectState.capture(project);
+            JIPipeProjectDelta delta = JIPipeGraphDiffer.diff(before, after);
+            assertFalse(delta.isEmpty(), "the rename produced a non-empty delta");
+
+            JIPipeHistoryEntry entry = journal.recordDelta(delta, "Rename", "renames the node", null, contextA);
+            assertNull(entry, "journaling is disabled (max-entries 0): the delta is not recorded");
+            assertTrue(journal.getSnapshots().isEmpty(), "no entry is listed");
+            assertEquals("After", project.getGraph().getNodeByUUID(nodeUuid).getName(),
+                    "the live graph is untouched (the rename was already applied before the record)");
+            assertNull(journal.getNextUndoEntry(contextA), "nothing was added to the undo stack");
+        } finally {
+            settings.setMaxEntries(previousMaxEntries);
+        }
     }
 }

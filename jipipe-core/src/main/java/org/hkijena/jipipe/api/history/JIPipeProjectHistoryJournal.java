@@ -663,12 +663,14 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
      * the SAME validator as undo/redo ({@link JIPipeGraphDiffer#validate} over the inverse: the
      * delta's after-state must be the live state, so an undo inverts it). On refusal or an empty
      * delta it returns null and changes nothing (a burst whose node vanished mid-burst dies
-     * silently; the removing entry's before-state already contains the parameter changes). On
-     * success it closes any open pending entry (WITHOUT invoking the flush hook, so there is no
-     * recursion), computes the members uniformly via {@link #computeMembers} using the folded
-     * before/after states (cross-listing for free), registers with per-stack retention, and fires
-     * a {@link HistoryChangedEvent}. The entry is never pending: it is created closed, carrying
-     * the delta and its members, and is appended to the undo stacks of all of its members.
+     * silently; the removing entry's before-state already contains the parameter changes). When
+     * journaling is disabled (max-entries 0) the call is ignored entirely, mirroring
+     * {@link #snapshot}. On success it closes any open pending entry (WITHOUT invoking the flush
+     * hook, so there is no recursion), computes the members uniformly via
+     * {@link #computeMembers} using the folded before/after states (cross-listing for free),
+     * registers with per-stack retention, and fires a {@link HistoryChangedEvent}. The entry is
+     * never pending: it is created closed, carrying the delta and its members, and is appended
+     * to the undo stacks of all of its members.
      *
      * @param delta          the precomputed delta to record (the before-state to the after-state)
      * @param name           the display name of the entry
@@ -676,10 +678,16 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
      * @param icon           the icon of the entry. can be null.
      * @param primaryContext the editing context the entry is attributed to. can be null for
      *                       unattributed entries (members {null}).
-     * @return the closed entry, or null if the delta is empty or its validation refused
+     * @return the closed entry, or null if journaling is disabled (max-entries 0), the delta is
+     * empty, or its validation refused
      */
     public JIPipeHistoryEntry recordDelta(JIPipeProjectDelta delta, String name, String description,
                                           Icon icon, UUID primaryContext) {
+        // Journaling disabled (max-entries 0): the call is ignored entirely (mirrors snapshot),
+        // so no unbounded entry growth happens while the history is off.
+        if (settings.getMaxEntries() == 0) {
+            return null;
+        }
         if (delta == null || delta.isEmpty()) {
             return null;
         }
@@ -763,6 +771,10 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
      *
      * @param entry   the entry to preview restoring
      * @param context the acting context
+     * Previewing the currently-open pending entry reports its pre-close view; the real
+     * {@link #goToSnapshot} closes the pending entry first, so the two can differ for that one
+     * entry (the preview must stay a pure query and cannot close it).
+     *
      * @return the preview, whose {@code refusalReason} is null when the restore is applicable
      */
     public JIPipeRestorePreview previewRestore(JIPipeHistoryJournalSnapshot entry, UUID context) {
@@ -800,18 +812,20 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
         if (validation != null) {
             return JIPipeRestorePreview.refusal(validation);
         }
-        // Fold the chain to the target's state, then diff to the pre-restore capture: the union
-        // delta, in the same direction the recorded restore entry carries (the jump's inverse,
-        // before = the restored state, after = the pre-restore state).
+        // Fold the chain to the target's state, then diff the pre-restore capture to it: the
+        // union delta is the FORWARD restore effect (before = the live state, after = the
+        // target state), i.e. exactly what the restore would change in the graph. This is the
+        // direction the editor's warning dialog renders (design section 3), NOT the toggle delta
+        // the recorded restore entry carries (which is the jump's inverse).
         JIPipeProjectState foldedTargetState = preRestoreCapture;
         for (JIPipeGraphDiffer.ChainStep step : walk.steps()) {
             foldedTargetState = JIPipeGraphDiffer.fold(foldedTargetState, step.delta, step.forward);
         }
-        JIPipeProjectDelta unionDelta = JIPipeGraphDiffer.diff(foldedTargetState, preRestoreCapture);
+        JIPipeProjectDelta unionDelta = JIPipeGraphDiffer.diff(preRestoreCapture, foldedTargetState);
         // The affected contexts: the members of the union delta with the acting context as
-        // primary, computed uniformly like every entry (an unattributed preview has primary null,
-        // so it reports no affected contexts).
-        Set<UUID> affected = computeMembers(unionDelta, effectiveContext, foldedTargetState, preRestoreCapture);
+        // primary, computed uniformly like every entry (the affected contexts are
+        // direction-independent, but the call convention matches the diff above).
+        Set<UUID> affected = computeMembers(unionDelta, effectiveContext, preRestoreCapture, foldedTargetState);
         return JIPipeRestorePreview.applicable(unionDelta, affected);
     }
 
@@ -1144,16 +1158,18 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
     /**
      * The pure, non-mutating answer to "what would a restore to the given entry do?" produced by
      * {@link #previewRestore}. When applicable ({@link #getRefusalReason()} is null), it carries
-     * the union delta of the jump: the diff from the folded target state to the pre-restore
-     * state, in the same direction the recorded restore entry carries (before = the restored
-     * state, after = the pre-restore state), or null when the restore walks an empty chain
-     * (the target is already current for this context); and the affected contexts (the members
-     * of that union delta with the acting context as primary, via {@link #computeMembers}, so a
-     * restore that reaches other compartments or the compartment graph reports them; an
-     * unattributed preview reports none). When refused, the refusal reason is the pinned string
-     * (identical to {@link #goToSnapshot}'s) and the delta and affected contexts are null. A
-     * preview never mutates the stacks, creates an entry, applies the chain, or changes the
-     * graph, and it does not invoke the flush hook.
+     * the union delta of the jump in the FORWARD direction (before = the pre-restore live
+     * state, after = the folded target state), i.e. exactly what the restore would change in
+     * the graph (the direction the editor's warning dialog renders; the toggle delta the
+     * recorded restore entry carries is the jump's inverse and is not leaked here), or null
+     * when the restore walks an empty chain (the target is already current for this context);
+     * and the affected contexts (the members of that union delta with the acting context as
+     * primary, via {@link #computeMembers}, so a restore that reaches other compartments or the
+     * compartment graph reports them; an unattributed preview reports the one-element set
+     * {null}, the unattributed entry's own context). When refused, the refusal reason is the
+     * pinned string (identical to {@link #goToSnapshot}'s) and the delta and affected contexts
+     * are null. A preview never mutates the stacks, creates an entry, applies the chain, or
+     * changes the graph, and it does not invoke the flush hook.
      */
     public static final class JIPipeRestorePreview {
 
@@ -1170,9 +1186,12 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
         /**
          * An applicable preview (no refusal): the restore would proceed.
          *
-         * @param delta            the union delta that would be applied, or null when the restore
-         *                         applies nothing (an empty chain, or the unattributed legacy path)
-         * @param affectedContexts the affected contexts, an empty set when none are known
+         * @param delta            the union delta that would be applied (the FORWARD restore
+         *                         effect, before = the pre-restore live state, after = the folded
+         *                         target state), or null when the restore applies nothing (an empty
+         *                         chain)
+         * @param affectedContexts the affected contexts (an empty set when the restore applies
+         *                         nothing; a one-element {null} set for an unattributed restore)
          * @return the preview
          */
         static JIPipeRestorePreview applicable(JIPipeProjectDelta delta, Set<UUID> affectedContexts) {
@@ -1199,9 +1218,10 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
         }
 
         /**
-         * Gets the union delta that a real restore WOULD apply (the jump's inverse), or null when
-         * the restore is refused or applies nothing (an empty chain, or the unattributed legacy
-         * path).
+         * Gets the union delta that a real restore WOULD apply, in the FORWARD direction (before
+         * = the pre-restore live state, after = the folded target state): exactly what the
+         * restore would change in the graph. Null when the restore is refused or walks an empty
+         * chain (the target is already current for this context).
          *
          * @return the union delta, or null
          */
@@ -1212,7 +1232,8 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
         /**
          * Gets the affected contexts: the members of the union delta with the acting context as
          * primary, computed uniformly via {@link #computeMembers}. Null when the restore is
-         * refused or applies nothing.
+         * refused; an empty set when the restore applies nothing (an empty chain); and the
+         * one-element set {null} for an unattributed restore (its entry acts as its own context).
          *
          * @return the affected contexts, or null
          */
