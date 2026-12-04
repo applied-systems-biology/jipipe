@@ -16,7 +16,9 @@ package org.hkijena.jipipe.api.automation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
+import org.hkijena.jipipe.api.history.JIPipeHistoryEntry;
 import org.hkijena.jipipe.api.history.JIPipeHistoryJournalSnapshot;
+import org.hkijena.jipipe.api.history.JIPipeProjectHistoryJournal;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
@@ -25,8 +27,12 @@ import org.hkijena.jipipe.api.automation.operations.ArrangeOperations;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.UUID;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -106,10 +112,12 @@ public class AutomationHistoryParityTest {
      * The parity core: the entry written before an agent mutation restores the PRE-mutation
      * state. Capture is synchronous (Task 1 of #1420 removed the asynchronous queue that used
      * to race with the mutation following the call), so the entry deterministically holds the
-     * pre-mutation state. The restore is the unattributed legacy path of the delta journal
-     * (wave C1 Task 8): the entry context and the argument are both null, the chain of deltas
-     * from the current state to the entry's state is applied as one bulk operation, and no
-     * restore entry is recorded.
+     * pre-mutation state. The entry is attributed to the compartment the mutation wrote into
+     * (wave C2 Task 4), so the restore takes the ATTRIBUTED path of the delta journal: the
+     * jump is validated as one bulk operation and records a "Restore to '...'" entry (the
+     * jump's inverse, the acting context's redo side holds exactly it). The walked agent entry
+     * is discarded from the journal and replaced by the restore entry, so the journal ends at
+     * {@code before + 1} (the one restore entry) instead of the legacy path's unchanged count.
      */
     @Test
     void agentMutationSnapshotRestoresThePreMutationState() {
@@ -134,10 +142,20 @@ public class AutomationHistoryParityTest {
         assertEquals("Agent: add_node", agentEntry.getName());
         assertEquals(2, project.getGraph().getGraphNodes().size(), "the mutation happened");
 
-        assertTrue(project.getHistoryJournal().goToSnapshot(agentEntry, null),
-                "the agent entry restores");
+        UUID compartmentUUID = compartment.getProjectCompartmentUUID();
+        assertTrue(project.getHistoryJournal().goToSnapshot(agentEntry, compartmentUUID),
+                "the agent entry restores from its own compartment");
         assertEquals(1, project.getGraph().getGraphNodes().size(),
                 "the restored graph is the pre-mutation state: the added node is gone again");
+        // The attributed path records the jump itself as one restorable step: the restore
+        // entry (the jump's inverse) exists, the walked agent entry was discarded from the
+        // journal, and the restore entry is the only one left in the acting context's redo
+        // side.
+        var after = project.getHistoryJournal().getSnapshots();
+        assertEquals(before + 1, after.size(), "the agent entry was discarded and replaced by the restore entry");
+        JIPipeHistoryJournalSnapshot restoreEntry = after.get(after.size() - 1);
+        assertEquals("Restore to 'Agent: add_node'", restoreEntry.getName(),
+                "the attributed restore records a 'Restore to ...' entry");
     }
 
     /**
@@ -175,9 +193,12 @@ public class AutomationHistoryParityTest {
      * The rapid-fire agent case: two mutations back to back (the second starts microseconds
      * after the first) keep every entry restorable, because each synchronous capture completes
      * before snapshotSync returns: no queue coalescing can drop intermediate entries, and the
-     * first entry restores the state BEFORE the first mutation. The restore is the unattributed
-     * legacy path of the delta journal (wave C1 Task 8): the walked entries (both mutations'
-     * entries) are validated and applied newest-first inverse as one bulk operation.
+     * first entry restores the state BEFORE the first mutation. The restore is the attributed
+     * path of the delta journal: the walked entries (both mutations' entries) are validated
+     * and applied newest-first inverse as one bulk operation, and the jump records a single
+     * "Restore to ..." entry (the first entry's name, the target of the jump) that replaces
+     * both walked agent entries in the journal, so the count assertion expects the two agent
+     * entries to be replaced by the one restore entry.
      */
     @Test
     void rapidFireMutationsKeepEveryEntryRestorable() {
@@ -187,8 +208,9 @@ public class AutomationHistoryParityTest {
         JIPipeProjectCompartment compartment = project.addCompartment("Rapid Fire");
         AutomationContext ctx = createContext(project);
         String compartmentId = compartment.getProjectCompartmentUUID().toString();
+        UUID compartmentUUID = compartment.getProjectCompartmentUUID();
         JIPipeGraphNode seed = info.newInstance();
-        project.getGraph().insertNode(seed, compartment.getProjectCompartmentUUID());
+        project.getGraph().insertNode(seed, compartmentUUID);
 
         String alias1 = JIPipeAutomationAPI.addNode(ctx, compartmentId, info.getId(), 0, 0);
         String alias2 = JIPipeAutomationAPI.addNode(ctx, compartmentId, info.getId(), 8, 0);
@@ -199,12 +221,17 @@ public class AutomationHistoryParityTest {
         assertEquals("Agent: add_node", snapshots.get(1).getName());
         assertEquals(3, project.getGraph().getGraphNodes().size(), "both mutations happened");
 
-        assertTrue(project.getHistoryJournal().goToSnapshot(snapshots.get(0), null),
-                "the first entry restores");
+        assertTrue(project.getHistoryJournal().goToSnapshot(snapshots.get(0), compartmentUUID),
+                "the first entry restores from its own compartment");
         assertEquals(1, project.getGraph().getGraphNodes().size(),
                 "the first entry restores the state before the first mutation: both added nodes are gone");
         assertNull(project.getGraph().findNode(alias1), "the first added node is gone");
         assertNull(project.getGraph().findNode(alias2), "the second added node is gone");
+        // The attributed path records the jump as one restore entry and discards the two
+        // walked agent entries: the journal holds exactly that restore entry.
+        var after = project.getHistoryJournal().getSnapshots();
+        assertEquals(1, after.size(), "both agent entries were replaced by the one restore entry");
+        assertEquals("Restore to 'Agent: add_node'", after.get(0).getName());
     }
 
     /**
@@ -260,5 +287,111 @@ public class AutomationHistoryParityTest {
                 "the requested delta is still reported (the agent's coordinate bookkeeping)");
         assertEquals(before, project.getHistoryJournal().getSnapshots().size(),
                 "a no-op expand writes no journal entry");
+    }
+
+    /**
+     * The agent entry is attributed to the compartment it mutated (wave C2 Task 4): its
+     * primary context is the compartment, its member set contains it, and it is undoable with
+     * the plain Ctrl+Z path the UI uses (journal.undo(context)): the agent entry reverts the
+     * mutation, and a SECOND undo from the same context crosses to the older user entry
+     * without any special handling (interleaving).
+     */
+    @Test
+    void agentEntriesAreAttributedAndUiUndoable() {
+        JIPipeNodeInfo info = findInstantiableNodeInfo();
+        assumeTrue(info != null, "no instantiable node type found in this environment");
+        JIPipeProject project = new JIPipeProject();
+        JIPipeProjectCompartment compartment = project.addCompartment("Attributed");
+        UUID context = compartment.getProjectCompartmentUUID();
+        AutomationContext ctx = createContext(project);
+        String compartmentId = context.toString();
+        JIPipeProjectHistoryJournal journal = project.getHistoryJournal();
+
+        // The older user entry: a seed node added into the compartment (its entry opens, the
+        // agent mutation below closes it)
+        journal.snapshot("User add", "A user action in the compartment", context, null);
+        JIPipeGraphNode seed = info.newInstance();
+        UUID seedUuid = project.getGraph().insertNode(seed, context);
+        // The agent mutation: closes the user entry and opens its own (attributed) entry
+        JIPipeAutomationAPI.addNode(ctx, compartmentId, info.getId(), 4, 2);
+        // Close the agent entry (the trailing pending entry stays empty and is discarded on
+        // the next interaction)
+        journal.snapshot("Close", "Closes the agent entry", context, null);
+
+        JIPipeHistoryEntry agentEntry = (JIPipeHistoryEntry) journal.getSnapshots().stream()
+                .filter(s -> "Agent: add_node".equals(s.getName()))
+                .findFirst()
+                .orElseThrow();
+        assertFalse(agentEntry.isPending(), "the agent entry was closed by the next snapshot");
+        assertEquals(context, agentEntry.getCompartment(),
+                "the agent entry is attributed to the compartment it mutated");
+        assertTrue(agentEntry.getMemberContexts().contains(context),
+                "the compartment is a member context of the agent entry");
+        assertEquals(2, project.getGraph().getGraphNodes().size(), "the mutation happened");
+
+        // The Ctrl+Z parity: a plain undo from the compartment reverts the agent mutation
+        assertTrue(journal.undo(context), "undo(compartment) reverts the agent entry");
+        assertEquals(1, project.getGraph().getGraphNodes().size(),
+                "the agent-added node is gone again: the pre-mutation state is restored");
+        assertSame(seed, project.getGraph().getNodeByUUID(seedUuid),
+                "the seed node survived the agent-entry undo (identity contract)");
+
+        // A second undo crosses to the older user entry in the same context's stack
+        assertTrue(journal.undo(context), "a second undo from the same context crosses to the older user entry");
+        assertEquals(0, project.getGraph().getGraphNodes().size(),
+                "the user entry undoes the seed node: the stack interleaves cleanly");
+    }
+
+    /**
+     * Agent and user entries share ONE undo stack per editing context: a user action, then an
+     * agent action, then a user action, all in the same compartment. Two plain undos from the
+     * compartment walk user -> agent -> user without any special handling: the first crosses
+     * the newest user entry, the second crosses the agent entry (the agent's mutation is
+     * reverted), and the compartment's remaining state is exactly the post-first-user-action
+     * state.
+     */
+    @Test
+    void agentAndUserEntriesInterleaveInOneStack() {
+        JIPipeNodeInfo info = findInstantiableNodeInfo();
+        assumeTrue(info != null, "no instantiable node type found in this environment");
+        JIPipeProject project = new JIPipeProject();
+        JIPipeProjectCompartment compartment = project.addCompartment("Interleave");
+        UUID context = compartment.getProjectCompartmentUUID();
+        AutomationContext ctx = createContext(project);
+        String compartmentId = context.toString();
+        JIPipeProjectHistoryJournal journal = project.getHistoryJournal();
+
+        // User action 1: adds node1 (its entry opens; the agent mutation below closes it)
+        journal.snapshot("User 1", "User action one", context, null);
+        JIPipeGraphNode node1 = info.newInstance();
+        UUID node1Uuid = project.getGraph().insertNode(node1, context);
+        // Agent action: adds node2 (its entry is attributed to the compartment)
+        JIPipeAutomationAPI.addNode(ctx, compartmentId, info.getId(), 4, 2);
+        // User action 2: adds node3 (its entry opens and stays pending until the first undo)
+        journal.snapshot("User 2", "User action two", context, null);
+        JIPipeGraphNode node3 = info.newInstance();
+        UUID node3Uuid = project.getGraph().insertNode(node3, context);
+
+        assertEquals(3, project.getGraph().getGraphNodes().size(), "all three mutations happened");
+
+        // The agent entry sits between the two user entries, attributed to the same context
+        JIPipeHistoryEntry agentEntry = (JIPipeHistoryEntry) journal.getSnapshots().stream()
+                .filter(s -> "Agent: add_node".equals(s.getName()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(context, agentEntry.getCompartment(),
+                "the agent entry is attributed to the same context as the user entries");
+
+        // Undo 1: the newest user entry (node3 is removed)
+        assertTrue(journal.undo(context), "the first undo crosses the newest user entry");
+        assertEquals(2, project.getGraph().getGraphNodes().size());
+        assertNull(project.getGraph().getNodeByUUID(node3Uuid), "the second user node is gone");
+
+        // Undo 2: the agent entry (node2 is removed) - no special handling needed
+        assertTrue(journal.undo(context), "the second undo crosses the agent entry cleanly");
+        assertEquals(1, project.getGraph().getGraphNodes().size(),
+                "the agent node is gone: the state after the first user action");
+        assertSame(node1, project.getGraph().getNodeByUUID(node1Uuid),
+                "the first user node survives both undos (identity contract)");
     }
 }

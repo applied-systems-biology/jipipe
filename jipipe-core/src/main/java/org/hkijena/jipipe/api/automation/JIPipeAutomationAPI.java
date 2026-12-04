@@ -15,6 +15,7 @@ import org.hkijena.jipipe.api.data.JIPipeDataTable;
 import org.hkijena.jipipe.api.data.JIPipeOutputDataSlot;
 import org.hkijena.jipipe.api.automation.events.*;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
+import org.hkijena.jipipe.api.history.JIPipeProjectHistoryJournal;
 import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRun;
 import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRunSettings;
 import org.hkijena.jipipe.api.automation.pipeline_map.PipelineMap;
@@ -792,17 +793,48 @@ public final class JIPipeAutomationAPI {
      * the history panel distinguishes agent actions at a glance; the description is one short
      * line summarizing the parameters. A null project silently returns (matching the operations
      * that tolerate no project); a dummy journal absorbs the call.
+     * <p>
+     * This is the UNATTRIBUTED variant: it delegates to the attributed overload with a null
+     * compartment, so the entry lands on the null pseudo-stack (members {null}) and restores
+     * through the legacy go-to path. Use it only for operations that carry no compartment (the
+     * project-level operations); operations that mutate a compartment pass the resolved context
+     * through the attributed overload so the entry is undoable and cross-listed from that
+     * compartment like a user action.
      *
      * @param ctx         the automation context
      * @param operationId the operation's stable registry id (e.g. "add_node")
      * @param description the one-line parameter summary
      */
     public static void snapshotAgentHistory(AutomationContext ctx, String operationId, String description) {
+        snapshotAgentHistory(ctx, operationId, description, null);
+    }
+
+    /**
+     * The attributed variant of the agent-mutation journal write (wave C2 Task 4): the entry is
+     * attributed to the editing context (compartment) the mutation writes into, so it lands on
+     * that compartment's undo stack like a user action (Ctrl+Z parity: {@code journal.undo(ctx)}
+     * reverts it) and is restored through the attributed path (the "Restore to '...'" toggle
+     * entry) instead of the unattributed legacy path. This is what makes an agent mutation
+     * cross-listed into the compartments its delta touches (via the journal's member
+     * computation) and interleavable with the user entries of the same compartment.
+     * <p>
+     * A null compartment keeps the unattributed legacy behavior: the entry is its own null
+     * context (members {null}), never cross-listed, and restored through the legacy go-to.
+     * Compartment-less mutations (an add_node without a compartment, a compartment-less node)
+     * pass null here and degrade to that behavior. Project-level operations that carry no
+     * compartment use the 3-arg overload, which delegates here with null.
+     *
+     * @param ctx         the automation context
+     * @param operationId the operation's stable registry id (e.g. "add_node")
+     * @param description the one-line parameter summary
+     * @param compartment the editing context the mutation writes into, or null for unattributed
+     */
+    public static void snapshotAgentHistory(AutomationContext ctx, String operationId, String description, UUID compartment) {
         JIPipeProject project = ctx.getProject();
         if (project == null) {
             return;
         }
-        project.getHistoryJournal().snapshotSync("Agent: " + operationId, description, null, null);
+        project.getHistoryJournal().snapshotSync("Agent: " + operationId, description, compartment, null);
     }
 
     public static String addNode(AutomationContext ctx, String compartmentId, String nodeTypeId, int x, int y) {
@@ -812,7 +844,7 @@ public final class JIPipeAutomationAPI {
         if (info == null) throw new IllegalArgumentException("Unknown node type: " + nodeTypeId);
         JIPipeGraphNode node = info.newInstance();
         UUID compartmentUuid = resolveCompartmentUUID(ctx, compartmentId);
-        snapshotAgentHistory(ctx, "add_node", "Added node '" + nodeTypeId + "' at (x: " + x + ", y: " + y + ")");
+        snapshotAgentHistory(ctx, "add_node", "Added node '" + nodeTypeId + "' at (x: " + x + ", y: " + y + ")", compartmentUuid);
         // The location BEFORE the insert: insertNode fires the graph change
         // event synchronously, and the open compartment canvas reacts inside
         // that event by creating the node UI. A missing stored location makes
@@ -845,7 +877,7 @@ public final class JIPipeAutomationAPI {
         if (graph == null) throw new IllegalStateException("No graph available");
         JIPipeGraphNode node = graph.findNode(nodeId);
         if (node == null) throw new IllegalArgumentException("Node not found: " + nodeId);
-        snapshotAgentHistory(ctx, "remove_node", "Removed node '" + nodeId + "'");
+        snapshotAgentHistory(ctx, "remove_node", "Removed node '" + nodeId + "'", graph.getCompartmentUUIDOf(node));
         graph.removeNode(node, true);
         // graph.removeNode(node, true) bails out silently when the node's behavior
         // flags forbid extraction. Verify the removal before reporting success: a
@@ -1255,7 +1287,7 @@ public final class JIPipeAutomationAPI {
         if (node == null) return mapper.createObjectNode().put("error", "Node not found: " + nodeId);
         UUID compartmentUuid = graph.getCompartmentUUIDOf(node);
         Point previous = node.getNodeUILocationWithin(StringUtils.nullToEmpty(compartmentUuid));
-        snapshotAgentHistory(ctx, "move_node", "Moved node '" + nodeId + "' to (x: " + x + ", y: " + y + ")");
+        snapshotAgentHistory(ctx, "move_node", "Moved node '" + nodeId + "' to (x: " + x + ", y: " + y + ")", compartmentUuid);
         node.setNodeUILocationWithin(compartmentUuid, new Point(x, y));
         // The graph change event is the ONLY way an open canvas learns the
         // new position (its onGraphChanged re-reads the stored locations of
@@ -1930,7 +1962,7 @@ public final class JIPipeAutomationAPI {
 
         boolean hasContent = compartmentHasShiftableContent(graph, compartmentUUID, compartmentKey);
         if (hasContent) {
-            snapshotAgentHistory(ctx, "expand_canvas", "Expanded the canvas by (dx: " + dx + ", dy: " + dy + ")");
+            snapshotAgentHistory(ctx, "expand_canvas", "Expanded the canvas by (dx: " + dx + ", dy: " + dy + ")", compartmentUUID);
         }
         boolean moved = shiftCompartmentContent(graph, compartmentUUID, compartmentKey, dx, dy);
         // The ledger invalidation ALWAYS runs (also for an empty compartment): the
@@ -2120,7 +2152,7 @@ public final class JIPipeAutomationAPI {
         if (sourceNode == null) throw new IllegalArgumentException("Source node not found: " + source);
         if (targetNode == null) throw new IllegalArgumentException("Target node not found: " + target);
         snapshotAgentHistory(ctx, "add_connection", "Connected '" + source + "' (" + sourceSlot
-                + ") to '" + target + "' (" + targetSlot + ")");
+                + ") to '" + target + "' (" + targetSlot + ")", connectionCompartment(graph, sourceNode, targetNode));
         graph.connect(sourceNode.getOutputSlot(sourceSlot), targetNode.getInputSlot(targetSlot));
         ctx.getEventBus().publish(new ConnectionChangedEvent(ctx.getProjectId(), source, sourceSlot, target, targetSlot, "added"));
     }
@@ -2143,7 +2175,7 @@ public final class JIPipeAutomationAPI {
                     + "'). Use the graph.disconnect_compartment operation to sever the compartment connection so the boundary cascade runs.");
         }
         snapshotAgentHistory(ctx, "remove_connection", "Disconnected '" + source + "' (" + sourceSlot
-                + ") from '" + target + "' (" + targetSlot + ")");
+                + ") from '" + target + "' (" + targetSlot + ")", connectionCompartment(graph, sourceNode, targetNode));
         graph.disconnect(sourceNode.getOutputSlot(sourceSlot), targetNode.getInputSlot(targetSlot), true);
         ctx.getEventBus().publish(new ConnectionChangedEvent(ctx.getProjectId(), source, sourceSlot, target, targetSlot, "removed"));
     }
@@ -2192,7 +2224,7 @@ public final class JIPipeAutomationAPI {
                 && converted instanceof Number newSize) {
             validateNoteResize(graph, node, canvasNote, key, newSize.intValue());
         }
-        snapshotAgentHistory(ctx, "set_parameter", "Set '" + key + "' of node '" + nodeId + "'");
+        snapshotAgentHistory(ctx, "set_parameter", "Set '" + key + "' of node '" + nodeId + "'", graph.getCompartmentUUIDOf(node));
         access.set(converted);
         ctx.getEventBus().publish(new ParameterChangedEvent(ctx.getProjectId(), nodeId, key, adjustedValue));
         ObjectNode parameter = renderParameterValue(access);
@@ -2322,7 +2354,8 @@ public final class JIPipeAutomationAPI {
     public static String addCompartment(AutomationContext ctx, String name) {
         JIPipeProject project = ctx.getProject();
         if (project == null) throw new IllegalStateException("No project available");
-        snapshotAgentHistory(ctx, "add_compartment", "Added compartment '" + name + "'");
+        snapshotAgentHistory(ctx, "add_compartment", "Added compartment '" + name + "'",
+                JIPipeProjectHistoryJournal.COMPARTMENTS_CONTEXT);
         var compartment = project.addCompartment(name);
         ctx.getEventBus().publish(new CompartmentChangedEvent(ctx.getProjectId(), compartment.getProjectCompartmentUUID().toString(), name, "added"));
         return compartment.getProjectCompartmentUUID().toString();
@@ -2347,7 +2380,8 @@ public final class JIPipeAutomationAPI {
         if (compartment == null) throw new IllegalArgumentException("Compartment not found: " + compartmentId);
         String compartmentUuid = compartment.getProjectCompartmentUUID().toString();
         String name = compartment.getName();
-        snapshotAgentHistory(ctx, "graph.remove_compartment", "Removed compartment '" + compartmentId + "'");
+        snapshotAgentHistory(ctx, "graph.remove_compartment", "Removed compartment '" + compartmentId + "'",
+                JIPipeProjectHistoryJournal.COMPARTMENTS_CONTEXT);
         project.removeCompartment(compartment);
         ctx.getEventBus().publish(new CompartmentChangedEvent(ctx.getProjectId(), compartmentUuid, name, "removed"));
     }
@@ -2420,7 +2454,8 @@ public final class JIPipeAutomationAPI {
         }
 
         snapshotAgentHistory(ctx, "graph.disconnect_compartment", "Disconnected '" + sourceCompartmentId
-                + "' from '" + targetCompartmentId + "'");
+                + "' from '" + targetCompartmentId + "'",
+                JIPipeProjectHistoryJournal.COMPARTMENTS_CONTEXT);
         compartmentGraph.disconnect(compartmentGraph.getConnection(sourceSlot, targetSlot), true);
 
         // The project's own listener ran updateCompartmentVisibility() on the compartment
@@ -3467,5 +3502,29 @@ public final class JIPipeAutomationAPI {
     private static UUID resolveCompartmentUUID(AutomationContext ctx, String compartmentId) {
         if (compartmentId == null || compartmentId.isBlank()) return null;
         return requireCompartment(ctx.getProject(), compartmentId).getProjectCompartmentUUID();
+    }
+
+    /**
+     * Resolves the editing context of a connection mutation (add_connection, remove_connection):
+     * the source node's compartment, falling back to the target node's compartment. This mirrors
+     * the UI's connect convention (the source node's compartment, JIPipeDesktopGraphCanvasUI
+     * connectSlot), with the fall-back covering the cross-compartment and compartment-less-source
+     * cases the UI handles through its canvas editing context (the agent has no canvas to fall
+     * back to). When both endpoints are compartment-less, null: the entry is unattributed and
+     * keeps the legacy go-to path (there is no compartment context to attribute to). The
+     * journal's member computation cross-lists the entry into both endpoints' compartments
+     * regardless, so the target compartment is a member either way.
+     *
+     * @param graph      the graph the connection lives in
+     * @param sourceNode the connection's source node
+     * @param targetNode the connection's target node
+     * @return the source node's compartment, else the target node's, else null
+     */
+    private static UUID connectionCompartment(JIPipeGraph graph, JIPipeGraphNode sourceNode, JIPipeGraphNode targetNode) {
+        UUID source = graph.getCompartmentUUIDOf(sourceNode);
+        if (source != null) {
+            return source;
+        }
+        return graph.getCompartmentUUIDOf(targetNode);
     }
 }
