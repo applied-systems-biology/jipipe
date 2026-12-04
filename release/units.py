@@ -20,12 +20,16 @@ class ReleaseError(Exception):
     """Raised when release controller invariants are violated."""
 
 
-def _git(repo, *args):
-    result = subprocess.run(
+def _run(repo, *args):
+    return subprocess.run(
         ["git", "-C", str(repo), *args],
         capture_output=True,
         text=True,
     )
+
+
+def _git(repo, *args):
+    result = _run(repo, *args)
     if result.returncode != 0:
         raise ReleaseError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout.strip()
@@ -89,15 +93,24 @@ class UnitEnumerator:
             previous = sha
         return units
 
-    def _revert_target(self, message):
-        """Resolve the 'This reverts commit <sha>' reference to a full sha."""
+    def _revert_target(self, message, sha):
+        """Resolve the 'This reverts commit <sha>' reference to a full sha.
+
+        Returns (target_sha, flag): an unresolvable reference (unknown or
+        abbreviated-to-nothing object) yields (None,
+        'unresolvable-revert-reference') so the unit is flagged and blocked
+        instead of aborting the whole walk.
+        """
         match = _REVERT_PATTERN.search(message)
         if not match:
-            return None
+            return None, None
         reference = match.group(1)
+        exists = _run(self.repo, "cat-file", "-e", f"{reference}^{{commit}}")
+        if exists.returncode != 0:
+            return None, "unresolvable-revert-reference"
         if len(reference) == 40:
-            return reference
-        return _git(self.repo, "rev-parse", f"{reference}^{{commit}}")
+            return reference, None
+        return _git(self.repo, "rev-parse", f"{reference}^{{commit}}"), None
 
     def _classify(self, sha, order, previous, baseline):
         parents_output = _git(self.repo, "rev-list", "--parents", "-n", "1", sha)
@@ -111,6 +124,7 @@ class UnitEnumerator:
             kind = "merge-delta"
         else:
             kind = "octopus"
+        revert_target, revert_flag = self._revert_target(message, sha)
         unit = IntegrationUnit(
             sha=sha,
             parents=parents,
@@ -118,8 +132,10 @@ class UnitEnumerator:
             subject=subject,
             order=order,
             mainline_parent=parents[0] if parents else None,
-            revert_of=self._revert_target(message),
+            revert_of=revert_target,
         )
+        if revert_flag:
+            unit.flags.append(revert_flag)
         if kind == "octopus":
             unit.flags.append("octopus")
         if parents and parents[0] != previous:

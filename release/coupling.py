@@ -57,12 +57,22 @@ def atomic_groups(attributions):
 
 
 _FENCE_PATTERN = re.compile(r"```yaml\s*\n(.*?)```", re.DOTALL)
+_PLAIN_FENCE_PATTERN = re.compile(r"```\s*\n(.*?)```", re.DOTALL)
 
 
 def parse_depends_on_block(description):
     """Extract depends_on_milestones from a fenced yaml block, fail closed."""
     if not description:
         return []
+    for match in _PLAIN_FENCE_PATTERN.finditer(description):
+        body = match.group(1)
+        if body.startswith("yaml\n") or "release_schema" not in body:
+            continue
+        if "release_schema" in body:
+            raise DependencyError(
+                "release block must be tagged ```yaml; an untagged fence "
+                "declaring release_schema would be silently ignored"
+            )
     declared = None
     for match in _FENCE_PATTERN.finditer(description):
         try:
@@ -117,9 +127,6 @@ def prerequisite_closure(selected, depends, groups, published):
     for source, targets in depends.items():
         known.add(source)
         known.update(targets)
-    for milestone in list(selected):
-        if milestone not in group_of:
-            raise DependencyError(f"unknown milestone {milestone} (no coupling group)")
     for source, targets in depends.items():
         for target in targets:
             if target not in group_of:
@@ -164,7 +171,7 @@ def prerequisite_closure(selected, depends, groups, published):
 
     include = set()
     satisfied = set()
-    pending = [group_of[milestone] for milestone in selected]
+    pending = [group_of[milestone] for milestone in selected if milestone in group_of]
     seen = set()
     while pending:
         group = pending.pop()

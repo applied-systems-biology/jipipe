@@ -7,6 +7,8 @@ the read-only guarantee.
 
 import hashlib
 import json
+import subprocess
+import sys
 
 import pytest
 
@@ -86,6 +88,51 @@ def test_plan_writes_digest_stable_output_file(history, tmp_path, capsys):
         planner_factory=lambda a, r: make_planner(repo),
     )
     assert output2.read_text() == output.read_text()
+
+
+def test_cli_entry_point_runs_as_module():
+    """I1: the documented `python3 -m release` entry point exists."""
+    result = subprocess.run(
+        [sys.executable, "-m", "release", "status", "--help"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "status" in result.stdout
+
+
+def test_gitlab_api_failure_exits_two_not_one(history, capsys):
+    """I2: an API failure must exit 2 with a message, not collide with the
+    blocked-plan exit code 1 or dump a traceback."""
+    repo, baseline, head = history
+
+    from release.gitlab import GitLabError
+
+    class ApiFailing:
+        def status(self, baseline, head):
+            raise GitLabError("GET merge_requests failed with status 502 after 3 attempts")
+
+        def plan(self, *args, **kwargs):
+            raise GitLabError("GET merge_requests failed with status 502 after 3 attempts")
+
+    code = main(
+        plan_argv(repo, baseline, head, "42"), planner_factory=lambda a, r: ApiFailing()
+    )
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "502" in err
+    assert "Traceback" not in err
+
+
+def test_plan_output_lists_selected_units(history, capsys):
+    """M7: the human-readable plan report includes the selected units."""
+    repo, baseline, head = history
+    planner = make_planner(repo)
+    main(
+        plan_argv(repo, baseline, head, "42"), planner_factory=lambda a, r: planner
+    )
+    out = capsys.readouterr().out
+    assert head[:12] in out
 
 
 def test_blocked_plan_exits_one_and_prints_reasons(history, capsys):

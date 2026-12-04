@@ -77,6 +77,8 @@ def _print_plan(plan):
     print(f"plan: {state}")
     print(f"include milestones: {plan.include_milestones}")
     print(f"units: {len(plan.units)}")
+    for unit in plan.units:
+        print(f"  unit {unit.sha[:12]} {unit.kind:<12} | {unit.subject}")
     for reason in plan.reasons:
         print(f"  reason: {reason}")
     for sha, why in sorted(plan.excluded.items()):

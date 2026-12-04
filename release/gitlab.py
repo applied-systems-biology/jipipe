@@ -13,8 +13,10 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from release.units import ReleaseError
 
-class GitLabError(Exception):
+
+class GitLabError(ReleaseError):
     """Raised when a GitLab API call fails or a listing is incomplete."""
 
 
@@ -58,7 +60,23 @@ def _next_page_from(headers):
     try:
         return int(value)
     except ValueError:
+        raise GitLabError(
+            f"unparseable x-next-page header {value!r}; refusing to return a "
+            "silently truncated listing"
+        )
+
+
+def _total_pages_from(headers):
+    values = headers.get("x-total-pages")
+    if not values:
         return None
+    try:
+        return int(str(values[0]).strip())
+    except (TypeError, ValueError):
+        raise GitLabError(
+            f"unparseable x-total-page header {values!r}; refusing to return a "
+            "silently truncated listing"
+        )
 
 
 class GitLabClient:
@@ -82,6 +100,7 @@ class GitLabClient:
         self.timeout = timeout
         self.backoff_seconds = backoff_seconds
         self._last_next_page = None
+        self._last_total_pages = None
 
     def _url(self, path):
         return f"{self.base_url}/api/v4/projects/{self.project_id}/{path.lstrip('/')}"
@@ -97,7 +116,9 @@ class GitLabClient:
         url = self._url(path)
         last_status = None
         last_payload = None
+        attempts_used = 0
         for attempt in range(1, self.max_attempts + 1):
+            attempts_used = attempt
             try:
                 status, headers, payload = self.transport(
                     method, url, self._headers(), params, self.timeout
@@ -111,6 +132,7 @@ class GitLabClient:
                 time.sleep(self.backoff_seconds * attempt)
                 continue
             self._last_next_page = _next_page_from(headers)
+            self._last_total_pages = _total_pages_from(headers)
             if 200 <= status < 300:
                 return payload
             last_status = status
@@ -130,7 +152,7 @@ class GitLabClient:
             detail = f": {last_payload['message']}"
         raise GitLabError(
             f"{method} {path} failed with status {last_status}{detail} "
-            f"after {self.max_attempts} attempts"
+            f"after {attempts_used} attempt{'s' if attempts_used != 1 else ''}"
         )
 
     def get(self, path, params=None):
@@ -154,6 +176,12 @@ class GitLabClient:
                 yield item
             next_page = self._last_next_page
             if next_page is None or next_page <= page:
+                total = self._last_total_pages
+                if total is not None and total != page:
+                    raise GitLabError(
+                        f"{path} listing incomplete: stopped at page {page} but "
+                        f"x-total-pages declares {total}"
+                    )
                 return
             page = next_page
 

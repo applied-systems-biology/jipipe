@@ -61,6 +61,22 @@ def prepare(plan, repo, worktree_path):
             "plan has no units; refusing a no-op release (brief 5.2)"
         )
     stable_base = plan.stable_base or plan.baseline
+    if plan.blocked:
+        raise PrepareError(
+            "plan is blocked; refusing to prepare a blocked candidate: "
+            + "; ".join(plan.reasons)
+        )
+    if not plan.units:
+        raise PrepareError(
+            "plan has no units; refusing a no-op release (brief 5.2)"
+        )
+    ancestry = _run(repo, "merge-base", "--is-ancestor", plan.baseline, stable_base)
+    if ancestry.returncode != 0:
+        raise PrepareError(
+            f"stable base {stable_base[:12]} does not descend from the pinned "
+            f"baseline {plan.baseline[:12]}; refusing to prepare against the "
+            "wrong tree"
+        )
     if worktree_path.exists():
         raise PrepareError(f"worktree path {worktree_path} already exists")
 
@@ -116,8 +132,9 @@ def _commit_ledger(plan, worktree_path, mappings, stable_base):
             {
                 "source_sha": unit.sha,
                 "kind": unit.kind,
-                "mainline": 1,
+                "mainline": 1 if unit.kind in ("merge-delta", "octopus") else 0,
                 "mr_iid": (unit.mr_iids[0] if unit.mr_iids else None),
+                "mr_iids": sorted(unit.mr_iids),
                 "milestone_ids": sorted(plan.attributions[unit.sha].milestone_ids),
                 "promotion_commit_sha": by_source[unit.sha],
             }

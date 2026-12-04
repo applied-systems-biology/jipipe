@@ -136,7 +136,7 @@ def test_transitive_coupling_pulls_all_three_milestones(scenario):
     selected = [unit.sha for unit in plan.units]
     assert bridge in selected and bridge2 in selected
     assert scenario.c1 in selected  # C's own unit rides along
-    assert scenario.head in plan.excluded is not None or True
+    assert scenario.b1 in selected  # B's unit rides along via coupling
 
 
 def test_mixed_master_only_unit_blocks_instead_of_silent_exclusion(scenario):
@@ -152,18 +152,20 @@ def test_mixed_master_only_unit_blocks_instead_of_silent_exclusion(scenario):
     plan = scenario.planner().plan([42], scenario.baseline, head)
     assert plan.blocked
     assert any("master-only-unit-with-milestones" in reason for reason in plan.reasons)
-    # out of scope (milestone 5) the same unit is simply excluded
+    # out of scope (milestone 5) a non-mixed unit is simply excluded
     unrelated = commit_file(repo, "d.txt", "d", "D work\n\nMilestone-ID: 5")
     head = run_git(repo, "rev-parse", "HEAD")
     plan = scenario.planner().plan([42], scenario.baseline, head)
-    assert mixed in plan.excluded or mixed not in [u.sha for u in plan.units]
-    assert unrelated not in [u.sha for u in plan.units]
+    selected = [u.sha for u in plan.units]
+    assert unrelated not in selected
+    assert unrelated in plan.excluded
 
 
 def test_unreleased_prerequisite_blocks_until_ready_or_published(scenario, tmp_path):
     descriptions = {
         42: "A milestone\n\n```yaml\nrelease_schema: 1\ndepends_on_milestones:\n  - 45\n```",
         45: "B milestone",
+        99: "C milestone",
     }
     # B not ready and not published -> blocked
     plan = scenario.planner(ready=frozenset({42}), descriptions=descriptions).plan(
@@ -224,6 +226,58 @@ def test_new_change_in_selected_milestone_changes_the_plan(scenario):
     after = scenario.planner().plan([42], scenario.baseline, new_unit)
     assert new_unit in [u.sha for u in after.units]
     assert before.digest() != after.digest()
+
+
+def test_blocked_only_unit_of_selected_milestone_blocks_the_plan(repo_factory):
+    """C1 regression: when a selected milestone's only unit is blocked, the
+    plan must be blocked - never a silent READY with no units."""
+    repo = repo_factory()
+    baseline = commit_file(repo, "base.txt", "base", "baseline")
+    # the ONLY unit of milestone 42 is blocked (mixed master-only)
+    head = commit_file(
+        repo,
+        "mixed.txt",
+        "m",
+        "mixed unit\n\nMilestone-ID: 42\nRelease-Class: master-only\nReason: rolling infra",
+    )
+    planner = ReleasePlanner(
+        repo,
+        mr_provider=lambda sha: [],
+        milestone_descriptions={},
+        readiness=lambda milestone_id: (True, "test"),
+    )
+    plan = planner.plan([42], baseline, head)
+    assert plan.blocked, "a selected milestone whose only unit is blocked must block the plan"
+    assert any("master-only-unit-with-milestones" in reason for reason in plan.reasons)
+
+
+def test_cross_milestone_explicit_revert_blocks_for_review(scenario):
+    """M1: a revert that explicitly declares a different milestone than its
+    original couples the two and requires review before promotion."""
+    repo = scenario.repo
+    run_git(repo, "checkout", "-q", "-b", "reverter", scenario.head)
+    original = scenario.a2
+    revert = commit_file(
+        repo,
+        "a2.txt",
+        "",
+        "Revert \"A two\"\n\nThis reverts commit "
+        + original
+        + ".\n\nMilestone-ID: 45",
+    )
+    head = run_git(repo, "rev-parse", "HEAD")
+    plan = scenario.planner().plan([42], scenario.baseline, head)
+    assert plan.blocked
+    assert any("cross-milestone revert" in reason for reason in plan.reasons)
+
+
+def test_candidate_milestone_missing_from_descriptions_fails_closed(scenario):
+    """M5: a closed/deleted milestone must not silently lose its dependency
+    declarations; a candidate unit's milestone absent from a non-empty
+    milestone description source is a hard error."""
+    plan_maker = scenario.planner(descriptions={45: "only B is described"})
+    with pytest.raises(Exception, match="milestone 42"):
+        plan_maker.plan([42], scenario.baseline, scenario.head)
 
 
 def test_status_plan_prepare_never_mutate_the_remote(scenario, tmp_path):

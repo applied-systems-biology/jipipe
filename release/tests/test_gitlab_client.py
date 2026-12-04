@@ -110,3 +110,32 @@ def test_retry_exhaustion_reports_attempt_count():
     with pytest.raises(GitLabError, match="attempts"):
         list(client.paged("milestones"))
     assert len(transport.calls) == client.max_attempts
+
+
+def test_unparseable_next_page_header_fails_closed():
+    """M2: a header-corrupting proxy must not silently truncate listings."""
+    pages = [
+        (200, {"x-next-page": ["banana"]}, [{"id": 1}]),
+    ]
+    client = make_client(FakeTransport(pages))
+    with pytest.raises(GitLabError, match="x-next-page"):
+        list(client.paged("milestones"))
+
+
+def test_total_pages_mismatch_fails_closed():
+    """M2: a final page whose x-total-pages disagrees is an incomplete listing."""
+    pages = [
+        (200, {"x-next-page": ["2"], "x-total-pages": ["3"]}, [{"id": 1}]),
+        (200, {"x-total-pages": ["3"]}, [{"id": 2}]),
+    ]
+    client = make_client(FakeTransport(pages))
+    with pytest.raises(GitLabError, match="x-total-pages"):
+        list(client.paged("milestones"))
+
+
+def test_client_error_message_reports_actual_attempts():
+    """M11: a 4xx breaks the retry loop on the first attempt; the message
+    must not claim three attempts."""
+    client = make_client(FakeTransport([(404, {}, {"message": "404 Not Found"})]))
+    with pytest.raises(GitLabError, match="after 1 attempt"):
+        client.get("issues/999")

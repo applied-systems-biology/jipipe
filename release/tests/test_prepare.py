@@ -119,6 +119,65 @@ def test_prepare_refuses_noop_plan(repo_factory, tmp_path):
         prepare(plan, repo, tmp_path / "worktree")
 
 
+def test_prepare_refuses_blocked_plans(repo_factory, tmp_path):
+    """I4: a plan the controller marked blocked must never reach preparation."""
+    repo = repo_factory()
+    baseline = commit_file(repo, "base.txt", "base", "baseline")
+    head = commit_file(repo, "one.txt", "1", "first\n\nMilestone-ID: 42")
+    planner = ReleasePlanner(
+        repo,
+        mr_provider=lambda sha: [],
+        milestone_descriptions={42: "test milestone"},
+        readiness=lambda milestone_id: (False, "not ready"),
+    )
+    plan = planner.plan([42], baseline, head, stable_base=baseline)
+    assert plan.blocked
+    with pytest.raises(PrepareError, match="blocked"):
+        prepare(plan, repo, tmp_path / "worktree")
+
+
+def test_prepare_requires_stable_base_descending_from_baseline(repo_factory, tmp_path):
+    """I4: a self-declared stable base that does not descend from the
+    baseline must be rejected, not silently used."""
+    repo = repo_factory()
+    baseline = commit_file(repo, "base.txt", "base", "baseline")
+    head = commit_file(repo, "one.txt", "1", "first\n\nMilestone-ID: 42")
+    other = repo_factory(name="other")
+    alien_base = commit_file(other, "x.txt", "x", "alien base")
+    plan = make_plan(repo, baseline, head, stable_base=alien_base)
+    with pytest.raises(PrepareError, match="descend"):
+        prepare(plan, repo, tmp_path / "worktree")
+
+
+def test_prepare_records_full_provenance_in_the_ledger(repo_factory, tmp_path):
+    """M4: multi-MR units keep every MR; direct units record mainline 0."""
+    repo = repo_factory()
+    baseline = commit_file(repo, "base.txt", "base", "baseline")
+
+    def provider(sha):
+        return [
+            {"iid": 240, "target_ref": "master", "source_ref": "a", "state": "merged"},
+            {"iid": 241, "target_ref": "master", "source_ref": "b", "state": "merged"},
+        ]
+
+    planner = ReleasePlanner(
+        repo,
+        mr_provider=provider,
+        milestone_descriptions={42: "test milestone"},
+        readiness=lambda milestone_id: (True, "test"),
+    )
+    head = commit_file(repo, "one.txt", "1", "first\n\nMilestone-ID: 42")
+    plan = planner.plan([42], baseline, head, stable_base=baseline)
+    result = prepare(plan, repo, tmp_path / "worktree")
+    worktree = tmp_path / "worktree"
+    payload = json.loads(
+        (worktree / ".releases" / "promotions" / f"{plan.digest()}.json").read_text()
+    )
+    change = payload["changes"][0]
+    assert change["mr_iids"] == [240, 241]
+    assert change["mainline"] == 0
+
+
 def test_prepare_commits_integration_ledger_last(repo_factory, tmp_path):
     repo = repo_factory()
     baseline = commit_file(repo, "base.txt", "base", "baseline")

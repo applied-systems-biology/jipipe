@@ -96,6 +96,27 @@ def test_parse_depends_block_non_integer_entry_fails_closed():
         parse_depends_on_block(block)
 
 
+def test_plain_fence_with_release_block_fails_closed():
+    """M6: a release block in an untagged fence must not silently drop."""
+    block = "```\nrelease_schema: 1\ndepends_on_milestones:\n  - 42\n```"
+    with pytest.raises(DependencyError, match="```yaml"):
+        parse_depends_on_block("prose\n\n" + block + "\n")
+
+
+def test_selected_milestone_without_group_contributes_nothing():
+    """Pinned behavior (I3): prerequisite_closure tolerates a selected
+    milestone that has no coupling group (an empty milestone is
+    plannable); the planner owns the typo guard."""
+    include, satisfied = prerequisite_closure(
+        selected=[7],
+        depends={},
+        groups=[frozenset({42})],
+        published=set(),
+    )
+    assert include == frozenset()
+    assert satisfied == frozenset()
+
+
 def test_unknown_prerequisite_fails_closed():
     with pytest.raises(DependencyError, match="unknown milestone"):
         prerequisite_closure(

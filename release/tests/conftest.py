@@ -29,7 +29,7 @@ def commit_file(repo, name, content, message):
 
 
 def build_linear_history(repo):
-    """baseline -> two direct commits; returns (baseline, head) SHAs."""
+    """baseline -> one direct commit; returns (baseline, head) SHAs."""
     baseline = commit_file(repo, "base.txt", "base", "baseline")
     head = commit_file(repo, "d1.txt", "d1", "direct work")
     return baseline, head

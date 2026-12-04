@@ -95,6 +95,8 @@ Milestone of this phase (the brief's "minimum useful first milestone"): `release
 
 ## Phase 6 - Promotion MR integration
 
+Note (2026-12-05, review M8): the Phase 3 plan JSON canonical form is deliberately thinner than brief 5.1.5 - it omits unit flags, attribution reasons, coupling/dependency evidence and readiness evidence, and discards satisfied prerequisites. When Phase 6 adds them, the digest schema gets a version bump (`schema_version: 2`) and old plans stay readable but are re-generated before use.
+
 | # | Task | Notes |
 | --- | --- | --- |
 | 6.1 | `release open-mr`: push `promotion/<digest>`, create MR via API, description with plan digest/SHAs/milestones/evidence | |

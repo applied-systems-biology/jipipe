@@ -74,7 +74,7 @@ release_controller_test:
     - apt-get update -qq
     - apt-get install -y -qq git
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
-    - pip install --quiet "pytest>=8" "PyYAML>=6"
+    - pip install --quiet "pytest==9.0.2" "PyYAML==6.0.3"
   script:
     - python3 -m pytest release/tests -q
 

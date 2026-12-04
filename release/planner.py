@@ -22,9 +22,14 @@ from release.coupling import (
     prerequisite_closure,
 )
 from release.ledger import IntegrationLedger, LedgerState
-from release.units import UnitEnumerator
+from release.units import ReleaseError, UnitEnumerator
 
-_BLOCKING_UNIT_FLAGS = ("octopus", "parent1-not-mainline", "mr-targets-other-branch")
+_BLOCKING_UNIT_FLAGS = (
+    "octopus",
+    "parent1-not-mainline",
+    "mr-targets-other-branch",
+    "unresolvable-revert-reference",
+)
 _BLOCKING_ATTRIBUTION_FLAGS = (
     "unattributed",
     "master-only-requires-reason",
@@ -213,6 +218,36 @@ class ReleasePlanner:
         if revert_pairs:
             groups = _merge_groups(groups, revert_pairs, candidate_milestones)
 
+        # M1 / brief 5.1.3: a revert that declares a different milestone than
+        # the unit it reverts couples the two but requires explicit review.
+        review_reasons = []
+        for original, revert in revert_pairs:
+            original_milestones = candidate_milestones.get(original, set())
+            revert_attribution = report.attributions[revert]
+            if (
+                revert_attribution.release_class is None
+                and "attribution-inherited-from-revert" not in revert_attribution.flags
+                and set(revert_attribution.milestone_ids) - original_milestones
+            ):
+                review_reasons.append(
+                    f"cross-milestone revert {revert[:12]} of {original[:12]} "
+                    f"(declares {sorted(revert_attribution.milestone_ids)}, original "
+                    f"is in {sorted(original_milestones)}): requires explicit review"
+                )
+
+        # M5: a unit's milestone absent from a non-empty milestone record
+        # source (closed or deleted) must not silently lose its dependency
+        # declarations.
+        if self.milestone_descriptions:
+            for unit in report.units:
+                for milestone in report.attributions[unit.sha].milestone_ids:
+                    if milestone not in self.milestone_descriptions:
+                        raise ReleaseError(
+                            f"unit {unit.sha[:12]} belongs to milestone {milestone}, "
+                            "which is absent from the milestone record source (closed "
+                            "or deleted); its dependency declarations cannot be trusted"
+                        )
+
         depends = {}
         for milestones in candidate_milestones.values():
             for milestone in milestones:
@@ -223,11 +258,12 @@ class ReleasePlanner:
                     depends[milestone] = parse_depends_on_block(description)
 
         # Typo guard: a selected milestone id must be known from real
-        # evidence (candidate units, declared dependencies, or the
-        # milestone descriptions the caller provided).
+        # evidence - any unit's attribution (candidates and blocked units
+        # alike prove a milestone exists), declared dependencies, or the
+        # milestone records the caller provided.
         known = set(self.milestone_descriptions) | set(depends)
-        for milestones in candidate_milestones.values():
-            known.update(milestones)
+        for attribution in report.attributions.values():
+            known.update(attribution.milestone_ids)
         for milestone in selected_milestones:
             if milestone not in known:
                 raise DependencyError(
@@ -270,6 +306,7 @@ class ReleasePlanner:
                 )
 
         reasons = []
+        selected_set = set(selected_milestones)
         for unit in report.units:
             if unit.sha in report.excluded:
                 continue
@@ -277,13 +314,20 @@ class ReleasePlanner:
             if not unit_reasons:
                 continue
             milestones = set(report.attributions[unit.sha].milestone_ids)
-            if not milestones or milestones & include:
+            # A blocked unit must surface in the plan whenever its milestone
+            # is included OR explicitly selected - otherwise a milestone
+            # whose only units are blocked would silently produce an empty
+            # READY plan (review C1).
+            if not milestones or milestones & (include | selected_set):
                 reasons.append(f"unit {unit.sha[:12]} blocked: {', '.join(unit_reasons)}")
+            else:
+                excluded[unit.sha] = f"blocked out of scope: {', '.join(unit_reasons)}"
 
         for milestone in sorted(include):
             ready, evidence = self.readiness(milestone)
             if not ready:
                 reasons.append(f"milestone {milestone} not ready: {evidence}")
+        reasons.extend(review_reasons)
         blocked = bool(reasons)
 
         return Plan(

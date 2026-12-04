@@ -35,6 +35,31 @@ def test_revert_unit_records_its_target(repo_factory, tmp_path):
     assert revert_unit.revert_of == original
 
 
+def test_unresolvable_revert_reference_flags_instead_of_aborting(repo_factory, tmp_path):
+    """M3: a commit merely mentioning an unresolvable revert reference must
+    flag that unit, not kill the whole walk."""
+    repo = repo_factory()
+    baseline = commit_file(repo, "base.txt", "base", "baseline")
+    head = commit_file(
+        repo,
+        "a.txt",
+        "a",
+        "mentions a revert\n\nThis reverts commit deadbeefdeadbeefdeadbeefdeadbeefdeadbeef."
+        "\n\nMilestone-ID: 42",
+    )
+    planner = ReleasePlanner(
+        repo,
+        mr_provider=lambda sha: [],
+        milestone_descriptions={},
+        readiness=lambda milestone_id: (True, "test"),
+    )
+    report = planner.status(baseline, head)
+    unit = report.units[-1]
+    assert "unresolvable-revert-reference" in unit.flags
+    plan = planner.plan([42], baseline, head)
+    assert plan.blocked
+
+
 def test_plan_couples_an_unpromoted_original_with_its_revert(repo_factory, tmp_path):
     repo = repo_factory()
     baseline = commit_file(repo, "base.txt", "base", "baseline")
