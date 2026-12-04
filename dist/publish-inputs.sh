@@ -143,10 +143,31 @@ for component in $COMPONENTS; do
 
     base="$GITLAB_URL/api/v4/projects/$PROJECT/packages/generic/jipipe-dist-$component/$VERSION"
     echo "   uploading $(du -h "$staging/$bundle" | cut -f1)"
-    curl --silent --show-error --fail --retry 3 --retry-delay 5 --retry-all-errors \
+    curl --silent --show-error --fail --location --retry 3 --retry-delay 5 --retry-all-errors \
         $(auth_args) --upload-file "$staging/$bundle" "$base/$bundle"
-    curl --silent --show-error --fail --retry 3 --retry-delay 5 --retry-all-errors \
+    curl --silent --show-error --fail --location --retry 3 --retry-delay 5 --retry-all-errors \
         $(auth_args) --upload-file "$staging/$bundle.sha256" "$base/$bundle.sha256"
+
+    # Verify the upload: a redirect or a silently dropped body would
+    # otherwise leave a package without its bundle (observed once: a
+    # sign-in redirect swallowed the tar.gz while curl --fail reported
+    # success for the 3xx response).
+    echo "   verifying upload"
+    verify_out="$(mktemp "${TMPDIR:-/tmp}/dist-inputs-verify-XXXXXX")"
+    code="$(curl --silent --show-error --location --output "$verify_out" --write-out "%{http_code}" \
+        $(auth_args) "$base/$bundle")"
+    if [ "$code" != "200" ]; then
+        echo "ERROR: verification download of $bundle failed (HTTP $code)" >&2
+        rm -f "$verify_out"
+        exit 1
+    fi
+    local_sum="$(sha256sum "$staging/$bundle" | cut -d' ' -f1)"
+    remote_sum="$(sha256sum "$verify_out" | cut -d' ' -f1)"
+    rm -f "$verify_out"
+    if [ "$local_sum" != "$remote_sum" ]; then
+        echo "ERROR: verification mismatch for $bundle (local $local_sum, remote $remote_sum)" >&2
+        exit 1
+    fi
     echo "   published"
     cleanup
     trap - EXIT
