@@ -307,8 +307,10 @@ public final class JIPipeDesktopCrossContextUndoDialog {
             }
             for (List<String> lines : groups.values()) {
                 for (String line : lines) {
-                    // The grouped union is a multiset subset of allLines, so this never
-                    // goes negative.
+                    // A line's remaining ungrouped count is its allLines occurrences
+                    // minus the number of groups it appears in; a line touching 2+
+                    // contexts (one line, several groups) ends at 0 or below, and
+                    // grouped lines are skipped below either way.
                     ungroupedCounts.computeIfPresent(line, (k, v) -> v - 1);
                 }
             }
