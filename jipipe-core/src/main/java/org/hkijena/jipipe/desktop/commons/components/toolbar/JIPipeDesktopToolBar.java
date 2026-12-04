@@ -396,6 +396,37 @@ public class JIPipeDesktopToolBar extends JPanel {
     }
 
     // ==================================================================
+    // Right alignment (work item #1433)
+    // ==================================================================
+
+    /**
+     * The left and right runs of the right-aligned composition: the groups that are laid
+     * out before and after the glue that absorbs the row's surplus width.
+     *
+     * @param left  the non-right-aligned on-row groups, in flat order
+     * @param right the right-aligned on-row groups, in flat order
+     */
+    public record Runs(List<Group> left, List<Group> right) {
+    }
+
+    /**
+     * Partitions the on-row groups into the left and right runs of the right-aligned
+     * composition, preserving the flat (tier, order, insertion) order within each run.
+     * Pure: the solver is unaffected (the glue between the runs contributes no width).
+     *
+     * @param onRowGroups the groups that are on the row (drawer groups excluded by the caller)
+     * @return the two runs
+     */
+    static Runs partitionRuns(List<Group> onRowGroups) {
+        List<Group> left = new ArrayList<>();
+        List<Group> right = new ArrayList<>();
+        for (Group group : onRowGroups) {
+            (group.isRightAligned() ? right : left).add(group);
+        }
+        return new Runs(List.copyOf(left), List.copyOf(right));
+    }
+
+    // ==================================================================
     // Layout
     // ==================================================================
 
@@ -535,34 +566,53 @@ public class JIPipeDesktopToolBar extends JPanel {
             // for a menu-only group), so the row clips like the old ribbon and the chevron
             // stays hidden (no group is in the drawer). Island decorates each entry into its
             // chip at the strip's inner height (the uniform chip height, round-6 ruling 3);
-            // flat decorates a no-op and adds the entry as before
+            // flat decorates a no-op and adds the entry as before.
+            // The right-aligned run split (work item #1433): the on-row groups compose as
+            // the left run (flat order), then the glue, then the right run (flat order), so
+            // the right-aligned groups keep the row's right edge at every width. The glue is
+            // not a group: it contributes no solver width and carries no chip
             rowPanel.removeAll();
+            List<Integer> leftRun = new ArrayList<>();
+            List<Integer> rightRun = new ArrayList<>();
             for (int i = 0; i < visibleGroups.size(); i++) {
-                Group group = visibleGroups.get(i);
-                switch (states[i]) {
-                    case EXPANDED -> {
+                if (states[i] == GroupState.DRAWER) {
+                    continue;
+                }
+                (visibleGroups.get(i).isRightAligned() ? rightRun : leftRun).add(i);
+            }
+            boolean glueNext = false;
+            for (int run = 0; run < 2; run++) {
+                List<Integer> runIndexes = run == 0 ? leftRun : rightRun;
+                for (int i : runIndexes) {
+                    Group group = visibleGroups.get(i);
+                    if (glueNext) {
+                        rowPanel.add(createRowGlue());
+                        glueNext = false;
+                    } else if (rowPanel.getComponentCount() > 0) {
                         // One separator per gap: the flat separator is a fresh stretching
                         // panel per gap, the island gap a fresh strut (JPanel.add moves a
                         // second add of the same component, so each gap gets its own)
-                        if (rowPanel.getComponentCount() > 0) {
-                            rowPanel.add(design.createGroupSpacing(this));
+                        rowPanel.add(design.createGroupSpacing(this));
+                    }
+                    switch (states[i]) {
+                        case EXPANDED -> {
+                            rowPanel.add(design.decorateGroupEntry(this, getExpandedWrapper(group), innerHeight));
                         }
-                        rowPanel.add(design.decorateGroupEntry(this, getExpandedWrapper(group), innerHeight));
-                    }
-                    case COLLAPSED_MENU -> {
-                        if (rowPanel.getComponentCount() > 0) {
-                            rowPanel.add(design.createGroupSpacing(this));
+                        case COLLAPSED_MENU -> {
+                            // The display button is a fresh instance per pass (the measurement
+                            // button is the one cached in the group), so the design decorates it
+                            // here: the island chip around the collapsed presentation, the flat
+                            // design a no-op. Without this the island row would render collapsed
+                            // groups bare, and the solver budget (the cached button's chipped
+                            // width) would no longer match the composed row
+                            rowPanel.add(design.decorateGroupEntry(this, getCollapsedButton(group), innerHeight));
                         }
-                        // The display button is a fresh instance per pass (the measurement
-                        // button is the one cached in the group), so the design decorates it
-                        // here: the island chip around the collapsed presentation, the flat
-                        // design a no-op. Without this the island row would render collapsed
-                        // groups bare, and the solver budget (the cached button's chipped
-                        // width) would no longer match the composed row
-                        rowPanel.add(design.decorateGroupEntry(this, getCollapsedButton(group), innerHeight));
+                        case DRAWER -> {
+                        }
                     }
-                    case DRAWER -> {
-                    }
+                }
+                if (run == 0 && !leftRun.isEmpty() && !rightRun.isEmpty()) {
+                    glueNext = true;
                 }
             }
             // Attach the chevron to the row when at least one group is in the drawer. It
@@ -802,6 +852,20 @@ public class JIPipeDesktopToolBar extends JPanel {
         return separator;
     }
 
+    /**
+     * Creates the glue between the left and right runs of the right-aligned composition:
+     * an invisible component of zero preferred width and unbounded maximum width, so it
+     * absorbs the row's surplus width and keeps the right run at the right edge. It is not
+     * a group: the solver never measures it (the zero preferred width keeps the fit math
+     * unchanged), it never collapses or enters the drawer, and it carries no chip. One
+     * fresh instance per compose pass (the row never adds the same component twice).
+     *
+     * @return the glue
+     */
+    private static Component createRowGlue() {
+        return Box.createHorizontalGlue();
+    }
+
     // ==================================================================
     // Item and group
     // ==================================================================
@@ -860,6 +924,7 @@ public class JIPipeDesktopToolBar extends JPanel {
         private String label;
         private boolean visible = true;
         private boolean menuOnly;
+        private boolean rightAligned;
         private final List<Item> items = new ArrayList<>();
         private JButton collapsedMenuButton;
 
@@ -944,6 +1009,27 @@ public class JIPipeDesktopToolBar extends JPanel {
          */
         public void setMenuOnly(boolean menuOnly) {
             this.menuOnly = menuOnly;
+        }
+
+        /**
+         * @return true when this group belongs to the right-aligned run of the row: INLINE
+         * mode lays it out after the glue that absorbs the row's surplus width, so the group
+         * stays at the right edge at every width. The solver is unaffected (the glue
+         * contributes no width); the change takes effect when the consumer rebuilds the
+         * toolbar. PANEL mode ignores the flag (the wrap layout has no surplus to absorb).
+         */
+        public boolean isRightAligned() {
+            return rightAligned;
+        }
+
+        /**
+         * Sets whether this group belongs to the right-aligned run of the row. The change
+         * takes effect when the consumer rebuilds the toolbar.
+         *
+         * @param rightAligned the right-aligned flag
+         */
+        public void setRightAligned(boolean rightAligned) {
+            this.rightAligned = rightAligned;
         }
 
         /**
