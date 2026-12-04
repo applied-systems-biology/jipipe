@@ -42,6 +42,7 @@ import org.hkijena.jipipe.api.events.JIPipeEventEmitter;
 import org.hkijena.jipipe.api.history.ExecutorJIPipeParameterBurstScheduler;
 import org.hkijena.jipipe.api.history.JIPipeParameterJournalCoalescer;
 import org.hkijena.jipipe.api.history.JIPipeProjectHistoryJournal;
+import org.hkijena.jipipe.api.history.persistent.JIPipePersistentHistory;
 import org.hkijena.jipipe.api.metadata.JIPipeAuthorMetadata;
 import org.hkijena.jipipe.api.nodes.*;
 import org.hkijena.jipipe.api.notifications.JIPipeNotification;
@@ -102,6 +103,7 @@ public class JIPipeProject implements JIPipeValidatable {
     private final JIPipeLocalProjectMemoryCache cache;
     private final JIPipeProjectHistoryJournal historyJournal;
     private final JIPipeParameterJournalCoalescer parameterJournalCoalescer;
+    private final JIPipePersistentHistory persistentHistory;
     private final CompartmentAddedEventEmitter compartmentAddedEventEmitter = new CompartmentAddedEventEmitter();
     private final CompartmentRemovedEventEmitter compartmentRemovedEventEmitter = new CompartmentRemovedEventEmitter();
     private final JIPipeGraphNode.BaseDirectoryChangedEventEmitter baseDirectoryChangedEventEmitter = new JIPipeGraphNode.BaseDirectoryChangedEventEmitter();
@@ -165,6 +167,7 @@ public class JIPipeProject implements JIPipeValidatable {
         this.historyJournal = new JIPipeProjectHistoryJournal(this);
         this.parameterJournalCoalescer = new JIPipeParameterJournalCoalescer(this, this.historyJournal, new ExecutorJIPipeParameterBurstScheduler());
         this.historyJournal.setFlushHook(this.parameterJournalCoalescer::flushAll);
+        this.persistentHistory = new JIPipePersistentHistory(this);
         this.cache = new JIPipeLocalProjectMemoryCache(this);
         this.metadata.setDescription(new HTMLText());
         this.graph.attach(JIPipeProject.class, this);
@@ -1695,6 +1698,17 @@ public class JIPipeProject implements JIPipeValidatable {
      */
     public JIPipeParameterJournalCoalescer getParameterJournalCoalescer() {
         return parameterJournalCoalescer;
+    }
+
+    /**
+     * Gets the persistent document history store (wave D, #1419): the full-state
+     * snapshots that are content-addressed and persisted in the .jipx container's
+     * {@code history/} slot (the session journal is separate and never persisted).
+     * Owned by the project next to the history journal; the JIPX reader and writer
+     * populate and persist it.
+     */
+    public JIPipePersistentHistory getPersistentHistory() {
+        return persistentHistory;
     }
 
     /**
