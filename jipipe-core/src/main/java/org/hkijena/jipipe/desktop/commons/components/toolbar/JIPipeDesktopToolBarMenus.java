@@ -87,6 +87,12 @@ final class JIPipeDesktopToolBarMenus {
 
     private static void addGroupRows(Consumer<Component> target, JIPipeDesktopToolBar.Group group, boolean flat) {
         for (JIPipeDesktopToolBar.Item item : group.getItems()) {
+            // The refill hook runs before the rows are read (and before the hasRows check,
+            // whose result it can change), so a collapsed-menu or drawer mirror is as fresh
+            // as the expanded popup (the layout menu's template list)
+            if (item instanceof JIPipeDesktopToolBarAction action) {
+                action.runPopupRefill();
+            }
             if (flat && hasRows(item.getPopupMenu())) {
                 // A menu-only group presents the item's popup rows directly, so the group
                 // popup keeps one level of depth (no nested submenu)

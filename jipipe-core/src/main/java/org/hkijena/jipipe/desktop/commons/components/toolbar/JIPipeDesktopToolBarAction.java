@@ -73,6 +73,36 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     private Icon baseIcon;
 
     /**
+     * The optional refill hook of the action's popup: runs when the action's rows are
+     * mirrored into a collapsed-menu or drawer popup, so the mirror is as fresh as the
+     * expanded popup (a host that refills its popup only in a show-time listener would
+     * otherwise leave a collapsed mirror stale, e.g. the layout menu's template list).
+     * The expanded popup itself stays the host's responsibility (its own show-time
+     * listener).
+     */
+    private Runnable popupRefill;
+
+    /**
+     * Sets the refill hook run before this action's rows are mirrored into a
+     * collapsed-menu or drawer popup, or null to detach it.
+     *
+     * @param popupRefill the refill runnable, or null
+     */
+    public void setPopupRefill(Runnable popupRefill) {
+        this.popupRefill = popupRefill;
+    }
+
+    /**
+     * Runs the refill hook if one is attached. Package-private: the popup mirroring in
+     * {@link JIPipeDesktopToolBarMenus} calls it before reading the rows.
+     */
+    void runPopupRefill() {
+        if (popupRefill != null) {
+            popupRefill.run();
+        }
+    }
+
+    /**
      * Compares two groups by tier, then by order.
      * Returns negative when the first group sorts before the second one, 0 when they are equal,
      * and positive otherwise. The final tie-break (append order) is handled by the caller's stable sort.

@@ -664,6 +664,33 @@ class JIPipeDesktopToolBarMenusTest {
         }
     }
 
+    @Test
+    void collapsedMenuRunsThePopupRefillHookBeforeMirroring() {
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
+        JIPipeDesktopToolBar.Group group = toolBar.getOrCreateGroup("layout", "Layout", Tier.SECONDARY);
+        JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.menuButton("Layout", "Layout", null);
+        group.addAction(action);
+
+        AtomicInteger refills = new AtomicInteger();
+        action.setPopupRefill(() -> {
+            refills.incrementAndGet();
+            action.getPopupMenu().add(new JMenuItem("Template " + refills.get()));
+        });
+
+        JPopupMenu menu = new JPopupMenu();
+        JIPipeDesktopToolBarMenus.fillCollapsedMenu(menu, group);
+
+        // The hook ran exactly once before the rows were read; the mirror is a submenu of
+        // the refilled rows (without the hook an empty popup would mirror as a plain
+        // button row, and the template list would never appear)
+        assertEquals(1, refills.get());
+        assertGroupHeader(menu, "Layout");
+        assertEquals(2, menu.getComponentCount());
+        JMenu subMenu = (JMenu) menu.getComponent(1);
+        assertEquals(1, subMenu.getPopupMenu().getComponentCount());
+        assertEquals("Template 1", ((JMenuItem) subMenu.getPopupMenu().getComponent(0)).getText());
+    }
+
     private static Icon testIcon16() {
         return new ImageIcon(new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB));
     }
