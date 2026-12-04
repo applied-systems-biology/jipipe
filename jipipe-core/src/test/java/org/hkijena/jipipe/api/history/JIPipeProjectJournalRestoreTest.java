@@ -34,9 +34,11 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /**
  * Tests the chain-based restore semantics of the state-diff journal (wave C1 Task 8): a restore
  * to an older entry reverts the acting context's mutations as one validated bulk chain and
- * records the pre-restore state as a new "Restore to ..." entry (the acting context's only
- * redo-side entry), a restore to a newer undone entry forward-applies the chain, the
- * jumped-over entries are discarded for the acting context, and a refused restore is atomic.
+ * records the pre-restore state as a new "Restore to ..." entry (members computed uniformly,
+ * registered on top of every member's redo stack; the acting context's redo side then holds
+ * exactly the restore entry), a restore to a newer undone entry forward-applies the chain,
+ * EVERY chain entry (the target included) is discarded for the acting context, and a refused
+ * restore is atomic.
  */
 public class JIPipeProjectJournalRestoreTest {
 

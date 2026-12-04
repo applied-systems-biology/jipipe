@@ -302,23 +302,31 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
      * oldest-first forward. The whole chain is validated by folding
      * ({@link JIPipeGraphDiffer#validateChain}); a failure refuses the attempt atomically (the
      * stacks, the entries, and the graphs are untouched). On success a NEW restore entry is
-     * recorded FIRST (never pending, closed immediately, flagged undone on the acting context's
-     * redo side): name {@code "Restore to '<target name>'"}, description
-     * {@code "Restored the state of entry '<target name>'"}, icon {@code actions/go-jump.png},
-     * delta = the diff from the folded target state back to the pre-restore capture, members =
-     * the acting context. Then the chain is applied to the live graphs, and the chain entries
-     * are moved: the entries above the target are discarded for the acting context (undoing the
-     * restore entry is the way back; cross-listed entries keep their other contexts' stacks,
-     * where they move to the side their undone flag now indicates), and the target takes the
-     * acting-context stack position the restore entry used to occupy (the redo side, directly
-     * below the restore entry, in the undo direction) or moves to the undo side its re-applied
-     * state indicates (the redo direction). The restore entry is the acting context's newest
-     * redo-side entry: {@code redo(actingContext)} re-applies the restore entry's own delta in
-     * one deterministic operation (toward the pre-restore state, preserving later mutations),
-     * {@code undo(actingContext)} inverts it (back to the restored state). No jump-time captures
-     * exist: the wave-A muddle (redo re-restoring jump-time state for middle entries) is
-     * structurally gone. An empty chain (the target is not on the acting context's stacks
-     * anymore, for example it was already restored to) succeeds without recording anything.
+     * recorded (never pending, closed immediately, flagged undone, members computed uniformly
+     * via {@link #computeMembers} like every entry, so a restore delta that touches other
+     * compartments cross-lists the restore entry there): name {@code "Restore to '<target
+     * name>'"}, description {@code "Restored the state of entry '<target name>'"}, icon
+     * {@code actions/go-jump.png}, delta = the diff from the folded target state to the
+     * pre-restore capture (before = the restored state, after = the pre-restore state; the
+     * forward direction is what a redo re-applies). An empty restore delta (the folded target
+     * state equals the live state) records no entry and skips the chain apply. Otherwise the
+     * chain is applied to the live graphs, and EVERY chain entry (the target included) is
+     * discarded from the acting context's stacks: out of the stacks AND out of the member
+     * contexts (a later move by another member context can never re-add a discarded entry
+     * there), cross-listed entries keep their other contexts' stacks where they move to the
+     * side their undone flag indicates, and an entry with no remaining member stack leaves the
+     * journal. The restore entry is registered on top of every member's redo stack, so the
+     * acting context's redo side holds exactly the restore entry: {@code
+     * redo(actingContext)} re-applies the restore entry's delta in one deterministic operation
+     * (to the pre-restore state, preserving later mutations), {@code undo(actingContext)}
+     * inverts it (back to the restored state), and the two form a stable toggle (no entry per
+     * cycle, no resurrected jumped-over entry, node instances stable from the second cycle
+     * onward); the acting context's undo side holds only entries older than the target. The
+     * target's content stays reachable through the toggle and the older entries (the
+     * documented "state, not per-entry granularity" trade-off). No jump-time captures exist:
+     * the wave-A muddle (redo re-restoring jump-time state for middle entries) is structurally
+     * gone. An empty chain (the target is not on the acting context's stacks anymore, for
+     * example it was already restored to) succeeds without recording anything.
      *
      * @param snapshot the entry to restore
      * @param context  the acting context. can be null to use the entry's own attribution.
