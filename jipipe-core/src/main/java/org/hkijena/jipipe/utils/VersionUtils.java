@@ -16,6 +16,7 @@ package org.hkijena.jipipe.utils;
 import gnu.trove.list.TIntList;
 import gnu.trove.list.array.TIntArrayList;
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.JIPipeBuildInfo;
 import org.hkijena.jipipe.plugins.core.CorePlugin;
 
 import java.util.ArrayList;
@@ -39,11 +40,21 @@ public class VersionUtils {
     }
 
     /**
-     * The current version of JIPipe according to the Maven-proved information
+     * The current version of JIPipe.
      *
-     * @return the version string or FALLBACK_VERSION if none is available
+     * <p>Resolution order (work item #1372): the build stamp
+     * ({@link JIPipeBuildInfo}, generated at build time) is preferred; a
+     * {@code dev} stamp or a missing stamp falls back to the Maven-provided
+     * manifest information of {@link CorePlugin}, stripping any classifier,
+     * and finally to {@link #FALLBACK_VERSION}.
+     *
+     * @return the version string, never null
      */
     public static String getJIPipeVersion() {
+        String stamp = JIPipeBuildInfo.get().getVersion();
+        if (!"dev".equals(stamp)) {
+            return stamp;
+        }
         String version = CorePlugin.class.getPackage().getImplementationVersion();
         if (version == null) {
             return FALLBACK_VERSION;
