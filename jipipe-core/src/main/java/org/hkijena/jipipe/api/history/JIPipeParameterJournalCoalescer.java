@@ -56,7 +56,16 @@ import java.util.UUID;
  * configuration, node metadata, visibility stamp) are synced to the live node, so the entry
  * is a PURE parameter delta: an undo reverts the parameters but leaves compartment moves,
  * visibility changes, and slot edits of the burst window alone (those are journaled as
- * their own structural entries).
+ * their own structural entries). The cache has one explicit staleness window: a parameter
+ * write that fires no event (a direct setter call) between a cache refresh and the next
+ * burst open is folded into that burst's delta, or is never recorded if no burst follows.
+ * <p>
+ * Concurrency: the executor scheduler dispatches fired flushes onto the EDT, so every
+ * coalescer-driven journal step (recordDelta, the pending-entry close, the
+ * HistoryChangedEvent) serializes with the EDT-driven undo, redo, restore, and graph
+ * mutations, and the Swing dock receives its events on the event dispatch thread. The
+ * coalescer's own mutating paths (the flush body, the subscription sync) are additionally
+ * guarded by its monitor as the defense for non-EDT graph-event sources.
  * <p>
  * Parameter events fired while the journal itself applies a delta ({@code isApplying()})
  * are ignored (echo suppression): the apply must not record entries of its own.
@@ -123,7 +132,9 @@ public class JIPipeParameterJournalCoalescer {
     /**
      * Flushes every open burst (one entry per node, in burst order). The body of the
      * journal's flush hook (undo, redo, restore, manual snapshot) and of the project's save
-     * funnel. A no-op on a closed coalescer.
+     * funnel. A no-op on a closed coalescer. A burst whose flush is skipped during a journal
+     * apply ({@link #flushNode}) stays open and re-arms its timer; it does not block the
+     * other bursts of this call.
      */
     public synchronized void flushAll() {
         if (closed) {
@@ -141,6 +152,15 @@ public class JIPipeParameterJournalCoalescer {
      * values, so nothing is lost). A null {@code recordDelta} result (the journal refused or
      * is disabled) discards the burst silently. A no-op when the node has no open burst or
      * the coalescer is closed.
+     * <p>
+     * The whole body runs under the coalescer monitor: consuming the burst, capturing the
+     * after-state, and refreshing the pre-state cache are ONE atomic step, so a parameter
+     * event landing mid-flush either joins the burst (before the consumption) or opens the
+     * next burst pinned to exactly this flush's after-state (after the cache refresh) - it
+     * can never pin a cache that predates this flush. While the journal applies a delta, the
+     * flush is SKIPPED but the burst is KEPT and its timer re-armed: a delta validated
+     * against the transient state of an apply could be wrong (the burst's node may be being
+     * replaced), so the burst flushes, debounced, once the apply completed.
      *
      * @param nodeUuid the UUID of the node
      */
@@ -148,52 +168,55 @@ public class JIPipeParameterJournalCoalescer {
         if (nodeUuid == null) {
             return;
         }
-        Burst burst;
         synchronized (this) {
             if (closed) {
                 return;
             }
-            burst = bursts.remove(nodeUuid);
-            if (burst != null) {
-                // The burst is consumed: its scheduled flush must not run again
-                scheduler.cancel(nodeUuid);
+            Burst burst = bursts.remove(nodeUuid);
+            if (burst == null) {
+                return;
             }
-        }
-        if (burst == null) {
-            return;
-        }
-        JIPipeGraphNode node = project.getGraph().getNodeByUUID(nodeUuid);
-        if (node == null) {
-            // The node was deleted mid-burst: no after-state exists, the burst dies
-            // silently (the removing change's before-state holds the parameter values)
-            return;
-        }
-        JsonNode afterJson = captureNodeJson(node);
-        synchronized (this) {
-            // The after-state is the pre-burst state of the node's NEXT burst
+            // The burst is consumed: its scheduled flush must not run again
+            scheduler.cancel(nodeUuid);
+            if (journal.isApplying()) {
+                // Skip during an apply, but KEEP the burst and re-arm its timer (the flush
+                // retries, debounced, after the apply completed)
+                bursts.put(nodeUuid, burst);
+                scheduler.schedule(nodeUuid, burst.flushRunnable, PARAMETER_BURST_DEBOUNCE_MS);
+                return;
+            }
+            JIPipeGraphNode node = project.getGraph().getNodeByUUID(nodeUuid);
+            if (node == null) {
+                // The node was deleted mid-burst: no after-state exists, the burst dies
+                // silently (the removing change's before-state holds the parameter values)
+                return;
+            }
+            JsonNode afterJson = captureNodeJson(node);
+            // The after-state is the pre-burst state of the node's NEXT burst (atomic with
+            // the consumption above)
             preStateJson.put(node, afterJson);
+            JsonNode beforeJson = buildBeforeJson(burst.beforeJson, afterJson);
+            if (beforeJson.equals(afterJson)) {
+                // The values were written back: nothing changed, no entry
+                return;
+            }
+            JIPipeGraphElementChange change = new JIPipeGraphElementChange(
+                    JIPipeGraphElementChange.Type.Changed,
+                    JIPipeGraphElementChange.ElementKind.Node,
+                    nodeUuid.toString(),
+                    beforeJson,
+                    afterJson);
+            JIPipeProjectDelta delta = new JIPipeProjectDelta(
+                    new JIPipeGraphDelta(List.of(change), List.of()),
+                    new JIPipeGraphDelta(List.of(), List.of()));
+            String description = "Changed the parameters: " + String.join(", ", burst.keys);
+            // A null result (refused or journaling disabled) discards the burst silently
+            journal.recordDelta(delta,
+                    "Change parameters of node " + node.getDisplayName(),
+                    description,
+                    JIPipe.RESOURCES.getIcon16("actions/edit.png"),
+                    node.getCompartmentUUIDInParentGraph());
         }
-        JsonNode beforeJson = buildBeforeJson(burst.beforeJson, afterJson);
-        if (beforeJson.equals(afterJson)) {
-            // The values were written back: nothing changed, no entry
-            return;
-        }
-        JIPipeGraphElementChange change = new JIPipeGraphElementChange(
-                JIPipeGraphElementChange.Type.Changed,
-                JIPipeGraphElementChange.ElementKind.Node,
-                nodeUuid.toString(),
-                beforeJson,
-                afterJson);
-        JIPipeProjectDelta delta = new JIPipeProjectDelta(
-                new JIPipeGraphDelta(List.of(change), List.of()),
-                new JIPipeGraphDelta(List.of(), List.of()));
-        String description = "Changed the parameters: " + String.join(", ", burst.keys);
-        // A null result (refused or journaling disabled) discards the burst silently
-        journal.recordDelta(delta,
-                "Change parameters of node " + node.getDisplayName(),
-                description,
-                JIPipe.RESOURCES.getIcon16("actions/edit.png"),
-                node.getCompartmentUUIDInParentGraph());
     }
 
     /**
@@ -225,9 +248,6 @@ public class JIPipeParameterJournalCoalescer {
      * subscribe it twice and double every parameter event).
      */
     private void onGraphChanged(JIPipeGraph.GraphChangedEvent event) {
-        if (closed) {
-            return;
-        }
         updateSubscriptions();
     }
 
@@ -235,8 +255,16 @@ public class JIPipeParameterJournalCoalescer {
      * Syncs the per-node parameter subscriptions with the project graph's live nodes. A newly
      * subscribed node's pre-burst state is captured immediately (it is the state the node
      * entered the graph with, the before-state of its first burst).
+     * <p>
+     * Runs under the coalescer monitor: graph events can arrive from non-EDT sources while
+     * the timer flush or the closing thread touches the same maps, and the subscriber
+     * registry must never be mutated by two threads at once (the subscribe and unsubscribe
+     * calls emit nothing, so no re-entrancy arises).
      */
-    private void updateSubscriptions() {
+    private synchronized void updateSubscriptions() {
+        if (closed) {
+            return;
+        }
         Set<JIPipeGraphNode> liveNodes = new HashSet<>(project.getGraph().getGraphNodes());
         for (JIPipeGraphNode node : liveNodes) {
             if (parameterListeners.containsKey(node)) {
@@ -271,10 +299,6 @@ public class JIPipeParameterJournalCoalescer {
         if (closed) {
             return;
         }
-        if (journal.isApplying()) {
-            // Echo suppression: the journal's own applies fire the same events
-            return;
-        }
         UUID nodeUuid = project.getGraph().getUUIDOf(node);
         if (nodeUuid == null) {
             return;
@@ -283,6 +307,11 @@ public class JIPipeParameterJournalCoalescer {
         Runnable flushRunnable;
         synchronized (this) {
             if (closed) {
+                return;
+            }
+            if (journal.isApplying()) {
+                // Echo suppression: the journal's own applies fire the same events. Checked
+                // under the monitor so the pin decision below is atomic with it
                 return;
             }
             Burst burst = bursts.get(nodeUuid);

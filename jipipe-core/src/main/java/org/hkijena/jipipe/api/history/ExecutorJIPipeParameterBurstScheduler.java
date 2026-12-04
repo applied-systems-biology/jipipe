@@ -13,6 +13,7 @@
 
 package org.hkijena.jipipe.api.history;
 
+import javax.swing.SwingUtilities;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -26,8 +27,16 @@ import java.util.concurrent.TimeUnit;
  * {@link ScheduledExecutorService} thread shared by all bursts of one coalescer. The thread
  * is created lazily on the first schedule, so a project without parameter bursts never
  * starts one. A schedule replaces any pending flush of the same node (the debounce), and a
- * fired flush removes itself before it runs, so a burst flushed by other means (the journal
- * funnel points) is never flushed twice.
+ * fired flush removes itself before it dispatches, so a burst flushed by other means (the
+ * journal funnel points) is never flushed twice.
+ * <p>
+ * A fired flush is dispatched onto the EDT ({@link SwingUtilities#invokeLater}): the
+ * coalescer's flush drives the journal ({@code recordDelta}, the pending-entry close, and
+ * the {@code HistoryChangedEvent}), which the undo, redo, restore, and graph mutations drive
+ * from the EDT, so the dispatch serializes every coalescer-driven journal step with those
+ * mutations and the Swing dock receives its events on the event dispatch thread. The dispatch
+ * works headless (the EDT exists in headless mode; the manual test schedulers do not
+ * dispatch, so headless tests stay synchronous).
  */
 public class ExecutorJIPipeParameterBurstScheduler implements JIPipeParameterBurstScheduler {
 
@@ -48,7 +57,10 @@ public class ExecutorJIPipeParameterBurstScheduler implements JIPipeParameterBur
             synchronized (this) {
                 pending.remove(nodeUuid);
             }
-            flush.run();
+            // The flush runs on the EDT: the journal work serializes with the EDT-driven
+            // undo/redo/graph mutations, and the Swing listeners receive their events on
+            // the event dispatch thread (the scheduler lock is released above)
+            SwingUtilities.invokeLater(flush);
         }, delayMs, TimeUnit.MILLISECONDS));
     }
 
