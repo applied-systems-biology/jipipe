@@ -1,0 +1,142 @@
+# Release Strategy Redesign - Implementation Plan
+
+**Work item:** [#1348](https://asb-git.hki-jena.de/RGerst/jipipe/-/work_items/1348)
+**Status:** Draft, pending design approval (`docs/superpowers/specs/2026-12-04-release-strategy-design.md`) and the maintainer's go. Nothing below has been executed.
+**Authority:** `JIPipe-release-management-implementation-brief-consolidated.md` (architecture, acceptance tests) as reconciled by the 2026-12-04 design doc.
+
+Ground rules that apply to every task:
+
+- No production mutation without explicit approval: no `stable` branch, no 6.0.0 tag, no GitLab setting change, no live issue edit, no publication. GitLab-side edits are prepared as drafts and applied only on approval.
+- Tests cover non-trivial logic only (project test policy): version arithmetic, coupling/union-find, plan immutability, classifier parsing, profile keying, ordering guards. No Swing structure tests.
+- Every task verifies with `mvn -q -pl jipipe-core compile` and, where tests exist, `mvn test -pl jipipe-core` before it is called done; CI-affecting changes additionally get a feature-branch pipeline (job `feature_branch_package`) before merge.
+- No em/en dashes anywhere in code or docs.
+
+## Phase 0 - Discovery (done)
+
+Recorded in the design doc, section 2. Includes the corrected stale claims of the 2026-11-16 spec (0 of the last 60 merge commits lack an MR reference; 43 title-area literals of which the path/product ones are excluded).
+
+## Phase 1 - Repository-local packaging ([#1374](https://asb-git.hki-jena.de/RGerst/jipipe/-/work_items/1374))
+
+First phase by maintainer decision (2026-12-04). Packaging moves into `dist/` while **snapshots keep working exactly as today**; no versioning, promotion or channel logic changes. End state: every file the release design needs is either in this repository or resolvable from the GitLab generic package registry, `jipipe-distribution-files` is no longer cloned by CI, and the first in-development MR exercises the localized pipeline.
+
+Progress (2026-12-04, branch `1374-repo-local-packaging`, commits `ce2b5f47e8` .. `0d4d67d51c`): tasks 1.1, 1.3-1.6, 1.9, 1.10 implemented and committed; run 1 of the equivalence check validated the ported orchestration end to end (it predates the committed entry point: the git-archive export still carried master's zip builder), the bundle publish `2026.12.04` of all nine components is in the registry and the registry-mode fetch is verified (lock resolution, anonymous download, sha256, extraction). Two builder bugs surfaced on the first fully committed-state runs and are fixed: the regenerated builder ran `rm -r package` under `set -e` where the old builder's error tolerance had masked it (`f73478a1e6`), and the contrib lookup used the reactor version where the contrib modules carry their own versions (`0d4d67d51c`; the old code guessed two spellings error-tolerantly and its fallback contained a package/plugin typo). Run 4 (committed state, both fixes) in progress; the content-level comparator (`57cdf320f4`) is validated against run 1.
+
+Verified starting facts (2026-12-04): templates total ~514 MB across seven platform dirs (two of them JDK8-era and obsolete: `linux64-jdk8`, `macos-jdk8`, `win64-jdk8`); the jaunch config is LFS-tracked in the old repo and defines the product name (`program-name = 'JIPipe'`) but no version; `dist/` already holds `dist-info.json`, the generator, `zip/`, `docker/`, `nsis/`, `easyinstall-env/` (54 MB); the current generated `dist/zip/*.sh` use `-SNAPSHOT` jar fallbacks and hardcode `JIPipe_VERSION="Development"`; CI keeps an explicit go-offline workaround for the vanished `bsh 2.1.0` referenced by the remote `6.0.0-SNAPSHOT` POMs. Template binaries are deliberately **not** tracked in this repo (LFS or direct): the GitHub mirror would push all LFS objects on every tag, and GitHub's free LFS quota is 500 MB/month, so snapshots would burn it; the bundles live in the GitLab generic package registry instead, resolved by version with sha256 sidecars.
+
+| # | Task | Notes |
+| --- | --- | --- |
+| 1.1 | Define the `dist/` target layout and the include/exclude decision for each template dir | keep `linux-x64`, `win-x64`, `macos-arm64`, `macos-x64`, `nsis`, `jaunch`; drop the three `*-jdk8` dirs (#1363 removes Fiji/JDK8 anyway); the jaunch config becomes a plain committed file under `dist/templates/jaunch/config/` |
+| 1.2 | Template binaries are **not** tracked in this repository: publish each template bundle as a versioned asset in the GitLab generic package registry (`dist/templates/<name>/<version>/<name>.tar.zst`, one bundle per platform dir plus `jaunch`), and have `build-distribution.sh` or the CI job download the latest published version (`--template-version <v>` to pin) with a sha256 sidecar. Rationale: the GitHub mirror (`sync_github_repo` pushes every tag and all LFS objects) makes any LFS here count against GitHub's free 500 MB/month bandwidth on every snapshot download, and CI clones of this repo stay small. The jaunch config file currently LFS-tracked in the old repo gets committed as a plain file in `dist/templates/jaunch/config/` (it is text, 15 KB). Publishing a new bundle version is an explicit `dist/publish-templates.sh` step, never automatic | affects clone time for every developer; content addressed by version + sha256 so a build is reproducible by pinning. Verified 2026-12-04: anonymous reads of this public project's generic packages work (probe: HTTP 200 on an existing snapshot package file), so local builds need no token; CI uses `CI_JOB_TOKEN`. Publishing needs `DIST_INPUTS_TOKEN` (`api` scope) |
+| 1.3 | Single entry point `dist/build-distribution.sh --version <v> --iid <n> --platform <p>\|all [--output <dir>]` replacing `step1/2/3` and the six marker files | same outputs as today: plugins zip, Linux tar.gz, Windows zip, Windows NSIS installer, macOS app zip; snapshot naming preserved for now (`<version>-snapshot<iid>`) so the existing CI steps need only a path change |
+| 1.4 | Port the step scripts into the entry point as ordered phases (prepare source tree -> generate zip targets -> build platform packages), keeping the NSIS/macOS/AppImage logic byte-for-byte where possible | the `initial-scijava/jipipe-dev` + `git archive` dance is replaced by the script running in the CI checkout; verify the embedding-model-bundle phase (`git lfs pull --include="scripts/embedding-model-bundle/**"`) moves into the same phase boundary |
+| 1.5 | Update `dist/generate-dist-scripts.py` and `dist-info.json`: drop the `-SNAPSHOT` jar fallbacks (one artifact name per module), keep `repo1.maven.org` URLs for now, optionally add the `jipipe.hki-jena.de/mvn` fallback where an artifact exists there | Maven-mirror switch stays a separate follow-up (design: reduce dependence on maven.imagej.net); do not combine |
+| 1.6 | Rework `distribution_package` and `feature_branch_package` in `.gitlab-ci.yml` to call the new entry point from the checkout, downloading the pinned template bundles from the generic registry (using `CI_JOB_TOKEN`, which can read the project's own generic packages), and stop cloning `jipipe-distribution-files` | keep job names and artifact paths identical so `upload_to_package_registry`, `upload_to_github_prerelease`, `docker_build_push` and `sync_github_repo` are untouched |
+| 1.7 | Equivalence gate: run the old and new pipelines on the same commit(s) and compare the produced artifact sets (names, sizes, sha256 where content should match; contents differ only in build timestamps if at all) | this is the acceptance evidence for the MR; include the plugins zip as the primary object and the Linux tar.gz as the platform sample |
+| 1.8 | Publish the initial template bundles: one-time `dist/publish-templates.sh` run from the current `jipipe-distribution-files` checkout (before its archive), uploading each bundle + sha256 to the generic registry, then verify a from-scratch CI build resolves them | ordering: publishing precedes the first CI build that drops the clone; keep the old repo untouched until the equivalence gate passed |
+| 1.9 | Remove the `bsh 2.1.0` go-offline workaround once the remote `6.0.0-SNAPSHOT` POMs are no longer consulted (stale deployed POMs at jipipe.hki-jena.de/mvn) | optional, tracked separately if it requires touching the deployed repo |
+| 1.10 | Document the entry point and the template publishing flow in `dist/README.md`; note in #1374 that `jipipe-distribution-files` archival stays blocked until Phase 5/7 (CI references are removed here, the archive happens after the first stable release) | |
+
+Verification: `feature_branch_package` green on the MR branch; artifact equivalence report attached to the MR; a developer machine produces the same packages from a clean checkout of this repo alone.
+
+## Phase 2 - Policy artifacts (GitLab-only, can run alongside Phase 1)
+
+| # | Task | Where |
+| --- | --- | --- |
+| 2.1 | Update #1348 "Semver" section (draft below) | GitLab |
+| 2.2 | Re-scope #1372, #1373 descriptions per design doc section 6 (drafts below) | GitLab |
+| 2.3 | Re-scope launcher #5 and CMS #7 (drop the `v` marker, version shape `x.y.IID`) | GitLab (other repos) |
+| 2.4 | Create labels `release::testing`, `release::ready`, `release::blocked`, `release::published`, `release-blocker` (exists), `breaking-change`, `master-only`; note `semver::*` labels are never required (the agent decides; a marker only short-circuits it) | GitLab |
+| 2.5 | Add `.gitlab/issue_templates/Release acceptance.md` (scope, evidence with rolling SHA + version, checks, maintainer readiness decision) | repo |
+| 2.6 | Redirect MR !203: close it or replace its branch content with the 2026-12-04 spec | GitLab |
+| 2.7 | Project merge settings - DONE as of 2026-12-04 (verified via API): merge method semi-linear (`merge_method: rebase_merge`), "Pipelines must succeed" on, "Skipped pipelines are considered successful" off, squash `never` (maintainer-tightened beyond "keep existing"; consistent with first-parent units), master "Allowed to push and merge: No one". Remaining: verify the "Enable automatic rebase prior to merge" checkbox is off in the UI (not exposed via API) | GitLab |
+
+## Phase 3 - Deterministic core (read-only, no credentials)
+
+New module `release/` in this repo (Python CLI + git subprocess + minimal REST client, per the brief's default):
+
+| # | Task | Notes |
+| --- | --- | --- |
+| 3.1 | GitLab API client: pagination, retry, strict error handling, read-only token support | fails closed on incomplete retrieval |
+| 3.2 | First-parent unit enumerator: `git rev-list --reverse --first-parent BASELINE..SHA`, parent/mainline classification, MR provenance via `GET commits/:sha/merge_requests` + local git | |
+| 3.3 | Attribution resolver: MR milestone, issue references, `Milestone-ID:`/`Release-Class:` trailers via `git interpret-trailers --parse`; fail closed on ambiguity | |
+| 3.4 | Coupling: union-find over multi-milestone units; `depends_on_milestones` YAML block parser (schema-validated, safe parser only); cycle detection after collapsing atomic groups | |
+| 3.5 | `release status` and `release plan`: pinned SHAs, ledger replay, selected/excluded/blocked report, immutable hashed plan JSON | read-only |
+| 3.6 | Local preparation: disposable worktree at pinned stable base, `git cherry-pick -x [-m 1]`, conflict abort with unit-level diagnostics, ledger generation | no remote writes |
+| 3.7 | Test suite: synthetic repos with interleaved commits, merges, squashes, reverts, multi-milestone units; mocked API fixtures; the brief's section 12 scenarios that are pure controller logic | real git fixtures, no mocks of git itself |
+
+Milestone of this phase (the brief's "minimum useful first milestone"): `release status/plan` demonstrably selects only approved units and mutates nothing remote.
+
+## Phase 4 - Application versioning and identity (jipipe-core)
+
+| # | Task | Notes |
+| --- | --- | --- |
+| 4.1 | `JIPipeBuildInfo` reading generated `build-info.properties` (`version`, `channel`); absent resource means `dev`/`dev`; `VersionUtils.getJIPipeVersion()` prefers the stamp, manifest fallback | #1372 |
+| 4.2 | Maven resource filter wiring for `-Djipipe.build.version` / `-Djipipe.build.channel` across the reactor | |
+| 4.3 | `JIPipeApplicationIdentity` + `--display-mode` parsing in `JIPipeGUICommand`; defaults per #1372 | |
+| 4.4 | Title sweep: real window titles only (design doc section 3.3 lists the exclusions) | #1372 |
+| 4.5 | Profile keying by display mode (`x.y` volvox/stable-launcher, `x.y.z` explicit, `dev`) + carry-over from existing `6.0.0` profiles | `PathUtils` change + tests |
+| 4.6 | Version comparison without channel markers becomes a non-issue (no `v` marker exists); keep `VersionUtils` comparisons as-is and pin behavior with a test | |
+
+## Phase 5 - CI (needs the Phase 3/4 landings)
+
+| # | Task | Notes |
+| --- | --- | --- |
+| 5.1 | Rolling publication with stamped version: replace `snapshot<IID>` naming with `x.y.IID`; ordering guard so an older master pipeline cannot overwrite a newer rolling publication; keep idempotent prerelease recreate | |
+| 5.2 | `mr_gate` job: a milestone must exist on the MR or on at least one linked work item and must be open (#1348 danger list; the OR rule is required - #1419/#1332 and the merged #1418/#1342 wave items have no milestone at all, so a work-item-only rule would fail the team's own in-flight work); warns on missing `semver::*` marker | #1373 |
+| 5.3 | `version_reconcile` job (MR pipelines): marker (`semver::*` label) or Pi classification, required x.y derived from master, bot commit onto the MR branch when the POM differs, exit non-zero to retrigger, fixpoint guard; push via Developer-role project token (job-token pushes do not trigger pipelines) | design 3.2 |
+| 5.4 | `validate_promotion` job (MR pipelines targeting `stable`): runs `release validate-mr`, `allow_failure: false`, no secrets | brief section 6.1 |
+| 5.5 | Stable publication job: verifies merge receipt + tree equality + ledger before stamping `x.y.IID` and publishing; resource-group serialization; recovery states | brief section 8 |
+| 5.6 | Docker tag split (`:volvox` rolling, `:latest` stable); GitHub mirror covers `stable` | |
+| 5.7 | Confirm the project-wide merge checks stay compatible as MR pipelines grow (Pipelines must succeed and skipped-not-successful are already on, verified 2026-12-04); document the fallback if the added jobs make normal master MRs unreliable | |
+
+## Phase 6 - Promotion MR integration
+
+| # | Task | Notes |
+| --- | --- | --- |
+| 6.1 | `release open-mr`: push `promotion/<digest>`, create MR via API, description with plan digest/SHAs/milestones/evidence | |
+| 6.2 | `release merge`: source-SHA-guarded merge, stable-base check, post-merge tree equality assertion | |
+| 6.3 | `release publish` / `release resume`: publication manifest, idempotent retry, recovery runbook | |
+| 6.4 | Pi adapter (#1375): strict JSON schema, dry-run reproducibility gate, fake adapter for tests; consumed by `version_reconcile` (per-MR bump), by the promotion MR's stable-side classification, and for release notes | sole x.y decision authority; master never bumped at milestone close |
+| 6.5 | Disposable-project rehearsal of the full promotion on the instance (separate scratch project, no production refs) | |
+
+## Phase 7 - Bootstrap (explicit approval gate)
+
+Exact commands from brief section 3, executed only after approval: pin the tested 6.0.0 revision, create `stable` + annotated tag in one atomic push, publish via the established procedure, record the baseline, then flip publication jobs. `jipipe-distribution-files` archive follows #1374's checklist.
+
+## Draft: #1348 "Semver" section replacement
+
+> ## Semver
+>
+> x.y.z
+>
+> * Both rolling and stable publish MAJOR.MINOR.CI_PIPELINE_IID. The patch component is the publication pipeline's IID (a build identifier), not a bugfix counter.
+> * x and y live in the POM base version. A CI job on every MR determines the required bump (a `semver::*` label pre-declares it; otherwise the release agent classifies the MR) and, when the POM does not already match, commits the bump onto the MR branch itself, which retriggers the pipeline. Merge commits carry the reconciled version into master; conflicting bumps conflict on the POM line and re-reconcile against the advanced master. No version is ever edited by hand.
+> * Rolling publications use master's current x.y plus their pipeline IID. Stable promotions carry the promoted milestone's x.y into stable's POM as part of the reviewed promotion MR. Master's x.y is therefore always ahead of or equal to stable's.
+> * The initial stable release is exactly 6.0.0 as a one-time bootstrap exception.
+> * The previous "v" channel marker in file names is dropped; channels are distinguished by product name, display mode, release type and launcher.
+
+## Draft: re-scope notes for #1372 and #1373
+
+**#1372** changes: the mode table loses the `v` marker (splash shows the plain stamped version, e.g. `6.1.2402`); the title sweep is scoped to real window titles (43 literals audited 2026-12-04; artifacts-directory, ACP client info, RO-Crate keyword and temp-prefix literals are excluded); version comparison needs no marker handling. Everything else (build stamp, display modes, profile keying, tests) stands.
+
+**#1373** changes: `ci/scripts/version.sh` and the merge-commit walk-back are deleted (version = POM base x.y + `CI_PIPELINE_IID`, stamped by Maven resource filtering); `mr_gate`, the `version_reconcile` job (per-MR bump, design 3.2), channel-aware builds, `release_volvox`/`release_stable`, docker tag split and snapshot-name cleanup stand; add the rolling ordering guard and the `validate_promotion` rule; stable publication requires the merge receipt and tree-equality check.
+
+## In-flight work (checked 2026-12-04)
+
+- **#1419 (wave D, persistent history / time machine)** is in the design stage: design doc on branch `1332-undo-redo-history-design`, no MR, no implementation branch. Its MRs will be the first to land under the new policy (semver marker + milestone on MR or linked item, reconciler, semi-linear). Its timeline surface and restore dialog pick up their version identity from the Phase 3 build stamp / `JIPipeApplicationIdentity`; no special handling needed.
+- The #1332 undo/redo line (parents #1332, #1419; merged #1418, #1342) has **no milestone** on any of its work items. Follow-up: create a roadmap milestone for it (e.g. "Undo/redo and history") and attach the open wave items, so `mr_gate` can point at a real milestone.
+- Open MRs when the policy went live: !229 (plots-next, external contributor, long-running branch) and !203 (outdated release-strategy spec, redirected by task 1.6). Both were behind master and now require the rebase step semi-linear demands.
+
+## Deferred minors
+
+- ~~`dist/nsis/` stale 4.0.0-era copy~~ - removed in `1ce9ce7cf8` (the live installer scripts come from the templates bundle).
+- ~~`fetch-inputs.sh` stages all components regardless of platform~~ - fixed in `1ce9ce7cf8` (`build-distribution.sh` passes `--components` per platform and embedding flag).
+- ~~`mvn --version | head` pipefail race~~ - fixed in `1ce9ce7cf8`.
+- ~~Global `.m2` CI cache block unused~~ - removed in `1ce9ce7cf8`.
+- List maintained here per the deferred-minors rule; currently empty.
+
+## Verification
+
+- Controller: `release/` test suite (pytest) with real git fixtures; `release status` against the live project with a read-only token must produce a plan without any remote mutation (verified via GitLab audit of the test account).
+- jipipe-core: `mvn test -pl jipipe-core` after each Phase 3 task.
+- CI: feature-branch pipeline green (`feature_branch_package`) before each merge; Phase 5 rehearsal in a scratch GitLab project before any production approval.

@@ -1,15 +1,94 @@
-# JIPipe distribution
+# dist/ - JIPipe distribution packaging
 
-This directory contains various scripts useful for creating JIPipe packages.
+Builds the distributable JIPipe packages from a checkout of this repository.
+Since work item [#1374](https://asb-git.hki-jena.de/RGerst/jipipe/-/work_items/1374)
+this repository carries its own packaging; the former
+[jipipe-distribution-files](https://asb-git.hki-jena.de/RGerst/jipipe-distribution-files)
+repository is read-only and only feeds the build-input bundles in the GitLab
+generic package registry.
 
-* `online-installer` contains online-installers . They are experimental and currently not in use.
-* `zip` contains files for the distribution as ZIP package
-* `offline-package` contains files with offline (ready-to-use distributions)
+## Entry point
 
-## Additional files
+```bash
+dist/build-distribution.sh \
+    --iid 1234 \
+    --flavor snapshot \
+    --platform linux \
+    --output dist/output
+```
 
-* `dist-info.json` contains information used by scripts to know about dependencies and other metadata
-* `generate-dist-scripts.py` generates scripts for generating distributions based on dist-info.json
+Produces, per build (snapshot flavor, iid N, version X.Y.Z evaluated from the
+Maven project unless `--version` is given):
 
-If you want to include a new JIPipe plugin into the standard distribution or add a dependency into the packages, use
-`dist-info.json`
+```
+dist/output/X.Y.Z-snapshotN/JIPipe-X.Y.Z-snapshotN.zip                      plugins zip
+dist/output/X.Y.Z-snapshotN/JIPipe-Package/                                 unpacked package tree
+dist/output/X.Y.Z-snapshotN/JIPipe-X.Y.Z-snapshotN-Prepackaged-Linux64.tar.gz
+dist/output/X.Y.Z-snapshotN/JIPipe-X.Y.Z-snapshotN-Prepackaged-Win64.zip    (--platform windows|all)
+dist/output/X.Y.Z-snapshotN/JIPipe-X.Y.Z-snapshotN-Installer-Win64.exe      (--platform windows|all)
+dist/output/X.Y.Z-snapshotN/JIPipe-X.Y.Z-snapshotN-Prepackaged-macOS.zip    (--platform macos|all)
+dist/output/X.Y.Z-snapshotN/build-manifest.json                             source SHA + input versions
+```
+
+Flavors correspond to the former step1 variants: `snapshot` (CI master and
+feature branches), `beta`, and `release` (no build-number suffix). The
+platform legs and the sed substitutions (`%%JIPIPE_*%%` markers in the
+launcher script and the NSIS installer) are exact ports of the old scripts.
+
+Useful flags: `--in-place` builds inside the source tree instead of a clean
+`git archive` export (developer convenience, shows untracked files to the
+build), `--skip-mvn` reuses existing `target/` jars (requires `--in-place`),
+`--no-embedding-db` skips the embedding DB regeneration (feature branch CI
+uses this), `--keep-workdir` keeps the temporary tree for debugging.
+
+## Build inputs
+
+The packaging needs large, rarely changing inputs. They are **not** tracked
+in this repository and **not** fetched through Git LFS (the GitHub mirror
+would burn its free LFS bandwidth quota on every snapshot). They live as
+versioned bundles in the GitLab generic package registry of this project:
+
+| Component | Content | Old source |
+| --- | --- | --- |
+| `templates-linux-x64` | Linux portable base | `scripts/dist-templates/linux-x64` |
+| `templates-win-x64` | Windows portable base | `scripts/dist-templates/win-x64` |
+| `templates-macos-arm64` | macOS app base | `scripts/dist-templates/macos-arm64` |
+| `templates-nsis` | NSIS installer scripts | `scripts/dist-templates/nsis` |
+| `templates-jaunch` | vendored jaunch + config + icons | `scripts/dist-templates/jaunch` |
+| `maven-dependencies` | pinned Maven repository | `scripts/maven-dependencies` |
+| `jdk21` | pinned JDK 21 | `scripts/jdk-21.0.8+9` |
+| `plugin-dependencies` | zip build dependencies | `scripts/plugin-dependencies` |
+| `embedding-model-bundle` | ONNX model + tokenizer | `scripts/embedding-model-bundle` |
+
+`dist/fetch-inputs.sh` resolves the version of each component (pinned in
+`dist/build-inputs.lock`), downloads and verifies it (sha256), and extracts
+it into `dist/.build-inputs/<component>/<version>/`. Already-extracted
+components are skipped, so a pipeline after the first pays no download cost.
+The CI `GIT_CLEAN_FLAGS` keep the directory across pipelines, mirroring how
+`.m2/` is handled.
+
+The dormant `macos-x64` template (commented out in the old step3) and the
+JDK8-era template directories are not published.
+
+## Publishing new input versions
+
+Whenever a template or one of the other inputs changes:
+
+```bash
+dist/publish-inputs.sh \
+    --from /path/to/jipipe-distribution-files \
+    --version 2026.12.11 \
+    --components templates-linux-x64,maven-dependencies
+```
+
+Then bump the matching lines in `dist/build-inputs.lock` in the same MR that
+needs the new inputs. Published bundles are immutable; `--force` exists for
+deliberate corrections only. The default version scheme is `YYYY.MM.DD` with
+a `.N` suffix when publishing the same day twice.
+
+## Zip builder
+
+`dist/zip/*.sh` are generated by `dist/generate-dist-scripts.py` from
+`dist-info.json` - do not edit them directly. They take the display version
+and the Maven artifact version as arguments (the old `-SNAPSHOT` fallback
+guessing was removed; a missing artifact fails the build).

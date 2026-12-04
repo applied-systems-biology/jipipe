@@ -5,19 +5,15 @@ stages:
   - publish
   - ".post"
 
-cache:
-  key:
-    files:
-      - pom.xml
-      - "**/pom.xml"
-  paths:
-    - ".m2/repository/"
-  policy: pull-push
-
 variables:
   GIT_STRATEGY: fetch
   GIT_DEPTH: "1"
-  GIT_CLEAN_FLAGS: "-ffdx -e .m2/"
+  # .dist-inputs/ holds the extracted distribution build inputs (templates,
+  # Maven repository, JDK, plugin dependencies, embedding model bundle; work
+  # item #1374). It is fetched once per runner workspace and survives git
+  # clean like .m2/ does; dist/fetch-inputs.sh skips components that are
+  # already extracted at their pinned version.
+  GIT_CLEAN_FLAGS: "-ffdx -e .m2/ -e dist/.build-inputs/"
   MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
   DOCKER_TLS_CERTDIR: ""
   # CI and test activity must not report usage statistics (work item #1371):
@@ -66,40 +62,35 @@ jipipe_ci_base_image:
       when: manual
       allow_failure: true
 
+# Distribution build inputs (templates, Maven repository, JDK, plugin
+# dependencies, embedding model bundle) come from the GitLab generic package
+# registry instead of a clone of jipipe-distribution-files (work item #1374).
+# Inputs are pinned in dist/build-inputs.lock; a changed lock line makes
+# dist/fetch-inputs.sh download exactly that component's new version into the
+# persisted workspace directory.
+
 distribution_package:
   stage: package
   extends: .jipipe_ci
   interruptible: true
   retry: 1
   script:
-    # Cache warming only; the step1 build is the gate and resolves online. Non-fatal: go-offline
-    # also walks the remote 6.0.0-SNAPSHOT poms of this reactor (jipipe.hki-jena.de/mvn last
-    # deployed 2026-09), whose managed graph contains org.apache-extras.beanshell:bsh:2.1.0 -
-    # an artifact that no longer exists upstream (404 on Maven Central and imagej.public)
-    - mvn -B -ntp -DskipTests dependency:go-offline || echo "go-offline failed (remote snapshot poms reference the vanished bsh 2.1.0); the step1 build resolves the current reactor online"
-    - git clone --depth 1 https://asb-git.hki-jena.de/RGerst/jipipe-distribution-files.git
-    - cd jipipe-distribution-files
-    # The embedding model bundle ships via git-lfs: the clone above already
-    # smudges every LFS file the packaging steps consume; this scoped pull is
-    # fail-hard insurance for the bundle scope, so a missing or truncated
-    # bundle object fails the job here instead of silently at package time.
-    - git lfs install --local
-    - git lfs pull --include="scripts/embedding-model-bundle/**"
-    - cd scripts
-    - ./step1-publish-snapshot-ci.sh "" "${CI_PIPELINE_IID}"
-    - ./step2-create-zip.sh
-    - ./step3-build-packages.sh
-    - cd ..
-    - OUTDIR="$(ls -d *-snapshot${CI_PIPELINE_IID} | head -n 1)"
-    - test -n "$OUTDIR" || { echo "Snapshot output dir not found"; ls -lah; exit 1; }
-    - ls -lah "$OUTDIR"
+    - dist/fetch-inputs.sh --inputs-dir dist/.build-inputs
+    # The Maven build is the gate: mvn clean package compiles and runs the
+    # whole test suite before any packaging happens. The display version is
+    # derived from the project version inside the script.
+    - dist/build-distribution.sh --iid "${CI_PIPELINE_IID}" --flavor snapshot --platform all --output dist/output
   rules:
     - if: $CI_COMMIT_BRANCH == "master"
   artifacts:
     when: always
     expire_in: 1 week
     paths:
-      - jipipe-distribution-files/*-snapshot${CI_PIPELINE_IID}/*
+      - dist/output/*/*.zip
+      - dist/output/*/*.tar.gz
+      - dist/output/*/*.exe
+      - dist/output/*/build-manifest.json
+      - dist/output/*/JIPipe-Package/
 
 upload_to_package_registry:
   stage: publish
@@ -111,10 +102,10 @@ upload_to_package_registry:
     - set -euo pipefail
 
     - |
-      OUTDIR="$(ls -d jipipe-distribution-files/*-snapshot${CI_PIPELINE_IID} | head -n 1)"
+      OUTDIR="$(ls -d dist/output/*-snapshot${CI_PIPELINE_IID} | head -n 1)"
       test -n "$OUTDIR" || {
         echo "Snapshot outdir not found"
-        ls -lah jipipe-distribution-files || true
+        ls -lah dist/output || true
         exit 1
       }
 
@@ -361,10 +352,10 @@ upload_to_github_prerelease:
   script:
     - set -euo pipefail
     - |
-      OUTDIR="$(ls -d jipipe-distribution-files/*-snapshot${CI_PIPELINE_IID} | head -n 1)"
+      OUTDIR="$(ls -d dist/output/*-snapshot${CI_PIPELINE_IID} | head -n 1)"
       test -n "$OUTDIR" || {
         echo "Snapshot outdir not found"
-        ls -lah jipipe-distribution-files || true
+        ls -lah dist/output || true
         exit 1
       }
     - |
@@ -491,7 +482,7 @@ docker_build_push:
   script:
     - set -euo pipefail
     - |
-      OUTDIR="$(ls -d jipipe-distribution-files/*-snapshot${CI_PIPELINE_IID} | head -n 1)"
+      OUTDIR="$(ls -d dist/output/*-snapshot${CI_PIPELINE_IID} | head -n 1)"
       test -n "$OUTDIR" || { echo "Snapshot outdir not found"; exit 1; }
     - |
       TAR_GZ="$(ls "$OUTDIR"/JIPipe-*-Prepackaged-Linux64.tar.gz | head -n 1)"
@@ -516,37 +507,27 @@ docker_build_push:
   rules:
     - if: $CI_COMMIT_BRANCH == "master"
 
-# One job for feature branches. It replaces the former pair
-# (build_feature_branch + feature_branch_package), which ran the full
-# build twice: the build job ran clean compile + clean package +
-# build-no-dependencies.sh, and the package job re-ran dependency:go-offline
-# and re-built everything inside step1-publish-snapshot-ci.sh before
-# creating the very same zips again. The step1 run is the test gate: its
-# mvn clean package compiles and runs the whole suite, so a failing test
-# fails here before any packaging happens.
-feature_branch_package:
+# Temporary equivalence job (work item #1374): runs the former clone-based
+# packaging path on the same commit as feature_branch_package so the artifact
+# sets can be compared. Manual, Linux only, deleted once the equivalence
+# evidence is on the MR.
+feature_branch_package_legacy:
   stage: package
   extends: .jipipe_ci
   interruptible: true
   retry: 1
+  when: manual
+  allow_failure: true
   script:
-    # Cache warming only; the step1 build is the gate and resolves online. Non-fatal: go-offline
-    # also walks the remote 6.0.0-SNAPSHOT poms of this reactor (jipipe.hki-jena.de/mvn last
-    # deployed 2026-09), whose managed graph contains org.apache-extras.beanshell:bsh:2.1.0 -
-    # an artifact that no longer exists upstream (404 on Maven Central and imagej.public)
-    - mvn -B -ntp -DskipTests dependency:go-offline || echo "go-offline failed (remote snapshot poms reference the vanished bsh 2.1.0); the step1 build resolves the current reactor online"
     - git clone --depth 1 https://asb-git.hki-jena.de/RGerst/jipipe-distribution-files.git
     - cd jipipe-distribution-files/scripts
     - ./step1-publish-snapshot-ci.sh "" "${CI_PIPELINE_IID}"
     - ./step2-create-zip.sh
     - ./step3-build-packages-linux64.sh
-    - cd ..
-    - OUTDIR="$(ls -d *-snapshot${CI_PIPELINE_IID} | head -n 1)"
+    - cd ../..
+    - OUTDIR="$(ls -d jipipe-distribution-files/*-snapshot${CI_PIPELINE_IID} | head -n 1)"
     - test -n "$OUTDIR" || { echo "Snapshot output dir not found"; ls -lah; exit 1; }
-    - TAR_GZ="$(ls "$OUTDIR"/JIPipe-*-Prepackaged-Linux64.tar.gz | head -n 1)"
-    - test -n "$TAR_GZ" || { echo "Linux64 tar.gz not found"; ls -lah "$OUTDIR"; exit 1; }
-    - 'echo "Linux64 package: $TAR_GZ"'
-    - ls -lah "$OUTDIR"
+    - 'echo "Linux64 package: $(ls "$OUTDIR"/JIPipe-*-Prepackaged-Linux64.tar.gz)"'
   rules:
     - if: $CI_COMMIT_BRANCH != "master"
   artifacts:
@@ -555,3 +536,29 @@ feature_branch_package:
     paths:
       - jipipe-distribution-files/*-snapshot${CI_PIPELINE_IID}/JIPipe-*-Prepackaged-Linux64.tar.gz
       - jipipe-distribution-files/*-snapshot${CI_PIPELINE_IID}/JIPipe-*.zip
+
+# One job for feature branches. It replaces the former pair
+# (build_feature_branch + feature_branch_package), which ran the full
+# build twice. The distribution build is the test gate: its mvn clean package
+# compiles and runs the whole suite, so a failing test fails here before any
+# packaging happens. Only the Linux64 package is produced (the old
+# step3-build-packages-linux64.sh behavior) and the embedding DB regeneration
+# is skipped.
+feature_branch_package:
+  stage: package
+  extends: .jipipe_ci
+  interruptible: true
+  retry: 1
+  script:
+    - dist/fetch-inputs.sh --inputs-dir dist/.build-inputs
+    - dist/build-distribution.sh --iid "${CI_PIPELINE_IID}" --flavor snapshot --platform linux --no-embedding-db --output dist/output
+    - ls -lah dist/output/*/
+  rules:
+    - if: $CI_COMMIT_BRANCH != "master"
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - dist/output/*/JIPipe-*-Prepackaged-Linux64.tar.gz
+      - dist/output/*/JIPipe-*.zip
+      - dist/output/*/build-manifest.json

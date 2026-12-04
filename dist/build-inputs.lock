@@ -1,0 +1,26 @@
+# Build input versions consumed by dist/build-distribution.sh.
+#
+# Each entry pins one input component to a version published in the GitLab
+# generic package registry (dist/publish-inputs.sh). The file is also the CI
+# cache key: changing any line makes the next pipeline download exactly the
+# changed components into a fresh cache, while unchanged components stay
+# cached.
+#
+# When a template, the Maven dependency repository, the JDK, the plugin
+# dependencies or the embedding model bundle changes:
+#   1. dist/publish-inputs.sh --from <jipipe-distribution-files checkout> \
+#          --version <new-version> --components <changed components>
+#   2. update the matching line below in the same MR
+#
+# Unlisted components resolve to their latest published version at build
+# time; listed components are pinned for reproducibility.
+
+templates-linux-x64=2026.12.04
+templates-win-x64=2026.12.04
+templates-macos-arm64=2026.12.04
+templates-nsis=2026.12.04
+templates-jaunch=2026.12.04
+maven-dependencies=2026.12.04
+jdk21=2026.12.04
+plugin-dependencies=2026.12.04
+embedding-model-bundle=2026.12.04
