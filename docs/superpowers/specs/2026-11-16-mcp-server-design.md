@@ -199,11 +199,15 @@ Per tool, four states:
   "User is afk: the request timed out without a decision. You may retry later." If the
   window is minimized, the bubble shows when it is restored; the request is listed in
   the popup as pending.
-  - An approved answer may carry the user's optional note. It travels back in the
-    SUCCESS envelope as `{"ok":true,"result":...,"user-note":"<note>"}`; the
-    `user-note` field is OMITTED when the note is blank/null. The broker appends
-    "User note: <note>" to the agent-visible result text when present (both JSON-text
-    and image results; for image results it is a second text content after the image).
+  - An Ask answer may carry the user's optional note. On an approved answer it
+    travels back in the SUCCESS envelope as `{"ok":true,"result":...,"user-note":"<note>"}`;
+    on a denied answer it rides the error envelope
+    (`{"ok":false,"code":"denied","error":...,"user-note":"<note>"}`) - the design's
+    example notes ("don't touch that", "please verify") accompany a deny. The
+    `user-note` field is OMITTED when the note is blank/null in both cases (afk never
+    carries a note). The broker appends "User note: <note>" to the agent-visible text
+    when present (JSON-text and image results; for image results it is a second text
+    content after the image).
 - Deny: refused with an agent-readable message ("operation denied by the user; do not
   retry this operation"). Deny also applies when the user answers Deny to an Ask.
 - Hide: the instance never registers the tool, so it never appears in `tools/list`.
@@ -340,8 +344,9 @@ bubble behavior.
   the broker as "User is afk: the request timed out without a decision. You may retry
   later."), NOT a denial: the user was away, the operation did not run, and a retry is
   safe. The agent may cancel its call, in which case the pending request is dropped and
-  logged. An approved answer's optional user note travels in the success envelope as
-  `user-note` and the broker appends "User note: <note>" to the result text.
+  logged. An Ask answer's optional user note travels in the envelope as `user-note`
+  (success envelope for an approved answer, error envelope for a denied one; omitted
+  when blank) and the broker appends "User note: <note>" to the agent-visible text.
 - Broker to instance HTTP timeouts: generous defaults (the broker's forward timeout is
   360 s, which must exceed the 300 s Ask bound plus margin so a late bubble answer is
   still delivered instead of dying on a transport timeout; the relationship is documented

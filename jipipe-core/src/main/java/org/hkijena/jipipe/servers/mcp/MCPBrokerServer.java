@@ -478,8 +478,19 @@ public class MCPBrokerServer {
             // A well-formed ok:false envelope: the instance MADE a decision, so its code
             // is surfaced instead of collapsed. The afk outcome is a distinct, retryable
             // signal (the user was away), not a denial; every other code keeps the
-            // descriptive rejection message.
-            String message = AFK_ENVELOPE_CODE.equals(e.getCode()) ? AFK_AGENT_MESSAGE : e.getMessage();
+            // descriptive rejection message. A denied Ask answer may carry the user's
+            // note (the envelope's "user-note" field), appended below exactly like the
+            // approved case; afk never carries one.
+            String message;
+            if (AFK_ENVELOPE_CODE.equals(e.getCode())) {
+                message = AFK_AGENT_MESSAGE;
+            } else {
+                message = e.getMessage();
+                String userNote = e.getUserNote();
+                if (userNote != null && !userNote.isBlank()) {
+                    message = message + "\nUser note: " + userNote;
+                }
+            }
             logs.add("warn", "Tool '" + operationId + "' project '" + projectId + "': " + message);
             return errorResult(message);
         } catch (IOException e) {
@@ -532,10 +543,12 @@ public class MCPBrokerServer {
      */
     static final class InstanceRejectionException extends IOException {
         private final String code;
+        private final String userNote;
 
-        InstanceRejectionException(String code, String message) {
+        InstanceRejectionException(String code, String message, String userNote) {
             super(message);
             this.code = code;
+            this.userNote = userNote;
         }
 
         /**
@@ -544,6 +557,15 @@ public class MCPBrokerServer {
          */
         public String getCode() {
             return code;
+        }
+
+        /**
+         * The user's optional note from a denied Ask answer (envelope field
+         * {@code user-note}), or null when absent/blank. The afk outcome never carries
+         * one.
+         */
+        public String getUserNote() {
+            return userNote;
         }
     }
 
@@ -668,13 +690,15 @@ public class MCPBrokerServer {
         JsonNode envelope = objectMapper.readTree(response.body());
         if (!envelope.path("ok").asBoolean(false)) {
             // The instance made a decision: preserve its code (a malformed envelope without
-            // one carries a null code). The code is what lets forward() tell the distinct,
-            // retryable afk outcome apart from a plain denial.
+            // one carries a null code) and the user's optional note (a denied Ask answer
+            // may carry one; the afk outcome never does). The code is what lets forward()
+            // tell the distinct, retryable afk outcome apart from a plain denial.
             String code = envelope.path("code").asText(null);
             String message = "Instance '" + instanceId + "' rejected operation '" + operationId + "': "
                     + envelope.path("error").asText("unknown error");
             logs.add("warn", "Tool '" + operationId + "' project '" + projectId + "': " + message);
-            throw new InstanceRejectionException(code, message);
+            throw new InstanceRejectionException(code, message,
+                    envelope.path(USER_NOTE_ENVELOPE_FIELD).asText(null));
         }
         logs.add("info", "Tool '" + operationId + "' project '" + projectId + "' -> instance '"
                 + instanceId + "' ok");

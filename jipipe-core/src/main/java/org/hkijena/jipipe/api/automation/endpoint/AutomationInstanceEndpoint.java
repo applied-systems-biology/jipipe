@@ -50,9 +50,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>
  * An approved Ask answer may carry an optional user note (the bubble's free-text
  * field), which travels in the SUCCESS envelope as {@code "user-note"}
- * ({@code ok:true} + {@code result} + {@code user-note}). The field is OMITTED
- * when the note is blank or null, so notes never change the shape of a
- * note-less approval.
+ * ({@code ok:true} + {@code result} + {@code user-note}). A DENIED answer may carry
+ * the note too (the design's example notes, "don't touch that" and "please verify",
+ * accompany a deny): it then rides the error envelope
+ * ({@code ok:false} + {@code code} + {@code error} + {@code user-note}). The field is
+ * OMITTED when the note is blank or null in both cases, so note-less answers keep the
+ * plain shape.
  * <p>
  * Fail-closed schemas: an operation whose input schema is null or not a JSON object is refused
  * with code {@code invalid} instead of being dispatched without validation.
@@ -143,10 +146,24 @@ public class AutomationInstanceEndpoint {
     private record DispatchResult(String code, ObjectNode body) {
 
         private static DispatchResult of(String code, String error) {
+            return of(code, error, null);
+        }
+
+        /**
+         * The error envelope with the optional user note of a denied Ask answer:
+         * {@code "user-note"} is set only when the note is non-null and non-blank
+         * (the same field name and blank-omission rule as the success envelope), so a
+         * note-less denial keeps the plain shape ({@code ok} + {@code code} +
+         * {@code error}).
+         */
+        private static DispatchResult of(String code, String error, String userNote) {
             ObjectNode body = JsonUtils.getObjectMapper().createObjectNode();
             body.put("ok", false);
             body.put("code", code);
             body.put("error", error);
+            if (userNote != null && !userNote.isBlank()) {
+                body.put("user-note", userNote);
+            }
             return new DispatchResult(code, body);
         }
 
@@ -336,7 +353,8 @@ public class AutomationInstanceEndpoint {
                             "User is afk: no decision within 300 seconds"), effectiveKey);
                 }
                 return new DispatchOutcome(DispatchResult.of("denied",
-                        "Operation '" + operationId + "' was not approved"), effectiveKey);
+                        "Operation '" + operationId + "' was not approved",
+                        askAnswer.getNote()), effectiveKey);
             }
         }
         if (body == null || !body.isObject()) {

@@ -84,14 +84,40 @@ public class AutomationAskEnvelopeTest {
     @Test
     public void denyProducesDeniedCode() throws Exception {
         startEndpoint();
-        askHandler.answer = AutomationAskAnswer.denied("not now");
+        // A deny WITHOUT a note: the user-note field must be absent (the same
+        // blank-omission rule as the approved case).
+        askHandler.answer = AutomationAskAnswer.denied(null);
         HttpResponse<String> response = postOperation("ask_test", endpoint.getSecret(),
                 "{\"project-key\":\"proj1\",\"params\":{}}");
         JsonNode body = json(response.body());
         assertEquals(200, response.statusCode());
         assertFalse(body.get("ok").asBoolean());
         assertEquals("denied", body.get("code").asText());
+        assertEquals("Operation 'ask_test' was not approved", body.get("error").asText());
+        assertTrue(body.get("user-note") == null,
+                "a deny without a note must OMIT the user-note field");
         // The operation must NOT have run (denied before dispatch).
+        assertEquals(1, listener.calls.size());
+        assertEquals("denied", listener.calls.get(0).outcome());
+    }
+
+    @Test
+    public void denyWithNoteCarriesUserNoteField() throws Exception {
+        // Controller ruling: the design's example notes ("don't touch that",
+        // "please verify") accompany a DENY, so a note typed with a Deny answer must
+        // reach the agent in the error envelope (same field name and blank-omission
+        // rule as the approved case).
+        startEndpoint();
+        askHandler.answer = AutomationAskAnswer.denied("don't touch that");
+        HttpResponse<String> response = postOperation("ask_test", endpoint.getSecret(),
+                "{\"project-key\":\"proj1\",\"params\":{}}");
+        JsonNode body = json(response.body());
+        assertEquals(200, response.statusCode());
+        assertFalse(body.get("ok").asBoolean());
+        assertEquals("denied", body.get("code").asText());
+        assertEquals("Operation 'ask_test' was not approved", body.get("error").asText());
+        assertEquals("don't touch that", body.get("user-note").asText(),
+                "a deny answer with a note must carry it in the user-note field");
         assertEquals(1, listener.calls.size());
         assertEquals("denied", listener.calls.get(0).outcome());
     }
@@ -171,6 +197,19 @@ public class AutomationAskEnvelopeTest {
         assertTrue(noteText.contains("\"asked\":true"), "the result body is present: " + noteText);
         assertTrue(noteText.contains("User note: thanks for the note"),
                 "the user-note must be appended to the result text, got: " + noteText);
+
+        // Part C: a deny WITH a note surfaces the note in the agent-visible error text
+        // (same "User note: ..." suffix as the approved case); the rejection message
+        // itself is kept.
+        stubMode = STUB_DENY_NOTE;
+        JsonNode denyResult = callBrokerTool();
+        assertNotNull(denyResult);
+        assertTrue(denyResult.get("isError").asBoolean(), "a denied outcome is an error result");
+        String denyText = firstTextContent(denyResult);
+        assertTrue(denyText.contains("rejected operation 'ask_test'"),
+                "the descriptive rejection message is kept, got: " + denyText);
+        assertTrue(denyText.contains("User note: don't touch that"),
+                "the deny note must be appended to the error text, got: " + denyText);
     }
 
     // ---------------------------------------------------------- endpoint harness
@@ -288,6 +327,7 @@ public class AutomationAskEnvelopeTest {
     /** The stub instance endpoint's response mode. */
     private static final int STUB_AFK = 0;
     private static final int STUB_NOTE = 1;
+    private static final int STUB_DENY_NOTE = 2;
     private int stubMode = STUB_AFK;
 
     private void startBroker() throws Exception {
@@ -324,6 +364,9 @@ public class AutomationAskEnvelopeTest {
         String response;
         if (stubMode == STUB_NOTE) {
             response = "{\"ok\":true,\"result\":{\"asked\":true},\"user-note\":\"thanks for the note\"}";
+        } else if (stubMode == STUB_DENY_NOTE) {
+            response = "{\"ok\":false,\"code\":\"denied\",\"error\":\"Operation 'ask_test' was not approved\","
+                    + "\"user-note\":\"don't touch that\"}";
         } else {
             response = "{\"ok\":false,\"code\":\"afk\",\"error\":\"User is afk: no decision within 300 seconds\"}";
         }
