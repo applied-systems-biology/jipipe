@@ -508,8 +508,8 @@ docker_build_push:
     - if: $CI_COMMIT_BRANCH == "master"
 
 # One job for feature branches. It replaces the former pair
-# (build_feature_branch + feature_branch_package), which ran the full
-# build twice. The distribution build is the test gate: its mvn clean package
+# (build_feature_branch + the former feature_branch_package), which ran the
+# full build twice. The distribution build is the test gate: its mvn clean package
 # compiles and runs the whole suite, so a failing test fails here before any
 # packaging happens. Only the Linux64 package is produced (the old
 # step3-build-packages-linux64.sh behavior) and the embedding DB regeneration

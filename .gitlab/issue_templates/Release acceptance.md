@@ -22,6 +22,7 @@ publication the candidate was verified on and the immutable plan. -->
 - Rolling version (x.y.IID):
 - Plan digest:
 - Package artifacts:
+- Acceptance test protocol and results:
 
 ## Checks
 
@@ -30,7 +31,7 @@ publication the candidate was verified on and the immutable plan. -->
 - [ ] Version reconciliation at fixpoint (POM x.y matches master, no pending bump)
 - [ ] Rolling publication green: package registry, GitHub prerelease, docker `:volvox`
 - [ ] Statistics disabled in CI (`JIPIPE_DISABLE_STATISTICS=1`)
-- [ ] Acceptance test run recorded (protocol and results linked below)
+- [ ] Acceptance test run recorded (protocol and results linked under Evidence)
 - [ ] No open `Release blocker` issue for this milestone
 
 ## Maintainer readiness decision
