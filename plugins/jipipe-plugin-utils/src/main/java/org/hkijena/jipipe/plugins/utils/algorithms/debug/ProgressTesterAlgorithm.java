@@ -38,7 +38,7 @@ import java.util.List;
  * gates. With {@code levels = 1} and a large item count it doubles as the wide-row stress case
  * for the node-row virtualization. The node itself is otherwise a pass-through.
  */
-@SetJIPipeDocumentation(name = "Progress tester", description = "Creates N levels of nested progress with determinate progress bars at every level, for testing the progress display. Passes the input to the output unchanged.")
+@SetJIPipeDocumentation(name = "Progress tester", description = "Creates N levels of nested progress with determinate progress bars at every level, for testing the progress display. The tester passes the input to the output unchanged.")
 @ConfigureJIPipeNode(function = DebuggingFunction.class)
 @AddJIPipeInputSlot(value = JIPipeData.class, name = "Input", create = true, optional = true)
 @AddJIPipeOutputSlot(value = JIPipeData.class, name = "Output", create = true)
