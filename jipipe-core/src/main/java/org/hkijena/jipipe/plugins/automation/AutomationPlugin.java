@@ -136,6 +136,11 @@ public class AutomationPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerAutomationOperation("redo", new HistoryOperations.Redo());
         registerAutomationOperation("list_history", new HistoryOperations.ListHistory());
         registerAutomationOperation("diff_history", new HistoryOperations.DiffHistory());
+        // snapshot is the agent bookmark in the persistent document history (wave D,
+        // #1419): read-only (Allow by default, Design decision 11), EDT-bound (it
+        // serializes the project). The generic category fallback resolves it to Allow
+        // (no setDefaultState pin needed: the read-only rule IS the contract).
+        registerAutomationOperation("snapshot", new HistoryOperations.Snapshot());
 
         // Canvas-space operations (the placement protocol's canvas space)
         registerAutomationOperation("expand_canvas", new CanvasOperations.ExpandCanvas());

@@ -24,17 +24,31 @@ import org.hkijena.jipipe.api.automation.AutomationSchemaSpec;
 import org.hkijena.jipipe.api.automation.JIPipeAutomationAPI;
 import org.hkijena.jipipe.api.history.JIPipeHistoryJournalSnapshot;
 import org.hkijena.jipipe.api.history.JIPipeProjectHistoryJournal;
+import org.hkijena.jipipe.api.history.diff.JIPipeGraphDiffer;
+import org.hkijena.jipipe.api.history.diff.JIPipeProjectDelta;
+import org.hkijena.jipipe.api.history.diff.JIPipeProjectState;
+import org.hkijena.jipipe.api.history.persistent.JIPipePersistentHistory;
+import org.hkijena.jipipe.api.history.persistent.JIPipePersistentHistoryEntry;
+import org.hkijena.jipipe.api.history.persistent.JIPipePersistentSnapshots;
+import org.hkijena.jipipe.api.history.persistent.JIPipeSnapshotContent;
+import org.hkijena.jipipe.api.history.persistent.JIPipeSnapshotRestorer;
 import org.hkijena.jipipe.api.nodes.JIPipeGraph;
 import org.hkijena.jipipe.api.project.JIPipeProject;
+import org.hkijena.jipipe.utils.PathUtils;
 
+import java.io.IOException;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
 /**
  * The project-history operations of the automation layer: {@code undo} and {@code redo}
- * (the write side) and {@code list_history} and {@code diff_history} (the read side, so
- * an agent can compare its own history and detect its own mistakes before deciding to
- * undo).
+ * (the write side), {@code snapshot} (an agent bookmark in the persistent document
+ * history), and {@code list_history} and {@code diff_history} (the read side, so an agent
+ * can compare its own history and the document snapshots, and detect its own mistakes
+ * before deciding to undo).
  * <p>
  * The undo/redo operations act on the project's history journal the same way the editor's
  * Ctrl+Z / Ctrl+Shift+Z do: they take the newest entry of the editing context's stack,
@@ -97,21 +111,39 @@ public class HistoryOperations {
 
     /**
      * The input schema of {@code list_history}: the same selector as undo/redo, but an
-     * ABSENT selector means the merged view of ALL journal entries (there is no acting
-     * context to fail against, so the omitted case is the unfiltered list, not an error).
+     * ABSENT selector means the merged view of the session journal AND the document
+     * snapshots (there is no acting context to fail against, so the omitted case is the
+     * unfiltered merged list, not an error), while an explicit selector lists the session
+     * entries only (document snapshots are not context-scoped, so they are excluded).
      */
     private static final AutomationSchemaSpec LIST_SPEC = AutomationSchemaSpec.object()
             .string("compartment-id", "Compartment UUID, or a named context: compartments, project-overview, "
-                    + "project-settings. Omit to list all journal entries (the merged view).")
+                    + "project-settings. Omit to list all entries (the session journal and the document "
+                    + "snapshots merged in timestamp order). Give a selector to list the session entries "
+                    + "of that context only (document snapshots are not context-scoped and are excluded).")
             .build();
 
     /**
-     * The input schema of {@code diff_history}: one required entry id, a closed object.
+     * The input schema of {@code diff_history}: one required entry id and an optional
+     * against-entry id, a closed object. The entry ids are those list_history reports,
+     * for both the session journal entries and the document snapshots.
      */
     private static final AutomationSchemaSpec DIFF_SPEC = AutomationSchemaSpec.object()
-            .string("entry-id", "The id of the entry to diff against the current state (the "
-                    + "id list_history reports for each entry).")
+            .string("entry-id", "The id of the entry to diff (the id list_history reports for each "
+                    + "entry, for a session journal entry or a document snapshot). Without an "
+                    + "against-entry-id, the delta is the entry's state versus the current live state.")
             .required()
+            .string("against-entry-id", "Optional: the id of a second entry (a session journal entry "
+                    + "or a document snapshot). When given, the delta is the pair of the two entries' "
+                    + "states (entry-id first).")
+            .build();
+
+    /**
+     * The input schema of {@code snapshot}: two optional strings, a closed object.
+     */
+    private static final AutomationSchemaSpec SNAPSHOT_SPEC = AutomationSchemaSpec.object()
+            .string("label", "Optional snapshot label. Default: Agent snapshot.")
+            .string("description", "Optional snapshot description.")
             .build();
 
     /**
@@ -327,10 +359,114 @@ public class HistoryOperations {
     }
 
     /**
+     * The read-only {@code snapshot} operation: an agent bookmark in the persistent
+     * document history (wave D, #1419). It materializes a FULL-STATE snapshot of the
+     * project and appends it to the project's document history store, exactly like the
+     * manual snapshot button (the agent is a second producer of the same store; the save
+     * funnel appends "Saved" entries the same way). Design decision 11 makes it READ-ONLY:
+     * it records a bookmark and mutates no project content, so it is Allow by default
+     * (ask-gating it would defeat the guidance to snapshot before larger change blocks).
+     * It is EDT-bound because it serializes the live project's graph (the same reason the
+     * mutating ops are).
+     * <p>
+     * The result is {@code {"snapshot-id": "<id>", "queued": <bool>}}. The id is the new
+     * store entry (visible in {@code list_history} with {@code source: "document"} and
+     * diffable via {@code diff_history} immediately: the snapshot is materialized in memory).
+     * {@code queued} is true when the project has no saved {@code .jipx} container yet:
+     * the document history persists INSIDE the container, so a snapshot taken on an
+     * unsaved project is written with the first save (the writer appends it before the
+     * save's own "Saved" entry). A project with a saved .jipx container appends the
+     * entry to its existing timeline (queued=false). The detection is
+     * {@code getProjectFile() != null && PathUtils.isJipxPath(projectFile)}:
+     * {@code getProjectFile()} is null for a freshly created, never-saved project (the
+     * field is only set by {@code setProjectFile}, which the JIPX reader and the
+     * saveProject updateSavePath path call), and a non-null non-jipx file is a .jip
+     * project whose saves never persist the document history.
+     */
+    public static class Snapshot implements AutomationOperation {
+
+        /**
+         * The default label of an agent snapshot (Design decision 9: the agent
+         * operation's label default, distinct from the manual button's "Manual
+         * snapshot").
+         */
+        static final String DEFAULT_LABEL = "Agent snapshot";
+
+        @Override
+        public String getId() {
+            return "snapshot";
+        }
+
+        @Override
+        public String getDescription() {
+            return "Take a snapshot of the whole project document into the persistent document "
+                    + "history (a bookmark you can list and diff later; it is written into the "
+                    + "container with the next save when the project is not saved yet). Call it "
+                    + "before a block of larger changes, so the pre-change state is restorable "
+                    + "and diffable. Takes an optional label (default 'Agent snapshot') and an "
+                    + "optional description. Returns the snapshot id (list_history reports it "
+                    + "with source 'document'; diff_history accepts it) and whether it is queued "
+                    + "for the first save.";
+        }
+
+        @Override
+        public AutomationSchemaSpec getSchemaSpec() {
+            return SNAPSHOT_SPEC;
+        }
+
+        @Override
+        public AutomationOperationCategory getCategory() {
+            return AutomationOperationCategory.Query;
+        }
+
+        @Override
+        public boolean isReadOnly() {
+            return true;
+        }
+
+        @Override
+        public boolean requiresEdt() {
+            return true;
+        }
+
+        @Override
+        public JsonNode execute(AutomationContext ctx, JsonNode params) throws IOException {
+            JIPipeProject project = ctx.getProject();
+            if (project == null) {
+                throw new IllegalStateException("No project available");
+            }
+            String label = params != null && params.hasNonNull("label") && !params.get("label").asText().isBlank()
+                    ? params.get("label").asText() : DEFAULT_LABEL;
+            String description = params != null && params.hasNonNull("description")
+                    ? params.get("description").asText() : null;
+
+            boolean hasSavedContainer = project.getProjectFile() != null
+                    && PathUtils.isJipxPath(project.getProjectFile());
+            JIPipeSnapshotContent content = JIPipePersistentSnapshots.materialize(project);
+            JIPipePersistentHistory store = project.getPersistentHistory();
+            JIPipePersistentHistoryEntry entry = store.append(label, description, content);
+
+            ObjectNode result = mapper.createObjectNode();
+            result.put("snapshot-id", entry.getId());
+            result.put("queued", !hasSavedContainer);
+            return result;
+        }
+    }
+
+    /**
      * The read-only {@code list_history} operation: the journal entries in creation
      * order, optionally filtered to the entries of one editing context. A pure read:
      * it never closes a pending entry, never flushes, and never mutates the stacks or
      * the graph (a pending entry is listed with {@code "pending": true}).
+     * <p>
+     * Wave D (#1419) makes the persistent document history visible: every entry carries
+     * a {@code "source": "session" | "document"} field. An ABSENT selector is the MERGED
+     * view of the session journal AND the document snapshots, ordered by timestamp
+     * (the document snapshots are not context-scoped, so they join the merge unfiltered);
+     * an EXPLICIT selector lists the session entries of that context only (document
+     * snapshots are excluded). Document entries render {@code {id, timestamp, name,
+     * description, source}}: the label as the name, and no context/pending/undone fields
+     * (those are session concepts; Design decision 12).
      */
     public static class ListHistory implements AutomationOperation {
 
@@ -372,14 +508,15 @@ public class HistoryOperations {
             String selector = params != null && params.hasNonNull("compartment-id")
                     ? params.get("compartment-id").asText() : null;
             UUID context = resolveListContext(project, selector);
-            JIPipeProjectHistoryJournal journal = project.getHistoryJournal();
-            List<JIPipeHistoryJournalSnapshot> snapshots = journal.getSnapshots();
-            ArrayNode result = mapper.createArrayNode();
-            for (JIPipeHistoryJournalSnapshot snapshot : snapshots) {
+
+            // The session journal rows, in creation order (each carries its source
+            // and, for a session entry, the session-only fields).
+            List<Row> sessionRows = new ArrayList<>();
+            for (JIPipeHistoryJournalSnapshot snapshot : project.getHistoryJournal().getSnapshots()) {
                 if (context != null && !entryMemberOf(snapshot, context)) {
                     continue;
                 }
-                ObjectNode entry = result.addObject();
+                ObjectNode entry = mapper.createObjectNode();
                 entry.put("id", entryIdOf(snapshot));
                 entry.put("timestamp", snapshot.getCreationTime().toString());
                 entry.put("name", snapshot.getName());
@@ -392,17 +529,73 @@ public class HistoryOperations {
                 }
                 entry.put("pending", isPending(snapshot));
                 entry.put("undone", isUndone(snapshot));
+                entry.put("source", "session");
+                sessionRows.add(new Row(snapshot.getCreationTime(), entry));
+            }
+
+            // The document snapshot rows: the explicit selector lists the session
+            // entries only (document snapshots are not context-scoped, so they are
+            // excluded there), while the merged view (absent selector) includes them.
+            ArrayNode result = mapper.createArrayNode();
+            if (context != null) {
+                for (Row row : sessionRows) {
+                    result.add(row.node);
+                }
+                return result;
+            }
+
+            List<Row> merged = new ArrayList<>(sessionRows);
+            for (JIPipePersistentHistoryEntry document : project.getPersistentHistory().getEntries()) {
+                ObjectNode entry = mapper.createObjectNode();
+                entry.put("id", document.getId());
+                entry.put("timestamp", document.getTimestamp().toString());
+                entry.put("name", document.getLabel());
+                entry.put("description", document.getDescription());
+                entry.put("source", "document");
+                merged.add(new Row(document.getTimestamp(), entry));
+            }
+            // Merged in timestamp order (stable: within-source creation order on ties)
+            merged.sort(Comparator.comparing(Row::timestamp));
+            for (Row row : merged) {
+                result.add(row.node);
             }
             return result;
+        }
+
+        /**
+         * One merged-view row: the timestamp it sorts by and its rendered node.
+         */
+        private record Row(LocalDateTime timestamp, ObjectNode node) {
         }
     }
 
     /**
-     * The read-only {@code diff_history} operation: the delta between one journal
-     * entry's state and the current live state, rendered through the journal's pinned
-     * {@code jipipe-graph-delta} envelope. A pure read (no pending close, no flush, no
-     * stack movement, no graph change). An unknown or foreign entry-id fails with the
-     * journal's pinned strings verbatim (a failed execution, never an invented message).
+     * The read-only {@code diff_history} operation: the delta between one history
+     * entry's state and either the current live state (one id) or another entry's
+     * state (two ids), rendered through the pinned {@code jipipe-graph-delta}
+     * envelope. A pure read (no pending close, no flush, no stack movement, no graph
+     * change).
+     * <p>
+     * Wave D (#1419, Design decision 13) makes the persistent document snapshots
+     * diffable: the entry ids resolve SESSION entries first, then document snapshots.
+     * An id found in neither namespace is a FAILED execution carrying the journal's
+     * pinned string verbatim ("the entry is not part of the journal": the id is
+     * well-formed but not found - a failure, not an invalid parameter).
+     * <p>
+     * With ONE id the delta is the entry's state versus the current LIVE state: a
+     * session entry through the journal's {@code diffToCurrent} (its pinned strings
+     * stay for session misses), a document snapshot through the restorer's
+     * {@code diffAgainstLive} (the snapshot's state before, the live state after -
+     * the direction a restore-to-snapshot would apply, so an unchanged project diffs
+     * empty). With TWO ids the delta is the PAIR of the two entries' states
+     * ({@code entry-id} first), both states materialized uniformly: a session entry's
+     * state is the journal's live capture folded by the inverse of its
+     * {@code diffToCurrent} delta ({@code fold(live, diffToCurrent(entry), false)}:
+     * the inverse of a snapshot-to-live delta reconstructs the snapshot's state, the
+     * same fold {@code diffToCurrent} and {@code previewRestore} use), and a document
+     * snapshot's state is assembled from its objects ({@code restorer.assembleState}).
+     * The pair diff is {@code diff(stateA, stateB)}, covering session-session,
+     * document-document, and mixed pairs.
      */
     public static class DiffHistory implements AutomationOperation {
 
@@ -413,10 +606,12 @@ public class HistoryOperations {
 
         @Override
         public String getDescription() {
-            return "Diff the state of one history entry against the current project state, so the agent "
-                    + "can see exactly what changed before deciding to undo. The result is the journal's "
-                    + "pinned delta envelope (format jipipe-graph-delta, version 1, graph and "
-                    + "compartment-graph sections). Takes the entry-id that list_history reports.";
+            return "Diff the state of one history entry against the current project state (or, with an "
+                    + "against-entry-id, against another entry's state), so the agent can see exactly what "
+                    + "changed before deciding to undo. entry-id is the id list_history reports, for a "
+                    + "session journal entry or a document snapshot; against-entry-id is optional and takes "
+                    + "the same kind of id. The result is the pinned delta envelope (format "
+                    + "jipipe-graph-delta, version 1, graph and compartment-graph sections).";
         }
 
         @Override
@@ -444,19 +639,95 @@ public class HistoryOperations {
                 throw new IllegalArgumentException("entry-id is required");
             }
             String entryId = params.get("entry-id").asText();
+            String againstEntryId = params.hasNonNull("against-entry-id")
+                    ? params.get("against-entry-id").asText() : null;
+
+            if (againstEntryId == null) {
+                // One id: the entry's state versus the current live state.
+                JIPipeProjectHistoryJournal journal = project.getHistoryJournal();
+                JIPipeHistoryJournalSnapshot session = findSessionEntry(journal, entryId);
+                if (session != null) {
+                    // diffToCurrent throws IllegalStateException with the journal's pinned
+                    // strings for a foreign entry (endpoint 'failed'); a known session id
+                    // is part of the journal, so the miss path is only a foreign object.
+                    return journal.diffToCurrent(session).toJson();
+                }
+                // A document snapshot: the restorer's diffAgainstLive (the snapshot's
+                // state before, the live state after). A document miss throws with the
+                // journal's pinned string below (refusal #3).
+                return documentVsLive(project, entryId);
+            }
+
+            // Two ids: the pair of the two entries' states (entry-id first), both
+            // states materialized uniformly.
+            JIPipeProjectState stateA = stateOf(project, entryId);
+            JIPipeProjectState stateB = stateOf(project, againstEntryId);
+            return JIPipeGraphDiffer.diff(stateA, stateB).toJson();
+        }
+
+        /**
+         * The document-vs-live delta for an entry id that is not a session entry:
+         * resolves it as a document snapshot and diffs it against the live state
+         * (the restorer's fail-closed contract), refusing a miss with the journal's
+         * pinned string.
+         */
+        private static JsonNode documentVsLive(JIPipeProject project, String entryId) {
+            JIPipePersistentHistoryEntry document = resolveDocumentEntry(project, entryId);
+            return new JIPipeSnapshotRestorer(project.getPersistentHistory())
+                    .diffAgainstLive(project, document).toJson();
+        }
+
+        /**
+         * The uniform state of an entry id (the pair-diff materialization): a session
+         * entry's state is the live capture folded by the inverse of its
+         * diffToCurrent delta, a document snapshot's state is assembled from its
+         * objects. A session hit uses the journal's own diffToCurrent (its pinned
+         * strings stay for a foreign session object); a miss in both namespaces
+         * refuses with the journal's pinned string.
+         */
+        private static JIPipeProjectState stateOf(JIPipeProject project, String entryId) {
             JIPipeProjectHistoryJournal journal = project.getHistoryJournal();
-            JIPipeHistoryJournalSnapshot entry = null;
+            JIPipeHistoryJournalSnapshot session = findSessionEntry(journal, entryId);
+            if (session != null) {
+                // fold(live, diffToCurrent(entry), false): diffToCurrent is the
+                // delta entry-state -> live, so folding its inverse over the live
+                // capture reconstructs the entry's state (the journal's own usage).
+                JIPipeProjectState live = JIPipeProjectState.capture(project);
+                JIPipeProjectDelta toLive = journal.diffToCurrent(session);
+                return JIPipeGraphDiffer.fold(live, toLive, false);
+            }
+            JIPipePersistentHistoryEntry document = resolveDocumentEntry(project, entryId);
+            return new JIPipeSnapshotRestorer(project.getPersistentHistory()).assembleState(document);
+        }
+
+        /**
+         * Finds the session journal entry with the given id, or null when the journal
+         * does not know it (the caller then tries the document snapshots).
+         */
+        private static JIPipeHistoryJournalSnapshot findSessionEntry(JIPipeProjectHistoryJournal journal, String entryId) {
             for (JIPipeHistoryJournalSnapshot snapshot : journal.getSnapshots()) {
                 if (entryId.equals(entryIdOf(snapshot))) {
-                    entry = snapshot;
-                    break;
+                    return snapshot;
                 }
             }
-            // diffToCurrent throws IllegalStateException with the journal's pinned
-            // strings for a null (unknown) entry or a foreign one (endpoint 'failed'),
-            // the same distinction goToSnapshot makes (the id is well-formed but not
-            // found: a failure, not an invalid parameter)
-            return journal.diffToCurrent(entry).toJson();
+            return null;
+        }
+
+        /**
+         * Resolves an entry id as a document snapshot: the store's entry with the
+         * given id, or a FAILED execution with the journal's pinned string when no
+         * namespace knows the id (the id is well-formed but not found: a failure,
+         * never an invalid parameter).
+         */
+        private static JIPipePersistentHistoryEntry resolveDocumentEntry(JIPipeProject project, String entryId) {
+            JIPipePersistentHistoryEntry document = project.getPersistentHistory().getEntryById(entryId);
+            if (document == null) {
+                // The journal's pinned refusal string, verbatim (the same distinction
+                // the single-id session path makes through diffToCurrent's null miss):
+                // the id is well-formed but belongs to neither namespace.
+                throw new IllegalStateException("the entry is not part of the journal");
+            }
+            return document;
         }
     }
 
