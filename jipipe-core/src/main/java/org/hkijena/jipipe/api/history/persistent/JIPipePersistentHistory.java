@@ -17,6 +17,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.hkijena.jipipe.api.events.AbstractJIPipeEvent;
+import org.hkijena.jipipe.api.events.JIPipeEventEmitter;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeHistoryJournalApplicationSettings;
 import org.hkijena.jipipe.utils.json.JsonUtils;
@@ -65,6 +67,16 @@ import java.util.UUID;
  * persists the slot inside its workspace lock, holding the store lock for the whole
  * sequence). Contention is negligible (every side's work is brief); the mutation
  * sites are mutually excluded by the store lock, not by the EDT.
+ * <p>
+ * Change notification (the session journal precedent: {@code JIPipeHistoryJournal}'s
+ * {@code HistoryChangedEvent}): every state-changing path ({@link #append(String,
+ * String, JIPipeSnapshotContent)}, an accepted {@link #queuePreRestoreSnapshot(String,
+ * String, JIPipeSnapshotContent)}, and {@link #clear()}) fires a {@link
+ * HistoryChangedEvent} through {@link #getHistoryChangedEventEmitter()} at the END of
+ * the synchronized method. Listeners run synchronously, reentrantly UNDER the store
+ * lock, and on the thread of the mutation: a save-time append fires on the save-queue
+ * thread. Listener contracts: keep the work cheap (the lock is held) and marshal any
+ * UI work onto the EDT ({@code SwingUtilities.invokeLater}); pure reads never fire.
  */
 public class JIPipePersistentHistory {
 
@@ -99,6 +111,7 @@ public class JIPipePersistentHistory {
 
     private final JIPipeProject project;
     private final List<JIPipePersistentHistoryEntry> entries = new ArrayList<>();
+    private final HistoryChangedEventEmitter historyChangedEventEmitter = new HistoryChangedEventEmitter();
     /**
      * Materialized snapshot per distinct tree hash (deduped: identical saves reuse
      * the same content and its objects).
@@ -124,6 +137,19 @@ public class JIPipePersistentHistory {
 
     public synchronized JIPipeProject getProject() {
         return project;
+    }
+
+    /**
+     * The emitter of the store's {@link HistoryChangedEvent}s: fired at the END of
+     * every state-changing path ({@link #append(String, String, JIPipeSnapshotContent)},
+     * an accepted {@link #queuePreRestoreSnapshot(String, String, JIPipeSnapshotContent)},
+     * and {@link #clear()}); never by pure reads. Listeners run synchronously under
+     * the store lock (reentrantly, see the class Javadoc) and on the thread of the
+     * mutation, so a save-time append notifies on the save-queue thread: UI listeners
+     * marshal their refresh onto the EDT.
+     */
+    public HistoryChangedEventEmitter getHistoryChangedEventEmitter() {
+        return historyChangedEventEmitter;
     }
 
     /**
@@ -178,6 +204,7 @@ public class JIPipePersistentHistory {
             }
             gcUnreferenced();
         }
+        historyChangedEventEmitter.emit(new HistoryChangedEvent(this));
         return entry;
     }
 
@@ -277,9 +304,11 @@ public class JIPipePersistentHistory {
      * snapshot: the next save appends it BEFORE its own snapshot (the ordering
      * contract is pinned in Task 3's writer test). A snapshot whose tree hash equals
      * the newest entry's tree hash is a no-op (the state is already the newest
-     * timeline entry); a previously queued snapshot is replaced by this one
-     * otherwise. The snapshot's object bytes are kept in the store's bookkeeping
-     * (never garbage-collected while queued).
+     * timeline entry; nothing fires); a previously queued snapshot is replaced by
+     * this one otherwise. The snapshot's object bytes are kept in the store's
+     * bookkeeping (never garbage-collected while queued). Fires a {@link
+     * HistoryChangedEvent} when the queue accepted the snapshot (the timeline
+     * displays the queued marker).
      *
      * @param label       the human-readable label
      * @param description the human-readable description
@@ -297,6 +326,7 @@ public class JIPipePersistentHistory {
                 UUID.randomUUID().toString(), LocalDateTime.now(), label, description, content.getTreeHash());
         queuedPreRestoreContent = content;
         contents.putIfAbsent(content.getTreeHash(), content);
+        historyChangedEventEmitter.emit(new HistoryChangedEvent(this));
     }
 
     /**
@@ -353,6 +383,8 @@ public class JIPipePersistentHistory {
             return null;
         }
         JIPipePersistentHistoryEntry queued = takeQueuedPreRestoreSnapshot();
+        // Reentrantly enters append(), which fires the HistoryChangedEvent for the
+        // whole state change (exactly once, after the entry landed)
         return append(queued.getLabel(), queued.getDescription(), content);
     }
 
@@ -372,13 +404,15 @@ public class JIPipePersistentHistory {
 
     /**
      * Drops all entries AND any queued snapshot (fired by the timeline's Clear action
-     * and nothing else). The materialized contents are released as well.
+     * and nothing else). The materialized contents are released as well. Fires a
+     * {@link HistoryChangedEvent}.
      */
     public synchronized void clear() {
         entries.clear();
         queuedPreRestoreEntry = null;
         queuedPreRestoreContent = null;
         contents.clear();
+        historyChangedEventEmitter.emit(new HistoryChangedEvent(this));
     }
 
     /**
@@ -468,5 +502,44 @@ public class JIPipePersistentHistory {
     @Override
     public synchronized String toString() {
         return "JIPipePersistentHistory{entries=" + entries.size() + ", queued=" + (queuedPreRestoreEntry != null) + "}";
+    }
+
+    /**
+     * Listener for {@link HistoryChangedEvent}s of a persistent history store.
+     * Listeners are called synchronously, reentrantly under the store lock, and on
+     * the thread of the state change (an EDT mutation notifies on the EDT; the
+     * save-time append notifies on the save-queue thread): keep the listener work
+     * cheap and marshal any UI work onto the EDT.
+     */
+    public interface HistoryChangedEventListener {
+
+        void onHistoryChangedEvent(HistoryChangedEvent event);
+    }
+
+    /**
+     * Event when the store's state changed (an entry was appended, a pre-restore
+     * snapshot was queued, or the store was cleared). Carries only the store:
+     * listeners read the new state through it (the journal's event shape).
+     */
+    public static class HistoryChangedEvent extends AbstractJIPipeEvent {
+
+        private final JIPipePersistentHistory history;
+
+        public HistoryChangedEvent(JIPipePersistentHistory history) {
+            super(history);
+            this.history = history;
+        }
+
+        public JIPipePersistentHistory getHistory() {
+            return history;
+        }
+    }
+
+    public static class HistoryChangedEventEmitter extends JIPipeEventEmitter<HistoryChangedEvent, HistoryChangedEventListener> {
+
+        @Override
+        protected void call(HistoryChangedEventListener historyChangedEventListener, HistoryChangedEvent event) {
+            historyChangedEventListener.onHistoryChangedEvent(event);
+        }
     }
 }

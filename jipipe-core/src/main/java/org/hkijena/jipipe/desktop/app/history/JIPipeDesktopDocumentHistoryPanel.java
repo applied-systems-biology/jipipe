@@ -51,22 +51,24 @@ import java.util.Optional;
  * the top and marked as queued.
  * <p>
  * The panel refreshes when it is shown (tab activation), when the project is saved (a
- * save appends a timeline entry through the writer), and after its own actions. The
- * panel's own store mutations (manual snapshot, clear, the pre-restore queue of the
- * time machine) run on the EDT; the save-time append runs on the save queue inside
- * the writer's workspace lock. The two sides are mutually excluded by the store's
- * own lock (the store's public methods synchronize on it; the final-review ruling),
- * so no panel action needs extra synchronization.
+ * save appends a timeline entry through the writer), when the store's state changes
+ * (the store's {@link JIPipePersistentHistory.HistoryChangedEvent}: a snapshot appended
+ * by a producer this panel does not hear about otherwise, such as the agent snapshot
+ * operation or the dock's persistent Snapshot button, a queued pre-restore snapshot,
+ * or a clear from another site), and after its own actions. The panel's own store
+ * mutations (manual snapshot, clear, the pre-restore queue of the time machine) run on
+ * the EDT; the save-time append runs on the save queue inside the writer's workspace
+ * lock. The two sides are mutually excluded by the store's own lock (the store's public
+ * methods synchronize on it; the final-review ruling), so no panel action needs extra
+ * synchronization.
  * <p>
- * Known staleness case: a snapshot appended by a producer this panel does not hear
- * about does NOT refresh an already-open timeline tab: the agent snapshot operation
- * (also the MCP layer's tool), the dock's persistent Snapshot button, and any other
- * direct store append all land silently. Only a save of THIS window's project, a tab
- * re-activation, or one of the panel's own actions refreshes the list. Re-selecting
- * the tab (or saving) shows the new entries. An event-emitter follow-up that pushes
- * every append into open panels is tracked outside wave D.
+ * The history-changed subscription is STRONG and marshals the refresh onto the EDT
+ * ({@code SwingUtilities.invokeLater}): the store fires synchronously under its own
+ * lock, on the thread of the mutation, so a save-time append notifies on the
+ * save-queue thread, where Swing may not be touched (the C2 coalescer's events, in
+ * contrast, are EDT-dispatched by its scheduler).
  */
-public class JIPipeDesktopDocumentHistoryPanel extends JPanel implements Disposable, JIPipeDesktopProjectWorkbench.ProjectSavedEventListener {
+public class JIPipeDesktopDocumentHistoryPanel extends JPanel implements Disposable, JIPipeDesktopProjectWorkbench.ProjectSavedEventListener, JIPipePersistentHistory.HistoryChangedEventListener {
 
     private static final String MANUAL_SNAPSHOT_LABEL = "Manual snapshot";
 
@@ -120,6 +122,10 @@ public class JIPipeDesktopDocumentHistoryPanel extends JPanel implements Disposa
         // saved (a save appends a timeline entry through the writer). The saved
         // subscription is STRONG: this panel and the emitter share the workbench's
         // lifetime (a weak subscriber would be silently dropped at the first GC).
+        // The store's history-changed subscription is STRONG for the same reason:
+        // it is released in dispose() next to the saved subscription (the
+        // singleton-tab cache holds one instance per workbench, so there is no
+        // double registration while the tab is open).
         addComponentListener(new ComponentAdapter() {
             @Override
             public void componentShown(ComponentEvent e) {
@@ -127,6 +133,7 @@ public class JIPipeDesktopDocumentHistoryPanel extends JPanel implements Disposa
             }
         });
         workbench.getProjectSavedEventEmitter().subscribe(this);
+        store().getHistoryChangedEventEmitter().subscribe(this);
 
         add(toolBar, BorderLayout.NORTH);
         add(centerPanel, BorderLayout.CENTER);
@@ -134,7 +141,8 @@ public class JIPipeDesktopDocumentHistoryPanel extends JPanel implements Disposa
     }
 
     /**
-     * Releases the panel's strong subscription to the workbench's project-saved event.
+     * Releases the panel's strong subscriptions: the workbench's project-saved event
+     * and the project store's history-changed event.
      * <p>
      * The tab pane calls this on the panel's content when the tab is closed
      * ({@code JIPipeDesktopTabPane.forceCloseTab}) and on window teardown
@@ -142,13 +150,14 @@ public class JIPipeDesktopDocumentHistoryPanel extends JPanel implements Disposa
      * {@code dispose()}). Without it, closing the timeline tab drops the cached panel
      * instance WITHOUT unsubscribing, and re-opening it builds a fresh panel that
      * re-subscribes - leaving every previously closed panel still strongly held by the
-     * emitter, refreshing on every save forever (the #753 self-unsubscribe cure, applied
+     * emitters, refreshing on every save forever (the #753 self-unsubscribe cure, applied
      * here via the tab pane's Disposable hook). Re-opening after a close is safe: the
      * old panel unsubscribed itself, so the new panel is the only live subscriber.
      */
     @Override
     public void dispose() {
         workbench.getProjectSavedEventEmitter().unsubscribe(this);
+        store().getHistoryChangedEventEmitter().unsubscribe(this);
     }
 
     /**
@@ -158,6 +167,18 @@ public class JIPipeDesktopDocumentHistoryPanel extends JPanel implements Disposa
     @Override
     public void onProjectSaved(JIPipeDesktopProjectWorkbench.ProjectSavedEvent event) {
         refresh();
+    }
+
+    /**
+     * The store's state changed while this panel is open: an append from a producer
+     * this panel does not otherwise hear about (the agent snapshot operation, the
+     * dock's persistent Snapshot button), an accepted pre-restore queue, or a clear.
+     * The store fires on the thread of the mutation (a save-time append notifies on
+     * the save-queue thread), so the refresh is marshaled onto the EDT.
+     */
+    @Override
+    public void onHistoryChangedEvent(JIPipePersistentHistory.HistoryChangedEvent event) {
+        SwingUtilities.invokeLater(this::refresh);
     }
 
     /**

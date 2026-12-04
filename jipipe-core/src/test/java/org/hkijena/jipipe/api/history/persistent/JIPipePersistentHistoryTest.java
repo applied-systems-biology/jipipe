@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -402,5 +403,57 @@ public class JIPipePersistentHistoryTest {
         JIPipePersistentHistoryEntry entry = store.append("Three", "3", content("three"));
         assertEquals(1, store.getEntries().size());
         assertEquals("Three", entry.getLabel());
+    }
+
+    /**
+     * The store's change emitter (the session journal's {@code HistoryChangedEvent}
+     * precedent): append, an accepted queue, the save funnel's atomic append (which
+     * reentrantly enters append), and clear each fire exactly once, synchronously
+     * (the event is observable when the call returns); the event carries the store.
+     * Nothing else fires: the queue's duplicate skip, the save funnel on an empty
+     * queue, and every pure read (entries, manifest, entry lookup, peek, GC pass).
+     */
+    @Test
+    void historyChangedEventFiresOnStateChangesOnly() {
+        JIPipeProject project = new JIPipeProject();
+        JIPipePersistentHistory store = project.getPersistentHistory();
+        List<JIPipePersistentHistory.HistoryChangedEvent> events = new ArrayList<>();
+        store.getHistoryChangedEventEmitter().subscribeLambda((emitter, event) -> events.add(event));
+
+        // Pure reads fire nothing
+        assertTrue(store.getEntries().isEmpty());
+        assertFalse(store.hasQueuedPreRestoreSnapshot());
+        assertNull(store.peekQueuedPreRestoreSnapshot());
+        assertNull(store.getEntryById(UUID.randomUUID().toString()));
+        assertNull(store.appendQueuedPreRestoreSnapshot(), "the save funnel on an empty queue is a no-op");
+        store.getManifestDocument();
+        assertEquals(0, store.gcUnreferenced(), "an explicit GC pass on an empty store");
+        assertTrue(events.isEmpty(), "pure reads fire nothing");
+
+        // append fires exactly once; the event carries the store
+        JIPipePersistentHistoryEntry entry = store.append("Saved", "1", content("x"));
+        assertEquals(1, events.size(), "append fires exactly once");
+        assertSame(store, events.get(0).getHistory(), "the event carries the store");
+
+        // An accepted queue fires exactly once; the duplicate skip fires nothing
+        store.queuePreRestoreSnapshot("Pre-restore", "queued", content("q"));
+        assertEquals(2, events.size(), "the accepted queue fires exactly once");
+        assertTrue(store.hasQueuedPreRestoreSnapshot());
+        store.queuePreRestoreSnapshot("Pre-restore", "duplicate of the newest entry", content("x"));
+        assertEquals(content("q").getTreeHash(), store.peekQueuedPreRestoreSnapshot().getTreeHash(),
+                "the duplicate was skipped; the queue still holds the first snapshot");
+        assertEquals(2, events.size(), "the duplicate skip fires nothing");
+
+        // The save funnel's atomic append reentrantly enters append: exactly one fire
+        assertNotNull(store.appendQueuedPreRestoreSnapshot());
+        assertEquals(3, events.size(), "the atomic funnel fires exactly once");
+        assertNull(store.appendQueuedPreRestoreSnapshot(), "the funnel on the consumed queue fires nothing");
+        assertEquals(3, events.size());
+
+        // clear fires exactly once (also on an already-empty store: the path notifies)
+        store.clear();
+        assertEquals(4, events.size(), "clear fires exactly once");
+        store.clear();
+        assertEquals(5, events.size(), "a clear of an empty store is still the clear path");
     }
 }
