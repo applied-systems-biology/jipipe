@@ -361,6 +361,18 @@ public interface JIPipeHistoryJournal {
     boolean goToSnapshot(JIPipeHistoryJournalSnapshot snapshot, UUID compartment);
 
     /**
+     * True while the journal itself applies deltas to the project (an undo, redo, or go-to
+     * restore in flight). Snapshot calls made while the journal is applying are ignored (echo
+     * suppression): the apply fires the same graph events user mutations fire, and the listeners
+     * that snapshot on those events must not open a journal entry for the journal's own work.
+     *
+     * @return if the journal is applying deltas
+     */
+    default boolean isApplying() {
+        return false;
+    }
+
+    /**
      * Gets the snapshot for the next undo operation
      *
      * @return the snapshot. can be null.

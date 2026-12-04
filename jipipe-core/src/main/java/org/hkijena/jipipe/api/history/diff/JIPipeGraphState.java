@@ -1,0 +1,211 @@
+/*
+ * Copyright by Zoltán Cseresnyés, Ruman Gerst
+ *
+ * Research Group Applied Systems Biology - Head: Prof. Dr. Marc Thilo Figge
+ * https://www.leibniz-hki.de/en/applied-systems-biology.html
+ * HKI-Center for Systems Biology of Infection
+ * Leibniz Institute for Natural Product Research and Infection Biology - Hans Knöll Institute (HKI)
+ * Adolf-Reichwein-Straße 23, 07745 Jena, Germany
+ *
+ * The project code is licensed under MIT.
+ * See the LICENSE file provided with the code for the full license.
+ */
+
+package org.hkijena.jipipe.api.history.diff;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.data.JIPipeDataSlot;
+import org.hkijena.jipipe.api.nodes.JIPipeGraph;
+import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
+import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
+import org.hkijena.jipipe.api.notifications.JIPipeNotificationInbox;
+import org.hkijena.jipipe.api.validation.JIPipeValidationReport;
+import org.hkijena.jipipe.api.validation.JIPipeValidationReportContext;
+import org.hkijena.jipipe.utils.json.JsonUtils;
+
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * A point-in-time snapshot of a {@link JIPipeGraph}: every node serialized to its
+ * on-disk JSON, every edge as a record of its user-can-disconnect flag and metadata,
+ * and the per-node visibility sets. The state holds no references to the graph or
+ * its nodes, so it remains valid after the graph changes.
+ * <p>
+ * This is the unit of the diff journal: two states are compared to derive the delta
+ * of a mutation, and the delta is applied to the graph on undo/redo.
+ */
+public class JIPipeGraphState {
+
+    /**
+     * The field of the serialized node JSON holding the UUID of the compartment the node
+     * is a member of (empty string = no compartment). Package-private: the only readers
+     * are the state and the differ of this package.
+     */
+    static final String COMPARTMENT_FIELD = "jipipe:graph-compartment";
+
+    private final Map<String, JsonNode> nodeStates;
+    private final Map<String, JsonNode> edgeStates;
+    private final Map<String, Set<UUID>> visibilitySets;
+
+    /**
+     * Creates a graph state from the given element maps. The maps are wrapped in
+     * unmodifiable views, so the caller may keep the originals. Package-private:
+     * states are created by {@link #capture(JIPipeGraph)} and by the fold of the
+     * differ, and never by callers outside the package.
+     *
+     * @param nodeStates     node UUID string to serialized node JSON
+     * @param edgeStates     edge key to edge record
+     * @param visibilitySets node UUID string to visibility set
+     */
+    JIPipeGraphState(Map<String, JsonNode> nodeStates, Map<String, JsonNode> edgeStates, Map<String, Set<UUID>> visibilitySets) {
+        this.nodeStates = Collections.unmodifiableMap(nodeStates);
+        this.edgeStates = Collections.unmodifiableMap(edgeStates);
+        this.visibilitySets = Collections.unmodifiableMap(visibilitySets);
+    }
+
+    /**
+     * Captures the current state of a graph. Nodes are serialized through the same
+     * JSON the graph itself writes (so {@link #deserializeNode(JsonNode,
+     * JIPipeValidationReportContext, JIPipeValidationReport)} is the exact inverse),
+     * edges are recorded under their {@link #edgeKey(UUID, String, UUID, String)},
+     * and visibility sets are copied so later mutations of the graph do not leak
+     * into the snapshot.
+     *
+     * @param graph the graph to capture
+     * @return the snapshot of the graph
+     */
+    public static JIPipeGraphState capture(JIPipeGraph graph) {
+        Map<String, JsonNode> nodeStates = new LinkedHashMap<>();
+        Map<String, Set<UUID>> visibilitySets = new LinkedHashMap<>();
+        for (JIPipeGraphNode node : graph.getGraphNodes()) {
+            UUID uuid = graph.getUUIDOf(node);
+            nodeStates.put(uuid.toString(), JsonUtils.toJsonNode(node));
+            visibilitySets.put(uuid.toString(), Collections.unmodifiableSet(
+                    new HashSet<>(graph.getVisibleCompartmentUUIDsOf(node))));
+        }
+
+        Map<String, JsonNode> edgeStates = new LinkedHashMap<>();
+        for (Map.Entry<JIPipeDataSlot, JIPipeDataSlot> edge : graph.getSlotEdges()) {
+            JIPipeDataSlot source = edge.getKey();
+            JIPipeDataSlot target = edge.getValue();
+            String key = edgeKey(graph.getUUIDOf(source.getNode()), source.getName(),
+                    graph.getUUIDOf(target.getNode()), target.getName());
+            ObjectNode record = JsonUtils.getObjectMapper().createObjectNode();
+            record.put("user-can-disconnect", graph.canUserDisconnect(source, target));
+            record.set("metadata", JsonUtils.toJsonNode(graph.getGraph().getEdge(source, target)));
+            edgeStates.put(key, record);
+        }
+
+        return new JIPipeGraphState(nodeStates, edgeStates, visibilitySets);
+    }
+
+    /**
+     * Returns the serialized node JSON of every node of the captured graph.
+     *
+     * @return unmodifiable map from node UUID string to node JSON, in the order
+     * the graph returned its nodes
+     */
+    public Map<String, JsonNode> getNodeStates() {
+        return nodeStates;
+    }
+
+    /**
+     * Returns the edge records of the captured graph.
+     *
+     * @return unmodifiable map from {@link #edgeKey(UUID, String, UUID, String)} to
+     * a record with the {@code "user-can-disconnect"} boolean and the serialized
+     * {@code "metadata"} of the edge
+     */
+    public Map<String, JsonNode> getEdgeStates() {
+        return edgeStates;
+    }
+
+    /**
+     * Returns the visibility sets of the captured graph: the extra compartments in
+     * which each node was visible.
+     *
+     * @return unmodifiable map from node UUID string to an unmodifiable copy of the
+     * compartment UUID set
+     */
+    public Map<String, Set<UUID>> getVisibilitySets() {
+        return visibilitySets;
+    }
+
+    /**
+     * Returns the compartment the given node was in at capture time, read from the
+     * serialized node JSON.
+     *
+     * @param nodeUuid the UUID string of a node in this state
+     * @return the compartment UUID, or null if the node is not in this state, has no
+     * compartment (empty string, i.e. the default location), or the field is missing
+     */
+    public UUID getCompartmentOfNode(String nodeUuid) {
+        JsonNode json = nodeStates.get(nodeUuid);
+        if (json == null)
+            return null;
+        JsonNode compartment = json.get(COMPARTMENT_FIELD);
+        if (compartment == null)
+            return null;
+        String value = compartment.asText();
+        if (value.isEmpty())
+            return null;
+        return UUID.fromString(value);
+    }
+
+    /**
+     * Builds the key of an edge in the state maps: the source node UUID, the source
+     * slot name in the source node's output slot key space, the target node UUID,
+     * and the target slot name in the target node's input slot key space.
+     * <p>
+     * The definition lives here rather than in the differ so that state and delta
+     * share exactly one key format.
+     *
+     * @param sourceNode UUID of the source node
+     * @param sourceSlot name of the output slot in the source node
+     * @param targetNode UUID of the target node
+     * @param targetSlot name of the input slot in the target node
+     * @return the key, formatted as {@code <src>|<slot>-><tgt>|<slot>}
+     */
+    public static String edgeKey(UUID sourceNode, String sourceSlot, UUID targetNode, String targetSlot) {
+        return sourceNode + "|" + sourceSlot + "->" + targetNode + "|" + targetSlot;
+    }
+
+    /**
+     * Deserializes a node from a captured node JSON, the per-node part of
+     * {@link JIPipeGraph#nodesFromJson(JsonNode, JIPipeValidationReportContext,
+     * JIPipeValidationReport, org.hkijena.jipipe.api.notifications.JIPipeNotificationInbox)}
+     * without graph registration: the lookup of the node info by
+     * {@code jipipe:node-info-id}, the instantiation, and the {@code fromJson} call.
+     * The node's UUID only materializes when the caller registers it in a graph.
+     *
+     * @param nodeJson  the serialized node JSON
+     * @param context   the context for the issue reporting
+     * @param issues    issues reported during deserializing
+     * @return the deserialized node, or null if the node type is unknown (an error
+     * is then reported to {@code issues})
+     */
+    public static JIPipeGraphNode deserializeNode(JsonNode nodeJson, JIPipeValidationReportContext context, JIPipeValidationReport issues) {
+        String id = nodeJson.get("jipipe:node-info-id").asText();
+        if (!JIPipe.getNodes().hasNodeInfoWithId(id)) {
+            context.error()
+                    .title("Unable to find node type '" + id + "'!")
+                    .explanation("The JSON data requested to load a node of type '" + id + "', but it is not known to JIPipe.")
+                    .solution("Please check if all extensions are are correctly loaded.")
+                    .details(JsonUtils.toPrettyJsonString(nodeJson))
+                    .report(issues);
+            return null;
+        }
+
+        JIPipeNodeInfo info = JIPipe.getNodes().getInfoById(id);
+        JIPipeGraphNode node = info.newInstance();
+        node.fromJson(nodeJson, context, issues, new JIPipeNotificationInbox());
+        return node;
+    }
+}
