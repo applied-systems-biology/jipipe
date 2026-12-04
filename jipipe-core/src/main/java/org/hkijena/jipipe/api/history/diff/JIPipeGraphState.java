@@ -84,9 +84,11 @@ public class JIPipeGraphState {
      * modified: the same read-only contract the differ applies to captured states).
      * The visibility sets are given per node as compartment UUID STRINGS - the form
      * the {@code jipipe:visible-compartments} stamp of a snapshot's node objects
-     * holds - and are parsed to UUIDs; a malformed or empty string is skipped (the
-     * same tolerance the fold's stamp reader applies), and a node without an entry
-     * gets the empty set.
+     * holds - and are parsed to UUIDs; a node without an entry gets the empty set.
+     * This parse is MORE LENIENT than the fold's stamp reader ({@code
+     * JIPipeGraphDiffer.foldVisibilitySet}, which throws on a malformed UUID value):
+     * the assembler skips malformed and empty strings, so a corrupted stamp degrades
+     * to a visibility difference the diff surfaces instead of an assembly failure.
      *
      * @param nodeStates     node UUID string to serialized node JSON
      * @param edgeStates     edge key to edge record ({@code user-can-disconnect} +

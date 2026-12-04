@@ -67,9 +67,18 @@ import java.util.TreeSet;
  * it is applied (inverse) before it is returned; a refusal (a corrupted or
  * incoherent snapshot, or a selection the fold cannot make sound) throws an
  * {@link IllegalStateException} carrying the validator's string, and nothing is
- * applied. The snapshot's integrity is verified on the way in: the tree document
- * must hash to the entry's tree hash, and every object must hash to the hash its
- * tree path references.
+ * applied. Before that, every node change whose before-tree is non-null (the
+ * trees the inverse apply deserializes) is checked against the node registry: an
+ * unknown {@code jipipe:node-info-id} refuses with the pinned {@link
+ * #UNKNOWN_NODE_TYPE_REFUSAL} at BUILD time, so a snapshot written by an
+ * environment with an extension this JIPipe lacks cannot surface as a
+ * mid-apply deserialization failure; a selection that excludes the broken node
+ * never trips the check (the selective restore around it keeps working). The
+ * snapshot's integrity is verified on the way in: the tree document must hash to
+ * the entry's tree hash, and every object must hash to the hash its tree path
+ * references. {@link #restoreIntoNewProject} verifies its result the same way:
+ * the reload path silently skips unknown node types, so the reloaded project
+ * must diff empty against the assembled snapshot state.
  *
  * <h2>Selection semantics</h2>
  * A selection delta carries only the selected elements; unselected elements stay
@@ -110,9 +119,18 @@ public class JIPipeSnapshotRestorer {
     /**
      * The pinned refusal prefix of an entry whose snapshot cannot be loaded (no
      * materialized content and no IO root, missing or corrupt files, a hash
-     * mismatch). Documented on every method that resolves an entry's content.
+     * mismatch, or a reassembly that is not coherent). Documented on every method
+     * that resolves an entry's content.
      */
     public static final String CANNOT_LOAD_REFUSAL = "the entry's snapshot cannot be loaded from the document history";
+
+    /**
+     * The pinned refusal prefix of a delta whose before-trees (the trees the
+     * inverse apply deserializes) reference a node type that is not known to this
+     * JIPipe. Surfaced at BUILD time by {@link #diffAgainstLive} and {@link
+     * #buildSelectionDelta}, before the caller can queue or apply anything.
+     */
+    public static final String UNKNOWN_NODE_TYPE_REFUSAL = "the entry's snapshot holds a node of a type that is not known to this JIPipe";
 
     private final JIPipePersistentHistory store;
 
@@ -146,11 +164,15 @@ public class JIPipeSnapshotRestorer {
      * @param project the live project
      * @param entry   the persistent history entry to diff against the live state
      * @return the delta
-     * @throws IllegalStateException with the {@link #CANNOT_LOAD_REFUSAL} prefix when
-     *                               the entry's tree/objects cannot be loaded, and
-     *                               with the validator's string when the assembled
-     *                               delta does not validate against the live capture
-     *                               (a corrupted snapshot; fail-closed)
+     * @throws IllegalStateException with the {@link #UNKNOWN_NODE_TYPE_REFUSAL} prefix
+     *                               when a before-tree of the delta carries a node
+     *                               info id unknown to this JIPipe (build-time, before
+     *                               any caller side effect), with the {@link
+     *                               #CANNOT_LOAD_REFUSAL} prefix when the entry's
+     *                               tree/objects cannot be loaded, and with the
+     *                               validator's string when the assembled delta does
+     *                               not validate against the live capture (a
+     *                               corrupted snapshot; fail-closed)
      */
     public JIPipeProjectDelta diffAgainstLive(JIPipeProject project, JIPipePersistentHistoryEntry entry) {
         Objects.requireNonNull(project, "project");
@@ -174,13 +196,18 @@ public class JIPipeSnapshotRestorer {
      * @param entry     the persistent history entry to restore from
      * @param selection the selected elements
      * @return the delta
-     * @throws IllegalStateException with the {@link #CANNOT_LOAD_REFUSAL} prefix when
-     *                               the entry's tree/objects cannot be loaded, and
-     *                               with the validator's string when the selection
-     *                               cannot be made sound (the compartment orphan
-     *                               refusal for a compartment removal without its
-     *                               members, the structural refusal for an edge
-     *                               without restorable endpoints; fail-closed)
+     * @throws IllegalStateException with the {@link #UNKNOWN_NODE_TYPE_REFUSAL} prefix
+     *                               when a selected before-tree carries a node info id
+     *                               unknown to this JIPipe (build-time, before any
+     *                               caller side effect; a selection that excludes the
+     *                               broken node never trips the check), with the
+     *                               {@link #CANNOT_LOAD_REFUSAL} prefix when the
+     *                               entry's tree/objects cannot be loaded, and with
+     *                               the validator's string when the selection cannot
+     *                               be made sound (the compartment orphan refusal for
+     *                               a compartment removal without its members, the
+     *                               structural refusal for an edge without restorable
+     *                               endpoints; fail-closed)
      */
     public JIPipeProjectDelta buildSelectionDelta(JIPipeProject project, JIPipePersistentHistoryEntry entry, Selection selection) {
         Objects.requireNonNull(project, "project");
@@ -225,23 +252,73 @@ public class JIPipeSnapshotRestorer {
      * so the metadata, dependencies, runtime partitions, run sets, settings, and
      * parameters documents are included; no AI sessions (session artifacts are not
      * document state). The caller opens the returned project like any fresh one.
+     * <p>
+     * The result is verified before it is returned: the reload path silently skips
+     * node types unknown to this JIPipe (the reader's extension tolerance), so the
+     * reloaded project must diff empty against the assembled snapshot state, both
+     * graphs; a difference refuses instead of silently losing nodes.
      *
      * @param entry the persistent history entry to restore
      * @return the new project holding the snapshot's state
      * @throws IllegalStateException with the {@link #CANNOT_LOAD_REFUSAL} prefix when
-     *                               the entry's tree/objects cannot be loaded
+     *                               the entry's tree/objects cannot be loaded or the
+     *                               reassembled project does not match the assembled
+     *                               snapshot state (the refusal names the entry and
+     *                               the first difference)
      */
     public JIPipeProject restoreIntoNewProject(JIPipePersistentHistoryEntry entry) {
         JIPipeSnapshotContent content = contentOf(entry);
+        JIPipeGraphState graph = assembleGraphState(content, "graph");
+        JIPipeGraphState compartmentGraph = assembleGraphState(content, "compartment-graph");
         try {
             JsonNode monolith = JIPipeProjectParts.assembleParts(assemblePartDocuments(content), JIPipe.getJIPipeVersion());
             JIPipeProject project = new JIPipeProject();
             project.fromJson(monolith, JIPipeValidationReportContext.UNSPECIFIED, new JIPipeValidationReport(),
                     new JIPipeNotificationInbox(), JIPipeProgressInfo.SILENT);
+            JIPipeProjectState restored = JIPipeProjectState.capture(project);
+            JIPipeGraphDelta graphDiff = JIPipeGraphDiffer.diff(graph, restored.getGraph());
+            if (!graphDiff.isEmpty()) {
+                throw incoherentReassembly(entry, "graph", graphDiff);
+            }
+            JIPipeGraphDelta compartmentDiff = JIPipeGraphDiffer.diff(compartmentGraph, restored.getCompartmentGraph());
+            if (!compartmentDiff.isEmpty()) {
+                throw incoherentReassembly(entry, "compartment graph", compartmentDiff);
+            }
             return project;
         } catch (IOException e) {
             throw new IllegalStateException(CANNOT_LOAD_REFUSAL + ": the entry '" + entry.getId() + "' cannot be reassembled into a project", e);
         }
+    }
+
+    /**
+     * The incoherent-reassembly refusal: names the entry and the first difference
+     * (the change whose element the reload lost or altered).
+     */
+    private static IllegalStateException incoherentReassembly(JIPipePersistentHistoryEntry entry, String section,
+                                                              JIPipeGraphDelta diff) {
+        JIPipeGraphElementChange first = !diff.getNodeChanges().isEmpty() ? diff.getNodeChanges().get(0)
+                : diff.getEdgeChanges().get(0);
+        return new IllegalStateException(CANNOT_LOAD_REFUSAL + ": the entry '" + entry.getId()
+                + "' does not reassemble into a coherent project: the first difference is " + first
+                + " in the " + section);
+    }
+
+    /**
+     * The snapshot's assembled project state (both graphs), the pure state
+     * materialization for snapshot-vs-live and snapshot-vs-snapshot comparisons
+     * (the diff_history pair diffs): the same assembly {@link #diffAgainstLive}
+     * diffs from, without any validation gate (a state with unknown node types is
+     * a legitimate diff input; only restoring it is refused).
+     *
+     * @param entry the persistent history entry to assemble
+     * @return the assembled project state
+     * @throws IllegalStateException with the {@link #CANNOT_LOAD_REFUSAL} prefix when
+     *                               the entry's tree/objects cannot be loaded
+     */
+    public JIPipeProjectState assembleState(JIPipePersistentHistoryEntry entry) {
+        JIPipeSnapshotContent content = contentOf(entry);
+        return JIPipeProjectState.assemble(assembleGraphState(content, "graph"),
+                assembleGraphState(content, "compartment-graph"));
     }
 
     // ---------------------------------------------------------------------
@@ -251,16 +328,52 @@ public class JIPipeSnapshotRestorer {
     /**
      * Validates the built delta against the live capture in the direction it is
      * applied (inverse: the snapshot's state), the fail-closed gate before any
-     * caller can apply it.
+     * caller can apply it. The unknown-node-type check runs first (its refusal is
+     * the more specific one), then the differ's validation.
      */
     private static JIPipeProjectDelta validated(JIPipeProjectDelta delta, JIPipeProjectState liveState,
                                                 JIPipePersistentHistoryEntry entry) {
+        String unknownType = unknownNodeTypeRefusal(delta, entry);
+        if (unknownType != null) {
+            throw new IllegalStateException(unknownType);
+        }
         String validation = JIPipeGraphDiffer.validate(liveState, delta, false);
         if (validation != null) {
             throw new IllegalStateException("The snapshot of entry '" + entry.getId()
                     + "' does not assemble into a state that can be restored: " + validation);
         }
         return delta;
+    }
+
+    /**
+     * The unknown-node-type refusal of a built delta, or null: every node change
+     * whose before-tree is non-null (the trees the inverse apply deserializes: a
+     * re-inserted Removed node, a replaced non-trivial Changed node) must carry a
+     * {@code jipipe:node-info-id} that is registered in this JIPipe, and the field
+     * must be present (its absence would fail the deserialization mid-apply).
+     * Changes for elements the caller excluded are not in the delta and never
+     * reach this check, so a selective restore around a broken node keeps working.
+     */
+    private static String unknownNodeTypeRefusal(JIPipeProjectDelta delta, JIPipePersistentHistoryEntry entry) {
+        String refusal = unknownNodeTypeIn(delta.getGraph(), "graph", entry);
+        return refusal != null ? refusal : unknownNodeTypeIn(delta.getCompartmentGraph(), "compartment graph", entry);
+    }
+
+    private static String unknownNodeTypeIn(JIPipeGraphDelta graphDelta, String section, JIPipePersistentHistoryEntry entry) {
+        for (JIPipeGraphElementChange change : graphDelta.getNodeChanges()) {
+            JsonNode before = change.getBefore();
+            if (before == null || !before.isObject()) {
+                continue;
+            }
+            JsonNode idNode = before.get("jipipe:node-info-id");
+            String id = idNode != null && idNode.isTextual() ? idNode.asText() : null;
+            if (id == null || id.isEmpty() || !JIPipe.getNodes().hasNodeInfoWithId(id)) {
+                return UNKNOWN_NODE_TYPE_REFUSAL + ": the " + section + " node '" + change.getKey()
+                        + "' of entry '" + entry.getId() + "' carries the node info id '"
+                        + (id == null ? "<missing>" : id) + "', which is not known to this JIPipe";
+            }
+        }
+        return null;
     }
 
     /**

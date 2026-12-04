@@ -14,6 +14,7 @@
 package org.hkijena.jipipe.api.history.persistent;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
@@ -198,11 +199,6 @@ public class JIPipeSnapshotRestorerTest {
             }
         }
         return JIPipeGraphState.assemble(nodeStates, edgeStates, visibilitySets);
-    }
-
-    // TEMP DEBUG helper
-    private static JIPipeSnapshotContent contentOfDebug(JIPipePersistentHistory store, JIPipePersistentHistoryEntry entry) {
-        return store.getEntryContent(entry);
     }
 
     /**
@@ -620,5 +616,112 @@ public class JIPipeSnapshotRestorerTest {
                 () -> restorer.diffAgainstLive(f.project, bogus));
         assertTrue(exception.getMessage().startsWith(JIPipeSnapshotRestorer.CANNOT_LOAD_REFUSAL),
                 "the pinned loading refusal surfaces: " + exception.getMessage());
+    }
+
+    // ---------------------------------------------------------------------
+    // Fix round 1: unknown node types fail closed, the state assembler seam
+    // ---------------------------------------------------------------------
+
+    /**
+     * The SHA-256 hex of the given bytes (the object hashes of a hand-crafted
+     * content must be real: the restorer verifies the integrity of every object).
+     */
+    private static String sha256Hex(byte[] bytes) {
+        try {
+            return java.util.HexFormat.of().formatHex(
+                    java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (Exception e) {
+            throw new IllegalStateException("SHA-256 is not available", e);
+        }
+    }
+
+    /**
+     * A hand-crafted snapshot content: the base content plus one extra graph node
+     * whose serialized JSON carries a node info id that is not known to this
+     * JIPipe (the corruption a removed extension produces).
+     */
+    private static JIPipeSnapshotContent craftContentWithBogusNode(JIPipeSnapshotContent base) throws IOException {
+        Map<String, String> tree = new LinkedHashMap<>(base.getTree());
+        Map<String, byte[]> objects = new LinkedHashMap<>(base.getObjects());
+        ObjectNode bogusNode = JsonUtils.getObjectMapper().createObjectNode();
+        bogusNode.put("jipipe:node-info-id", "bogus:unknown-node-type");
+        byte[] bytes = JsonUtils.getObjectMapper().writeValueAsBytes(bogusNode);
+        String hash = sha256Hex(bytes);
+        objects.put(hash, bytes);
+        tree.put("graph/nodes/" + UUID.randomUUID(), hash);
+        return new JIPipeSnapshotContent(tree, objects);
+    }
+
+    /**
+     * A delta whose before-trees carry an unknown jipipe:node-info-id refuses at
+     * BUILD time (before the caller can queue or apply anything) with the pinned
+     * unknown-node-type refusal. A selection that excludes the broken node still
+     * builds (the selective restore around a broken node keeps working).
+     */
+    @Test
+    void unknownNodeTypeRefusesAtBuildTime() throws IOException {
+        Fixture f = fixture();
+        Path target = tmp.resolve("unknown-type.jipx");
+        saveAsJipx(f.project, target);
+        JIPipePersistentHistory store = f.project.getPersistentHistory();
+        JIPipeSnapshotContent crafted = craftContentWithBogusNode(store.getEntryContent(store.getEntries().get(0)));
+        JIPipePersistentHistoryEntry entry = store.append("Bogus snapshot", "hand-crafted content", crafted);
+
+        JIPipeSnapshotRestorer restorer = new JIPipeSnapshotRestorer(store);
+        IllegalStateException deltaException = assertThrows(IllegalStateException.class,
+                () -> restorer.diffAgainstLive(f.project, entry),
+                "the full snapshot-vs-live delta refuses at build time");
+        assertTrue(deltaException.getMessage().startsWith(JIPipeSnapshotRestorer.UNKNOWN_NODE_TYPE_REFUSAL),
+                "the pinned unknown-node-type refusal surfaces: " + deltaException.getMessage());
+        assertTrue(deltaException.getMessage().contains("bogus:unknown-node-type"),
+                "the refusal names the unknown id: " + deltaException.getMessage());
+
+        // A selection that excludes the broken node never trips the check
+        JIPipeProjectDelta around = restorer.buildSelectionDelta(f.project, entry, new JIPipeSnapshotRestorer.Selection());
+        assertTrue(around.isEmpty(), "the selection around the broken node builds an empty delta");
+    }
+
+    /**
+     * The reload path skips node types unknown to this JIPipe (the reader's
+     * tolerance), so restoreIntoNewProject verifies the reloaded project against
+     * the assembled snapshot state and refuses instead of silently losing nodes.
+     */
+    @Test
+    void unknownNodeTypeRefusesRestoreIntoNewProject() throws IOException {
+        Fixture f = fixture();
+        Path target = tmp.resolve("unknown-type-new.jipx");
+        saveAsJipx(f.project, target);
+        JIPipePersistentHistory store = f.project.getPersistentHistory();
+        JIPipeSnapshotContent crafted = craftContentWithBogusNode(store.getEntryContent(store.getEntries().get(0)));
+        JIPipePersistentHistoryEntry entry = store.append("Bogus snapshot", "hand-crafted content", crafted);
+
+        JIPipeSnapshotRestorer restorer = new JIPipeSnapshotRestorer(store);
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> restorer.restoreIntoNewProject(entry),
+                "the silent node loss of the reload path is refused");
+        assertTrue(exception.getMessage().startsWith(JIPipeSnapshotRestorer.CANNOT_LOAD_REFUSAL),
+                "the pinned loading refusal prefix surfaces: " + exception.getMessage());
+        assertTrue(exception.getMessage().contains("does not reassemble into a coherent project"),
+                "the refusal names the incoherence: " + exception.getMessage());
+        assertTrue(exception.getMessage().contains("entry '" + entry.getId() + "'"),
+                "the refusal names the entry: " + exception.getMessage());
+    }
+
+    /**
+     * The state assembler seam (Task 5's diff_history pair diffs consume it): the
+     * assembled state of an entry diffs EMPTY against the live capture right after
+     * the save (the Task 2 materialization equivalence, through the new seam).
+     */
+    @Test
+    void assembleStateMatchesLiveCaptureAfterSave() throws IOException {
+        Fixture f = fixture();
+        Path target = tmp.resolve("assemble-state.jipx");
+        saveAsJipx(f.project, target);
+        JIPipePersistentHistory store = f.project.getPersistentHistory();
+        JIPipeSnapshotRestorer restorer = new JIPipeSnapshotRestorer(store);
+        JIPipeProjectState assembled = restorer.assembleState(store.getEntries().get(0));
+        assertTrue(JIPipeGraphDiffer.diff(assembled, JIPipeProjectState.capture(f.project)).isEmpty(),
+                "the assembled state diffs empty against the live capture, both graphs: "
+                        + JIPipeGraphDiffer.diff(assembled, JIPipeProjectState.capture(f.project)).toJson());
     }
 }

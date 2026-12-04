@@ -214,7 +214,10 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
      * <p>
      * An empty delta is a pure session reset (nothing is applied, the stacks are
      * still cleared). The pre-restore snapshot is the CALLER's concern: this method
-     * touches the persistent store never.
+     * touches the persistent store never. A failure DURING the apply (after the
+     * validation passed) can leave the project partially restored with the session
+     * not reset; a fresh jump to the queued pre-restore entry rebuilds a consistent
+     * state (the build-time gates of the restorer remove the main trigger).
      *
      * @param delta the validated delta of the jump (before = the snapshot's state,
      *              after = the live state)
