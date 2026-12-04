@@ -336,6 +336,48 @@ public class JIPipePersistentHistoryTest {
     }
 
     /**
+     * The save funnel's atomic path: a queued pre-restore snapshot is consumed by
+     * {@code appendQueuedPreRestoreSnapshot()} (the no-arg production method: the
+     * entry carries the label and description the queue call stored) into the
+     * timeline in one step; the queue is empty afterwards (a second call returns
+     * null), and a call on an empty queue returns null without side effects.
+     */
+    @Test
+    void appendQueuedPreRestoreSnapshotConsumesTheQueueAtomically() {
+        JIPipeProject project = new JIPipeProject();
+        JIPipePersistentHistory store = project.getPersistentHistory();
+
+        // Empty queue: null, no side effects
+        assertNull(store.appendQueuedPreRestoreSnapshot(), "nothing queued: the atomic append is a no-op that returns null");
+        assertTrue(store.getEntries().isEmpty());
+        assertFalse(store.hasQueuedPreRestoreSnapshot());
+
+        // A pre-existing timeline entry: the queued snapshot lands as the NEWEST
+        JIPipeSnapshotContent existing = content("existing");
+        JIPipePersistentHistoryEntry existingEntry = store.append("Saved", "an earlier save", existing);
+        JIPipeSnapshotContent queued = content("queued-state");
+        store.queuePreRestoreSnapshot("Before restore", "the state before a jump", queued);
+        assertTrue(store.hasQueuedPreRestoreSnapshot());
+
+        JIPipePersistentHistoryEntry appended = store.appendQueuedPreRestoreSnapshot();
+        assertNotNull(appended, "the queued snapshot was appended");
+        List<JIPipePersistentHistoryEntry> entries = store.getEntries();
+        assertEquals(2, entries.size());
+        assertEquals(existingEntry, entries.get(0), "the earlier entry stays oldest");
+        assertSame(appended, entries.get(1), "the queued snapshot lands as the newest entry");
+        assertEquals(queued.getTreeHash(), appended.getTreeHash());
+        assertEquals("Before restore", appended.getLabel(), "the entry carries the queued label");
+        assertEquals("the state before a jump", appended.getDescription(), "the entry carries the queued description");
+        assertNotNull(store.getEntryContent(appended), "the appended content is resolvable");
+
+        // The queue is empty afterwards: a second call returns null
+        assertFalse(store.hasQueuedPreRestoreSnapshot());
+        assertNull(store.peekQueuedPreRestoreSnapshot());
+        assertNull(store.appendQueuedPreRestoreSnapshot(), "the queue is consumed once");
+        assertEquals(2, store.getEntries().size(), "the second call appended nothing");
+    }
+
+    /**
      * clear() drops all entries AND the queued snapshot; the project keeps
      * owning the same (now empty, usable) store.
      */

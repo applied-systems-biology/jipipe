@@ -577,7 +577,12 @@ public class JIPipeSnapshotRestorerTest {
             // the first save's state (the jump restored it, and the derived
             // jipipe:doc:parameters part is byte-stable across the node instance
             // replacement the jump performs), so its tree reproduces the first
-            // save's tree hash and dedups against it.
+            // save's tree hash and dedups against it. The churn the guard against
+            // is the per-node types/docs maps of that part being keyed by node
+            // uuid: pre-TreeMap they were HashMaps whose iteration order flips
+            // after the jump removes and re-inserts the nodes, so the pin fails
+            // on that code. This was verified empirically: with the outer maps
+            // as HashMap/HashSet the only churning tree path is jipipe:doc:parameters.
             assertEquals(entries.get(0).path("tree").asText(), entries.get(2).path("tree").asText(),
                     "the post-jump save's tree equals the first save's tree (the doc:parameters part is byte-stable across the jump's node instance replacement)");
         }
