@@ -42,8 +42,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * that is visible in {@link JIPipeProjectHistoryJournal#getSnapshots()} immediately, the next
  * journal interaction closes it (the after-state is captured, the delta is computed from the
  * captured before-state, an empty delta discards the entry), and retention evicts per member
- * stack. The undo/redo/goToSnapshot RESTORE bodies are placeholders in this task (Task 7
- * rewires them); the lifecycle tests observe the journal only through its public API.
+ * stack. The lifecycle tests observe the journal only through its public API.
  */
 public class JIPipeHistoryEntryLifecycleTest {
 

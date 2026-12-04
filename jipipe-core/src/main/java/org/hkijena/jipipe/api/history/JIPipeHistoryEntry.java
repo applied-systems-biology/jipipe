@@ -58,6 +58,13 @@ public class JIPipeHistoryEntry implements JIPipeHistoryJournalSnapshot {
     private final String description;
     private final Icon icon;
     private final UUID primaryContext;
+    /**
+     * The member contexts (the undo/redo stacks the entry belongs to). The set DELIBERATELY
+     * tolerates a null element: unattributed entries (for example agent mutations) act as their
+     * own context, the null pseudo-context, and their member set is {null}. Do NOT replace this
+     * set with a null-hostile set type (or wrap it in one that rejects nulls): the journal's
+     * stack maps key the unattributed stacks under null.
+     */
     private final Set<UUID> memberContexts = new HashSet<>();
     private boolean pending = true;
     private boolean undone = false;

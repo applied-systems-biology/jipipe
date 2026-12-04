@@ -212,26 +212,32 @@ public class JIPipeProjectHistoryJournalScopingTest {
         assertEquals("Restored the state of entry 'A1'", restoreEntry.getDescription(),
                 "the restore entry describes the jump");
         assertEquals(contextA, restoreEntry.getCompartment(), "the restore entry is attributed to contextA");
+        assertEquals(java.util.Set.of(contextA), restoreEntry.getMemberContexts(),
+                "the members are computed uniformly (this restore delta touches A only)");
         assertSame(a1, journal.getCurrentSnapshot(), "the current-position hint points at the restored entry");
-        assertTrue(journal.getSnapshots().stream().anyMatch(s -> s == a1),
-                "the restored target stays in the journal (always re-added in the undo direction)");
-        // The jumped-over A2 entry was discarded for this context: it left the journal (its only
-        // member stack was A's) and its inverse was applied
+        // EVERY chain entry (the target included) is discarded for the acting context: the
+        // single-context A entries leave the journal, the redo side holds exactly the restore
+        // entry, and the undo side is empty (the target was A's oldest entry)
+        assertTrue(journal.getSnapshots().stream().noneMatch(s -> s == a1),
+                "the restored target is discarded for this context and leaves the journal");
         assertTrue(journal.getSnapshots().stream().noneMatch(s -> "A2".equals(s.getName())),
                 "the jumped-over entry is discarded for this context");
+        assertTrue(((JIPipeHistoryEntry) a1).isUndone(), "the target's inverse was applied");
         assertTrue(((JIPipeHistoryEntry) a2).isUndone(), "the jumped-over entry's inverse was applied");
-        assertTrue(((JIPipeHistoryEntry) a1).isUndone(), "the restored target was inverse-applied (undone)");
-        // The restore entry is the acting context's newest redo-side entry: redo returns the
-        // pre-restore state (all three nodes back)
+        assertFalse(journal.undo(contextA), "the undo side is empty right after the restore");
+        assertEquals("no changes to undo in this context", journal.getRefusalReason(),
+                "the undo refusal carries an explanation");
+        // The toggle: redo re-applies the restore entry's delta in one operation (the
+        // pre-restore state, all three nodes back), undo inverts it (the restored state)
         assertTrue(journal.redo(contextA), "redo re-applies the restore entry's delta");
         assertEquals(2, project.getGraph().getNodesWithinCompartment(contextA).size(),
                 "the pre-restore A-nodes are back");
         assertEquals(1, project.getGraph().getNodesWithinCompartment(contextB).size(),
                 "B is untouched by the redo of the restore");
-        // undo inverts it again (back to the restored state)
         assertTrue(journal.undo(contextA), "undo inverts the restore entry");
         assertTrue(project.getGraph().getNodesWithinCompartment(contextA).isEmpty(),
                 "the restored state is back");
+        assertFalse(journal.undo(contextA), "the undo side is empty again: the toggle never re-targets a jumped-over entry");
     }
 
     /**
