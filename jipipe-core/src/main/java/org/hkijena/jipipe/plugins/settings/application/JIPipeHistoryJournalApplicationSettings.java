@@ -47,7 +47,7 @@ public class JIPipeHistoryJournalApplicationSettings extends JIPipeDefaultApplic
         this.maxEntries = maxEntries;
     }
 
-    @SetJIPipeDocumentation(name = "Maximum number of snapshots", description = "Maximum number of snapshots kept in the document history. 0 keeps everything.")
+    @SetJIPipeDocumentation(name = "Maximum number of snapshots", description = "Maximum number of snapshots kept in the document history. Set to zero or a negative value to keep everything.")
     @JIPipeParameter("persistent-history-max-snapshots")
     public int getPersistentHistoryMaxSnapshots() {
         return persistentHistoryMaxSnapshots;

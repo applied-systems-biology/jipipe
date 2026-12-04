@@ -17,10 +17,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.history.persistent.JIPipePersistentHistory;
-import org.hkijena.jipipe.api.history.persistent.JIPipePersistentHistoryEntry;
 import org.hkijena.jipipe.api.history.persistent.JIPipePersistentHistoryIO;
 import org.hkijena.jipipe.api.history.persistent.JIPipePersistentSnapshots;
-import org.hkijena.jipipe.api.history.persistent.JIPipeSnapshotContent;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.project.io.JIPipeProjectWriter;
 import org.hkijena.jipipe.api.validation.JIPipeValidationRuntimeException;
@@ -349,17 +347,23 @@ public class JIPipeXProjectWriter implements JIPipeProjectWriter {
             // No rollback on a later move failure (self-healing, Review Focus
             // 1): the in-memory store may briefly hold an entry the container
             // lacks; the next successful save persists it.
+            //
+            // The whole sequence runs under the STORE's lock (synchronized
+            // history): the store is also mutated on the EDT (manual snapshots,
+            // the agent snapshot operation, the time machine's pre-restore
+            // queue, the timeline's clear), and the final-review ruling holds
+            // the lock across the queued append, the save's append, and the
+            // slot write so the persisted manifest is one consistent snapshot
+            // of the timeline. Lock order: the workspace lock is already held
+            // here, the store lock is taken inside it; the EDT takes the store
+            // lock alone, so there is no cycle.
             JIPipePersistentHistory history = project.getPersistentHistory();
-            if (history.hasQueuedPreRestoreSnapshot()) {
-                JIPipePersistentHistoryEntry queued = history.takeQueuedPreRestoreSnapshot();
-                JIPipeSnapshotContent queuedContent = history.getEntryContent(queued);
-                if (queuedContent != null) {
-                    history.append(queued.getLabel(), queued.getDescription(), queuedContent);
-                }
+            synchronized (history) {
+                history.appendQueuedPreRestoreSnapshot();
+                Map<String, JsonNode> historyParts = workspace.readParts();
+                history.append("Saved", target.getFileName().toString(), JIPipePersistentSnapshots.materialize(historyParts));
+                JIPipePersistentHistoryIO.write(history, workspace.getBaseDirectory());
             }
-            Map<String, JsonNode> historyParts = workspace.readParts();
-            history.append("Saved", target.getFileName().toString(), JIPipePersistentSnapshots.materialize(historyParts));
-            JIPipePersistentHistoryIO.write(history, workspace.getBaseDirectory());
 
             // (3) Build the crate and write its metadata + the generated
             // README into the workspace.

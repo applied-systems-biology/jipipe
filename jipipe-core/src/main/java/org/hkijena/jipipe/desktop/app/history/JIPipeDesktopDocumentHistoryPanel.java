@@ -53,16 +53,18 @@ import java.util.Optional;
  * The panel refreshes when it is shown (tab activation), when the project is saved (a
  * save appends a timeline entry through the writer), and after its own actions. The
  * panel's own store mutations (manual snapshot, clear, the pre-restore queue of the
- * time machine) run on the EDT (the store is not synchronized); the one exception is
- * the save-time append, which runs on the save queue inside the writer's
- * {@code synchronized (workspace)} block (Task 3's design: the append is part of the
- * atomic container write).
+ * time machine) run on the EDT; the save-time append runs on the save queue inside
+ * the writer's workspace lock. The two sides are mutually excluded by the store's
+ * own lock (the store's public methods synchronize on it; the final-review ruling),
+ * so no panel action needs extra synchronization.
  * <p>
- * Known staleness case: a snapshot taken by the agent or the MCP layer does NOT refresh
- * an already-open timeline tab (it is an {@code append} the panel never hears about);
- * only a save of THIS window's project, a tab re-activation, or one of the panel's own
- * actions does. Re-selecting the tab (or saving) refreshes it. An event-emitter
- * follow-up that pushes every append into open panels is tracked outside wave D.
+ * Known staleness case: a snapshot appended by a producer this panel does not hear
+ * about does NOT refresh an already-open timeline tab: the agent snapshot operation
+ * (also the MCP layer's tool), the dock's persistent Snapshot button, and any other
+ * direct store append all land silently. Only a save of THIS window's project, a tab
+ * re-activation, or one of the panel's own actions refreshes the list. Re-selecting
+ * the tab (or saving) shows the new entries. An event-emitter follow-up that pushes
+ * every append into open panels is tracked outside wave D.
  */
 public class JIPipeDesktopDocumentHistoryPanel extends JPanel implements Disposable, JIPipeDesktopProjectWorkbench.ProjectSavedEventListener {
 

@@ -56,9 +56,15 @@ import java.util.UUID;
  * queuing is a no-op when the content's tree hash equals the newest entry's tree hash
  * (the state is already the newest timeline entry).
  * <p>
- * This class is headless (no IO, no Swing) and is not synchronized: a JIPipe project's
- * operations run on the EDT or on the project's save queue, matching the session
- * journal's single-threaded usage.
+ * This class is headless (no IO, no Swing) and thread-safe by monitor: every public
+ * method synchronizes on the store, because two threads mutate it concurrently. The
+ * EDT holds the interactive mutation sites (the dock's and the timeline's manual
+ * snapshot, the agent snapshot operation, the time machine's pre-restore queue, the
+ * timeline's clear); the save-queue thread holds the save-time sequence (the JIPX
+ * writer appends the queued pre-restore snapshot and the save's own snapshot and
+ * persists the slot inside its workspace lock, holding the store lock for the whole
+ * sequence). Contention is negligible (every side's work is brief); the mutation
+ * sites are mutually excluded by the store lock, not by the EDT.
  */
 public class JIPipePersistentHistory {
 
@@ -116,7 +122,7 @@ public class JIPipePersistentHistory {
         this.project = Objects.requireNonNull(project, "project");
     }
 
-    public JIPipeProject getProject() {
+    public synchronized JIPipeProject getProject() {
         return project;
     }
 
@@ -125,7 +131,7 @@ public class JIPipePersistentHistory {
      * workspace root, set by the reader on load), or null when the store was
      * never loaded from disk.
      */
-    public Path getIoRoot() {
+    public synchronized Path getIoRoot() {
         return ioRoot;
     }
 
@@ -133,14 +139,14 @@ public class JIPipePersistentHistory {
      * Sets the directory this store loads its trees and objects from (the
      * JIPX workspace root). Called by the reader after loading the manifest.
      */
-    public void setIoRoot(Path ioRoot) {
+    public synchronized void setIoRoot(Path ioRoot) {
         this.ioRoot = ioRoot;
     }
 
     /**
      * The timeline entries, ordered oldest first (defensive copy).
      */
-    public List<JIPipePersistentHistoryEntry> getEntries() {
+    public synchronized List<JIPipePersistentHistoryEntry> getEntries() {
         return new ArrayList<>(entries);
     }
 
@@ -158,7 +164,7 @@ public class JIPipePersistentHistory {
      * @param content     the fully materialized snapshot
      * @return the appended entry
      */
-    public JIPipePersistentHistoryEntry append(String label, String description, JIPipeSnapshotContent content) {
+    public synchronized JIPipePersistentHistoryEntry append(String label, String description, JIPipeSnapshotContent content) {
         Objects.requireNonNull(content, "content");
         JIPipePersistentHistoryEntry entry = new JIPipePersistentHistoryEntry(
                 UUID.randomUUID().toString(), LocalDateTime.now(), label, description, content.getTreeHash());
@@ -183,7 +189,7 @@ public class JIPipePersistentHistory {
      * @param entry the entry
      * @return the content, or null
      */
-    public JIPipeSnapshotContent getEntryContent(JIPipePersistentHistoryEntry entry) {
+    public synchronized JIPipeSnapshotContent getEntryContent(JIPipePersistentHistoryEntry entry) {
         Objects.requireNonNull(entry, "entry");
         return contents.get(entry.getTreeHash());
     }
@@ -192,7 +198,7 @@ public class JIPipePersistentHistory {
      * The current retention cap, read from the journal settings sheet
      * ({@code persistent-history-max-snapshots}): 0 (or a negative value) = unlimited.
      */
-    public int getCapacity() {
+    public synchronized int getCapacity() {
         return JIPipeHistoryJournalApplicationSettings.getInstance().getPersistentHistoryMaxSnapshots();
     }
 
@@ -204,7 +210,7 @@ public class JIPipePersistentHistory {
      *
      * @param loadedEntries the loaded timeline entries, oldest first
      */
-    public void loadEntries(List<JIPipePersistentHistoryEntry> loadedEntries) {
+    public synchronized void loadEntries(List<JIPipePersistentHistoryEntry> loadedEntries) {
         Objects.requireNonNull(loadedEntries, "loadedEntries");
         entries.clear();
         contents.clear();
@@ -220,9 +226,12 @@ public class JIPipePersistentHistory {
      *
      * @param treeHash the snapshot's tree hash
      * @return the tree (path to object hash)
-     * @throws IOException triggered by file or JSON I/O
+     * @throws IOException triggered by file or JSON I/O, or by a tree document
+     *                     that is not a JSON object (a parseable but corrupt
+     *                     file refuses here instead of escaping as a cast
+     *                     failure downstream)
      */
-    public Map<String, String> loadTree(String treeHash) throws IOException {
+    public synchronized Map<String, String> loadTree(String treeHash) throws IOException {
         Objects.requireNonNull(treeHash, "treeHash");
         if (ioRoot == null) {
             throw new IllegalStateException("This store has no IO root: the tree '" + treeHash + "' cannot be loaded from disk (set the IO root via the reader)");
@@ -231,7 +240,10 @@ public class JIPipePersistentHistory {
         if (!Files.isRegularFile(treeFile)) {
             throw new IOException("The history tree '" + treeHash + "' is missing from " + treeFile);
         }
-        ObjectNode treeNode = (ObjectNode) JsonUtils.getObjectMapper().readTree(treeFile.toFile());
+        JsonNode treeNode = JsonUtils.getObjectMapper().readTree(treeFile.toFile());
+        if (treeNode == null || !treeNode.isObject()) {
+            throw new IOException("The history tree '" + treeHash + "' is not a JSON object document (" + treeFile + ")");
+        }
         Map<String, String> tree = new LinkedHashMap<>();
         for (Map.Entry<String, JsonNode> entry : treeNode.properties()) {
             tree.put(entry.getKey(), entry.getValue().asText());
@@ -248,7 +260,7 @@ public class JIPipePersistentHistory {
      * @return the object document
      * @throws IOException triggered by file or JSON I/O
      */
-    public JsonNode loadObject(String objectHash) throws IOException {
+    public synchronized JsonNode loadObject(String objectHash) throws IOException {
         Objects.requireNonNull(objectHash, "objectHash");
         if (ioRoot == null) {
             throw new IllegalStateException("This store has no IO root: the object '" + objectHash + "' cannot be loaded from disk (set the IO root via the reader)");
@@ -273,7 +285,7 @@ public class JIPipePersistentHistory {
      * @param description the human-readable description
      * @param content     the fully materialized snapshot
      */
-    public void queuePreRestoreSnapshot(String label, String description, JIPipeSnapshotContent content) {
+    public synchronized void queuePreRestoreSnapshot(String label, String description, JIPipeSnapshotContent content) {
         Objects.requireNonNull(content, "content");
         if (!entries.isEmpty()) {
             JIPipePersistentHistoryEntry newest = entries.get(entries.size() - 1);
@@ -290,27 +302,29 @@ public class JIPipePersistentHistory {
     /**
      * Whether a pre-restore snapshot is queued for the next save.
      */
-    public boolean hasQueuedPreRestoreSnapshot() {
+    public synchronized boolean hasQueuedPreRestoreSnapshot() {
         return queuedPreRestoreEntry != null;
     }
 
     /**
      * The queued pre-restore snapshot entry (metadata only), or null when none is queued.
      */
-    public JIPipePersistentHistoryEntry peekQueuedPreRestoreSnapshot() {
+    public synchronized JIPipePersistentHistoryEntry peekQueuedPreRestoreSnapshot() {
         return queuedPreRestoreEntry;
     }
 
     /**
      * Returns the queued pre-restore snapshot entry and clears the queue; null when
      * nothing is queued. The entry's materialized content stays resolvable via
-     * {@link #getEntryContent(JIPipePersistentHistoryEntry)}: the caller (the save
-     * funnel, Task 3) re-appends it as the first timeline entry of that save. The
-     * content is unreferenced between the take and the append, so no garbage
-     * collection may run in that gap (the writer's pinned order: take, append the
-     * queued entry, append the save's entry, persist).
+     * {@link #getEntryContent(JIPipePersistentHistoryEntry)} until the caller
+     * re-appends it: between the take and that append the content is referenced by
+     * nothing, so a caller that uses this method directly must not let a
+     * garbage-collecting append run in that gap (under the store lock the gap is
+     * exclusive to the caller anyway). The production save funnel does not use this
+     * method directly: it uses {@link #appendQueuedPreRestoreSnapshot()}, which
+     * holds the lock across the take and the append.
      */
-    public JIPipePersistentHistoryEntry takeQueuedPreRestoreSnapshot() {
+    public synchronized JIPipePersistentHistoryEntry takeQueuedPreRestoreSnapshot() {
         JIPipePersistentHistoryEntry entry = queuedPreRestoreEntry;
         queuedPreRestoreEntry = null;
         queuedPreRestoreContent = null;
@@ -318,10 +332,35 @@ public class JIPipePersistentHistory {
     }
 
     /**
+     * The save funnel's atomic first step (called by the JIPX writer on the
+     * save-queue thread): if a pre-restore snapshot is queued, it takes the queue
+     * and appends the queued snapshot as the timeline's newest entry in ONE lock
+     * hold, and returns the appended entry; null when nothing is queued. Holding
+     * the lock across the take and the append closes the take/append gap of
+     * {@link #takeQueuedPreRestoreSnapshot()} (a concurrent append's retention
+     * trim can never garbage-collect the queued content in between), so the
+     * queued entry always lands before the save's own snapshot.
+     * <p>
+     * The store lock is reentrant: this method enters {@link
+     * #takeQueuedPreRestoreSnapshot()} and {@link #append(String, String,
+     * JIPipeSnapshotContent)} without releasing.
+     *
+     * @return the appended entry, or null when nothing was queued
+     */
+    public synchronized JIPipePersistentHistoryEntry appendQueuedPreRestoreSnapshot() {
+        JIPipeSnapshotContent content = queuedPreRestoreContent;
+        if (content == null) {
+            return null;
+        }
+        JIPipePersistentHistoryEntry queued = takeQueuedPreRestoreSnapshot();
+        return append(queued.getLabel(), queued.getDescription(), content);
+    }
+
+    /**
      * The timeline entry with the given id (the queued pre-restore snapshot is not a
      * timeline entry yet and is not searched), or null when the id is unknown.
      */
-    public JIPipePersistentHistoryEntry getEntryById(String id) {
+    public synchronized JIPipePersistentHistoryEntry getEntryById(String id) {
         Objects.requireNonNull(id, "id");
         for (JIPipePersistentHistoryEntry entry : entries) {
             if (entry.getId().equals(id)) {
@@ -335,7 +374,7 @@ public class JIPipePersistentHistory {
      * Drops all entries AND any queued snapshot (fired by the timeline's Clear action
      * and nothing else). The materialized contents are released as well.
      */
-    public void clear() {
+    public synchronized void clear() {
         entries.clear();
         queuedPreRestoreEntry = null;
         queuedPreRestoreContent = null;
@@ -352,7 +391,7 @@ public class JIPipePersistentHistory {
      *
      * @return the number of removed snapshot contents (each a tree document plus its objects)
      */
-    public int gcUnreferenced() {
+    public synchronized int gcUnreferenced() {
         int removed = 0;
         for (String treeHash : new ArrayList<>(contents.keySet())) {
             if (isReferenced(treeHash)) {
@@ -373,7 +412,7 @@ public class JIPipePersistentHistory {
      *
      * @return the manifest document as a Jackson object node
      */
-    public ObjectNode getManifestDocument() {
+    public synchronized ObjectNode getManifestDocument() {
         ObjectMapper mapper = JsonUtils.getObjectMapper();
         ArrayNode array = mapper.createArrayNode();
         for (JIPipePersistentHistoryEntry entry : entries) {
@@ -427,7 +466,7 @@ public class JIPipePersistentHistory {
     }
 
     @Override
-    public String toString() {
+    public synchronized String toString() {
         return "JIPipePersistentHistory{entries=" + entries.size() + ", queued=" + (queuedPreRestoreEntry != null) + "}";
     }
 }

@@ -528,12 +528,14 @@ public class JIPipeSnapshotRestorerTest {
      * first save's entry, then the queued pre-restore entry, then the post-jump
      * save's own "Saved" entry (the pinned ordering: the queued entry lands before
      * the save's own snapshot). The post-jump save's tree differs from the queued
-     * pre-restore tree (the restored state is distinct from the pre-restore state);
-     * it is not required to equal the first save's tree hash, because the derived
-     * {@code jipipe:doc:parameters} documentation part is regenerated per save from
-     * HashMap-ordered maps whose element order is not byte-stable across node
-     * instance replacements (the graph STATE equality is pinned by
-     * {@link #restoreAllAppliesTheSnapshot()}).
+     * pre-restore tree (the restored state is distinct from the pre-restore state).
+     * Since the byte-stability fix of the derived {@code jipipe:doc:parameters}
+     * documentation part (TreeMap-ed outer maps, TreeSet-ordered reference
+     * iteration, fixed per-parameter key insertion), the part is byte-stable across
+     * node instance replacements, so the post-jump save - whose logical state is
+     * exactly the first save's state - reproduces the first save's tree hash
+     * (identical states dedup after a jump; the graph STATE equality itself is
+     * pinned by {@link #restoreAllAppliesTheSnapshot()}).
      */
     @Test
     void queuedPreRestoreThenJumpThenSavePersistsBoth() throws IOException {
@@ -571,6 +573,13 @@ public class JIPipeSnapshotRestorerTest {
             assertEquals("Saved", entries.get(2).path("label").asText(), "the post-jump save follows");
             assertNotEquals(entries.get(1).path("tree").asText(), entries.get(2).path("tree").asText(),
                     "the post-jump save's state (the restored snapshot) differs from the queued pre-restore state");
+            // The byte-stability pin: the post-jump save's logical state is exactly
+            // the first save's state (the jump restored it, and the derived
+            // jipipe:doc:parameters part is byte-stable across the node instance
+            // replacement the jump performs), so its tree reproduces the first
+            // save's tree hash and dedups against it.
+            assertEquals(entries.get(0).path("tree").asText(), entries.get(2).path("tree").asText(),
+                    "the post-jump save's tree equals the first save's tree (the doc:parameters part is byte-stable across the jump's node instance replacement)");
         }
     }
 

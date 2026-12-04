@@ -824,9 +824,17 @@ public class JIPipeDesktopTimeMachineDialog extends JDialog {
     }
 
     private void restoreAll() {
-        // The full delta contains every changed edge, so no edge of a restored node
-        // can be left dangling: the dangling-edge warning applies to selections only
-        executeRestore(() -> fullDelta, null);
+        // The delta is rebuilt FRESH at apply time: an agent or MCP edit can land
+        // while the modal is open, and the apply must re-validate against the
+        // current state instead of replaying the delta captured at dialog open
+        // (the rebuild also re-runs the unknown-node-type gate against the
+        // current registry). The captured fullDelta stays only for the tree and
+        // the preview's empty check (display only).
+        //
+        // The fresh full delta contains every currently-changed edge, so no edge
+        // of a restored node can be left dangling: the dangling-edge warning
+        // applies to selections only.
+        executeRestore(() -> restorer.diffAgainstLive(project, entry), null);
     }
 
     /**

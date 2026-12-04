@@ -60,8 +60,14 @@ import java.util.stream.Stream;
  * non-empty"), removing stale history registrations when the slot is empty.
  * </ol>
  * The writer runs this inside its {@code synchronized (workspace)} block
- * (after {@code materializeFromModel}, before the zip), so the manifest
- * registered here is the one that gets zipped.
+ * (after {@code materializeFromModel}, before the zip), and holds the STORE's lock
+ * across the writer's append sequence (the queued pre-restore append, the save's
+ * append, this write): the store is also mutated on the EDT (manual snapshots,
+ * the agent snapshot operation, the time machine's pre-restore queue, the
+ * timeline's clear), so this method reads the store through its synchronized
+ * accessors while that lock is held, and the manifest it writes is one consistent
+ * snapshot of the timeline. The manifest registered here is the one that gets
+ * zipped.
  * <p>
  * <b>Read</b> ({@link #read}) is called by the JIPX reader after the parts are
  * read: it parses only {@code history/manifest.json} (the timeline entries,
@@ -72,8 +78,11 @@ import java.util.stream.Stream;
  * {@link JIPipePersistentHistory#loadObject}. A container without a
  * {@code history/} slot loads with an empty store (tolerance, never an error).
  * <p>
- * This class is headless (no Swing) and performs plain file IO; it is not
- * synchronized (the caller serializes writes via the workspace lock).
+ * This class is headless (no Swing) and performs plain file IO. It is safe to
+ * call from the save-queue thread while the EDT mutates the store: every store
+ * read goes through the store's synchronized accessors, and the production
+ * caller (the JIPX writer) additionally holds the store lock across its whole
+ * append-then-write sequence.
  */
 public final class JIPipePersistentHistoryIO {
 
