@@ -1,0 +1,124 @@
+"""First-parent integration unit enumeration (plan task 3.2).
+
+Walks master's first-parent history between the pinned baseline and a
+head SHA and classifies each first-parent commit as an integration
+unit: a direct/squash/FF-integrated commit is a single-parent unit, a
+normal two-parent merge is one atomic merge-delta unit, an octopus
+merge is flagged for reviewed handling. MR provenance comes from an
+injectable provider (the GitLab commits/:sha/merge_requests lookup in
+production); git itself is always real.
+"""
+
+import subprocess
+from dataclasses import dataclass, field
+
+
+class ReleaseError(Exception):
+    """Raised when release controller invariants are violated."""
+
+
+def _git(repo, *args):
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise ReleaseError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+@dataclass
+class IntegrationUnit:
+    sha: str
+    parents: list
+    kind: str  # 'direct' | 'merge-delta' | 'octopus'
+    subject: str
+    order: int
+    mainline_parent: str = None
+    mr_iids: list = field(default_factory=list)
+    mr_target_master: bool = False
+    flags: list = field(default_factory=list)
+
+    def changed_files(self, repo):
+        """Files changed by this unit's net delta against its mainline parent."""
+        if self.kind == "merge-delta" or self.kind == "octopus":
+            base = self.mainline_parent
+        elif self.parents:
+            base = self.parents[0]
+        else:
+            base = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # empty tree
+        output = _git(
+            repo, "diff-tree", "-r", "--name-only", "--no-commit-id", base, self.sha
+        )
+        return [line for line in output.splitlines() if line]
+
+
+class UnitEnumerator:
+    def __init__(self, repo, mr_provider=None, mainline_branch="master"):
+        self.repo = str(repo)
+        self.mr_provider = mr_provider or (lambda sha: [])
+        self.mainline_branch = mainline_branch
+
+    def enumerate(self, baseline, head):
+        baseline = _git(self.repo, "rev-parse", baseline)
+        head = _git(self.repo, "rev-parse", head)
+        if baseline == head:
+            return []
+        ancestor = subprocess.run(
+            ["git", "-C", self.repo, "merge-base", "--is-ancestor", baseline, head],
+            capture_output=True,
+            text=True,
+        )
+        if ancestor.returncode != 0:
+            raise ReleaseError(
+                f"baseline {baseline[:12]} is not an ancestor of head {head[:12]}"
+            )
+        walk = _git(
+            self.repo, "rev-list", "--reverse", "--first-parent", f"{baseline}..{head}"
+        )
+        shas = [line for line in walk.splitlines() if line]
+        units = []
+        previous = baseline
+        for order, sha in enumerate(shas):
+            units.append(self._classify(sha, order, previous, baseline))
+            previous = sha
+        return units
+
+    def _classify(self, sha, order, previous, baseline):
+        parents_output = _git(self.repo, "rev-list", "--parents", "-n", "1", sha)
+        parts = parents_output.split()
+        sha, parents = parts[0], parts[1:]
+        subject = _git(self.repo, "show", "-s", "--format=%s", sha)
+        if len(parents) == 1:
+            kind = "direct"
+        elif len(parents) == 2:
+            kind = "merge-delta"
+        else:
+            kind = "octopus"
+        unit = IntegrationUnit(
+            sha=sha,
+            parents=parents,
+            kind=kind,
+            subject=subject,
+            order=order,
+            mainline_parent=parents[0] if parents else None,
+        )
+        if kind == "octopus":
+            unit.flags.append("octopus")
+        if parents and parents[0] != previous:
+            if previous == baseline:
+                raise ReleaseError(
+                    f"baseline {baseline[:12]} is not on the first-parent path "
+                    f"of the walked history (unit {sha[:12]} descends from "
+                    f"{parents[0][:12]})"
+                )
+            unit.flags.append("parent1-not-mainline")
+        merge_requests = self.mr_provider(sha)
+        unit.mr_iids = [mr["iid"] for mr in merge_requests]
+        unit.mr_target_master = any(
+            mr.get("target_ref") == self.mainline_branch for mr in merge_requests
+        )
+        if unit.mr_iids and not unit.mr_target_master:
+            unit.flags.append("mr-targets-other-branch")
+        return unit
