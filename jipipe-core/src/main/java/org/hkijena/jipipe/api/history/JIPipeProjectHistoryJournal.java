@@ -830,15 +830,66 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
     }
 
     /**
+     * The pure, non-mutating answer to "what has changed between the given entry's state and
+     * the current live state?" - the delta the {@code diff_history} agent operation returns
+     * (rendered by the caller through {@link JIPipeProjectDelta#toJson()}). The entry's state
+     * is folded from a fresh capture of the live state by reusing the SAME journal-private
+     * chain walk as {@link #goToSnapshot} and {@link #previewRestore} (no duplicated fold
+     * logic): the undo-direction walk folds to the entry's pre-state (the inverse of the
+     * entry's delta and of every entry above it on the stack, i.e. the state a restore to it
+     * would apply), the redo-direction walk folds to the entry's post-state, and an empty
+     * walk (the entry was restored-to and discarded for its context, or it is not on a stack
+     * yet, for example it is still pending: pending entries are never folded, matching the
+     * preview's pre-close view) means the live state IS the entry's state, so the delta is
+     * empty.
+     * <p>
+     * Like {@link #previewRestore}, this is a PURE query: it never closes the pending entry,
+     * never invokes the flush hook, never mutates the stacks, never creates an entry, never
+     * validates or applies the chain, and never changes the graph.
+     *
+     * @param entry the entry to diff against the current live state. Null (an id the journal
+     *              does not know) is treated as an entry that is not part of the journal.
+     * @return the delta from the entry's state to the current live state
+     * @throws IllegalStateException if the entry does not belong to this journal ("the entry
+     *                                does not belong to this journal") or is null or no longer
+     *                                part of it ("the entry is not part of the journal") - the
+     *                                same pinned strings {@link #goToSnapshot} uses, matched
+     *                                to the same places (foreign object vs. absent object)
+     */
+    public JIPipeProjectDelta diffToCurrent(JIPipeHistoryJournalSnapshot entry) {
+        if (entry == null) {
+            throw new IllegalStateException("the entry is not part of the journal");
+        }
+        if (!(entry instanceof JIPipeHistoryEntry) || ((JIPipeHistoryEntry) entry).journal != this) {
+            throw new IllegalStateException("the entry does not belong to this journal");
+        }
+        JIPipeHistoryEntry target = (JIPipeHistoryEntry) entry;
+        if (!entries.contains(target)) {
+            throw new IllegalStateException("the entry is not part of the journal");
+        }
+        JIPipeProjectState liveState = JIPipeProjectState.capture(project);
+        // Fold the shared restore walk to the entry's state (the same walk the restore and
+        // the preview use, so the diff and the restore can never disagree on the entry's
+        // state). An empty walk folds to the live state itself (empty delta).
+        RestoreWalk walk = buildRestoreWalk(target, target.getCompartment());
+        JIPipeProjectState entryState = liveState;
+        for (JIPipeGraphDiffer.ChainStep step : walk.steps()) {
+            entryState = JIPipeGraphDiffer.fold(entryState, step.delta, step.forward);
+        }
+        return JIPipeGraphDiffer.diff(entryState, liveState);
+    }
+
+    /**
      * The pure walk of a restore to {@code target} from {@code actingContext}: the target's
      * context-stack entries up to and including the target (newest first), the direction they
      * are applied in (inverse for an undo-direction restore, forward for a redo-direction one),
      * and whether the walk is empty (the target has no walked entries in this context: it was
      * already restored to and discarded for it). The walk is a READ: it peeks the context's
      * stacks without creating them and without moving or mutating any entry, so it is shared by
-     * {@link #previewRestore} (read-only) and the restore body ({@link #attributedRestore},
-     * which then applies and moves the walked entries). Keeping the walk in one place is what
-     * keeps the preview and the real restore from ever disagreeing on which entries are walked.
+     * {@link #previewRestore} (read-only), {@link #diffToCurrent} (read-only), and the restore
+     * body ({@link #attributedRestore}, which then applies and moves the walked entries).
+     * Keeping the walk in one place is what keeps the preview, the diff, and the real restore
+     * from ever disagreeing on which entries are walked.
      */
     private record RestoreWalk(List<JIPipeHistoryEntry> chain, boolean forward, List<JIPipeGraphDiffer.ChainStep> steps) {
 

@@ -88,6 +88,8 @@ public class AutomationOperationsSchemaTest {
             // History operations
             "undo",
             "redo",
+            "list_history",
+            "diff_history",
             // Canvas-space operations
             "expand_canvas",
             "crop_canvas",
