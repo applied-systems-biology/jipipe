@@ -933,6 +933,12 @@ public class JIPipeDesktopProjectWindow extends JFrame {
         project.setWorkDirectory(savePath.getParent());
         project.getAdditionalMetadata().put(JIPipeDesktopJIPipeProjectTabMetadata.METADATA_KEY,
                 new JIPipeDesktopJIPipeProjectTabMetadata(getProjectWorkbench()));
+        // Flush pending parameter bursts before the container is written:
+        // the GUI save calls the JIPX writer DIRECTLY, bypassing
+        // JIPipeProject.saveProject(Path) which does this flush, so without
+        // it a save would snapshot the pre-flush document state. Runs on the
+        // EDT (marshals to a direct flush), before the queue's background write.
+        project.flushParameterHistory();
 
         final JIPipeDesktopProjectWorkbench workbench = getProjectWorkbench();
         final List<String> violations = new ArrayList<>();

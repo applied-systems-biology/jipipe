@@ -13,6 +13,7 @@
 
 package org.hkijena.jipipe.api.history.persistent;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -20,6 +21,9 @@ import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeHistoryJournalApplicationSettings;
 import org.hkijena.jipipe.utils.json.JsonUtils;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -68,6 +72,25 @@ public class JIPipePersistentHistory {
      */
     public static final int FORMAT_VERSION = 1;
 
+    /**
+     * The reserved slot's container entry path: the history manifest document.
+     */
+    public static final String HISTORY_SLOT_DIR = "history/";
+    /**
+     * The container entry path of the history manifest document.
+     */
+    public static final String MANIFEST_PATH = HISTORY_SLOT_DIR + "manifest.json";
+    /**
+     * The container entry path prefix of the content-addressed object files
+     * (flat layout, one file per object hash).
+     */
+    public static final String OBJECTS_DIR = HISTORY_SLOT_DIR + "objects/";
+    /**
+     * The container entry path prefix of the tree documents (one file per
+     * tree hash).
+     */
+    public static final String TREES_DIR = HISTORY_SLOT_DIR + "trees/";
+
     private final JIPipeProject project;
     private final List<JIPipePersistentHistoryEntry> entries = new ArrayList<>();
     /**
@@ -77,6 +100,12 @@ public class JIPipePersistentHistory {
     private final Map<String, JIPipeSnapshotContent> contents = new LinkedHashMap<>();
     private JIPipePersistentHistoryEntry queuedPreRestoreEntry;
     private JIPipeSnapshotContent queuedPreRestoreContent;
+    /**
+     * The directory the persistent history's files live in (the JIPX
+     * workspace root, set by the reader on load), or null for a store that
+     * was never loaded from (or written to) disk.
+     */
+    private Path ioRoot;
 
     public JIPipePersistentHistory(JIPipeProject project) {
         this.project = Objects.requireNonNull(project, "project");
@@ -84,6 +113,23 @@ public class JIPipePersistentHistory {
 
     public JIPipeProject getProject() {
         return project;
+    }
+
+    /**
+     * The directory this store loads its trees and objects from (the JIPX
+     * workspace root, set by the reader on load), or null when the store was
+     * never loaded from disk.
+     */
+    public Path getIoRoot() {
+        return ioRoot;
+    }
+
+    /**
+     * Sets the directory this store loads its trees and objects from (the
+     * JIPX workspace root). Called by the reader after loading the manifest.
+     */
+    public void setIoRoot(Path ioRoot) {
+        this.ioRoot = ioRoot;
     }
 
     /**
@@ -143,6 +189,70 @@ public class JIPipePersistentHistory {
      */
     public int getCapacity() {
         return JIPipeHistoryJournalApplicationSettings.getInstance().getPersistentHistoryMaxSnapshots();
+    }
+
+    /**
+     * Populates this store's timeline from a loaded manifest (the JIPX reader's
+     * load seam). Replaces the in-memory timeline with the given entries (oldest
+     * first); the entries' trees and objects are NOT loaded (they are read on
+     * demand via {@link #loadTree} and {@link #loadObject}).
+     *
+     * @param loadedEntries the loaded timeline entries, oldest first
+     */
+    public void loadEntries(List<JIPipePersistentHistoryEntry> loadedEntries) {
+        Objects.requireNonNull(loadedEntries, "loadedEntries");
+        entries.clear();
+        contents.clear();
+        queuedPreRestoreEntry = null;
+        queuedPreRestoreContent = null;
+        entries.addAll(loadedEntries);
+    }
+
+    /**
+     * Loads the snapshot tree (path to object hash) for the given tree hash from
+     * disk, on demand. The store must have an IO root (see {@link #setIoRoot});
+     * this reads {@code history/trees/<treeHash>} as canonical JSON.
+     *
+     * @param treeHash the snapshot's tree hash
+     * @return the tree (path to object hash)
+     * @throws IOException triggered by file or JSON I/O
+     */
+    public Map<String, String> loadTree(String treeHash) throws IOException {
+        Objects.requireNonNull(treeHash, "treeHash");
+        if (ioRoot == null) {
+            throw new IllegalStateException("This store has no IO root: the tree '" + treeHash + "' cannot be loaded from disk (set the IO root via the reader)");
+        }
+        Path treeFile = ioRoot.resolve(TREES_DIR).resolve(treeHash);
+        if (!Files.isRegularFile(treeFile)) {
+            throw new IOException("The history tree '" + treeHash + "' is missing from " + treeFile);
+        }
+        ObjectNode treeNode = (ObjectNode) JsonUtils.getObjectMapper().readTree(treeFile.toFile());
+        Map<String, String> tree = new LinkedHashMap<>();
+        for (Map.Entry<String, JsonNode> entry : treeNode.properties()) {
+            tree.put(entry.getKey(), entry.getValue().asText());
+        }
+        return tree;
+    }
+
+    /**
+     * Loads the object document stored under the given object hash from disk, on
+     * demand. The store must have an IO root (see {@link #setIoRoot}); this reads
+     * {@code history/objects/<objectHash>} as canonical JSON.
+     *
+     * @param objectHash the object's SHA-256 hex
+     * @return the object document
+     * @throws IOException triggered by file or JSON I/O
+     */
+    public JsonNode loadObject(String objectHash) throws IOException {
+        Objects.requireNonNull(objectHash, "objectHash");
+        if (ioRoot == null) {
+            throw new IllegalStateException("This store has no IO root: the object '" + objectHash + "' cannot be loaded from disk (set the IO root via the reader)");
+        }
+        Path objectFile = ioRoot.resolve(OBJECTS_DIR).resolve(objectHash);
+        if (!Files.isRegularFile(objectFile)) {
+            throw new IOException("The history object '" + objectHash + "' is missing from " + objectFile);
+        }
+        return JsonUtils.getObjectMapper().readTree(objectFile.toFile());
     }
 
     /**

@@ -98,6 +98,16 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * file P and S1 (diagnostic only - expected for version upgrades and
  * regenerated caches, and never a failure).
  * <p>
+ * <b>Wave D (#1419) review - deliberately unchanged.</b> This harness is the
+ * legacy <code>.jip</code>-only phase 0 baseline: it loads and saves <code>.jip</code>
+ * monoliths and never writes or reads a <code>.jipx</code> container, so there are
+ * no container bytes to normalize and no persistent history to assert (the
+ * {@code history/} slot and its append-on-save behavior are <code>.jipx</code>-only;
+ * see {@code LegacyProjectWriterContractTest} for the pinned no-history
+ * contract and {@code JipxRoundTripFixpointTest} for the JIPX-cycle history
+ * round-trip assertion). Design decision 14 scopes its gate update to the
+ * container-byte comparisons, of which this file has none.
+ *
  * <b>Canonical comparison (design decision, fix round 1).</b> Both the
  * fixpoint check and the P→S1 key diff compare a <i>canonical form</i> of the
  * JSON, not the raw trees: objects are re-emitted with fields sorted by key,

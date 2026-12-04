@@ -16,6 +16,7 @@ package org.hkijena.jipipe.api.project.jipx;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.acp.AcpSessionRecord;
+import org.hkijena.jipipe.api.history.persistent.JIPipePersistentHistoryIO;
 import org.hkijena.jipipe.api.notifications.JIPipeNotificationInbox;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.project.io.JIPipeProjectReader;
@@ -185,6 +186,12 @@ public class JIPipeXProjectReader implements JIPipeProjectReader {
                     "The container may be corrupt or was written by an incompatible tool. " +
                             "Please check the file or re-save the project.");
         }
+        // (e1b) The persistent document history (wave D, #1419): read the
+        // reserved history/ slot into the project's store. Manifest only -
+        // the trees and objects load on demand. A container without the slot
+        // (older saves, .jip origin) loads with an empty store: tolerance,
+        // never an error.
+        JIPipePersistentHistoryIO.read(project.getWorkspace().getBaseDirectory(), project.getPersistentHistory());
         // (e2) Propagate the work directory into the nodes loaded by
         // fromJson. The setWorkDirectory call in (a) ran while the graph
         // was still empty, so without this call the loaded nodes keep

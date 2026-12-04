@@ -16,6 +16,11 @@ package org.hkijena.jipipe.api.project.jipx;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
+import org.hkijena.jipipe.api.history.persistent.JIPipePersistentHistory;
+import org.hkijena.jipipe.api.history.persistent.JIPipePersistentHistoryEntry;
+import org.hkijena.jipipe.api.history.persistent.JIPipePersistentHistoryIO;
+import org.hkijena.jipipe.api.history.persistent.JIPipePersistentSnapshots;
+import org.hkijena.jipipe.api.history.persistent.JIPipeSnapshotContent;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.project.io.JIPipeProjectWriter;
 import org.hkijena.jipipe.api.validation.JIPipeValidationRuntimeException;
@@ -330,6 +335,31 @@ public class JIPipeXProjectWriter implements JIPipeProjectWriter {
             // (2) Materialize the workspace from the model (idempotent;
             // unknown/payload entries survive).
             workspace.materializeFromModel(progressInfo.resolve("Materialize JIPX workspace"));
+
+            // (2b) Append the persistent document history and persist it into
+            // the reserved history/ slot (wave D, #1419). Pinned commit order:
+            // append the queued pre-restore snapshot (if any), then the save's
+            // own snapshot (sliced from the parts just materialized - no second
+            // serialization), then write the slot (manifest + objects + trees
+            // + GC + unknown-map registration) so both entries land in one
+            // manifest write that the zip below picks up. The append lives in
+            // THIS writer (not in materializeFromModel, which the backup
+            // snapshots share, and not in the stream overloads, which the .jip
+            // backup path uses) so only real .jipx container saves append.
+            // No rollback on a later move failure (self-healing, Review Focus
+            // 1): the in-memory store may briefly hold an entry the container
+            // lacks; the next successful save persists it.
+            JIPipePersistentHistory history = project.getPersistentHistory();
+            if (history.hasQueuedPreRestoreSnapshot()) {
+                JIPipePersistentHistoryEntry queued = history.takeQueuedPreRestoreSnapshot();
+                JIPipeSnapshotContent queuedContent = history.getEntryContent(queued);
+                if (queuedContent != null) {
+                    history.append(queued.getLabel(), queued.getDescription(), queuedContent);
+                }
+            }
+            Map<String, JsonNode> historyParts = workspace.readParts();
+            history.append("Saved", target.getFileName().toString(), JIPipePersistentSnapshots.materialize(historyParts));
+            JIPipePersistentHistoryIO.write(history, workspace.getBaseDirectory());
 
             // (3) Build the crate and write its metadata + the generated
             // README into the workspace.
