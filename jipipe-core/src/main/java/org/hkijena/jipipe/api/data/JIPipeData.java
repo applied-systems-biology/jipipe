@@ -29,6 +29,7 @@ import java.awt.image.BufferedImage;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
@@ -198,6 +199,17 @@ public interface JIPipeData extends Closeable, AutoCloseable {
     /**
      * Exports the thumbnails/previews of this data into the provided storage
      *
+     * <p>This method is synchronous: when it returns, all thumbnail files
+     * and the thumbnails.json metadata are written. Rendering happens on
+     * the event dispatch thread (Swing components must only be sized and
+     * printed there); callers that are not on the EDT block until the
+     * rendering is done, and the file write always happens on the calling
+     * thread. The previous implementation scheduled rendering and writing
+     * via SwingUtilities.invokeLater without any completion guarantee,
+     * which raced with callers that delete or move the export directory
+     * (flaky test cleanup) and could ship a thumbnails.json that was
+     * missing thumbnails.</p>
+     *
      * @param storage      the storage
      * @param target       the location of the data (as internal path within the data table) that is described by the thumbnails
      * @param sizes        the sizes to save (in pixels)
@@ -218,7 +230,10 @@ public interface JIPipeData extends Closeable, AutoCloseable {
             int trueWidth = Math.max(component.getWidth(), size.width);
             int trueHeight = Math.max(component.getHeight(), size.height);
             final Dimension sizeFinal = size;
-            SwingUtilities.invokeLater(() -> {
+            // Rendering must happen on the EDT; writing must happen before
+            // this method returns, so block non-EDT callers until the
+            // rendering is done instead of scheduling it fire-and-forget.
+            Runnable render = () -> {
                 component.setSize(trueWidth, trueHeight);
                 BufferedImage image = new BufferedImage(trueWidth, trueHeight, BufferedImage.TYPE_INT_ARGB);
                 Graphics2D g = (Graphics2D) image.getGraphics();
@@ -229,7 +244,19 @@ public interface JIPipeData extends Closeable, AutoCloseable {
                 } catch (IOException e) {
                     e.printStackTrace();
                 }
-            });
+            };
+            if (SwingUtilities.isEventDispatchThread()) {
+                render.run();
+            } else {
+                try {
+                    SwingUtilities.invokeAndWait(render);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                } catch (InvocationTargetException e) {
+                    e.printStackTrace();
+                }
+            }
         }
         if (!metadata.getThumbnails().isEmpty()) {
             storage.writeJSON(Paths.get("thumbnails.json"), metadata);
