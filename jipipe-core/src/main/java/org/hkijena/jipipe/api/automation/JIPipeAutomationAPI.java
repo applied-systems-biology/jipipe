@@ -2225,7 +2225,18 @@ public final class JIPipeAutomationAPI {
             validateNoteResize(graph, node, canvasNote, key, newSize.intValue());
         }
         snapshotAgentHistory(ctx, "set_parameter", "Set '" + key + "' of node '" + nodeId + "'", graph.getCompartmentUUIDOf(node));
-        access.set(converted);
+        // The write is wrapped in the scoped parameter-journaling suppression: the pending
+        // attributed entry above alone records the change (the pending entry's lazy close
+        // captures the full delta), and the burst coalescer must not duplicate it into a
+        // "Change parameters of node" entry that would double-undo. Other parameter
+        // listeners (the find panel) keep hearing the write. A null project (no journaling
+        // layer) sets plainly.
+        JIPipeProject project = ctx.getProject();
+        if (project != null) {
+            project.runWithoutParameterJournaling(() -> access.set(converted));
+        } else {
+            access.set(converted);
+        }
         ctx.getEventBus().publish(new ParameterChangedEvent(ctx.getProjectId(), nodeId, key, adjustedValue));
         ObjectNode parameter = renderParameterValue(access);
         if (quoteWarning != null) {
@@ -3515,8 +3526,11 @@ public final class JIPipeAutomationAPI {
      * the UI's connect convention (the source node's compartment, JIPipeDesktopGraphCanvasUI
      * connectSlot), with the fall-back covering the cross-compartment and compartment-less-source
      * cases the UI handles through its canvas editing context (the agent has no canvas to fall
-     * back to). When both endpoints are compartment-less, null: the entry is unattributed and
-     * keeps the legacy go-to path (there is no compartment context to attribute to). The
+     * back to). When both endpoints are compartment-less, null: the entry is unattributed. It
+     * is listed in the journal but NOT restorable in production: the dock's go-to refuses an
+     * unattributed entry ("the entry has no editing context") and the undo operation requires
+     * a context selector, so no caller can pass a null context to the journal's go-to anymore
+     * (the legacy unattributed go-to path is unreachable from the production surfaces). The
      * journal's member computation cross-lists the entry into both endpoints' compartments
      * regardless, so the target compartment is a member either way.
      *

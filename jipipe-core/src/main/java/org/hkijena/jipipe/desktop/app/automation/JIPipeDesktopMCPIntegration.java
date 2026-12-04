@@ -232,8 +232,10 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
      * exceed this Ask bound plus a margin, so a late bubble answer is still delivered to the
      * agent instead of dying on a broker transport timeout. The relationship is documented on
      * both constants; the broker deliberately does not depend on this desktop class in code.
+     * Public so the endpoint's afk error message (which names the bound in its text) can be
+     * pinned to this value by a test.
      */
-    private static final int ASK_TIMEOUT_SECONDS = 300;
+    public static final int ASK_TIMEOUT_SECONDS = 300;
 
     /**
      * Pure gap around the rendered minimap content.

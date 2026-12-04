@@ -29,6 +29,8 @@ import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
 
+import java.util.UUID;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -232,6 +234,53 @@ public class AutomationHistoryParityTest {
         var after = project.getHistoryJournal().getSnapshots();
         assertEquals(1, after.size(), "both agent entries were replaced by the one restore entry");
         assertEquals("Restore to 'Agent: add_node'", after.get(0).getName());
+    }
+
+    /**
+     * The agent's set_parameter writes EXACTLY ONE journal entry: the attributed "Agent:
+     * set_parameter" entry whose pending close holds the full delta. The parameter write is
+     * wrapped in the scoped parameter-journaling suppression, so the burst coalescer does not
+     * duplicate it into a "Change parameters of node" entry that would double-undo (the
+     * blind spot of the earlier parity rounds: isApplying is false during agent ops). The
+     * undo in the compartment context restores the pre-value, and a subsequent USER burst on
+     * the same node still coalesces normally (the suppression is scoped to the wrapped
+     * write).
+     */
+    @Test
+    void agentSetParameterWritesExactlyOneEntry() {
+        JIPipeNodeInfo info = findInstantiableNodeInfo();
+        assumeTrue(info != null, "no instantiable node type found in this environment");
+        JIPipeProject project = new JIPipeProject();
+        JIPipeProjectCompartment compartment = project.addCompartment("Echo");
+        UUID contextA = compartment.getProjectCompartmentUUID();
+        AutomationContext ctx = createContext(project);
+        JIPipeGraphNode node = info.newInstance();
+        node.setCustomName("Before");
+        UUID nodeUuid = project.getGraph().insertNode(node, contextA);
+
+        JIPipeAutomationAPI.setParameter(ctx, nodeUuid.toString(), "jipipe:node:name", "After");
+
+        var snapshots = project.getHistoryJournal().getSnapshots();
+        assertEquals(1, snapshots.size(), "exactly one entry for the agent parameter edit");
+        assertEquals("Agent: set_parameter", snapshots.get(0).getName(),
+                "the entry is the attributed agent entry");
+        assertTrue(snapshots.stream().noneMatch(s -> s.getName().startsWith("Change parameters of node")),
+                "the coalescer must not duplicate the agent edit");
+
+        assertTrue(project.getHistoryJournal().undo(contextA),
+                "the agent entry is undoable in the compartment context");
+        assertEquals("Before", project.getGraph().getNodeByUUID(nodeUuid).getName(),
+                "the undo restores the pre-value");
+
+        // A subsequent USER burst coalesces normally (the suppression was scoped to the
+        // wrapped agent write)
+        JIPipeGraphNode liveNode = project.getGraph().getNodeByUUID(nodeUuid);
+        liveNode.setParameter("jipipe:node:name", "Typed");
+        project.flushParameterHistory();
+        var after = project.getHistoryJournal().getSnapshots();
+        assertEquals(2, after.size(), "the user burst records exactly one more entry");
+        assertTrue(after.get(1).getName().startsWith("Change parameters of node"),
+                "the user burst is a coalesced entry");
     }
 
     /**

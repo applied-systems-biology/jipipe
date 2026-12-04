@@ -67,8 +67,12 @@ import java.util.UUID;
  * coalescer's own mutating paths (the flush body, the subscription sync) are additionally
  * guarded by its monitor as the defense for non-EDT graph-event sources.
  * <p>
- * Parameter events fired while the journal itself applies a delta ({@code isApplying()})
- * are ignored (echo suppression): the apply must not record entries of its own.
+ * Parameter events fired while the journal itself applies a delta ({@code isApplying()}) are
+ * ignored (echo suppression): the apply must not record entries of its own. The same holds
+ * for the threads inside {@link #runWithoutRecording}: the agent's {@code set_parameter}
+ * wraps its write, so its pending attributed entry alone records the change and the
+ * coalescer does not duplicate it (other parameter listeners, the find panel, keep hearing
+ * the write).
  * <p>
  * The flush is also forced before every journal interaction (undo, redo, restore, manual
  * snapshot, via the journal's flush hook) and by the save funnel, both wired by
@@ -111,6 +115,15 @@ public class JIPipeParameterJournalCoalescer {
     private final Map<JIPipeGraphNode, JsonNode> preStateJson = new LinkedHashMap<>();
     private final Map<UUID, Burst> bursts = new LinkedHashMap<>();
     private final JIPipeGraph.GraphChangedEventListener graphListener = this::onGraphChanged;
+    /**
+     * The per-thread recording suppression depth (reentrant): while it is positive on a
+     * thread, parameter events on that thread open no burst (the agent's set_parameter wraps
+     * its write, so the pending attributed entry alone records the change). The flush check
+     * reads the depth of the flushing thread; with the EDT dispatch the wrapped write and
+     * the timer flush share the EDT thread, and the wrapped write is short, so a flush
+     * attempt while suppressed is the rare defensive path.
+     */
+    private final ThreadLocal<Integer> suppressionDepth = ThreadLocal.withInitial(() -> 0);
     private boolean closed = false;
 
     /**
@@ -130,11 +143,43 @@ public class JIPipeParameterJournalCoalescer {
     }
 
     /**
+     * Runs the operation with burst recording suppressed on the calling thread (reentrant:
+     * nested calls stack). While the operation runs, parameter events on the thread open no
+     * burst and a flush attempt behaves like the during-apply path (skip, keep the burst,
+     * re-arm) - with the wrap in place the burst should never open, because the events that
+     * would open it are the suppressed ones. This is a COALESCER-ONLY suppression: other
+     * parameter listeners (the find panel) keep hearing the writes, and the journal keeps
+     * recording through its own APIs. The agent's {@code set_parameter} wraps its write, so
+     * the pending attributed entry alone records the change (no "Change parameters of node"
+     * duplicate).
+     *
+     * @param operation the operation to run without burst recording
+     */
+    public void runWithoutRecording(Runnable operation) {
+        suppressionDepth.set(suppressionDepth.get() + 1);
+        try {
+            operation.run();
+        } finally {
+            suppressionDepth.set(suppressionDepth.get() - 1);
+        }
+    }
+
+    /**
+     * True if burst recording is suppressed on the current thread (the reentrant depth) or
+     * the journal is applying a delta (echo suppression).
+     *
+     * @return if parameter events must not open bursts right now
+     */
+    private boolean isRecordingSuppressed() {
+        return suppressionDepth.get() > 0 || journal.isApplying();
+    }
+
+    /**
      * Flushes every open burst (one entry per node, in burst order). The body of the
      * journal's flush hook (undo, redo, restore, manual snapshot) and of the project's save
      * funnel. A no-op on a closed coalescer. A burst whose flush is skipped during a journal
-     * apply ({@link #flushNode}) stays open and re-arms its timer; it does not block the
-     * other bursts of this call.
+     * apply or a recording suppression ({@link #flushNode}) stays open and re-arms its
+     * timer; it does not block the other bursts of this call.
      */
     public synchronized void flushAll() {
         if (closed) {
@@ -157,10 +202,13 @@ public class JIPipeParameterJournalCoalescer {
      * after-state, and refreshing the pre-state cache are ONE atomic step, so a parameter
      * event landing mid-flush either joins the burst (before the consumption) or opens the
      * next burst pinned to exactly this flush's after-state (after the cache refresh) - it
-     * can never pin a cache that predates this flush. While the journal applies a delta, the
-     * flush is SKIPPED but the burst is KEPT and its timer re-armed: a delta validated
+     * can never pin a cache that predates this flush. While the journal applies a delta, or
+     * while burst recording is suppressed on the flushing thread ({@link #runWithoutRecording}),
+     * the flush is SKIPPED but the burst is KEPT and its timer re-armed: a delta validated
      * against the transient state of an apply could be wrong (the burst's node may be being
-     * replaced), so the burst flushes, debounced, once the apply completed.
+     * replaced), so the burst flushes, debounced, once the cause completed. With the
+     * suppression wrap in place the burst should never open, so that half is the defensive
+     * path.
      *
      * @param nodeUuid the UUID of the node
      */
@@ -178,9 +226,11 @@ public class JIPipeParameterJournalCoalescer {
             }
             // The burst is consumed: its scheduled flush must not run again
             scheduler.cancel(nodeUuid);
-            if (journal.isApplying()) {
-                // Skip during an apply, but KEEP the burst and re-arm its timer (the flush
-                // retries, debounced, after the apply completed)
+            if (isRecordingSuppressed()) {
+                // Skip during a journal apply or a recording suppression, but KEEP the burst
+                // and re-arm its timer (the flush retries, debounced, once the cause
+                // completed). With the suppression wrap in place the burst should never
+                // open, so this is the defensive path
                 bursts.put(nodeUuid, burst);
                 scheduler.schedule(nodeUuid, burst.flushRunnable, PARAMETER_BURST_DEBOUNCE_MS);
                 return;
@@ -309,9 +359,10 @@ public class JIPipeParameterJournalCoalescer {
             if (closed) {
                 return;
             }
-            if (journal.isApplying()) {
-                // Echo suppression: the journal's own applies fire the same events. Checked
-                // under the monitor so the pin decision below is atomic with it
+            if (isRecordingSuppressed()) {
+                // Echo suppression (the journal's own applies fire the same events) and
+                // recording suppression (the agent's wrapped parameter write). Checked under
+                // the monitor so the pin decision below is atomic with it
                 return;
             }
             Burst burst = bursts.get(nodeUuid);

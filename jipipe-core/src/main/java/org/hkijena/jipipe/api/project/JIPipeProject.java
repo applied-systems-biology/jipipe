@@ -72,10 +72,12 @@ import org.hkijena.jipipe.plugins.settings.project.JIPipeDataStorageProjectSetti
 import org.hkijena.jipipe.utils.*;
 import org.hkijena.jipipe.utils.json.JsonUtils;
 
+import javax.swing.SwingUtilities;
 import java.awt.*;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.Writer;
+import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
@@ -1700,9 +1702,46 @@ public class JIPipeProject implements JIPipeValidatable {
      * commit point of the save funnel (every {@code saveProject} that writes a file) and of
      * the desktop seams (parameter panel focus loss, tab switch, dialog close), so a saved
      * project or a left editing surface never leaves a burst unrecorded.
+     * <p>
+     * Invariant: every journal-writing driver is EDT-serialized. The coalescer's timer
+     * dispatches its flushes onto the EDT, undo/redo/restore and the dock run there, the
+     * agent operations are {@code requiresEdt = true}, and this method marshals itself: a
+     * call from another thread (the background re-save of a finished run) is forwarded with
+     * {@link SwingUtilities#invokeAndWait}, so it can never race the EDT's journal work or
+     * tear a node-JSON capture mid-mutation. Headless runs (no EDT interleaving) and EDT
+     * callers flush directly.
      */
     public void flushParameterHistory() {
-        parameterJournalCoalescer.flushAll();
+        if (SwingUtilities.isEventDispatchThread() || GraphicsEnvironment.isHeadless()) {
+            parameterJournalCoalescer.flushAll();
+            return;
+        }
+        try {
+            SwingUtilities.invokeAndWait(parameterJournalCoalescer::flushAll);
+        } catch (InterruptedException e) {
+            // Best effort: restore the interrupt and flush on this thread. A burst whose
+            // capture races a concurrent mutation is discarded by the journal's validation
+            Thread.currentThread().interrupt();
+            parameterJournalCoalescer.flushAll();
+        } catch (InvocationTargetException e) {
+            // The EDT flush threw; flush directly as a best effort (idempotent: bursts the
+            // EDT already consumed are no-ops) and keep the cause visible
+            e.getCause().printStackTrace(System.err);
+            parameterJournalCoalescer.flushAll();
+        }
+    }
+
+    /**
+     * Runs the operation without the parameter burst coalescer recording bursts on the
+     * calling thread (reentrant). The scoped suppression of the agent's parameter writes:
+     * the pending attributed journal entry the operation opened records the change, and the
+     * coalescer must not duplicate it into a "Change parameters of node" entry. Other
+     * parameter listeners (the find panel) keep hearing the writes.
+     *
+     * @param operation the operation to run without parameter journaling
+     */
+    public void runWithoutParameterJournaling(Runnable operation) {
+        parameterJournalCoalescer.runWithoutRecording(operation);
     }
 
     /**

@@ -26,6 +26,12 @@ import java.util.function.Function;
  * Renderer for {@link JIPipeHistoryJournalSnapshot}: the entry's date, name, and description,
  * plus the per-action delta summary lines the owner supplies. A pending entry has no delta
  * yet and renders a pending marker instead.
+ * <p>
+ * Summary convention: the rows render the entry's delta in its FORWARD (redo) direction -
+ * the direction a redo re-applies, which matches the dock's listing of undone entries. For a
+ * "Restore to ..." row the stored delta is the jump's inverse, so its forward direction is
+ * the jump BACK to the pre-restore state: the lines describe what a redo of the restore
+ * would do, not what the user just watched the restore do.
  */
 public class JIPipeDesktopHistorySnapshotListCellRenderer extends JPanel implements ListCellRenderer<JIPipeHistoryJournalSnapshot> {
 

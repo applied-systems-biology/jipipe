@@ -12,6 +12,7 @@ import org.hkijena.jipipe.api.automation.AutomationOperationRegistry;
 import org.hkijena.jipipe.api.automation.AutomationSchemaUtils;
 import org.hkijena.jipipe.api.automation.permissions.AutomationPermissionService;
 import org.hkijena.jipipe.api.automation.permissions.AutomationPermissionState;
+import org.hkijena.jipipe.desktop.app.automation.JIPipeDesktopMCPIntegration;
 import org.hkijena.jipipe.servers.mcp.MCPBrokerServer;
 import org.hkijena.jipipe.servers.mcp.MCPInstanceRegistry;
 import org.hkijena.jipipe.utils.json.JsonUtils;
@@ -133,7 +134,14 @@ public class AutomationAskEnvelopeTest {
         assertFalse(body.get("ok").asBoolean());
         assertEquals("afk", body.get("code").asText(),
                 "the timeout must surface the DISTINCT afk code, not a plain denied");
-        assertEquals("User is afk: no decision within 300 seconds", body.get("error").asText());
+        // The afk text names the desktop ask bound: pinned to
+        // JIPipeDesktopMCPIntegration.ASK_TIMEOUT_SECONDS so the hardcoded prose and the
+        // constant cannot drift apart silently
+        String afkError = body.get("error").asText();
+        assertTrue(afkError.contains(String.valueOf(JIPipeDesktopMCPIntegration.ASK_TIMEOUT_SECONDS)),
+                "the afk message must name the desktop ask bound ("
+                        + JIPipeDesktopMCPIntegration.ASK_TIMEOUT_SECONDS + " s), got: " + afkError);
+        assertTrue(afkError.startsWith("User is afk:"), "the afk message shape, got: " + afkError);
         // Distinct from denied in the call log too.
         assertEquals(1, listener.calls.size());
         assertEquals("afk", listener.calls.get(0).outcome());
