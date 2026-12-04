@@ -54,6 +54,8 @@ Progress (2026-12-04, branch `1348-release-policy-artifacts`): task 2.5 implemen
 
 ## Phase 3 - Deterministic core (read-only, no credentials)
 
+Progress (2026-12-04, branch `1348-release-controller`, all seven tasks implemented with TDD): the `release/` Python module provides the GitLab API client (injectable transport, pagination, bounded retries, fail-closed), the first-parent unit enumerator (direct/merge-delta/octopus classification, baseline on-path verification, injectable MR provenance), the attribution resolver (trailers via real `git interpret-trailers`, MR milestone reconciliation, `Release-Class` validation), milestone coupling (union-find, strict fenced YAML block, cycle detection, prerequisite closure), `release status` and `release plan` (ledger replay with double-accounting refusal, revert pairing with attribution inheritance, immutable sha256-digested plans, blocked-plan reasons, CLI `python3 -m release` with exit codes 0/1/2 and `JIPIPE_RELEASE_*` env wiring), and local preparation (disposable worktree, ordered `cherry-pick -x [-m 1]`, conflict/empty abort with unit diagnostics, ledger committed last, zero remote writes). The section 12 scenario suite runs against synthetic repos with a bare remote and proved no remote mutation. Rulings: Python 3 stdlib + PyYAML + pytest (all verified locally); standalone `python:3.12-slim` CI job for the suite (the ci-base image has no Python; adding it there stays a Phase 5 decision for `validate_promotion`); mixed master-only units carrying milestones block instead of being silently excluded.
+
 New module `release/` in this repo (Python CLI + git subprocess + minimal REST client, per the brief's default):
 
 | # | Task | Notes |
