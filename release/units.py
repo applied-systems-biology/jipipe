@@ -9,8 +9,11 @@ injectable provider (the GitLab commits/:sha/merge_requests lookup in
 production); git itself is always real.
 """
 
+import re
 import subprocess
 from dataclasses import dataclass, field
+
+_REVERT_PATTERN = re.compile(r"This reverts commit ([0-9a-f]{7,40})", re.IGNORECASE)
 
 
 class ReleaseError(Exception):
@@ -36,6 +39,7 @@ class IntegrationUnit:
     subject: str
     order: int
     mainline_parent: str = None
+    revert_of: str = None
     mr_iids: list = field(default_factory=list)
     mr_target_master: bool = False
     flags: list = field(default_factory=list)
@@ -85,11 +89,22 @@ class UnitEnumerator:
             previous = sha
         return units
 
+    def _revert_target(self, message):
+        """Resolve the 'This reverts commit <sha>' reference to a full sha."""
+        match = _REVERT_PATTERN.search(message)
+        if not match:
+            return None
+        reference = match.group(1)
+        if len(reference) == 40:
+            return reference
+        return _git(self.repo, "rev-parse", f"{reference}^{{commit}}")
+
     def _classify(self, sha, order, previous, baseline):
         parents_output = _git(self.repo, "rev-list", "--parents", "-n", "1", sha)
         parts = parents_output.split()
         sha, parents = parts[0], parts[1:]
-        subject = _git(self.repo, "show", "-s", "--format=%s", sha)
+        message = _git(self.repo, "show", "-s", "--format=%B", sha)
+        subject = message.splitlines()[0] if message.splitlines() else ""
         if len(parents) == 1:
             kind = "direct"
         elif len(parents) == 2:
@@ -103,6 +118,7 @@ class UnitEnumerator:
             subject=subject,
             order=order,
             mainline_parent=parents[0] if parents else None,
+            revert_of=self._revert_target(message),
         )
         if kind == "octopus":
             unit.flags.append("octopus")

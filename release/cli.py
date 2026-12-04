@@ -1,0 +1,144 @@
+"""Command line interface for the release controller (plan task 3.5).
+
+    python3 -m release status --baseline SHA [--head REF]
+    python3 -m release plan --baseline SHA --milestones 42,45 [--fix-issues 429]
+                            [--output plan.json]
+
+Read-only by construction: neither command writes anything remote; the
+only file the controller creates is the plan JSON passed via --output.
+Exit codes: 0 success, 1 blocked plan, 2 controller error.
+
+GitLab wiring (production): the client, MR provenance, milestone
+descriptions and the readiness lookup are built from the environment -
+JIPIPE_RELEASE_GITLAB_URL (default https://asb-git.hki-jena.de),
+JIPIPE_RELEASE_GITLAB_TOKEN, JIPIPE_RELEASE_PROJECT_ID (default 131).
+"""
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+from release.gitlab import GitLabClient, gitlab_mr_provider, gitlab_milestone_descriptions, gitlab_readiness
+from release.planner import ReleasePlanner
+from release.units import ReleaseError
+
+DEFAULT_GITLAB_URL = "https://asb-git.hki-jena.de"
+DEFAULT_PROJECT_ID = "131"
+DEFAULT_MAINLINE = "master"
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog="release", description="JIPipe release controller")
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--repo", default=".", help="path to the JIPipe repository checkout")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    status = subparsers.add_parser("status", help="report integration units and their state", parents=[common])
+    status.add_argument("--baseline", required=True)
+    status.add_argument("--head", default=DEFAULT_MAINLINE)
+
+    plan = subparsers.add_parser("plan", help="construct an immutable promotion plan", parents=[common])
+    plan.add_argument("--baseline", required=True)
+    plan.add_argument("--head", default=DEFAULT_MAINLINE)
+    plan.add_argument("--milestones", required=True, help="comma separated milestone ids")
+    plan.add_argument("--fix-issues", default="", help="comma separated issue iids of selected independent fixes")
+    plan.add_argument("--stable-base", default=None)
+    plan.add_argument("--ledger-dir", default=None)
+    plan.add_argument("--output", default=None, help="write the plan JSON to this path")
+
+    return parser
+
+
+def _print_status(report):
+    print(f"baseline: {report.baseline}")
+    print(f"head:     {report.head}")
+    print(f"units:    {len(report.units)}")
+    for unit in report.units:
+        attribution = report.attributions[unit.sha]
+        markers = []
+        if unit.sha in report.excluded:
+            markers.append(f"excluded ({report.excluded[unit.sha]})")
+        if unit.sha in report.blocked:
+            markers.append(f"blocked ({', '.join(report.blocked[unit.sha])})")
+        milestone_text = (
+            ",".join(str(m) for m in attribution.milestone_ids) or "-"
+        )
+        suffix = f"  [{'; '.join(markers)}]" if markers else ""
+        print(
+            f"  #{unit.order} {unit.sha[:12]} {unit.kind:<12} "
+            f"mr={unit.mr_iids or '-'} m={milestone_text}{suffix} | {unit.subject}"
+        )
+
+
+def _print_plan(plan):
+    state = "BLOCKED" if plan.blocked else "READY"
+    print(f"plan: {state}")
+    print(f"include milestones: {plan.include_milestones}")
+    print(f"units: {len(plan.units)}")
+    for reason in plan.reasons:
+        print(f"  reason: {reason}")
+    for sha, why in sorted(plan.excluded.items()):
+        print(f"  excluded {sha[:12]}: {why}")
+    print(f"digest: {plan.digest()}")
+
+
+def _default_planner_factory(args, repo):
+    token = os.environ.get("JIPIPE_RELEASE_GITLAB_TOKEN")
+    url = os.environ.get("JIPIPE_RELEASE_GITLAB_URL", DEFAULT_GITLAB_URL)
+    project_id = os.environ.get("JIPIPE_RELEASE_PROJECT_ID", DEFAULT_PROJECT_ID)
+    ledger_dir = Path(args.ledger_dir) if getattr(args, "ledger_dir", None) else Path(repo) / ".releases" / "promotions"
+    if not token:
+        if args.command == "plan":
+            raise ReleaseError(
+                "JIPIPE_RELEASE_GITLAB_TOKEN is not set; plan requires MR provenance, "
+                "milestone descriptions and readiness evidence"
+            )
+        print(
+            "warning: JIPIPE_RELEASE_GITLAB_TOKEN not set; MR provenance is unavailable",
+            file=sys.stderr,
+        )
+        return ReleasePlanner(repo, ledger_dir=ledger_dir)
+    client = GitLabClient(base_url=url, project_id=project_id, token=token)
+    return ReleasePlanner(
+        repo,
+        mr_provider=gitlab_mr_provider(client),
+        milestone_descriptions=gitlab_milestone_descriptions(client),
+        readiness=gitlab_readiness(client),
+        ledger_dir=ledger_dir,
+    )
+
+
+def main(argv=None, planner_factory=None):
+    args = build_parser().parse_args(argv)
+    repo = Path(args.repo).resolve()
+    try:
+        planner = (planner_factory or _default_planner_factory)(args, repo)
+        if args.command == "status":
+            report = planner.status(args.baseline, args.head)
+            _print_status(report)
+            return 0
+        milestones = sorted({int(value) for value in args.milestones.split(",") if value.strip()})
+        fix_issues = [int(value) for value in args.fix_issues.split(",") if value.strip()]
+        ledger_dir = Path(args.ledger_dir) if args.ledger_dir else None
+        if ledger_dir is not None:
+            planner.ledger_dir = ledger_dir
+        plan = planner.plan(
+            milestones,
+            args.baseline,
+            args.head,
+            stable_base=args.stable_base,
+            fix_issues=fix_issues,
+        )
+        _print_plan(plan)
+        if args.output:
+            Path(args.output).write_text(plan.to_json())
+        return 1 if plan.blocked else 0
+    except ReleaseError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

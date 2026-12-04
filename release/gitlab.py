@@ -156,3 +156,48 @@ class GitLabClient:
             if next_page is None or next_page <= page:
                 return
             page = next_page
+
+
+def gitlab_mr_provider(client):
+    """MR provenance for a commit SHA via commits/:sha/merge_requests.
+
+    Adapts GitLab's target_branch field to the target_ref name the
+    enumerator and resolver expect, and passes milestone/description
+    through unchanged.
+    """
+    def provider(sha):
+        merge_requests = client.get(f"repository/commits/{sha}/merge_requests") or []
+        adapted = []
+        for mr in merge_requests:
+            entry = dict(mr)
+            entry["target_ref"] = mr.get("target_branch")
+            adapted.append(entry)
+        return adapted
+
+    return provider
+
+
+def gitlab_milestone_descriptions(client):
+    """All active project milestones as {id: description}."""
+    descriptions = {}
+    for milestone in client.paged("milestones", {"state": "active"}):
+        descriptions[int(milestone["id"])] = milestone.get("description") or ""
+    return descriptions
+
+
+def gitlab_readiness(client):
+    """Readiness = an open issue labeled release::ready in that milestone."""
+    def readiness(milestone_id):
+        milestone = client.get(f"milestones/{milestone_id}")
+        title = milestone["title"]
+        issues = list(
+            client.paged(
+                "issues",
+                {"milestone": title, "labels": "release::ready", "state": "opened"},
+            )
+        )
+        if issues:
+            return True, f"acceptance issue #{issues[0]['iid']} is labeled release::ready"
+        return False, f"no open issue labeled release::ready in milestone '{title}'"
+
+    return readiness
