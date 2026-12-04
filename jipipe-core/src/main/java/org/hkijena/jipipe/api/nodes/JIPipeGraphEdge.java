@@ -14,6 +14,7 @@
 package org.hkijena.jipipe.api.nodes;
 
 import com.fasterxml.jackson.annotation.JsonGetter;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import org.hkijena.jipipe.api.compat.JIPipeProjectUpgradable;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReport;
@@ -54,6 +55,37 @@ public class JIPipeGraphEdge extends DefaultEdge implements JIPipeProjectUpgrada
      */
     public boolean isUserCanDisconnect() {
         return userCanDisconnect;
+    }
+
+    /**
+     * Serialization view of {@link #isUserCanDisconnect()} inside the edge document's
+     * {@code metadata} object (the same object that carries {@code ui-shape}, {@code
+     * uuid}, and {@code control-points}): {@code null} when the flag is {@code true},
+     * so the {@code user-can-disconnect} property is written ONLY when false
+     * (omit-when-default convention). {@link com.fasterxml.jackson.annotation.JsonInclude.Include#NON_NULL}
+     * suppresses the null property; the plain-boolean getter cannot express the
+     * omission itself (its primitive default is {@code false}, while the omission
+     * threshold here is {@code true}, the deserialization default of the reconnect).
+     * Existing containers (all edges default) therefore serialize byte-identically.
+     * An older JIPipe reading the property ignores it ({@code JsonUtils} disables
+     * {@code FAIL_ON_UNKNOWN_PROPERTIES}).
+     */
+    @JsonGetter("user-can-disconnect")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public Boolean serializedUserCanDisconnect() {
+        return userCanDisconnect ? null : Boolean.FALSE;
+    }
+
+    /**
+     * Deserializes the {@code user-can-disconnect} property of the edge's {@code
+     * metadata} object. {@link JIPipeGraph#edgesFromJson} additionally reads the
+     * property for the initial reconnection (the reconnect happens before the
+     * metadata is applied to the edge); this setter makes a bare metadata
+     * application (e.g. {@code readerForUpdating}) carry the flag as well.
+     */
+    @JsonSetter("user-can-disconnect")
+    public void setUserCanDisconnectFromDocument(boolean userCanDisconnect) {
+        this.userCanDisconnect = userCanDisconnect;
     }
 
     @JsonGetter("ui-shape")

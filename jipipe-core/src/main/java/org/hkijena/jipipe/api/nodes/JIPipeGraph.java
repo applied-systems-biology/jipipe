@@ -1137,7 +1137,11 @@ public class JIPipeGraph implements JIPipeValidatable, JIPipeFunctionallyCompara
 //                continue;
 //            }
             if (!graph.containsEdge(source, target))
-                connect(source, target);
+                // The stored user-can-disconnect flag (absent = true, the default):
+                // reconnect with the flag the document carries, so a false flag
+                // survives the reload (the flag is serialized inside the metadata
+                // object only when false; see JIPipeGraphEdge)
+                connect(source, target, edgeNode.path("metadata").path("user-can-disconnect").asBoolean(true));
             JsonNode metadataNode = edgeNode.path("metadata");
             if (!metadataNode.isMissingNode()) {
                 JIPipeGraphEdge edgeInstance = graph.getEdge(source, target);

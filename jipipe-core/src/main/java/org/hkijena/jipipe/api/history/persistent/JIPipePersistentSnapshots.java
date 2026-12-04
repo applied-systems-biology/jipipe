@@ -74,12 +74,14 @@ import java.util.UUID;
  * pinned to the form of the reloaded document, which is what snapshot-vs-live comparisons
  * after a save/load cycle see):
  * <ul>
- * <li><b>Edge records:</b> the {@code user-can-disconnect} value is pinned to
- * {@code true}, the value a reloaded project has: the flag is not part of JIPipe's project
- * serialization ({@code JIPipeGraphEdge} writes only {@code ui-shape}, {@code uuid}, and
- * {@code control-points}; the graph serializer writes only endpoints, slots, and
- * metadata), and {@code JIPipeGraph.edgesFromJson} reconnects every edge with the default
- * {@code connect(slot, slot)} = userCanDisconnect true.</li>
+ * <li><b>Edge records:</b> the {@code user-can-disconnect} value is derived from the
+ * edge document's {@code metadata} (absent = {@code true}, the deserialization default
+ * of the reconnect): {@code JIPipeGraphEdge} serializes the flag inside the {@code
+ * metadata} object ONLY when false (omit-when-default convention; the other members
+ * are {@code ui-shape}, {@code uuid}, and {@code control-points}), and {@code
+ * JIPipeGraph.edgesFromJson} reconnects the edge with the stored flag, so the derived
+ * value is the value a reloaded project has - the same value the engine's live capture
+ * reads off the edge ({@code canUserDisconnect}).</li>
  * <li><b>Compartment-output visibility:</b> the {@code jipipe:visible-compartments} stamp
  * of the engine's comparison form ({@code JIPipeGraphDiffer}, the same convention the
  * coalescer's capture uses) is derived for the auto-created compartment-output nodes and
@@ -274,9 +276,11 @@ public final class JIPipePersistentSnapshots {
                 String key = edge.path("source-node").asText() + "|" + edge.path("source-slot").asText()
                         + "->" + edge.path("target-node").asText() + "|" + edge.path("target-slot").asText();
                 ObjectNode record = JsonUtils.getObjectMapper().createObjectNode();
-                // The engine capture's record shape; the value is the reloaded-document
-                // default (see the class Javadoc's normalization notes)
-                record.put("user-can-disconnect", true);
+                // The engine capture's record shape; the value is derived from the
+                // edge document's metadata (absent = true, the deserialization
+                // default of the reconnect; see the class Javadoc's normalization
+                // notes)
+                record.put("user-can-disconnect", edge.path("metadata").path("user-can-disconnect").asBoolean(true));
                 // Defensive, unreachable for writer output: a serialized edge always
                 // carries a metadata field (null when empty)
                 record.set("metadata", edge.has("metadata") ? edge.get("metadata") : NullNode.getInstance());

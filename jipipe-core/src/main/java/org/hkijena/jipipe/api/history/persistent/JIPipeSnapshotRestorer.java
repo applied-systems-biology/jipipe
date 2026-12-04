@@ -572,8 +572,9 @@ public class JIPipeSnapshotRestorer {
     /**
      * Builds one edge of the reassembled graph document from the snapshot's edge
      * record: the endpoints and slots parsed from the engine edge key, the record's
-     * {@code metadata} (the {@code user-can-disconnect} flag is not part of the
-     * project serialization - the reloaded project reconnects with the default).
+     * {@code metadata} verbatim (the {@code user-can-disconnect} flag travels INSIDE
+     * the metadata object, serialized only when false; the reloaded project
+     * reconnects with the stored flag).
      */
     private static ObjectNode edgeDocumentOf(JIPipeSnapshotContent content, String edgeKey, String objectHash) {
         int arrow = edgeKey.indexOf("->");

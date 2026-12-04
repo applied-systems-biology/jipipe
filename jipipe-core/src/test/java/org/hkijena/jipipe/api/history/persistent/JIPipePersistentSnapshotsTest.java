@@ -111,10 +111,10 @@ public class JIPipePersistentSnapshotsTest {
      * is the node's {@code jipipe:node:name} parameter: the renamed node with a set
      * parameter.
      * <p>
-     * Edges are connected with the API default ({@code connect(slot, slot)}), so the live
-     * {@code user-can-disconnect} flag is true, which is also the value a reloaded project
-     * has (the flag is not part of the project serialization; the materializer pins the
-     * reload default).
+     * Edges are connected with the API default ({@code connect(slot, slot)}), so the
+     * {@code user-can-disconnect} flag is true: the omit-when-default convention of
+     * the serialization writes no flag into the edge's metadata, and the sliced edge
+     * record derives {@code true} (absent = the deserialization default).
      */
     private static final class Fixture {
         JIPipeProject project;
@@ -467,5 +467,188 @@ public class JIPipePersistentSnapshotsTest {
         JIPipeProjectDelta delta = JIPipeGraphDiffer.diff(JIPipeProjectState.capture(reloaded), live);
         assertTrue(delta.isEmpty(), "the reloaded project diffs empty against the live capture, both graphs: "
                 + delta.toJson());
+    }
+
+    /**
+     * The fixture for the false-flag tests: one compartment, two connectable nodes
+     * of the same capability-picked type in it, connected with {@code connect(slot,
+     * slot, false)}, so the live edge cannot be disconnected by users. (The nodes
+     * need a compartment: the project reader treats an empty compartment string as
+     * a legacy compartment id and removes the node as a ghost.)
+     */
+    private static final class FalseFlagFixture {
+        JIPipeProject project;
+        JIPipeGraphNode source;
+        JIPipeGraphNode target;
+        JIPipeDataSlot sourceSlot;
+        JIPipeDataSlot targetSlot;
+    }
+
+    private static FalseFlagFixture falseFlagFixture() {
+        List<JIPipeNodeInfo> infos = findConnectableNodeInfos();
+        assumeTrue(!infos.isEmpty(), "no node type with input and output slots found in this environment");
+        FalseFlagFixture f = new FalseFlagFixture();
+        f.project = new JIPipeProject();
+        UUID context = f.project.addCompartment("A").getProjectCompartmentUUID();
+        f.source = infos.get(0).newInstance();
+        f.project.getGraph().insertNode(f.source, context);
+        f.target = infos.get(0).newInstance();
+        f.project.getGraph().insertNode(f.target, context);
+        boolean connected = false;
+        outer:
+        for (JIPipeOutputDataSlot out : f.source.getOutputSlots()) {
+            for (JIPipeInputDataSlot in : f.target.getInputSlots()) {
+                if (f.project.getGraph().canConnectFast(out, in, true)) {
+                    f.project.getGraph().connect(out, in, false);
+                    f.sourceSlot = out;
+                    f.targetSlot = in;
+                    connected = true;
+                    break outer;
+                }
+            }
+        }
+        assumeTrue(connected, "no compatible slot pair for the candidate node type");
+        return f;
+    }
+
+    /**
+     * The engine edge key of a graph's slot edge (the source/target slots must be
+     * edges of the given graph).
+     */
+    private static String slotEdgeKey(JIPipeGraph graph, JIPipeDataSlot source, JIPipeDataSlot target) {
+        return JIPipeGraphState.edgeKey(graph.getUUIDOf(source.getNode()), source.getName(),
+                graph.getUUIDOf(target.getNode()), target.getName());
+    }
+
+    /**
+     * The container-bytes pin for existing projects: an all-default edge (flag true)
+     * serializes exactly the legacy metadata shape (ui-shape, uuid, control-points)
+     * with NO user-can-disconnect property (the omit-when-default convention), so the
+     * graph part bytes of every existing container are unchanged by the flag's
+     * serialization.
+     */
+    @Test
+    void defaultEdgesKeepTheLegacyMetadataShape() throws IOException {
+        Fixture f = fixture();
+        JIPipeSnapshotContent content = JIPipePersistentSnapshots.materialize(f.project);
+        List<String> prefixes = List.of("graph", "compartment-graph");
+        for (String prefix : prefixes) {
+            JIPipeGraph graph = prefix.equals("graph") ? f.project.getGraph() : f.project.getCompartmentGraph();
+            for (Map.Entry<JIPipeDataSlot, JIPipeDataSlot> edge : graph.getSlotEdges()) {
+                String path = prefix + "/edges/" + slotEdgeKey(graph, edge.getKey(), edge.getValue());
+                JsonNode record = objectOf(content, path);
+                assertTrue(record.get("user-can-disconnect").asBoolean(),
+                        path + ": the default edge records the deserialization default true");
+                JsonNode metadata = record.get("metadata");
+                assertFalse(metadata.has("user-can-disconnect"),
+                        path + ": omit-when-default - no flag is written for a default edge "
+                                + "(existing containers keep byte-identical round trips)");
+                Set<String> fieldNames = new TreeSet<>();
+                metadata.fieldNames().forEachRemaining(fieldNames::add);
+                assertEquals(new TreeSet<>(List.of("ui-shape", "uuid", "control-points")), fieldNames,
+                        path + ": the metadata keeps the legacy shape");
+            }
+        }
+    }
+
+    /**
+     * A false-flag edge round-trips: the snapshot record carries the flag (the
+     * serialized metadata carries it too, written only when false), the record equals
+     * the engine capture of the live edge, the reload path reconnects the edge with
+     * the false flag, and the reloaded project diffs EMPTY against the live capture.
+     */
+    @Test
+    void falseFlagEdgeMatchesCaptureAndRoundTrips() throws IOException {
+        FalseFlagFixture f = falseFlagFixture();
+        JIPipeGraph graph = f.project.getGraph();
+        String key = slotEdgeKey(graph, f.sourceSlot, f.targetSlot);
+        assertFalse(graph.canUserDisconnect(f.sourceSlot, f.targetSlot), "fixture: the live edge is connected with false");
+
+        JIPipeSnapshotContent content = JIPipePersistentSnapshots.materialize(f.project);
+        JsonNode record = objectOf(content, "graph/edges/" + key);
+        assertFalse(record.get("user-can-disconnect").asBoolean(), "the snapshot record carries the false flag");
+        assertTrue(record.get("metadata").has("user-can-disconnect"),
+                "the serialized metadata carries the flag (written only when false)");
+        assertFalse(record.get("metadata").get("user-can-disconnect").asBoolean());
+
+        JIPipeProjectState live = JIPipeProjectState.capture(f.project);
+        assertEquals(live.getGraph().getEdgeStates().get(key), record,
+                "the sliced edge record equals the captured edge state of the false-flag edge");
+
+        Map<String, JsonNode> parts = reassembleParts(content);
+        JsonNode monolith = JIPipeProjectParts.assembleParts(parts, JIPipe.getJIPipeVersion());
+        JIPipeProject reloaded = new JIPipeProject();
+        reloaded.fromJson(monolith, JIPipeValidationReportContext.UNSPECIFIED,
+                new JIPipeValidationReport(), new JIPipeNotificationInbox(), JIPipeProgressInfo.SILENT);
+
+        JIPipeGraphNode reloadedSource = reloaded.getGraph().getNodeByUUID(graph.getUUIDOf(f.source));
+        JIPipeGraphNode reloadedTarget = reloaded.getGraph().getNodeByUUID(graph.getUUIDOf(f.target));
+        assertNotNull(reloadedSource);
+        assertNotNull(reloadedTarget);
+        assertFalse(reloaded.getGraph().canUserDisconnect(
+                        reloadedSource.getOutputSlotMap().get(f.sourceSlot.getName()),
+                        reloadedTarget.getInputSlotMap().get(f.targetSlot.getName())),
+                "the reloaded edge keeps the false flag");
+
+        JIPipeProjectDelta delta = JIPipeGraphDiffer.diff(JIPipeProjectState.capture(reloaded), live);
+        assertTrue(delta.isEmpty(), "the reloaded project diffs empty against the live capture: " + delta.toJson());
+    }
+
+    /**
+     * {@code edgesFromJson} honors the stored flag at the reconnect: an explicit
+     * false reconnects false, an explicit true and an ABSENT flag reconnect true.
+     * The graph document is the exact graph part document of a live false-flag
+     * project, with the edge's metadata flag rewritten per case.
+     */
+    @Test
+    void edgesFromJsonHonorsTheStoredFlag() throws IOException {
+        FalseFlagFixture f = falseFlagFixture();
+        JIPipeGraph graph = f.project.getGraph();
+        String sourceSlotName = f.sourceSlot.getName();
+        String targetSlotName = f.targetSlot.getName();
+        UUID sourceUuid = graph.getUUIDOf(f.source);
+        UUID targetUuid = graph.getUUIDOf(f.target);
+
+        ObjectNode graphDocument = (ObjectNode) JIPipeProjectParts.sliceParts(f.project).get("graph");
+        ObjectNode metadata = null;
+        for (JsonNode edge : graphDocument.get("edges")) {
+            if (edge.get("source-node").asText().equals(sourceUuid.toString())
+                    && edge.get("target-node").asText().equals(targetUuid.toString())
+                    && edge.get("source-slot").asText().equals(sourceSlotName)) {
+                metadata = (ObjectNode) edge.get("metadata");
+                break;
+            }
+        }
+        assertNotNull(metadata, "the edge document carries a metadata object");
+        assertFalse(metadata.path("user-can-disconnect").asBoolean(true), "fixture: the writer omitted nothing, the flag is false");
+
+        // Explicit false
+        JIPipeGraph reloaded = new JIPipeGraph();
+        reloaded.fromJson(graphDocument.deepCopy(), JIPipeValidationReportContext.UNSPECIFIED,
+                new JIPipeValidationReport(), new JIPipeNotificationInbox());
+        assertFalse(reloaded.canUserDisconnect(
+                        reloaded.getNodeByUUID(sourceUuid).getOutputSlotMap().get(sourceSlotName),
+                        reloaded.getNodeByUUID(targetUuid).getInputSlotMap().get(targetSlotName)),
+                "an explicit false reconnects false");
+
+        // Explicit true
+        metadata.put("user-can-disconnect", true);
+        reloaded = new JIPipeGraph();
+        reloaded.fromJson(graphDocument.deepCopy(), JIPipeValidationReportContext.UNSPECIFIED,
+                new JIPipeValidationReport(), new JIPipeNotificationInbox());
+        assertTrue(reloaded.canUserDisconnect(
+                        reloaded.getNodeByUUID(sourceUuid).getOutputSlotMap().get(sourceSlotName),
+                        reloaded.getNodeByUUID(targetUuid).getInputSlotMap().get(targetSlotName)),
+                "an explicit true reconnects true");
+
+        // Absent (the pre-#1435 container shape)
+        metadata.remove("user-can-disconnect");
+        reloaded = new JIPipeGraph();
+        reloaded.fromJson(graphDocument.deepCopy(), JIPipeValidationReportContext.UNSPECIFIED,
+                new JIPipeValidationReport(), new JIPipeNotificationInbox());
+        assertTrue(reloaded.canUserDisconnect(
+                        reloaded.getNodeByUUID(sourceUuid).getOutputSlotMap().get(sourceSlotName),
+                        reloaded.getNodeByUUID(targetUuid).getInputSlotMap().get(targetSlotName)),
+                "an absent flag reconnects true (the default)");
     }
 }
