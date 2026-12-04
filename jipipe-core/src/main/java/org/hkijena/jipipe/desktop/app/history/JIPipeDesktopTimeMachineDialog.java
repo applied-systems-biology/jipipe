@@ -119,7 +119,9 @@ public class JIPipeDesktopTimeMachineDialog extends JDialog {
      * The maximum number of aspect phrases rendered in one changed row; a longer
      * list ends with "and N more" and travels in full with the row tooltip.
      */
-    private static final int MAX_ASPECTS_IN_LABEL = 4;    private final JIPipeDesktopProjectWorkbench workbench;
+    private static final int MAX_ASPECTS_IN_LABEL = 4;
+
+    private final JIPipeDesktopProjectWorkbench workbench;
     private final JIPipeProject project;
     private final JIPipeSnapshotRestorer restorer;
     private final JIPipePersistentHistoryEntry entry;
@@ -173,6 +175,7 @@ public class JIPipeDesktopTimeMachineDialog extends JDialog {
 
         // Left: the selectable tree of the differences
         treeModel = new DefaultTreeModel(buildTreeModel());
+        checkAllRows();
         diffTree = new JTree(treeModel);
         diffTree.setRootVisible(false);
         diffTree.setShowsRootHandles(true);
@@ -680,6 +683,25 @@ public class JIPipeDesktopTimeMachineDialog extends JDialog {
     }
 
     /**
+     * Seeds the selection with every difference row: the dialog opens with
+     * EVERYTHING selected (the binding default of plan Task 6 and spec section 8),
+     * so the preview shows the full delta and "Restore selection" restores all of
+     * it until the user unchecks rows.
+     */
+    private void checkAllRows() {
+        checkAllRows(diffTreeModelRoot());
+    }
+
+    private void checkAllRows(DefaultMutableTreeNode node) {
+        if (node.getUserObject() instanceof ChangeRow changeRow) {
+            checkedRows.add(changeRow);
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            checkAllRows((DefaultMutableTreeNode) node.getChildAt(i));
+        }
+    }
+
+    /**
      * The selection from the checked rows: node UUIDs and edge keys per graph.
      * The document rows are informational and contribute nothing (the delta
      * envelope has no document section).
@@ -736,7 +758,12 @@ public class JIPipeDesktopTimeMachineDialog extends JDialog {
                 previewContent.add(mutedLabel(e.getMessage()));
             }
         }
-        restoreSelectionButton.setEnabled(!checkedRows.isEmpty());
+        // With an empty delta there is nothing to apply: both restore buttons stay
+        // disabled (a jump would only reset the session, mark the project modified,
+        // and queue a redundant pre-restore snapshot)
+        boolean restorable = !fullDelta.isEmpty();
+        restoreSelectionButton.setEnabled(restorable && !checkedRows.isEmpty());
+        restoreAllButton.setEnabled(restorable);
         previewContent.revalidate();
         previewContent.repaint();
     }
@@ -820,6 +847,11 @@ public class JIPipeDesktopTimeMachineDialog extends JDialog {
     /**
      * The restore into the live project, fail-closed in this order:
      * <ol>
+     * <li>the parameter journal flushes (the commit point "immediately before any
+     * restore": an open burst can survive the whole dialog lifetime when an agent
+     * edits while the modal is shown, and both the deltas and the pre-restore
+     * capture must see the state as it is now; a declined confirm after a flush is
+     * the established, harmless precedent of the dock's restore)</li>
      * <li>the delta is built (a selection that cannot be made sound refuses
      * here, before anything is touched)</li>
      * <li>the dangling-edge warning when the selection leaves snapshot edges
@@ -832,8 +864,17 @@ public class JIPipeDesktopTimeMachineDialog extends JDialog {
      * <li>the document jump applies the delta and resets the session</li>
      * </ol>
      * Any refusal leaves the project untouched and is shown as an error.
+     * <p>
+     * Accepted risk (documented): a jump that fails at its own fresh-capture
+     * re-validation, or during the apply, runs AFTER the queue and the dirty mark
+     * in step 5, so the queued pre-restore snapshot and the modified flag stay
+     * behind. The refusal is nearly unreachable (the modal dialog blocks user
+     * edits, and every delta here was pre-validated at build time), the queued
+     * snapshot is harmless (the next successful save persists it, the Task 3
+     * self-healing), and no un-queue API exists to roll the step back.
      */
     private void executeRestore(Supplier<JIPipeProjectDelta> deltaSupplier, JIPipeSnapshotRestorer.Selection selection) {
+        project.flushParameterHistory();
         JIPipeProjectDelta delta;
         try {
             delta = deltaSupplier.get();

@@ -50,11 +50,14 @@ import java.util.Optional;
  * the top and marked as queued.
  * <p>
  * The panel refreshes when it is shown (tab activation), when the project is saved (a
- * save appends a timeline entry through the writer), and after its own actions. All
- * store mutations run on the EDT (the store is not synchronized, like the session
- * journal).
+ * save appends a timeline entry through the writer), and after its own actions. The
+ * panel's own store mutations (manual snapshot, clear, the pre-restore queue of the
+ * time machine) run on the EDT (the store is not synchronized); the one exception is
+ * the save-time append, which runs on the save queue inside the writer's
+ * {@code synchronized (workspace)} block (Task 3's design: the append is part of the
+ * atomic container write).
  */
-public class JIPipeDesktopDocumentHistoryPanel extends JPanel {
+public class JIPipeDesktopDocumentHistoryPanel extends JPanel implements JIPipeDesktopProjectWorkbench.ProjectSavedEventListener {
 
     private static final String MANUAL_SNAPSHOT_LABEL = "Manual snapshot";
 
@@ -105,17 +108,28 @@ public class JIPipeDesktopDocumentHistoryPanel extends JPanel {
 
         // Refresh on every show (the tab content is shown when its tab is selected,
         // also on re-selecting an already-open tab) and whenever the project is
-        // saved (a save appends a timeline entry through the writer)
+        // saved (a save appends a timeline entry through the writer). The saved
+        // subscription is STRONG: this panel and the emitter share the workbench's
+        // lifetime (a weak subscriber would be silently dropped at the first GC).
         addComponentListener(new ComponentAdapter() {
             @Override
             public void componentShown(ComponentEvent e) {
                 refresh();
             }
         });
-        workbench.getProjectSavedEventEmitter().subscribeWeak(event -> refresh());
+        workbench.getProjectSavedEventEmitter().subscribe(this);
 
         add(toolBar, BorderLayout.NORTH);
         add(centerPanel, BorderLayout.CENTER);
+        refresh();
+    }
+
+    /**
+     * The project was saved: the writer appended the save's own timeline entry (and
+     * any queued pre-restore snapshot), so the list is stale.
+     */
+    @Override
+    public void onProjectSaved(JIPipeDesktopProjectWorkbench.ProjectSavedEvent event) {
         refresh();
     }
 
