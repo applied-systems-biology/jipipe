@@ -351,7 +351,7 @@ done
 
 cp -rv ./dependencies/* ./package/jars/
 for component in jipipe-ro-crate-java-2.1.0; do
-	local_jar="../../contrib/$component/target/$component-$MAVEN_VERSION.jar"
+	local_jar="../../contrib/$component/target/$component.jar"
 	if [ ! -f "$local_jar" ]; then echo "ERROR: missing build artifact $local_jar" >&2; exit 1; fi
 	cp -v "$local_jar" "./package/jars/$component.jar"
 done

@@ -65,9 +65,10 @@ def write_generator(f, no_dependencies=False):
         wl("cp -rv ./dependencies/* ./package/jars/")
     # wl("cp -rv $OPENCV_DIR/*.jar ./package/dependencies")
 
-    # Copy contrib dependencoes
+    # Copy contrib dependencoes (these modules carry their own versions,
+    # e.g. jipipe-ro-crate-java-2.1.0, so the artifact is $component.jar)
     wl("for component in " + " ".join(json_data["contrib-dependencies"]) + "; do")
-    wl("local_jar=\"../../contrib/$component/target/$component-$MAVEN_VERSION.jar\"", tab=1)
+    wl("local_jar=\"../../contrib/$component/target/$component.jar\"", tab=1)
     wl("if [ ! -f \"$local_jar\" ]; then echo \"ERROR: missing build artifact $local_jar\" >&2; exit 1; fi", tab=1)
     wl("cp -v \"$local_jar\" \"./package/jars/$component.jar\"", tab=1)
     wl("done")
