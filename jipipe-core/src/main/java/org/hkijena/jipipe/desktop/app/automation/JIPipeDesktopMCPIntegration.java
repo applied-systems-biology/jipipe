@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.ai.llm.activity.LLMActivityPhase;
+import org.hkijena.jipipe.api.automation.AutomationAskAnswer;
 import org.hkijena.jipipe.api.automation.AutomationContext;
 import org.hkijena.jipipe.api.automation.AutomationOperation;
 import org.hkijena.jipipe.api.automation.AutomationProgressHandles;
@@ -217,13 +218,15 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
     }
 
     /**
-     * How long an unanswered Ask request waits before it is denied, so the waiting endpoint
-     * thread can never block forever (a closed window, an overlooked bubble). Shutdown
-     * denies pending requests immediately.
+     * How long an unanswered Ask request waits before it is answered "user is afk", so the
+     * waiting endpoint thread can never block forever (a closed window, an overlooked
+     * bubble). Shutdown denies pending requests immediately.
      * <p>
      * Deviation from the original design: the design specified an unbounded wait; the wait is
-     * bounded at 300 seconds so a paused or unattended UI cannot hold endpoint threads forever,
-     * and the agent receives a denied outcome after the timeout.
+     * bounded at 300 seconds so a paused or unattended UI cannot hold endpoint threads
+     * forever. After the timeout the ask is answered {@link AutomationAskAnswer#afk()}
+     * (NOT a plain denial): the endpoint reports the distinct {@code afk} envelope code, and
+     * the agent receives a retry-later outcome instead of a "the user refused" one.
      * <p>
      * Invariant: the broker's forward timeout (MCPBrokerServer.FORWARD_TIMEOUT, 360 s) must
      * exceed this Ask bound plus a margin, so a late bubble answer is still delivered to the
@@ -857,18 +860,36 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
      * this handler arrives through the automation endpoint.
      */
     @Override
-    public boolean ask(String operationId, String projectKey) {
-        return ask(operationId, projectKey, AutomationInstanceEndpoint.ASK_ORIGIN_MCP);
+    public AutomationAskAnswer ask(String operationId, String projectKey) {
+        return queueAsk(operationId, projectKey, AutomationInstanceEndpoint.ASK_ORIGIN_MCP, null);
+    }
+
+    @Override
+    public AutomationAskAnswer ask(String operationId, String projectKey, String origin) {
+        return queueAsk(operationId, projectKey, origin, null);
+    }
+
+    /**
+     * The endpoint's queue path: carries the operation's input {@code params} on the
+     * {@link PendingAsk} so the bubble's Preview dialog can render them pretty-printed.
+     * The description and category the dialog shows are looked up from the registry by
+     * the operation id at presentation time (the endpoint already resolved the operation
+     * to dispatch, so it is registered).
+     */
+    @Override
+    public AutomationAskAnswer ask(String operationId, String projectKey, String origin, JsonNode params) {
+        return queueAsk(operationId, projectKey, origin, params);
     }
 
     /**
      * Queues one Ask request (the installed {@link MCPAskPresenter} presents it) and
      * blocks the endpoint thread until a presentation answers it, the layer shuts down
      * (all pending requests are denied), or {@link #ASK_TIMEOUT_SECONDS} elapse (the
-     * request is then denied). Deviation from the original design: the design specified
-     * an unbounded wait; the wait is bounded so a paused or unattended UI cannot hold
-     * endpoint threads forever, and the agent receives a denied outcome after the
-     * timeout. Runs on the endpoint's HTTP executor thread.
+     * request is then answered {@link AutomationAskAnswer#afk()}: the user was away, so
+     * the endpoint reports the distinct afk outcome instead of a plain denial).
+     * Deviation from the original design: the design specified an unbounded wait; the wait
+     * is bounded so a paused or unattended UI cannot hold endpoint threads forever.
+     * Runs on the endpoint's HTTP executor thread.
      * <p>
      * {@code origin} is free-form metadata naming who asked; it is carried on the
      * {@link PendingAsk} so a presenter can tell ask sources apart. Today every ask
@@ -877,26 +898,33 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
      * origin information). Invariant: the broker's forward timeout
      * (MCPBrokerServer.FORWARD_TIMEOUT, 360 s) must exceed the ask bound, so a late
      * answer is still delivered to the agent.
+     *
+     * @param operationId the operation id being asked for
+     * @param projectKey  the effective (resolved) project key, or null
+     * @param origin      free-form origin metadata
+     * @param params      the operation's input params for the preview, or null (the request
+     *                    carried no params object)
      */
-    @Override
-    public boolean ask(String operationId, String projectKey, String origin) {
-        PendingAsk pending = new PendingAsk(operationId, projectKey, origin);
+    AutomationAskAnswer queueAsk(String operationId, String projectKey, String origin, JsonNode params) {
+        PendingAsk pending = new PendingAsk(operationId, projectKey, origin, params);
         askPresenter.askPosted(pending);
         try {
             if (!pending.latch.await(ASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                // Timed out or interrupted: deny, so the endpoint thread never blocks forever.
-                pending.answer(false, false);
+                // Timed out: the user is afk. Answer afk (not deny), so the endpoint
+                // reports the distinct afk outcome and never blocks forever.
+                pending.answer(AutomationAskAnswer.afk(), false);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            pending.answer(false, false);
+            pending.answer(AutomationAskAnswer.afk(), false);
         } finally {
             askPresenter.askRemoved(pending);
         }
-        if (pending.isAllowed() && pending.isGrantAlways()) {
+        AutomationAskAnswer answer = pending.getAnswer();
+        if (answer != null && answer.isApproved() && pending.isGrantAlways()) {
             JIPipe.getAutomation().getPermissionService().grantAlways(operationId, projectKey);
         }
-        return pending.isAllowed();
+        return answer;
     }
 
     /**
@@ -943,10 +971,29 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
      * ask (a stale balloon) is logged instead of silently dropped.
      */
     public void answerAsk(PendingAsk ask, boolean allow, boolean grantAlways) {
+        answerAsk(ask, allow, grantAlways, null);
+    }
+
+    /**
+     * Answers one Ask request with the user's optional free-text note (the bubble's note
+     * field), carried to the endpoint in the {@link AutomationAskAnswer}. See
+     * {@link #answerAsk(PendingAsk, boolean, boolean)} for the first-answer-wins and
+     * grant-always sweep semantics; a swept sibling answers WITHOUT the note (it was not
+     * the user's balloon that was clicked).
+     *
+     * @param ask         the pending ask
+     * @param allow       whether the user allowed the operation
+     * @param grantAlways whether the user chose "allow always (this project)"
+     * @param note        the user's optional note for the agent, or null/blank for none
+     */
+    public void answerAsk(PendingAsk ask, boolean allow, boolean grantAlways, String note) {
         if (ask == null) {
             return;
         }
-        if (!ask.answer(allow, grantAlways)) {
+        AutomationAskAnswer answer = allow
+                ? AutomationAskAnswer.approved(note)
+                : AutomationAskAnswer.denied(note);
+        if (!ask.answer(answer, grantAlways)) {
             logger.warn("An ask balloon was answered after its request had already been resolved " +
                     "(stale bubble for operation '{}', project '{}'); the answer was discarded",
                     ask.getOperationId(), ask.getProjectKey());
@@ -961,7 +1008,7 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
                 if (sibling != ask
                         && Objects.equals(sibling.getOperationId(), ask.getOperationId())
                         && Objects.equals(sibling.getProjectKey(), ask.getProjectKey())) {
-                    sibling.answer(true, false);
+                    sibling.answer(AutomationAskAnswer.approved(null), false);
                     askPresenter.askAnswered(sibling);
                 }
             }
@@ -992,29 +1039,48 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
          * future ask source passes its own origin.
          */
         private final String origin;
+
+        /**
+         * The operation's input params (the request's raw {@code params} object), captured
+         * at queue time: the bubble's Preview dialog renders them pretty-printed. Nullable
+         * when the dispatch carried no params object. The Jackson tree is shared, so
+         * readers must treat it as immutable.
+         */
+        private final JsonNode params;
         private final long createdAt = System.currentTimeMillis();
         private final CountDownLatch latch = new CountDownLatch(1);
         private final AtomicBoolean answered = new AtomicBoolean();
-        private volatile boolean allowed;
+        private volatile AutomationAskAnswer answer;
         private volatile boolean grantAlways;
 
-        private PendingAsk(String operationId, String projectKey, String origin) {
+        private PendingAsk(String operationId, String projectKey, String origin, JsonNode params) {
             this.operationId = operationId;
             this.projectKey = projectKey;
             this.origin = origin;
+            this.params = params;
         }
 
         /**
          * Applies the answer; only the first one counts.
          */
-        private boolean answer(boolean allow, boolean grantAlwaysState) {
+        private boolean answer(AutomationAskAnswer answer, boolean grantAlwaysState) {
             if (answered.compareAndSet(false, true)) {
-                this.allowed = allow;
-                this.grantAlways = allow && grantAlwaysState;
+                this.answer = answer;
+                this.grantAlways = answer.isApproved() && grantAlwaysState;
                 latch.countDown();
                 return true;
             }
             return false;
+        }
+
+        /**
+         * Compatibility answer without a note (the old two-boolean path, kept for the
+         * uninstall deny-all and the grant-always sibling sweep).
+         */
+        private boolean answer(boolean allow, boolean grantAlwaysState) {
+            return answer(allow
+                    ? AutomationAskAnswer.approved(null)
+                    : AutomationAskAnswer.denied(null), grantAlwaysState);
         }
 
         public String getOperationId() {
@@ -1036,8 +1102,27 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
             return createdAt;
         }
 
+        /**
+         * The operation's input params for the Preview dialog, or null when none were
+         * sent (see {@link #params}).
+         */
+        public JsonNode getParams() {
+            return params;
+        }
+
+        /**
+         * The answer (approved, denied, or afk), or null until the ask is resolved.
+         */
+        public AutomationAskAnswer getAnswer() {
+            return answer;
+        }
+
+        /**
+         * Compatibility view of {@link #getAnswer()}: true when the answer is approved.
+         */
         public boolean isAllowed() {
-            return allowed;
+            AutomationAskAnswer answer = this.answer;
+            return answer != null && answer.isApproved();
         }
 
         public boolean isGrantAlways() {

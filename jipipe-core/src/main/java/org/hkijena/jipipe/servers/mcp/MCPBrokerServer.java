@@ -151,6 +151,29 @@ public class MCPBrokerServer {
     private static final Duration FORWARD_TIMEOUT = Duration.ofSeconds(360);
 
     /**
+     * The agent-visible rendering of the instance's distinct "user is afk" outcome
+     * (envelope code {@code afk}, see {@link #AFK_ENVELOPE_CODE}): an unanswered ask
+     * timed out without a decision, so this is a retry-later signal, NOT a denial. The
+     * text differs from the plain rejected message on purpose: an agent that received a
+     * denial is told not to retry, while an afk answer may safely be retried later.
+     */
+    private static final String AFK_AGENT_MESSAGE =
+            "User is afk: the request timed out without a decision. You may retry later.";
+
+    /**
+     * The envelope code the instance endpoint reports when an Ask prompt timed out
+     * without a decision (the user was away). The broker maps it to
+     * {@link #AFK_AGENT_MESSAGE} instead of collapsing it into a rejection.
+     */
+    private static final String AFK_ENVELOPE_CODE = "afk";
+
+    /**
+     * The success-envelope field carrying the user's optional note from an approved Ask
+     * answer. Appended to the tool result text when present (see {@link #forward}).
+     */
+    private static final String USER_NOTE_ENVELOPE_FIELD = "user-note";
+
+    /**
      * Accepts every tool input: the instance endpoint validates parameters against the
      * operation schema, so the broker must not run the SDK's own validator (whose
      * json-schema-validator dependency is incompatible with the version pinned by the
@@ -451,7 +474,18 @@ public class MCPBrokerServer {
             String message = "Failed to reach instance '" + registration.getInstanceId() + "': " + describe(e);
             logs.add("warn", "Tool '" + operationId + "' project '" + projectId + "': " + message);
             return errorResult(message);
+        } catch (InstanceRejectionException e) {
+            // A well-formed ok:false envelope: the instance MADE a decision, so its code
+            // is surfaced instead of collapsed. The afk outcome is a distinct, retryable
+            // signal (the user was away), not a denial; every other code keeps the
+            // descriptive rejection message.
+            String message = AFK_ENVELOPE_CODE.equals(e.getCode()) ? AFK_AGENT_MESSAGE : e.getMessage();
+            logs.add("warn", "Tool '" + operationId + "' project '" + projectId + "': " + message);
+            return errorResult(message);
         } catch (IOException e) {
+            // A transport failure (unreachable instance, non-200 status, malformed
+            // envelope): the instance never answered, so the agent must not retry
+            // blindly (a lost result invites a double execution of a mutating op).
             String message = e.getMessage() != null ? e.getMessage() : describe(e);
             logs.add("warn", "Tool '" + operationId + "' project '" + projectId + "': " + message);
             return errorResult(message);
@@ -459,18 +493,58 @@ public class MCPBrokerServer {
         // path(): a 200 + ok:true envelope without a "result" key serializes as "null"
         // text content instead of NPE-ing on the absent node.
         JsonNode result = envelope.path("result");
+        // The user's optional note from an approved Ask answer (envelope field
+        // "user-note", set only when the note is non-blank): appended to the
+        // agent-visible result text.
+        String userNote = envelope.path(USER_NOTE_ENVELOPE_FIELD).asText(null);
+        String noteSuffix = (userNote != null && !userNote.isBlank())
+                ? "User note: " + userNote
+                : null;
         JsonNode image = result.path("image-base64");
         JsonNode mime = result.path("mime");
         if (image.isTextual() && mime.isTextual()) {
-            return McpSchema.CallToolResult.builder()
+            // An image result: the note cannot ride inside the image payload, so when the
+            // user left one it is returned as a SECOND text content after the image.
+            McpSchema.CallToolResult.Builder builder = McpSchema.CallToolResult.builder()
                     .addContent(new McpSchema.ImageContent(null, image.asText(), mime.asText()))
-                    .isError(false)
-                    .build();
+                    .isError(false);
+            if (noteSuffix != null) {
+                builder.addContent(new McpSchema.TextContent(noteSuffix));
+            }
+            return builder.build();
+        }
+        String resultText = objectMapper.writeValueAsString(result);
+        if (noteSuffix != null) {
+            resultText = resultText + "\n" + noteSuffix;
         }
         return McpSchema.CallToolResult.builder()
-                .addContent(new McpSchema.TextContent(objectMapper.writeValueAsString(result)))
+                .addContent(new McpSchema.TextContent(resultText))
                 .isError(false)
                 .build();
+    }
+
+    /**
+     * A well-formed {@code ok:false} response envelope from an instance endpoint: the
+     * instance made a decision (its {@link #getCode() code} is part of the contract and is
+     * preserved, unlike a transport {@link IOException}, which means the instance never
+     * answered). {@link #forward} maps the {@code afk} code to its distinct retry-later
+     * message; the other codes are rendered with their descriptive message.
+     */
+    static final class InstanceRejectionException extends IOException {
+        private final String code;
+
+        InstanceRejectionException(String code, String message) {
+            super(message);
+            this.code = code;
+        }
+
+        /**
+         * The envelope's {@code code} (e.g. {@code denied}, {@code afk}), or null when the
+         * envelope carried none.
+         */
+        public String getCode() {
+            return code;
+        }
     }
 
     /**
@@ -548,11 +622,14 @@ public class MCPBrokerServer {
 
     /**
      * Forwards one operation call to an instance endpoint and returns the parsed response
-     * envelope of an {@code ok:true} answer. Any failure is turned into an {@link IOException}
-     * whose message describes it (unreachable instance, non-200 status, or an
-     * {@code ok:false} envelope) and is logged to the ring buffer, so callers decide between
-     * failing the tool result ({@link #forward}) and skipping the instance
-     * ({@link #aggregateListProjects}).
+     * envelope of an {@code ok:true} answer. A transport failure (unreachable instance,
+     * non-200 status, malformed envelope) is turned into an {@link IOException} whose
+     * message describes it; a well-formed {@code ok:false} envelope is an
+     * {@link InstanceRejectionException} that PRESERVES the envelope's {@code code}
+     * (the instance made a decision, so the code is part of the contract and is surfaced
+     * by {@link #forward} instead of collapsed into text). Both are logged to the ring
+     * buffer, so callers decide between failing the tool result ({@link #forward}) and
+     * skipping the instance ({@link #aggregateListProjects}).
      *
      * @throws InterruptedException when the forward was interrupted (not wrapped)
      */
@@ -590,10 +667,14 @@ public class MCPBrokerServer {
         }
         JsonNode envelope = objectMapper.readTree(response.body());
         if (!envelope.path("ok").asBoolean(false)) {
+            // The instance made a decision: preserve its code (a malformed envelope without
+            // one carries a null code). The code is what lets forward() tell the distinct,
+            // retryable afk outcome apart from a plain denial.
+            String code = envelope.path("code").asText(null);
             String message = "Instance '" + instanceId + "' rejected operation '" + operationId + "': "
                     + envelope.path("error").asText("unknown error");
             logs.add("warn", "Tool '" + operationId + "' project '" + projectId + "': " + message);
-            throw new IOException(message);
+            throw new InstanceRejectionException(code, message);
         }
         logs.add("info", "Tool '" + operationId + "' project '" + projectId + "' -> instance '"
                 + instanceId + "' ok");

@@ -548,9 +548,11 @@ public class AutomationInstanceEndpointTest {
         private boolean answer = true;
 
         @Override
-        public boolean ask(String operationId, String projectKey) {
+        public org.hkijena.jipipe.api.automation.AutomationAskAnswer ask(String operationId, String projectKey) {
             calls.add(operationId + ":" + projectKey);
-            return answer;
+            return answer
+                    ? org.hkijena.jipipe.api.automation.AutomationAskAnswer.approved(null)
+                    : org.hkijena.jipipe.api.automation.AutomationAskAnswer.denied(null);
         }
     }
 

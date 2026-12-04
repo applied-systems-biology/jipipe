@@ -187,12 +187,23 @@ Per tool, four states:
 
 - Allow: executes silently (default for read-only).
 - Ask: a prompt bubble anchored to the MCP statusbar button of the target project window
-  (same statusbar pattern as the AI control and author button). Answers: Allow once,
-  Allow always (this project), Deny. The agent blocks on the tool call until answered;
-  the wait is bounded at 300 seconds so a paused or unattended UI cannot hold endpoint
-  threads forever; the agent receives a denied outcome after the timeout. If the window
-  is minimized, the bubble shows when it is restored; the request is listed in the popup
-  as pending.
+  (same statusbar pattern as the AI control and author button). The bubble offers Allow
+  once, Allow always (this project), Deny, and a Preview button (a modal dialog with the
+  operation id, description, category, target project, the pretty-printed input
+  parameters, and an optional single-line note for the agent). The agent blocks on the
+  tool call until answered; the wait is bounded at 300 seconds so a paused or
+  unattended UI cannot hold endpoint threads forever. After the timeout the agent
+  receives a DISTINCT `afk` outcome (envelope code `afk`, error "User is afk: no
+  decision within 300 seconds") rather than a plain denial: the user was away, the
+  operation did not run, and the agent may retry later. The broker renders it as
+  "User is afk: the request timed out without a decision. You may retry later." If the
+  window is minimized, the bubble shows when it is restored; the request is listed in
+  the popup as pending.
+  - An approved answer may carry the user's optional note. It travels back in the
+    SUCCESS envelope as `{"ok":true,"result":...,"user-note":"<note>"}`; the
+    `user-note` field is OMITTED when the note is blank/null. The broker appends
+    "User note: <note>" to the agent-visible result text when present (both JSON-text
+    and image results; for image results it is a second text content after the image).
 - Deny: refused with an agent-readable message ("operation denied by the user; do not
   retry this operation"). Deny also applies when the user answers Deny to an Ask.
 - Hide: the instance never registers the tool, so it never appears in `tools/list`.
@@ -324,12 +335,19 @@ bubble behavior.
 - Broker dies while instances run: instances detect failed health checks, delete the
   stale discovery file, and respawn (same `ensureConnected` path as the LLM proxy).
 - Ask prompt: the tool call blocks until the user answers; the wait is bounded at 300
-  seconds so a paused or unattended UI cannot hold endpoint threads forever, and the
-  agent receives a denied outcome after the timeout. The agent may cancel its call, in
-  which case the pending request is dropped and logged.
-- Broker to instance HTTP timeouts: generous defaults (execution tools are long-running
-  and report through job progress; the endpoint acknowledges execution start quickly and
-  results are polled via `get_job_status` semantics).
+  seconds so a paused or unattended UI cannot hold endpoint threads forever. After the
+  timeout the agent receives a DISTINCT `afk` outcome (envelope code `afk`, rendered by
+  the broker as "User is afk: the request timed out without a decision. You may retry
+  later."), NOT a denial: the user was away, the operation did not run, and a retry is
+  safe. The agent may cancel its call, in which case the pending request is dropped and
+  logged. An approved answer's optional user note travels in the success envelope as
+  `user-note` and the broker appends "User note: <note>" to the result text.
+- Broker to instance HTTP timeouts: generous defaults (the broker's forward timeout is
+  360 s, which must exceed the 300 s Ask bound plus margin so a late bubble answer is
+  still delivered instead of dying on a transport timeout; the relationship is documented
+  on both constants). Execution tools are long-running and report through job progress;
+  the endpoint acknowledges execution start quickly and results are polled via
+  `get_job_status` semantics.
 
 ## 14. Coordination
 
