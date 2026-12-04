@@ -1086,13 +1086,14 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
      * Adds the compartment of a node change to the member set, read from the stored side of
      * the change: the before-tree for a removed node, the after-tree for an added node, both
      * for a changed node. Compartment-less locations (empty or missing field) add nothing:
-     * the default location is not a context.
+     * the default location is not a context. The compartment is parsed by the shared
+     * {@link JIPipeGraphState#compartmentOf(com.fasterxml.jackson.databind.JsonNode)} reader.
      */
     private static void addCompartmentOf(Set<UUID> members, JIPipeGraphState state, JIPipeGraphElementChange change) {
         if (state == null) {
             return;
         }
-        UUID compartment = state.getCompartmentOfNode(change.getKey());
+        UUID compartment = JIPipeGraphState.compartmentOf(state.getNodeStates().get(change.getKey()));
         if (compartment != null) {
             members.add(compartment);
         }
@@ -1102,7 +1103,8 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
      * Adds the compartments of both endpoints of an edge change to the member set: the
      * endpoints are parsed from the edge key ({@code <srcNodeUuid>|<srcSlot>-><tgtNodeUuid>|<tgtSlot>})
      * and looked up in the stored state. A malformed key is skipped without crashing the close
-     * of the entry (the member computation must never take down a user interaction).
+     * of the entry (the member computation must never take down a user interaction). The
+     * compartments are parsed by the shared {@link JIPipeGraphState#compartmentOf(com.fasterxml.jackson.databind.JsonNode)} reader.
      */
     private static void addEdgeEndpointCompartments(Set<UUID> members, JIPipeGraphState state, JIPipeGraphElementChange change) {
         if (state == null) {
@@ -1114,11 +1116,11 @@ public class JIPipeProjectHistoryJournal implements JIPipeHistoryJournal {
         } catch (IllegalArgumentException | ArrayIndexOutOfBoundsException e) {
             return;
         }
-        UUID sourceCompartment = state.getCompartmentOfNode(endpoints[0]);
+        UUID sourceCompartment = JIPipeGraphState.compartmentOf(state.getNodeStates().get(endpoints[0]));
         if (sourceCompartment != null) {
             members.add(sourceCompartment);
         }
-        UUID targetCompartment = state.getCompartmentOfNode(endpoints[1]);
+        UUID targetCompartment = JIPipeGraphState.compartmentOf(state.getNodeStates().get(endpoints[1]));
         if (targetCompartment != null) {
             members.add(targetCompartment);
         }
