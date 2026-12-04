@@ -24,6 +24,7 @@ import org.hkijena.jipipe.api.history.JIPipeDedicatedGraphHistoryJournal;
 import org.hkijena.jipipe.api.nodes.*;
 import org.hkijena.jipipe.api.nodes.iterationstep.JIPipeIterationStepAlgorithm;
 import org.hkijena.jipipe.api.parameters.RegisterJIPipeParameterCollectionContextAction;
+import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.api.settings.JIPipeSettingKey;
 import org.hkijena.jipipe.api.settings.SettingsBinding;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
@@ -90,7 +91,11 @@ import org.hkijena.jipipe.utils.json.JsonUtils;
 import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
 
 import javax.swing.*;
+import java.awt.KeyboardFocusManager;
+import java.awt.Component;
 import java.awt.event.MouseEvent;
+import java.beans.PropertyChangeEvent;
+import java.beans.PropertyChangeListener;
 import java.lang.reflect.Method;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -138,6 +143,15 @@ public class JIPipeDesktopPipelineGraphEditorUI extends JIPipeDesktopGraphEditor
     private JIPipeDesktopNodeBrowser nodeBrowser;
 
     /**
+     * The keyboard-focus listener of the node-parameters dock, a flush seam of the
+     * parameter journal: focus leaving the dock commits its open parameter burst.
+     * Installed once per editor (the dock's content is re-created on every node
+     * selection, so the listener reads the current dock instead of holding it) and
+     * removed in {@link #dispose()}.
+     */
+    private final PropertyChangeListener parameterDockFocusListener = this::onParameterDockFocusChanged;
+
+    /**
      * @return the AI assistant panel, or null when AI was disabled at build
      * time (the panel is only created when AI is enabled and the workbench
      * is a project workbench)
@@ -155,6 +169,7 @@ public class JIPipeDesktopPipelineGraphEditorUI extends JIPipeDesktopGraphEditor
      */
     public JIPipeDesktopPipelineGraphEditorUI(JIPipeDesktopWorkbench workbenchUI, JIPipeGraph algorithmGraph, UUID compartment) {
         super(workbenchUI, algorithmGraph, compartment, algorithmGraph.getProject() != null ? algorithmGraph.getProject().getHistoryJournal() : new JIPipeDedicatedGraphHistoryJournal(algorithmGraph));
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().addPropertyChangeListener("permanentFocusOwner", parameterDockFocusListener);
         initializeDefaultPanels();
 
         // Set D&D and Copy&Paste behavior
@@ -616,6 +631,7 @@ public class JIPipeDesktopPipelineGraphEditorUI extends JIPipeDesktopGraphEditor
 
     @Override
     public void dispose() {
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().removePropertyChangeListener("permanentFocusOwner", parameterDockFocusListener);
         if (aiAssistantPanel != null) {
             aiAssistantPanel.dispose();
             aiAssistantPanel = null;
@@ -625,6 +641,32 @@ public class JIPipeDesktopPipelineGraphEditorUI extends JIPipeDesktopGraphEditor
             nodeBrowser = null;
         }
         super.dispose();
+    }
+
+    /**
+     * Flushes the parameter journal when the keyboard focus leaves the node-parameters dock
+     * (the commit point for the burst of the parameter the user just edited): the burst is
+     * recorded when the focus moves from a component inside the dock to one outside of it.
+     * The keyboard focus manager fires the property change on the event dispatch thread, the
+     * same thread every coalescer flush serializes with.
+     */
+    private void onParameterDockFocusChanged(PropertyChangeEvent event) {
+        if (!(event.getOldValue() instanceof Component oldFocus)) {
+            return;
+        }
+        JComponent parameterDock = getDockPanel().getPanelComponent(DOCK_NODE_CONTEXT_PARAMETERS, JComponent.class);
+        if (parameterDock == null) {
+            return;
+        }
+        boolean wasInside = SwingUtilities.isDescendingFrom(oldFocus, parameterDock);
+        boolean isInside = event.getNewValue() instanceof Component newFocus
+                && SwingUtilities.isDescendingFrom(newFocus, parameterDock);
+        if (wasInside && !isInside) {
+            JIPipeProject project = getDesktopWorkbench().getProject();
+            if (project != null) {
+                project.flushParameterHistory();
+            }
+        }
     }
 
     @Override

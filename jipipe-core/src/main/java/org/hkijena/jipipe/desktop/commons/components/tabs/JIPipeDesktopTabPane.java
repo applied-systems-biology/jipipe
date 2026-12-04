@@ -60,6 +60,7 @@ public class JIPipeDesktopTabPane extends JPanel implements Disposable {
      */
     private final BiMap<String, SingletonTab> singletonTabs = HashBiMap.create();
     private final BiMap<String, DocumentTab> singletonTabInstances = HashBiMap.create();
+    private final TabActivatedEventEmitter tabActivatedEventEmitter = new TabActivatedEventEmitter();
     private final Style style;
     private JIPipeDesktopDnDTabbedPane tabbedPane;
     private boolean enableTabContextMenu = true;
@@ -84,7 +85,13 @@ public class JIPipeDesktopTabPane extends JPanel implements Disposable {
         setOpaque(false);
         tabbedPane = new JIPipeDesktopDnDTabbedPane(style.nativeValue);
         tabbedPane.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
-        tabbedPane.addChangeListener(e -> updateTabHistory());
+        tabbedPane.addChangeListener(e -> {
+            updateTabHistory();
+            DocumentTab tab = getTabContainingContent(tabbedPane.getSelectedComponent());
+            if (tab != null) {
+                tabActivatedEventEmitter.emit(new TabActivatedEvent(this, tab));
+            }
+        });
         tabbedPane.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
@@ -198,6 +205,56 @@ public class JIPipeDesktopTabPane extends JPanel implements Disposable {
                 tabHistory.remove(indexInHistory);
             }
             tabHistory.add(tab);
+        }
+    }
+
+    /**
+     * @return the emitter of the tab-activation events: fired when the selected document tab
+     * changes (including the first selection). The parameter-journal flush seam of the project
+     * workbench subscribes here, so leaving a tab commits its open parameter burst into the
+     * history journal before the next tab is shown.
+     */
+    public TabActivatedEventEmitter getTabActivatedEventEmitter() {
+        return tabActivatedEventEmitter;
+    }
+
+    /**
+     * Listener for {@link TabActivatedEvent}
+     */
+    public interface TabActivatedEventListener {
+        void onTabActivated(TabActivatedEvent event);
+    }
+
+    /**
+     * Event when the selected document tab changed
+     */
+    public static class TabActivatedEvent extends AbstractJIPipeEvent {
+        private final JIPipeDesktopTabPane tabPane;
+        private final DocumentTab tab;
+
+        public TabActivatedEvent(JIPipeDesktopTabPane tabPane, DocumentTab tab) {
+            super(tabPane);
+            this.tabPane = tabPane;
+            this.tab = tab;
+        }
+
+        public JIPipeDesktopTabPane getTabPane() {
+            return tabPane;
+        }
+
+        /**
+         * @return the tab that became selected
+         */
+        public DocumentTab getTab() {
+            return tab;
+        }
+    }
+
+    public static class TabActivatedEventEmitter extends JIPipeEventEmitter<TabActivatedEvent, TabActivatedEventListener> {
+
+        @Override
+        protected void call(TabActivatedEventListener tabActivatedEventListener, TabActivatedEvent event) {
+            tabActivatedEventListener.onTabActivated(event);
         }
     }
 

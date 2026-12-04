@@ -573,6 +573,15 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
 
         documentTabPane = new JIPipeDesktopTabPane(true, JIPipeDesktopTabPane.Style.TopPill);
         documentTabPane.getTabbedPane().addChangeListener(e -> onDocumentTabSelectionChanged());
+        // Commit point of the parameter journal: switching document tabs flushes any open
+        // parameter burst into the history journal, so the surface the user leaves is
+        // recorded before the next one is shown (strong lambda: the workbench, project,
+        // and tab pane form one GC-able cluster that dies together)
+        documentTabPane.getTabActivatedEventEmitter().subscribeLambda((source, event) -> {
+            if (project != null) {
+                project.flushParameterHistory();
+            }
+        });
         // The single MCP call recorder of this window (see mcpCallSink): weak
         // subscription, so the closed window's workbench is collected instead
         // of lingering on the static emitter.

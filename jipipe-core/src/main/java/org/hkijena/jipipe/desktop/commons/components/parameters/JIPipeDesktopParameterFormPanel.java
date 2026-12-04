@@ -19,6 +19,7 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.SetJIPipeDocumentation;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.parameters.*;
+import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.desktop.api.JIPipeDesktopParameterEditorUI;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
@@ -195,6 +196,14 @@ public class JIPipeDesktopParameterFormPanel extends JIPipeDesktopFormPanel impl
         dialog.setLocationRelativeTo(parent);
         UIUtils.addEscapeListener(dialog);
         dialog.setVisible(true);
+
+        // Commit point of the parameter journal: the dialog surface is gone, so its open
+        // parameter burst is recorded now instead of waiting for the debounce or the next
+        // journal interaction (a no-op when nothing was edited)
+        JIPipeProject project = workbench.getProject();
+        if (project != null) {
+            project.flushParameterHistory();
+        }
 
         return clickedOK.get();
     }

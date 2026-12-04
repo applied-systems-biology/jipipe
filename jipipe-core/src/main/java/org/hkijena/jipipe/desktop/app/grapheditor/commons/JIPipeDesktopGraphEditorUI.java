@@ -53,6 +53,7 @@ import org.hkijena.jipipe.desktop.app.grapheditor.commons.nodeui.events.DefaultN
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.nodeui.events.NodeUIActionRequestedEvent;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.nodeui.events.NodeUIActionRequestedEventListener;
 import org.hkijena.jipipe.desktop.app.grapheditor.contextpanel.JIPipeDesktopGraphEditorContextPanel;
+import org.hkijena.jipipe.desktop.app.history.JIPipeDesktopCrossContextUndoDialog;
 import org.hkijena.jipipe.desktop.app.shortcuts.JIPipeDesktopShortcutDispatcher;
 import org.hkijena.jipipe.desktop.app.shortcuts.ShortcutScope;
 import org.hkijena.jipipe.desktop.commons.components.icons.SolidColorIcon;
@@ -1301,45 +1302,57 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
     }
 
     private void redo() {
-        if (getHistoryJournal() != null) {
-            int scrollX = scrollPane.getHorizontalScrollBar().getValue();
-            int scrollY = scrollPane.getVerticalScrollBar().getValue();
-            if (getHistoryJournal().redo(getEditingContext())) {
-                getDesktopWorkbench().sendStatusBarText("Redo successful");
-            } else {
-                String refusalReason = getHistoryJournal().getRefusalReason();
-                if (refusalReason != null) {
-                    getDesktopWorkbench().sendStatusBarText("Redo refused: " + refusalReason);
-                } else {
-                    getDesktopWorkbench().sendStatusBarText("Redo unsuccessful");
-                }
-            }
-            SwingUtilities.invokeLater(() -> {
-                scrollPane.getHorizontalScrollBar().setValue(scrollX);
-                scrollPane.getVerticalScrollBar().setValue(scrollY);
-            });
+        if (getHistoryJournal() == null) {
+            return;
         }
+        // The cross-context warning gate: a redo whose entry belongs to several editing
+        // contexts is confirmed before it is dispatched (Cancel aborts)
+        if (!JIPipeDesktopCrossContextUndoDialog.confirmUndoRedo(this, getHistoryJournal(), getEditingContext(), false)) {
+            return;
+        }
+        int scrollX = scrollPane.getHorizontalScrollBar().getValue();
+        int scrollY = scrollPane.getVerticalScrollBar().getValue();
+        if (getHistoryJournal().redo(getEditingContext())) {
+            getDesktopWorkbench().sendStatusBarText("Redo successful");
+        } else {
+            String refusalReason = getHistoryJournal().getRefusalReason();
+            if (refusalReason != null) {
+                getDesktopWorkbench().sendStatusBarText("Redo refused: " + refusalReason);
+            } else {
+                getDesktopWorkbench().sendStatusBarText("Redo unsuccessful");
+            }
+        }
+        SwingUtilities.invokeLater(() -> {
+            scrollPane.getHorizontalScrollBar().setValue(scrollX);
+            scrollPane.getVerticalScrollBar().setValue(scrollY);
+        });
     }
 
     private void undo() {
-        if (getHistoryJournal() != null) {
-            int scrollX = scrollPane.getHorizontalScrollBar().getValue();
-            int scrollY = scrollPane.getVerticalScrollBar().getValue();
-            if (getHistoryJournal().undo(getEditingContext())) {
-                getDesktopWorkbench().sendStatusBarText("Undo successful");
-            } else {
-                String refusalReason = getHistoryJournal().getRefusalReason();
-                if (refusalReason != null) {
-                    getDesktopWorkbench().sendStatusBarText("Undo refused: " + refusalReason);
-                } else {
-                    getDesktopWorkbench().sendStatusBarText("Undo unsuccessful");
-                }
-            }
-            SwingUtilities.invokeLater(() -> {
-                scrollPane.getHorizontalScrollBar().setValue(scrollX);
-                scrollPane.getVerticalScrollBar().setValue(scrollY);
-            });
+        if (getHistoryJournal() == null) {
+            return;
         }
+        // The cross-context warning gate: an undo whose entry belongs to several editing
+        // contexts is confirmed before it is dispatched (Cancel aborts)
+        if (!JIPipeDesktopCrossContextUndoDialog.confirmUndoRedo(this, getHistoryJournal(), getEditingContext(), true)) {
+            return;
+        }
+        int scrollX = scrollPane.getHorizontalScrollBar().getValue();
+        int scrollY = scrollPane.getVerticalScrollBar().getValue();
+        if (getHistoryJournal().undo(getEditingContext())) {
+            getDesktopWorkbench().sendStatusBarText("Undo successful");
+        } else {
+            String refusalReason = getHistoryJournal().getRefusalReason();
+            if (refusalReason != null) {
+                getDesktopWorkbench().sendStatusBarText("Undo refused: " + refusalReason);
+            } else {
+                getDesktopWorkbench().sendStatusBarText("Undo unsuccessful");
+            }
+        }
+        SwingUtilities.invokeLater(() -> {
+            scrollPane.getHorizontalScrollBar().setValue(scrollX);
+            scrollPane.getVerticalScrollBar().setValue(scrollY);
+        });
     }
 
     /**
