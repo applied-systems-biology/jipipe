@@ -1,0 +1,158 @@
+"""Minimal GitLab REST client for the release controller (plan task 3.1).
+
+Read-only by design: it exposes GET-style helpers only. The HTTP
+transport is injectable so the test suite can mock the API layer;
+failures fail closed (bounded retries for server errors, immediate and
+clear errors for authentication problems, no silent truncation of
+paginated listings).
+"""
+
+import json
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+
+class GitLabError(Exception):
+    """Raised when a GitLab API call fails or a listing is incomplete."""
+
+
+def urllib_transport(method, url, headers, params, timeout):
+    """Default transport built on urllib. Returns (status, headers, payload)."""
+    if params:
+        url = url + "?" + urlencode(params)
+    request = Request(url, method=method, headers=headers)
+    try:
+        response = urlopen(request, timeout=timeout)
+    except HTTPError as error:
+        status = error.code
+        raw_headers = error.headers
+        body = error.read()
+    except URLError as error:
+        raise ConnectionError(str(error)) from error
+    else:
+        status = response.status
+        raw_headers = response.headers
+        body = response.read()
+    headers = {}
+    if raw_headers is not None:
+        for key in raw_headers.keys():
+            headers[key.lower()] = raw_headers.get_all(key)
+    payload = None
+    if body:
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            payload = body.decode("utf-8", errors="replace")
+    return status, headers, payload
+
+
+def _next_page_from(headers):
+    values = headers.get("x-next-page")
+    if not values:
+        return None
+    value = str(values[0]).strip()
+    if not value:
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return None
+
+
+class GitLabClient:
+    """Project-scoped read-only GitLab API client with pagination and retry."""
+
+    def __init__(
+        self,
+        base_url,
+        project_id,
+        token=None,
+        transport=None,
+        max_attempts=3,
+        timeout=30,
+        backoff_seconds=0.5,
+    ):
+        self.base_url = base_url.rstrip("/")
+        self.project_id = str(project_id)
+        self.token = token
+        self.transport = transport or urllib_transport
+        self.max_attempts = max_attempts
+        self.timeout = timeout
+        self.backoff_seconds = backoff_seconds
+        self._last_next_page = None
+
+    def _url(self, path):
+        return f"{self.base_url}/api/v4/projects/{self.project_id}/{path.lstrip('/')}"
+
+    def _headers(self):
+        headers = {"Accept": "application/json"}
+        if self.token:
+            headers["PRIVATE-TOKEN"] = self.token
+        return headers
+
+    def request(self, method, path, params=None):
+        """Perform one API call with bounded retries on server errors."""
+        url = self._url(path)
+        last_status = None
+        last_payload = None
+        for attempt in range(1, self.max_attempts + 1):
+            try:
+                status, headers, payload = self.transport(
+                    method, url, self._headers(), params, self.timeout
+                )
+            except ConnectionError:
+                if attempt == self.max_attempts:
+                    raise GitLabError(
+                        f"{method} {path} failed after {self.max_attempts} attempts "
+                        "(connection error)"
+                    )
+                time.sleep(self.backoff_seconds * attempt)
+                continue
+            self._last_next_page = _next_page_from(headers)
+            if 200 <= status < 300:
+                return payload
+            last_status = status
+            last_payload = payload
+            if status == 401:
+                raise GitLabError(
+                    f"{method} {path} failed with 401: authentication required "
+                    "(no token set or token rejected)"
+                )
+            if status < 500:
+                break
+            if attempt == self.max_attempts:
+                break
+            time.sleep(self.backoff_seconds * attempt)
+        detail = ""
+        if isinstance(last_payload, dict) and last_payload.get("message"):
+            detail = f": {last_payload['message']}"
+        raise GitLabError(
+            f"{method} {path} failed with status {last_status}{detail} "
+            f"after {self.max_attempts} attempts"
+        )
+
+    def get(self, path, params=None):
+        """Single GET returning the decoded payload."""
+        return self.request("GET", path, params)
+
+    def paged(self, path, params=None):
+        """GET all pages of a listing; fails closed on incomplete retrieval."""
+        query = dict(params or {})
+        query["per_page"] = 100
+        page = 1
+        while True:
+            query["page"] = page
+            payload = self.request("GET", path, query)
+            if not isinstance(payload, list):
+                raise GitLabError(
+                    f"{path} listing incomplete: expected a list on page {page}, "
+                    f"got {type(payload).__name__}"
+                )
+            for item in payload:
+                yield item
+            next_page = self._last_next_page
+            if next_page is None or next_page <= page:
+                return
+            page = next_page
