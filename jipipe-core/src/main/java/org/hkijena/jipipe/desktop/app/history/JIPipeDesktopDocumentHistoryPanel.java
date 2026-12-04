@@ -110,6 +110,7 @@ public class JIPipeDesktopDocumentHistoryPanel extends JPanel implements Disposa
         clearHistoryButton.addActionListener(e -> clearHistory());
         toolBar.add(clearHistoryButton);
 
+        entryList.setModel(listModel);
         entryList.setCellRenderer(new EntryCellRenderer());
         entryList.addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
