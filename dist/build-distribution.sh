@@ -120,6 +120,25 @@ fi
 for pin in "${PINS[@]:-}"; do
     FETCH_ARGS+=(--pin "$pin")
 done
+
+# Only fetch the components the requested platform actually consumes. The
+# Maven repository, the JDK, the plugin dependencies and the jaunch template
+# are always needed; platform templates only for their legs.
+NEEDED="maven-dependencies,jdk21,plugin-dependencies,templates-jaunch"
+if [ "$PLATFORM" = "linux" ] || [ "$PLATFORM" = "all" ]; then
+    NEEDED="$NEEDED,templates-linux-x64"
+fi
+if [ "$PLATFORM" = "windows" ] || [ "$PLATFORM" = "all" ]; then
+    NEEDED="$NEEDED,templates-win-x64,templates-nsis"
+fi
+if [ "$PLATFORM" = "macos" ] || [ "$PLATFORM" = "all" ]; then
+    NEEDED="$NEEDED,templates-macos-arm64"
+fi
+if [ "$NO_EMBEDDING" -eq 0 ]; then
+    NEEDED="$NEEDED,embedding-model-bundle"
+fi
+FETCH_ARGS+=(--components "$NEEDED")
+
 "$DIST_DIR/fetch-inputs.sh" "${FETCH_ARGS[@]}"
 
 # Every component lands in exactly one version directory; resolve them.
@@ -186,7 +205,8 @@ export PATH="$JAVA_HOME/bin:$PATH"
 export MAVEN_OPTS="-Dmaven.repo.local=$MAVEN_REPO"
 echo "-> JAVA_HOME=$JAVA_HOME"
 echo "-> Maven local repository: $MAVEN_REPO"
-mvn --version | head -n 1
+MVN_VERSION_LINE="$(mvn --version | sed -n '1p')"
+echo "-> $MVN_VERSION_LINE"
 
 maven_evaluate() {
     ( cd "$BUILD_TREE" && mvn help:evaluate -Dexpression=project.version -q -DforceStdout )

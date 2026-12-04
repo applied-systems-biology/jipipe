@@ -5,15 +5,6 @@ stages:
   - publish
   - ".post"
 
-cache:
-  key:
-    files:
-      - pom.xml
-      - "**/pom.xml"
-  paths:
-    - ".m2/repository/"
-  policy: pull-push
-
 variables:
   GIT_STRATEGY: fetch
   GIT_DEPTH: "1"

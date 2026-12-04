@@ -130,13 +130,15 @@ for component in $COMPONENTS; do
         continue
     fi
 
-    staging="$(mktemp -d)"
-    trap 'rm -rf "$staging"' RETURN
+    staging="$(mktemp -d "${TMPDIR:-/tmp}/dist-inputs-XXXXXX")"
+    cleanup() { rm -rf "$staging"; }
+    trap cleanup EXIT
+
     bundle="jipipe-dist-$component-$VERSION.tar.gz"
 
     echo "   packing $src"
     tar -C "$src" --sort=name --owner=0 --group=0 --numeric-owner \
-        --mtime='UTC 2020-01-01' -czf "$staging/$bundle" .
+        --mtime='2020-01-01 00:00:00 UTC' -czf "$staging/$bundle" .
     ( cd "$staging" && sha256sum "$bundle" > "$bundle.sha256" )
 
     base="$GITLAB_URL/api/v4/projects/$PROJECT/packages/generic/jipipe-dist-$component/$VERSION"
@@ -146,8 +148,8 @@ for component in $COMPONENTS; do
     curl --silent --show-error --fail --retry 3 --retry-delay 5 --retry-all-errors \
         $(auth_args) --upload-file "$staging/$bundle.sha256" "$base/$bundle.sha256"
     echo "   published"
-    rm -rf "$staging"
-    trap - RETURN
+    cleanup
+    trap - EXIT
 done
 
 echo "Done."
