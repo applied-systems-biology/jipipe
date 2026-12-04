@@ -127,7 +127,9 @@ Exact commands from brief section 3, executed only after approval: pin the teste
 
 ## Deferred minors
 
-- None yet; list maintained here per the deferred-minors rule and resolved before any merge of this work.
+- `dist/nsis/` is a stale 4.0.0-era copy of the installer scripts (the live ones with `%%JIPIPE_*%%` markers come from the templates bundle via the registry); unreferenced by the new pipeline. Candidate for deletion in this MR after the equivalence gate passes.
+- `dist/fetch-inputs.sh` currently stages all components even when `build-distribution.sh` needs only one platform's templates (the entry point does not pass `--components`); fix after the running equivalence build finishes.
+- List maintained here per the deferred-minors rule and resolved before any merge of this work.
 
 ## Verification
 
