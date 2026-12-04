@@ -190,10 +190,11 @@ One read-only tool was added after v1 (the persistent-document-history wave; reg
 |---|---|---|
 | History | `snapshot` (takes a full-document snapshot of the project into the persistent document history; written into the .jipx container with the next save; a saved .jip project never persists history) | A |
 
-The companion read-only history operations from the prior wave (`undo`, `redo`,
-`list_history`, `diff_history`) are registered in the same group; `snapshot` is the one
-added by wave D and is the read-only (Allow-by-default) producer of the document entries
-`list_history`/`diff_history` report with `source: document`.
+The companion history operations from the prior wave (`undo`, `redo` - mutating,
+Ask-by-default; `list_history`, `diff_history` - read-only) are registered in the same
+group; `snapshot` is the one added by wave D and is the read-only (Allow-by-default)
+producer of the document entries `list_history`/`diff_history` report with
+`source: document`.
 
 ## 6. Permissions
 
