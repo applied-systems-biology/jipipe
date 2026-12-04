@@ -23,8 +23,11 @@ import org.hkijena.jipipe.api.progress.JIPipeProgressRecord;
 import org.hkijena.jipipe.desktop.JIPipeDesktop;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.commons.components.icons.SpinnerIcon;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeFileChooserApplicationSettings;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeGeneralUIApplicationSettings;
 import org.hkijena.jipipe.utils.PathUtils;
 import org.hkijena.jipipe.utils.StringUtils;
 import org.hkijena.jipipe.utils.ThemeUtils;
@@ -64,6 +67,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.IntFunction;
+
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 
 /**
  * The v2 progress tree panel - the Swing implementation of the approved design contract
@@ -112,6 +118,12 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     private static final int COPY_LINE_LIMIT = 8192;
     private static final int CATCH_UP_PAGE_SIZE = 10_000;
     /**
+     * The pinned progress zone's display cap (work item 1432): at most this many active progress
+     * item rows materialize in the strip; further active items collapse into one
+     * {@code PinnedOverflowRow} that reports the hidden count.
+     */
+    private static final int PINNED_MAX_ROWS = 6;
+    /**
      * Above this many content-changed rows, the silent-swap tier repaints the whole list once
      * instead of querying per-row bounds.
      */
@@ -155,13 +167,24 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     private final JCheckBox showLogCheckBox = new JCheckBox("Show log");
     private final JCheckBox autoShowProgressCheckBox = new JCheckBox("Auto show progress");
     private final JCheckBox autoViewResultsCheckBox = new JCheckBox("Auto view results");
+    private final JComboBox<JIPipeProgressDisplayMode> displayModeComboBox = new JComboBox<>(JIPipeProgressDisplayMode.values());
     private final JToggleButton debugToggleButton = new JToggleButton("debug");
     private final JToggleButton infoToggleButton = new JToggleButton("info");
     private final JToggleButton warningToggleButton = new JToggleButton("warning");
     private final JToggleButton errorToggleButton = new JToggleButton("error");
-    private final JButton copyButton = new JButton("Copy", JIPipe.RESOURCES.getIcon16("actions/copy.png"));
-    private final JButton exportButton = new JButton("Export", JIPipe.RESOURCES.getIcon16("actions/document-export.png"));
-    private final JPanel headerComponentsPanel = UIUtils.boxHorizontal();
+    private final JToggleButton detailAutoscrollButton = new JToggleButton("Follow");
+    /**
+     * The go-to-end button of the header toolbar's record group: created by the toolbar's
+     * managed button factory and resolved from the group's item after the build (the managed
+     * types are the toolbar's only way in), so the panel can drive its enabled state.
+     */
+    private JButton detailGoToEndButton;
+    /**
+     * The header's Export menu button: created by the toolbar's managed menu-button factory
+     * (the popup carries the export and the copy actions) and resolved from the group's item
+     * after the build, so the panel can drive its enabled state.
+     */
+    private JButton exportButton;
 
     // --- Center (the flat row list) ---
     private final ProgressListModel listModel = new ProgressListModel();
@@ -170,15 +193,42 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     private final JIPipeDesktopProgressTreeRowRenderer renderer;
     private final SpinnerIcon rowSpinner;
 
+    // --- The pinned progress zone (work item 1432): a fixed strip above the log list ---
+    private final PinnedListModel pinnedListModel = new PinnedListModel();
+    private final JList<JIPipeDesktopProgressTreeRowRenderer.Row> pinnedList;
+    private final JIPipeDesktopProgressTreeRowRenderer pinnedRenderer;
+    private final SpinnerIcon pinnedSpinner;
+    private final JPanel pinnedStripPanel = new JPanel(new BorderLayout());
+    /**
+     * The inputs of the last {@link #updateCenterVisibility} application (EDT-only): the
+     * non-dirty tick path re-applies the visibility from this cache when the display mode
+     * changed, so a mode change in one panel converges in every open panel within one refresh
+     * tick even while no records arrive.
+     */
+    private boolean lastStripHasRows;
+    private JIPipeProgressDisplayMode lastAppliedDisplayMode;
+
+    // --- Header (the adaptive toolbar row, work item #1400): groups degrade to labelled menus
+    // and finally into the chevron's drawer when the window is too narrow, instead of clipping ---
+    private final JIPipeDesktopToolBar headerToolBar = new JIPipeDesktopToolBar();
+
     // --- Footer ---
     private final SpinnerIcon footerSpinner;
     private final JLabel footerStateLabel = new JLabel();
-    private final JLabel footerStatusLabel = new JLabel("Ready ...");
-    private final JLabel footerRecordsLabel = new JLabel();
-    private final JLabel footerFileLabel = new JLabel();
+    /**
+     * The single footer info line: the status narration, the record count, and the data file
+     * joined into one label that gives way (ellipsis) when the footer is too narrow. Owner
+     * report 2026-12-04 (work item 1432): three separate labels overlapped on narrow windows
+     * because a BorderLayout side always takes its preferred width.
+     */
+    private final JLabel footerInfoLabel = new EllipsizingLabel();
     private final JPanel footerButtons = UIUtils.boxHorizontal();
-    private final JToggleButton detailAutoscrollButton = new JToggleButton("Follow");
-    private final JButton detailGoToEndButton = new JButton(JIPipe.RESOURCES.getIcon16("actions/go-bottom.png"));
+
+    // The info segments of footerInfoLabel; recomposeFooterInfo() joins them
+    private String footerStatusText = "Ready ...";
+    private String footerRecordsText = "";
+    private String footerFileText;
+    private String footerFileTooltipText;
 
     // --- Store state (batch listeners run on the store's writer thread; the EDT consumes) ---
     private final Object storeLock = new Object();
@@ -221,15 +271,17 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
      */
     private final Set<Integer> revealedGateNodeIds = new HashSet<>();
     /**
-     * The active node that the auto-expand/scroll last acted on (R44): a change - or the active
-     * row disappearing from the model - re-arms the chain expansion and the scroll.
+     * The active node that the auto-expand last acted on (R44): a change - or the active
+     * row disappearing from the model - re-arms the chain expansion.
      */
     private int lastFollowedActiveNodeId;
     /**
      * The active node that the row scroll last followed: a separate marker from
-     * {@link #lastFollowedActiveNodeId} because the expansion now runs before the row build
+     * {@link #lastFollowedActiveNodeId} because the expansion runs before the row build
      * (follow-before-build) while the scroll must still only follow a NEWLY active node -
-     * re-scrolling on every tick would fight the user's own scrolling (R44).
+     * re-scrolling on every tick would fight the user's own scrolling (R44). Restored by
+     * owner feedback 2026-12-03 (work item 1432): the pinned progress zone shows the
+     * progress bars, but the log list itself must keep following the active step.
      */
     private int lastScrolledActiveNodeId;
     private volatile long latestNodeTs;
@@ -380,6 +432,9 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         this.rowSpinner = new SpinnerIcon(list, 14);
         this.renderer = new JIPipeDesktopProgressTreeRowRenderer(rowSpinner);
         this.footerSpinner = new SpinnerIcon(footerStateLabel, 14);
+        this.pinnedList = new JList<>(pinnedListModel);
+        this.pinnedSpinner = new SpinnerIcon(pinnedList, 14);
+        this.pinnedRenderer = new JIPipeDesktopProgressTreeRowRenderer(pinnedSpinner);
         this.listScrollPane = new JScrollPane(list);
         initialize();
         this.refreshTimer = new Timer(REFRESH_INTERVAL_MILLIS, e -> refreshTick());
@@ -395,26 +450,69 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         setOpaque(true);
         setBackground(style.getPanelBackground());
 
-        // Header: Show log / Auto show progress / Auto view results | category toggles | Copy | Export
-        JPanel headerPanel = new JPanel(new BorderLayout(8, 0));
-        headerPanel.setOpaque(false);
-        headerPanel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createEmptyBorder(8, 12, 8, 12),
+        // Header: one adaptive toolbar row (the #1400 dynamic toolbar). Groups degrade in tier
+        // order when the row is too narrow: the view switches fold first (the widest and least
+        // glanceable controls; they mirror as checkable rows of the collapsed menu or the
+        // drawer), then the display mode and the export menu collapse into labelled menus, and
+        // the record and filter groups last. Owner report 2026-12-03: the fixed BorderLayout
+        // header clipped its right half on narrow windows. Owner report 2026-12-04: the view
+        // switches must not sit in the anchor tier - they were always on the row and clipped
+        // everything else on narrow windows.
+        headerToolBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createEmptyBorder(2, 12, 2, 12),
                 BorderFactory.createMatteBorder(0, 0, 1, 0, style.getBorderColor())));
-        JPanel headerLeft = UIUtils.boxHorizontal(showLogCheckBox, autoShowProgressCheckBox, autoViewResultsCheckBox);
-        JPanel headerRight = UIUtils.boxHorizontal(debugToggleButton, infoToggleButton, warningToggleButton, errorToggleButton, copyButton, exportButton, headerComponentsPanel);
-        headerLeft.setOpaque(false);
-        headerRight.setOpaque(false);
-        headerComponentsPanel.setOpaque(false);
-        for (JComponent component : List.of(showLogCheckBox, autoShowProgressCheckBox, autoViewResultsCheckBox,
-                debugToggleButton, infoToggleButton, warningToggleButton, errorToggleButton, copyButton, exportButton, headerComponentsPanel)) {
-            component.setAlignmentY(0.5f);
-        }
-        headerPanel.add(headerLeft, BorderLayout.WEST);
-        headerPanel.add(headerRight, BorderLayout.EAST);
-        add(headerPanel, BorderLayout.NORTH);
+        JIPipeDesktopToolBar.Group viewGroup = headerToolBar.getOrCreateGroup("view", "View", Tier.SECONDARY, 2);
+        viewGroup.addAction(JIPipeDesktopToolBarAction.checkBox(showLogCheckBox));
+        viewGroup.addAction(JIPipeDesktopToolBarAction.checkBox(autoShowProgressCheckBox));
+        viewGroup.addAction(JIPipeDesktopToolBarAction.checkBox(autoViewResultsCheckBox));
+        JIPipeDesktopToolBar.Group detailGroup = headerToolBar.getOrCreateGroup("records", "Records", Tier.PRIMARY);
+        detailGroup.addAction(JIPipeDesktopToolBarAction.toggle(detailAutoscrollButton));
+        detailGroup.addAction(JIPipeDesktopToolBarAction.button("Jump to newest record",
+                "Jump to the newest record of the expanded node", JIPipe.RESOURCES.getIcon16("actions/go-bottom.png"),
+                this::goToNewestRecords));
+        this.detailGoToEndButton = (JButton) detailGroup.getItems().get(detailGroup.getItems().size() - 1).getFirstComponent();
+        JIPipeDesktopToolBar.Group filterGroup = headerToolBar.getOrCreateGroup("filter", "Records filter", Tier.PRIMARY, 1);
+        filterGroup.addAction(JIPipeDesktopToolBarAction.toggle(debugToggleButton));
+        filterGroup.addAction(JIPipeDesktopToolBarAction.toggle(infoToggleButton));
+        filterGroup.addAction(JIPipeDesktopToolBarAction.toggle(warningToggleButton));
+        filterGroup.addAction(JIPipeDesktopToolBarAction.toggle(errorToggleButton));
+        JIPipeDesktopToolBar.Group displayGroup = headerToolBar.getOrCreateGroup("display", "Progress display", Tier.SECONDARY);
+        displayGroup.addAction(JIPipeDesktopToolBarAction.comboBox(displayModeComboBox));
+        JIPipeDesktopToolBar.Group exportGroup = headerToolBar.getOrCreateGroup("export", "Export", Tier.SECONDARY, 1);
+        JMenuItem copySelectedRowsItem = UIUtils.createMenuItem("Copy selected rows", "Copies the selected rows",
+                JIPipe.RESOURCES.getIcon16("actions/copy.png"), this::copySelectedRows);
+        JIPipeDesktopToolBarAction exportAction = JIPipeDesktopToolBarAction.menuButton("Export",
+                "Export the underlying run data file, or copy the log",
+                JIPipe.RESOURCES.getIcon16("actions/document-export.png"),
+                UIUtils.createMenuItem("Export", "Exports the underlying run data file",
+                        JIPipe.RESOURCES.getIcon16("actions/document-export.png"), this::exportDataFile),
+                null,
+                copySelectedRowsItem,
+                UIUtils.createMenuItem("Copy whole log", "Copies the whole rendered log (last "
+                        + NumberFormat.getIntegerInstance().format(COPY_LINE_LIMIT) + " lines)",
+                        JIPipe.RESOURCES.getIcon16("actions/copy.png"), this::copyToClipboard));
+        exportGroup.addAction(exportAction);
+        exportAction.getPopupMenu().addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+            @Override
+            public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) {
+                copySelectedRowsItem.setEnabled(list.getSelectedIndices().length > 0);
+            }
 
-        // Center: the flat, virtualized row list
+            @Override
+            public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) {
+            }
+
+            @Override
+            public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) {
+            }
+        });
+        this.exportButton = (JButton) exportGroup.getItems().get(exportGroup.getItems().size() - 1).getFirstComponent();
+        exportButton.setEnabled(false);
+        add(headerToolBar, BorderLayout.NORTH);
+
+        // Center: the flat, virtualized row list, with the pinned progress zone (work item 1432)
+        // as a fixed strip above it - the strip shows the active progress items while the log
+        // scrolls independently below
         list.setBackground(style.getPanelBackground());
         list.setCellRenderer(renderer);
         list.setFont(list.getFont().deriveFont(12.0f));
@@ -423,7 +521,47 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         listScrollPane.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_ALWAYS);
         listScrollPane.getViewport().setBackground(style.getPanelBackground());
         listScrollPane.setBorder(BorderFactory.createEmptyBorder(4, 0, 4, 0));
-        add(listScrollPane, BorderLayout.CENTER);
+        pinnedStripPanel.setOpaque(false);
+        pinnedStripPanel.setVisible(false);
+        pinnedStripPanel.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, style.getBorderColor()));
+        pinnedStripPanel.add(pinnedList, BorderLayout.CENTER);
+        pinnedList.setBackground(style.getPanelBackground());
+        pinnedList.setCellRenderer(pinnedRenderer);
+        pinnedList.setFont(list.getFont());
+        pinnedList.setFixedCellHeight(list.getFixedCellHeight());
+        pinnedList.setLayoutOrientation(JList.VERTICAL);
+        pinnedList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        pinnedList.setFocusable(false);
+        pinnedList.setOpaque(true);
+        JPanel centerPanel = new JPanel(new BorderLayout());
+        centerPanel.setOpaque(false);
+        centerPanel.add(pinnedStripPanel, BorderLayout.NORTH);
+        centerPanel.add(listScrollPane, BorderLayout.CENTER);
+        add(centerPanel, BorderLayout.CENTER);
+        // Clicking a pinned row navigates to the node in the tree (user-initiated, the only
+        // remaining scroll trigger): it expands the node's chain and scrolls the row into view
+        pinnedList.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                int index = pinnedList.locationToIndex(e.getPoint());
+                if (index < 0) {
+                    return;
+                }
+                JIPipeDesktopProgressTreeRowRenderer.Row row = pinnedListModel.getElementAt(index);
+                if (row instanceof JIPipeDesktopProgressTreeRowRenderer.NodeRow nodeRow) {
+                    navigateToNode(nodeRow.getNodeId());
+                }
+            }
+        });
+        pinnedList.addMouseMotionListener(new MouseAdapter() {
+            @Override
+            public void mouseMoved(MouseEvent e) {
+                int index = pinnedList.locationToIndex(e.getPoint());
+                JIPipeDesktopProgressTreeRowRenderer.Row row = index >= 0 ? pinnedListModel.getElementAt(index) : null;
+                boolean interactive = row instanceof JIPipeDesktopProgressTreeRowRenderer.NodeRow;
+                pinnedList.setCursor(Cursor.getPredefinedCursor(interactive ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
+            }
+        });
 
         // Scroll tracking (R30): a manual scroll-up pauses the detail tail follow; every scroll
         // position change loads the chunks of the surrounding viewport
@@ -448,7 +586,7 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
             }
         });
 
-        // Footer: state icon | breadcrumb + live progress | N records · size | data file | buttons
+        // Footer: state icon | info line (status · records · data file, ellipsized) | buttons
         JPanel footerPanel = new JPanel(new BorderLayout(8, 0));
         footerPanel.setOpaque(false);
         footerPanel.setBorder(BorderFactory.createCompoundBorder(
@@ -456,19 +594,15 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
                 BorderFactory.createEmptyBorder(8, 12, 8, 12)));
         footerStateLabel.setIcon(footerSpinner);
         footerStateLabel.setFont(footerStateLabel.getFont().deriveFont(12.0f));
-        footerStatusLabel.setFont(footerStatusLabel.getFont().deriveFont(12.0f));
-        footerStatusLabel.setForeground(style.getTextMuted());
         footerStateLabel.setAlignmentY(0.5f);
-        footerStatusLabel.setAlignmentY(0.5f);
-        footerRecordsLabel.setFont(footerRecordsLabel.getFont().deriveFont(12.0f));
-        footerRecordsLabel.setForeground(style.getTextMuted());
-        footerRecordsLabel.setAlignmentY(0.5f);
-        footerFileLabel.setFont(footerFileLabel.getFont().deriveFont(12.0f));
-        footerFileLabel.setForeground(style.getTextMuted());
-        footerFileLabel.setAlignmentY(0.5f);
+        footerInfoLabel.setFont(footerInfoLabel.getFont().deriveFont(12.0f));
+        footerInfoLabel.setForeground(style.getTextMuted());
+        footerInfoLabel.setAlignmentY(0.5f);
 
-        // Detail scroll controls (R30): tail follow + go-to-end. Independent of the header's
-        // "Auto show progress" (which governs the row list, not the expanded details).
+        // Detail scroll controls (R30, rendered in the header toolbar's record group): tail
+        // follow + go-to-end. Independent of the header's "Auto show progress" (which governs
+        // the row list, not the expanded details). The go-to-end button is toolbar-managed (its
+        // listener went with the factory); the panel only drives its enabled state.
         detailAutoscrollButton.setEnabled(false);
         detailAutoscrollButton.setToolTipText("Follow the tail of the expanded records (scrolling up pauses it)");
         detailAutoscrollButton.addActionListener(e -> {
@@ -484,24 +618,31 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
                 autoscrollNodeId = 0;
             }
         });
-        detailGoToEndButton.setEnabled(false);
-        detailGoToEndButton.setToolTipText("Jump to the newest record of the expanded node");
-        detailGoToEndButton.addActionListener(e -> goToNewestRecords());
-        JPanel footerLeft = UIUtils.boxHorizontal(footerStateLabel, Box.createHorizontalStrut(8), footerStatusLabel, Box.createHorizontalStrut(10), detailAutoscrollButton, detailGoToEndButton);
-        footerLeft.setOpaque(false);
-
-        // Struts separate the information segments and the button group
-        JPanel footerRight = UIUtils.boxHorizontal(footerRecordsLabel, Box.createHorizontalStrut(12), footerFileLabel, Box.createHorizontalStrut(12), footerButtons);
-        footerRight.setOpaque(false);
+        // The info line sits in CENTER: it is the only region that gives way when the footer is
+        // too narrow (the label paints itself ellipsized), so it can never overlap its
+        // neighbors again. The state icon (WEST) and the buttons with the Cancel action (EAST)
+        // keep their preferred widths
         footerButtons.setOpaque(false);
-        footerPanel.add(footerLeft, BorderLayout.WEST);
-        footerPanel.add(footerRight, BorderLayout.EAST);
+        footerPanel.add(footerStateLabel, BorderLayout.WEST);
+        footerPanel.add(footerInfoLabel, BorderLayout.CENTER);
+        footerPanel.add(footerButtons, BorderLayout.EAST);
         add(footerPanel, BorderLayout.SOUTH);
 
         showLogCheckBox.setSelected(true);
         showLogCheckBox.addActionListener(e -> updateShowLogVisibility());
         autoShowProgressCheckBox.setSelected(true);
-        autoShowProgressCheckBox.setToolTipText("Automatically scroll to the currently running node");
+        autoShowProgressCheckBox.setToolTipText("Automatically expand the chain of the currently running node");
+        // The display mode (work item 1432): write-through to the remembered application setting;
+        // the per-tick read applies it (also to every other open panel) within one refresh tick
+        // Select before attaching the listener: the programmatic select fires an action event
+        displayModeComboBox.setSelectedItem(JIPipeGeneralUIApplicationSettings.getInstance().getProgressDisplayMode());
+        displayModeComboBox.addActionListener(e -> {
+            Object selected = displayModeComboBox.getSelectedItem();
+            if (selected instanceof JIPipeProgressDisplayMode mode) {
+                JIPipeGeneralUIApplicationSettings.getInstance().setProgressDisplayMode(mode);
+                refreshNow();
+            }
+        });
         // Toggle-button filter (R22): each button toggles its category's visibility and carries a
         // live per-category record count. Default: debug off, info/warning/error on.
         debugToggleButton.setSelected(false);
@@ -517,27 +658,58 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         warningToggleButton.addActionListener(e -> toggleCategory(RecordCategory.WARNING, warningToggleButton.isSelected()));
         errorToggleButton.addActionListener(e -> toggleCategory(RecordCategory.ERROR, errorToggleButton.isSelected()));
         updateCategoryButtons();
-        copyButton.setToolTipText("Copy the selected rows, or the whole rendered log (last "
-                + NumberFormat.getIntegerInstance().format(COPY_LINE_LIMIT) + " lines) when nothing is selected");
-        copyButton.addActionListener(e -> copySelectionOrWholeLog());
-        exportButton.setToolTipText("Export the underlying run data file");
-        exportButton.addActionListener(e -> exportDataFile());
-        exportButton.setEnabled(false);
 
         // Apply the initial visibility: the host applies the restored RUN_QUEUE_SHOW_LOG setting
         // via setShowLogSelected BEFORE this line (a programmatic setSelected fires no ActionEvent,
         // so the visibility must not rely on the action listener alone)
+        headerToolBar.rebuild();
+        updateDetailControls();
         updateShowLogVisibility();
     }
 
     /**
      * Applies the Show log checkbox's state to the list's visibility (both the constructor-time
-     * programmatic restore and user clicks go through this path).
+     * programmatic restore and user clicks go through this path). Delegates to the single
+     * visibility writer with the cached strip state (the strip's own inputs did not change).
      */
     private void updateShowLogVisibility() {
-        listScrollPane.setVisible(showLogCheckBox.isSelected());
+        updateCenterVisibility(lastStripHasRows);
+    }
+
+    /**
+     * The display mode of the current build: read from the settings sheet on every use, so all
+     * simultaneously open panels converge on a mode change within one refresh tick (no event
+     * plumbing).
+     */
+    private JIPipeProgressDisplayMode displayMode() {
+        return JIPipeGeneralUIApplicationSettings.getInstance().getProgressDisplayMode();
+    }
+
+    /**
+     * The single writer of the center area's visibility (work item 1432): the pinned zone's and
+     * the log list's visibility per {@link #isPinnedZoneVisible} / {@link #isLogListVisible}.
+     * Caches its inputs for {@link #applyModeIfChanged}.
+     *
+     * @param stripHasRows whether the current pinned row list is non-empty
+     */
+    private void updateCenterVisibility(boolean stripHasRows) {
+        lastStripHasRows = stripHasRows;
+        lastAppliedDisplayMode = displayMode();
+        pinnedStripPanel.setVisible(isPinnedZoneVisible(displayMode(), runActive, stripHasRows));
+        listScrollPane.setVisible(isLogListVisible(displayMode(), runActive, showLogCheckBox.isSelected()));
         revalidate();
         repaint();
+    }
+
+    /**
+     * Re-applies the center visibility when the display mode changed since the last application
+     * (the per-tick convergence: a mode change in another open panel lands here even while no
+     * records arrive and the tick is not dirty).
+     */
+    private void applyModeIfChanged() {
+        if (displayMode() != lastAppliedDisplayMode) {
+            updateCenterVisibility(lastStripHasRows);
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -664,14 +836,16 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     }
 
     /**
-     * Adds a component to the header (right of the Export button).
+     * Adds a component to the header toolbar's custom group (the owner's extension slot). The
+     * group degrades like every toolbar group: it collapses into a labelled menu and finally
+     * into the chevron's drawer when the row is too narrow.
      *
      * @param component the component
      */
     public void addHeaderComponent(Component component) {
-        headerComponentsPanel.add(component);
-        headerComponentsPanel.revalidate();
-        headerComponentsPanel.repaint();
+        JIPipeDesktopToolBar.Group custom = headerToolBar.getOrCreateGroup("custom", "Custom", Tier.TERTIARY);
+        custom.addAction(JIPipeDesktopToolBarAction.labeledControl("", (JComponent) component));
+        headerToolBar.rebuild();
     }
 
     /**
@@ -693,6 +867,7 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         backgroundExecutor.shutdownNow();
         rowSpinner.stop();
         footerSpinner.stop();
+        pinnedSpinner.stop();
     }
 
     // -------------------------------------------------------------------------
@@ -729,6 +904,7 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         SwingUtilities.invokeLater(() -> {
             listModel.reset(List.of(), List.of());
             rowPositions.clear();
+            pinnedListModel.reset();
             updateFooter();
         });
     }
@@ -914,6 +1090,9 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         if (s != null) {
             scheduleVirtualChunkLoads(s);
         }
+        // The display mode is read per tick (no event plumbing): a mode change in another open
+        // panel must converge here within one tick even while no records arrive
+        applyModeIfChanged();
         if (!dirty) {
             return;
         }
@@ -935,12 +1114,185 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
     }
 
     /**
-     * Rebuilds the flat row list from the store's node index (in-memory {@code getNode} reads only).
-     * The root node renders as a row only when it holds visible records (R33): non-graph runs
-     * keep their narration root row, while graph runs (V3-1: a recordless root, narration in the
-     * "Pipeline setup"/"Pipeline finished" phase rows) show their node and phase rows directly at
-     * the top level with no "Pipeline run" grouping row.
+     * The pinned-row selection of the progress pinning zone (work item 1432): the RUNNING nodes
+     * that report determinate progress (the zone is for progress bars - a spinner-only running
+     * node never pins, owner correction 2026-12-03) and pass the same visibility rules the tree
+     * rows use (partitions are squashed away, a DEBUG-level node is hidden with its subtree
+     * while the debug toggle is off, R27), ordered newest activity first ({@code lastTsOf}
+     * descending; equal timestamps break by ascending node id, so concurrent iterations render
+     * deterministically). The run root never pins (its state is the footer's business), and an
+     * id whose state lookup returns null is dropped (the store dropped the node - the same
+     * staleness guard the active-node pick applies). Returns the ids UNCAPPED: the caller
+     * applies the display cap and derives the overflow count.
+     *
+     * @param runningIds    the incremental RUNNING set (already folded from the record deltas)
+     * @param stateOf       the node state per id, or null when the index dropped the node
+     * @param kindOf        the node kind per id
+     * @param levelOf       the node level per id
+     * @param maxProgressOf the node's maximum progress per id (only values above 0 pin)
+     * @param lastTsOf      the node's last activity timestamp per id (0 when unknown)
+     * @param debugVisible  whether the debug category toggle is on
+     * @param rootNodeId    the store's root node id (excluded from pinning)
+     * @return the eligible node ids, newest activity first, uncapped
      */
+    static List<Integer> selectPinnedNodeIds(Set<Integer> runningIds,
+                                             IntFunction<JIPipeProgressNodeState> stateOf,
+                                             IntFunction<JIPipeProgressNodeKind> kindOf,
+                                             IntFunction<JIPipeLogLevel> levelOf,
+                                             IntFunction<Integer> maxProgressOf,
+                                             IntFunction<Long> lastTsOf,
+                                             boolean debugVisible,
+                                             int rootNodeId) {
+        List<Integer> result = new ArrayList<>(runningIds.size());
+        for (Integer id : runningIds) {
+            if (id == rootNodeId) {
+                continue;
+            }
+            JIPipeProgressNodeState state = stateOf.apply(id);
+            if (state != JIPipeProgressNodeState.RUNNING) {
+                continue;
+            }
+            if (kindOf.apply(id) == JIPipeProgressNodeKind.PARTITION) {
+                continue;
+            }
+            if (!debugVisible && levelOf.apply(id) == JIPipeLogLevel.DEBUG) {
+                continue;
+            }
+            if (maxProgressOf.apply(id) <= 0) {
+                continue;
+            }
+            result.add(id);
+        }
+        result.sort(Comparator.comparingLong((Integer id) -> lastTsOf.apply(id)).reversed()
+                .thenComparing(id -> id));
+        return result;
+    }
+
+    /**
+     * The pinned zone's visibility per display mode (work item 1432): Combined shows it while
+     * rows are pinned, ProgressOnly shows it while the run is active (with or without pinned
+     * rows - a run whose visible nodes are all hidden still must not flash the log), LogOnly
+     * never shows it.
+     */
+    static boolean isPinnedZoneVisible(JIPipeProgressDisplayMode mode, boolean runActive, boolean hasRows) {
+        return switch (mode) {
+            case Combined -> hasRows;
+            case ProgressOnly -> runActive;
+            case LogOnly -> false;
+        };
+    }
+
+    /**
+     * The log list's visibility per display mode (work item 1432): ProgressOnly hides it while
+     * the run is active (the end-of-run flip restores it); otherwise it follows the Show log
+     * switch as before.
+     */
+    static boolean isLogListVisible(JIPipeProgressDisplayMode mode, boolean runActive, boolean showLogSelected) {
+        if (mode == JIPipeProgressDisplayMode.ProgressOnly && runActive) {
+            return false;
+        }
+        return showLogSelected;
+    }
+
+    /**
+     * The display label of a node row: the node's label, or {@code (unnamed)} when it is blank.
+     * Shared by the tree rows and the pinned zone's rows.
+     */
+    private static String displayLabel(JIPipeProgressNode node) {
+        String label = node.getLabel();
+        if (label == null || label.isBlank()) {
+            label = "(unnamed)";
+        }
+        return label;
+    }
+
+    /**
+     * The faint {@code [uuid]} suffix derived from a {@code node://} location URI (R23); other or
+     * absent locations render no suffix. Shared by the tree rows and the pinned zone's rows.
+     */
+    private static String uuidSuffixOf(JIPipeProgressNode node) {
+        String location = node.getLocation();
+        if (location != null && location.startsWith("node://")) {
+            String uuid = location.substring("node://".length());
+            if (!uuid.isBlank()) {
+                return "[" + uuid + "]";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Builds the pinned zone's rows for one rebuild tick (work item 1432): the first
+     * {@link #PINNED_MAX_ROWS} selected ids render as running {@code NodeRow}s (determinate
+     * progress bar, phase text, no tree affordances - the strip is not a tree), further active
+     * items collapse into one trailing {@code PinnedOverflowRow} that reports the hidden count.
+     *
+     * @param s            the store (in-memory node reads only)
+     * @param runningIds   the incremental RUNNING set of the current tick
+     * @param debugVisible whether the debug category toggle is on
+     * @param rootNodeId   the store's root node id
+     * @return the rows to publish into {@link #pinnedListModel}
+     */
+    private List<JIPipeDesktopProgressTreeRowRenderer.Row> buildPinnedRows(JIPipeProgressLog s,
+                                                                           Set<Integer> runningIds,
+                                                                           boolean debugVisible,
+                                                                           int rootNodeId) {
+        List<Integer> pinnedIds = selectPinnedNodeIds(runningIds,
+                id -> {
+                    JIPipeProgressNode node = s.getNode(id);
+                    return node != null ? node.getState() : null;
+                },
+                id -> {
+                    JIPipeProgressNode node = s.getNode(id);
+                    return node != null ? node.getKind() : JIPipeProgressNodeKind.ITEM;
+                },
+                id -> {
+                    JIPipeProgressNode node = s.getNode(id);
+                    return node != null ? node.getLevel() : JIPipeLogLevel.INFO;
+                },
+                id -> {
+                    JIPipeProgressNode node = s.getNode(id);
+                    return node != null ? node.getMaxProgress() : 0;
+                },
+                id -> {
+                    NodeUiState state = nodeStates.get(id);
+                    return state != null ? state.lastTs.get() : 0L;
+                },
+                debugVisible, rootNodeId);
+        List<JIPipeDesktopProgressTreeRowRenderer.Row> rows = new ArrayList<>();
+        int rowCount = Math.min(pinnedIds.size(), PINNED_MAX_ROWS);
+        for (int i = 0; i < rowCount; i++) {
+            int id = pinnedIds.get(i);
+            JIPipeProgressNode node = s.getNode(id);
+            if (node == null) {
+                continue;
+            }
+            NodeUiState state = nodeStates.get(id);
+            long firstTs = state != null ? state.firstTs.get() : 0;
+            long lastTs = state != null ? state.lastTs.get() : 0;
+            rows.add(new JIPipeDesktopProgressTreeRowRenderer.NodeRow(
+                    id,
+                    0,
+                    null,
+                    displayLabel(node),
+                    uuidSuffixOf(node),
+                    JIPipeProgressNodeState.RUNNING,
+                    false,
+                    false,
+                    0,
+                    0,
+                    node.getMaxProgress() > 0 ? node.getProgress() : -1,
+                    node.getMaxProgress() > 0 ? node.getMaxProgress() : -1,
+                    // R38: phase rows render no bar (machinery progress lives on the run root)
+                    node.getKind() != JIPipeProgressNodeKind.PHASE,
+                    phaseText(node, firstTs, lastTs)));
+        }
+        if (pinnedIds.size() > rowCount) {
+            rows.add(new JIPipeDesktopProgressTreeRowRenderer.PinnedOverflowRow(pinnedIds.size() - rowCount));
+        }
+        return rows;
+    }
+
     /**
      * The rebuild-stable identity of a row (fix round 1, R46): the shape of the former
      * tooltip-era row key derivation. Node rows key by node id, detail rows by node id + detail
@@ -1314,6 +1666,13 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         nodeIndexDeltas.clear();
     }
 
+    /**
+     * Rebuilds the flat row list from the store's node index (in-memory {@code getNode} reads only).
+     * The root node renders as a row only when it holds visible records (R33): non-graph runs
+     * keep their narration root row, while graph runs (V3-1: a recordless root, narration in the
+     * "Pipeline setup"/"Pipeline finished" phase rows) show their node and phase rows directly at
+     * the top level with no "Pipeline run" grouping row.
+     */
     private void updateTreeModel(JIPipeProgressLog s) {
         List<JIPipeDesktopProgressTreeRowRenderer.Row> rows = new ArrayList<>();
         rowPositions.clear();
@@ -1396,7 +1755,7 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
             }
             revealedGateNodeIds.clear();
             openStacks.clear();
-            // Disengage the follows (symmetric with expandActiveNodeChain engaging them)
+            // Disengage the detail follows (symmetric with the user's own detail engagement)
             detailAutoscroll = false;
             autoscrollNodeId = 0;
             scrollToDetailEndNodeId = 0;
@@ -1405,12 +1764,10 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
             detailAutoscrollButton.setSelected(false);
         }
         // Follow-before-build: the auto-follow's chain expansion runs BEFORE the rows are
-        // built, so a newly active node renders its expanded chain (and the tail-follow
-        // engagement) in THIS rebuild, instead of the old order (build, then expand, then a
-        // second full rebuild from followActiveNode's refreshNow) that rebuilt the whole row
-        // list twice per tick while a run iterates. expandActiveNodeChain is idempotent (it
-        // only sets flags that are not already set), and the scroll itself still happens
-        // after the build (followActiveNode).
+        // built, so a newly active node renders its expanded chain in THIS rebuild, instead of
+        // the old order (build, then expand, then a second full rebuild from a refreshNow)
+        // that rebuilt the whole row list twice per tick while a run iterates.
+        // expandActiveNodeChain is idempotent (it only sets flags that are not already set).
         if (autoShowProgressCheckBox.isSelected() && activeNodeId > 0
                 && activeNodeId != lastFollowedActiveNodeId) {
             lastFollowedActiveNodeId = activeNodeId;
@@ -1432,6 +1789,11 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         List<String> selectionKeys = captureSelectionKeys();
         listModel.publish(rows, new ArrayList<>(rebuildBlocks));
         restoreSelection(selectionKeys);
+        // The pinned progress zone (work item 1432): the active progress items of this tick,
+        // gated by the display mode (read per tick, so all open panels converge)
+        List<JIPipeDesktopProgressTreeRowRenderer.Row> pinnedRows = buildPinnedRows(s, runningIds, debugVisible, rootNodeId);
+        pinnedListModel.publish(pinnedRows);
+        updateCenterVisibility(!pinnedRows.isEmpty());
     }
 
     /**
@@ -1495,20 +1857,10 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         if (!revealedGateChild && !expandable && node.getState() != JIPipeProgressNodeState.RUNNING) {
             return;
         }
-        String label = node.getLabel();
-        if (label == null || label.isBlank()) {
-            label = "(unnamed)";
-        }
+        String label = displayLabel(node);
         // The faint [uuid] suffix is derived from a node:// location URI (R23); other/absent
         // locations render no suffix
-        String uuidSuffix = null;
-        String location = node.getLocation();
-        if (location != null && location.startsWith("node://")) {
-            String uuid = location.substring("node://".length());
-            if (!uuid.isBlank()) {
-                uuidSuffix = "[" + uuid + "]";
-            }
-        }
+        String uuidSuffix = uuidSuffixOf(node);
         int debugChipCount = 0;
         long firstTs = 0;
         long lastTs = 0;
@@ -2564,6 +2916,10 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         boolean anyExpanded = store != null && !expandedNodeIds.isEmpty();
         detailAutoscrollButton.setEnabled(anyExpanded);
         detailGoToEndButton.setEnabled(anyExpanded);
+        // The disabled look is the theme's own treatment (the outline plus the flat disabled
+        // text color, the same for every modern toggle): the per-component colors the panel
+        // used to set here only fed the engraved disabled text of the Basic toggle UI with a
+        // near-black background (owner report 2026-12-03: the unreadable Follow button)
         if (detailAutoscrollButton.isSelected() != detailAutoscroll) {
             detailAutoscrollButton.setSelected(detailAutoscroll);
         }
@@ -2590,6 +2946,23 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         }
     }
 
+    /**
+     * Navigates to a node from the pinned zone (work item 1432): expands the node's ancestor
+     * chain (idempotent expand-only) and scrolls the node's row into view once the rebuild that
+     * reflects the expansion ran. A no-op while no store is attached.
+     *
+     * @param nodeId the node to navigate to
+     */
+    private void navigateToNode(int nodeId) {
+        JIPipeProgressLog s = store;
+        if (s == null || nodeId <= 0) {
+            return;
+        }
+        expandActiveNodeChain(s, nodeId);
+        refreshNow();
+        ensureVisibleRow(rowPositions.getOrDefault(nodeId, -1));
+    }
+
     // -------------------------------------------------------------------------
     // Footer, filter buttons, spinners, auto-scroll
     // -------------------------------------------------------------------------
@@ -2600,8 +2973,23 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
      * labels per the literal R22 design.
      */
     private void updateCategoryButtons() {
-        warningToggleButton.setText("warning (" + formatCount(categoryCounts[RecordCategory.WARNING.ordinal()].get()) + ")");
-        errorToggleButton.setText("error (" + formatCount(categoryCounts[RecordCategory.ERROR.ordinal()].get()) + ")");
+        setCategoryCountText(warningToggleButton, "warning", categoryCounts[RecordCategory.WARNING.ordinal()].get());
+        setCategoryCountText(errorToggleButton, "error", categoryCounts[RecordCategory.ERROR.ordinal()].get());
+    }
+
+    /**
+     * Updates a level toggle's count label. The text only re-sets when it changed: the row
+     * layout re-reads the preferred sizes on every validation (the wider label applies
+     * without clipping), and the toolbar's re-solve (the wider row can force a group to
+     * degrade) must not run on ticks that changed nothing.
+     */
+    private void setCategoryCountText(JToggleButton button, String label, long count) {
+        String text = label + " (" + formatCount(count) + ")";
+        if (text.equals(button.getText())) {
+            return;
+        }
+        button.setText(text);
+        headerToolBar.refresh();
     }
 
     private static String formatCount(long count) {
@@ -2613,9 +3001,11 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         if (s == null) {
             footerStateLabel.setIcon(footerSpinner);
             footerSpinner.stop();
-            footerStatusLabel.setText("Ready ...");
-            footerRecordsLabel.setText("");
-            footerFileLabel.setVisible(false);
+            footerStatusText = "Ready ...";
+            footerRecordsText = "";
+            footerFileText = null;
+            footerFileTooltipText = null;
+            recomposeFooterInfo();
             exportButton.setEnabled(false);
             return;
         }
@@ -2676,20 +3066,109 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
                 default -> "Running ...";
             };
         }
-        footerStatusLabel.setText(status);
+        footerStatusText = status;
 
         if (lastKnownLine > 0) {
             String records = NumberFormat.getIntegerInstance().format(lastKnownLine) + " records";
-            footerRecordsLabel.setText(fileSize > 0 ? records + " · " + StringUtils.formatBytes(fileSize) : records);
+            footerRecordsText = fileSize > 0 ? records + " · " + StringUtils.formatBytes(fileSize) : records;
         } else {
-            footerRecordsLabel.setText("");
+            footerRecordsText = "";
         }
         Path file = s.getFile();
-        footerFileLabel.setVisible(file != null);
         if (file != null) {
-            footerFileLabel.setText("data file: " + abbreviatePath(file, 64));
+            footerFileText = "data file: " + abbreviatePath(file, 64);
+            footerFileTooltipText = "data file: " + file;
+        } else {
+            footerFileText = null;
+            footerFileTooltipText = null;
         }
+        recomposeFooterInfo();
         exportButton.setEnabled(workbench != null && file != null);
+    }
+
+    /**
+     * Joins the footer info segments into {@link #footerInfoLabel}. The status comes first (it
+     * survives an ellipsis the longest), then the record count, then the data file - the
+     * truncated reading order matches the importance order. The tooltip always carries the
+     * full data file path, so an ellipsized path stays retrievable.
+     */
+    private void recomposeFooterInfo() {
+        StringBuilder info = new StringBuilder(footerStatusText);
+        appendFooterSegment(info, footerRecordsText);
+        appendFooterSegment(info, footerFileText);
+        footerInfoLabel.setText(info.toString());
+        footerInfoLabel.setToolTipText(footerFileTooltipText);
+    }
+
+    private static void appendFooterSegment(StringBuilder builder, String segment) {
+        if (segment != null && !segment.isEmpty()) {
+            if (!builder.isEmpty()) {
+                builder.append(" · ");
+            }
+            builder.append(segment);
+        }
+    }
+
+    /**
+     * A label that gives way: it paints its text ellipsized ("...") into the width the layout
+     * assigned instead of overflowing into its neighbors (owner report 2026-12-04, work item
+     * 1432: the footer's BorderLayout sides overlapped because every side takes its preferred
+     * width). The preferred size still reports the full text, so a layout with room reserves
+     * the natural width; only the painted result is truncated. The cut point is found with a
+     * binary search over the prefix length, so a repaint costs a handful of width probes.
+     */
+    private static class EllipsizingLabel extends JLabel {
+
+        EllipsizingLabel() {
+            setHorizontalAlignment(SwingConstants.LEFT);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            String text = getText();
+            if (text == null || text.isEmpty()) {
+                return;
+            }
+            Insets insets = getInsets();
+            FontMetrics metrics = getFontMetrics(getFont());
+            int available = Math.max(0, getWidth() - insets.left - insets.right);
+            String display = ellipsize(text, metrics, available);
+            Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                g2.setColor(getForeground());
+                int x = insets.left;
+                int y = insets.top + (getHeight() - insets.top - insets.bottom - metrics.getHeight()) / 2 + metrics.getAscent();
+                g2.drawString(display, x, y);
+            } finally {
+                g2.dispose();
+            }
+        }
+
+        /**
+         * @return the longest prefix of the text (plus the ellipsis) that fits the width, or
+         * the bare ellipsis when even it does not fit
+         */
+        private String ellipsize(String text, FontMetrics metrics, int maxWidth) {
+            String ellipsis = "...";
+            if (metrics.stringWidth(text) <= maxWidth) {
+                return text;
+            }
+            if (metrics.stringWidth(ellipsis) > maxWidth) {
+                return "";
+            }
+            int low = 0;
+            int high = text.length();
+            while (low < high - 1) {
+                int mid = (low + high) / 2;
+                if (metrics.stringWidth(text.substring(0, mid) + ellipsis) <= maxWidth) {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            return text.substring(0, low) + ellipsis;
+        }
     }
 
     /**
@@ -2710,8 +3189,9 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
                     }
                     fileSize = size;
                     if (lastKnownLine > 0) {
-                        footerRecordsLabel.setText(NumberFormat.getIntegerInstance().format(lastKnownLine)
-                                + " records · " + StringUtils.formatBytes(size));
+                        footerRecordsText = NumberFormat.getIntegerInstance().format(lastKnownLine)
+                                + " records · " + StringUtils.formatBytes(size);
+                        recomposeFooterInfo();
                     }
                 });
             } catch (IOException ignored) {
@@ -2726,9 +3206,11 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
         if (running) {
             rowSpinner.start();
             footerSpinner.start();
+            pinnedSpinner.start();
         } else {
             rowSpinner.stop();
             footerSpinner.stop();
+            pinnedSpinner.stop();
         }
     }
 
@@ -2738,7 +3220,9 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
      * row build (follow-before-build, see {@link #updateTreeModel}); this method only scrolls the
      * row into view, and only when the active node changed or its row appeared. Unrelated
      * collapsed subtrees are never touched, and nothing is ever collapsed. No-op when
-     * "Auto show progress" is off.
+     * "Auto show progress" is off. Restored by owner feedback 2026-12-03 (work item 1432):
+     * the pinned progress zone shows the progress bars, but the log list itself must keep
+     * following the active step.
      */
     private void followActiveNode() {
         if (!autoShowProgressCheckBox.isSelected() || activeNodeId <= 0) {
@@ -2756,45 +3240,6 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
             lastScrolledActiveNodeId = activeNodeId;
             list.ensureIndexIsVisible(target);
         }
-    }
-
-    /**
-     * R44: expands the node and every ancestor on its chain (the node itself, if running, with
-     * the detail tail follow engaged - the same side effects a user's expansion has). Only sets
-     * flags that are not already set; returns whether anything changed (a rebuild is needed).
-     */
-    private boolean expandActiveNodeChain(JIPipeProgressLog s, int nodeId) {
-        boolean changed = false;
-        JIPipeProgressNode node = s.getNode(nodeId);
-        while (node != null && node.getId() != s.getRootNodeId()) {
-            int id = node.getId();
-            NodeUiState state = nodeStates.get(id);
-            if (state != null && !state.expanded) {
-                state.expanded = true;
-                expandedNodeIds.add(id);
-                // Not lastExpandedNodeId: the auto-expansion must not retarget the scroll
-                // controls (currentDetailNodeId) away from the user's last manual expansion
-                changed = true;
-                if (node.getState() == JIPipeProgressNodeState.RUNNING && ownHiddenRecordCount(state) == 0
-                        && state.virtual == null && id == nodeId) {
-                    // The active node's detail opens at the tail with the follow engaged. The
-                    // ancestors above it are expanded (so the active row stays visible) but do
-                    // NOT retarget the detail follow - that must point at the active node
-                    // itself, the deepest RUNNING node that is streaming records (R53).
-                    state.virtual = new VirtualDetailState();
-                    detailAutoscroll = true;
-                    autoscrollNodeId = id;
-                    scrollToDetailEndNodeId = id;
-                    detailAutoscrollButton.setSelected(true);
-                }
-            }
-            int parentId = node.getParentId();
-            if (parentId <= 0) {
-                break;
-            }
-            node = s.getNode(parentId);
-        }
-        return changed;
     }
 
     private void autoScroll() {
@@ -2837,6 +3282,45 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
             node = s.getNode(parentId);
         }
         return -1;
+    }
+
+    /**
+     * R44: expands the node and every ancestor on its chain (the node itself, if running, with
+     * the detail tail follow engaged - the same side effects a user's expansion has). Only sets
+     * flags that are not already set; returns whether anything changed (a rebuild is needed).
+     */
+    private boolean expandActiveNodeChain(JIPipeProgressLog s, int nodeId) {
+        boolean changed = false;
+        JIPipeProgressNode node = s.getNode(nodeId);
+        while (node != null && node.getId() != s.getRootNodeId()) {
+            int id = node.getId();
+            NodeUiState state = nodeStates.get(id);
+            if (state != null && !state.expanded) {
+                state.expanded = true;
+                expandedNodeIds.add(id);
+                // Not lastExpandedNodeId: the auto-expansion must not retarget the scroll
+                // controls (currentDetailNodeId) away from the user's last manual expansion
+                changed = true;
+                if (node.getState() == JIPipeProgressNodeState.RUNNING && ownHiddenRecordCount(state) == 0
+                        && state.virtual == null && id == nodeId) {
+                    // The active node's detail opens at the tail with the follow engaged. The
+                    // ancestors above it are expanded (so the active row stays visible) but do
+                    // NOT retarget the detail follow - that must point at the active node
+                    // itself, the deepest RUNNING node that is streaming records (R53).
+                    state.virtual = new VirtualDetailState();
+                    detailAutoscroll = true;
+                    autoscrollNodeId = id;
+                    scrollToDetailEndNodeId = id;
+                    detailAutoscrollButton.setSelected(true);
+                }
+            }
+            int parentId = node.getParentId();
+            if (parentId <= 0) {
+                break;
+            }
+            node = s.getNode(parentId);
+        }
+        return changed;
     }
 
     // -------------------------------------------------------------------------
@@ -3657,6 +4141,80 @@ public class JIPipeDesktopProgressTreePanel extends JPanel {
                         : new JIPipeDesktopProgressTreeRowRenderer.PlaceholderRow(-1);
             }
             return virtualRowOf(block, index - block.startIndex);
+        }
+    }
+
+    /**
+     * The pinned progress zone's model (work item 1432): at most {@link #PINNED_MAX_ROWS} item
+     * rows plus the overflow row, so the minimal correct diff is a whole-strip compare - rows
+     * with the same node ids (or the same overflow count) swap silently with a repaint;
+     * everything else fires one interval-removed + interval-added over the strip. No key
+     * machinery: the strip never grows beyond the cap.
+     */
+    private class PinnedListModel extends AbstractListModel<JIPipeDesktopProgressTreeRowRenderer.Row> {
+        private List<JIPipeDesktopProgressTreeRowRenderer.Row> rows = List.of();
+
+        void publish(List<JIPipeDesktopProgressTreeRowRenderer.Row> nextRows) {
+            boolean sameLayout = rows.size() == nextRows.size();
+            if (sameLayout) {
+                for (int i = 0; i < nextRows.size(); i++) {
+                    JIPipeDesktopProgressTreeRowRenderer.Row next = nextRows.get(i);
+                    if (next instanceof JIPipeDesktopProgressTreeRowRenderer.NodeRow nextNodeRow) {
+                        if (!(rows.get(i) instanceof JIPipeDesktopProgressTreeRowRenderer.NodeRow oldNodeRow)
+                                || oldNodeRow.getNodeId() != nextNodeRow.getNodeId()) {
+                            sameLayout = false;
+                            break;
+                        }
+                    } else if (next instanceof JIPipeDesktopProgressTreeRowRenderer.PinnedOverflowRow nextOverflow) {
+                        if (!(rows.get(i) instanceof JIPipeDesktopProgressTreeRowRenderer.PinnedOverflowRow oldOverflow)
+                                || oldOverflow.hiddenCount() != nextOverflow.hiddenCount()) {
+                            sameLayout = false;
+                            break;
+                        }
+                    } else {
+                        sameLayout = false;
+                        break;
+                    }
+                }
+            }
+            rows = List.copyOf(nextRows);
+            if (sameLayout) {
+                if (!nextRows.isEmpty()) {
+                    pinnedList.repaint();
+                }
+            } else {
+                int oldSize = getSize();
+                if (oldSize > 0) {
+                    fireIntervalRemoved(this, 0, oldSize - 1);
+                }
+                if (!rows.isEmpty()) {
+                    fireIntervalAdded(this, 0, rows.size() - 1);
+                }
+            }
+            pinnedList.setVisibleRowCount(rows.size());
+            pinnedStripPanel.revalidate();
+        }
+
+        void reset() {
+            List<JIPipeDesktopProgressTreeRowRenderer.Row> oldRows = rows;
+            rows = List.of();
+            if (!oldRows.isEmpty()) {
+                fireIntervalRemoved(this, 0, oldRows.size() - 1);
+            }
+            pinnedList.setVisibleRowCount(0);
+            pinnedStripPanel.setVisible(false);
+            pinnedStripPanel.revalidate();
+        }
+
+        @Override
+        public int getSize() {
+            return rows.size();
+        }
+
+        @Override
+        public JIPipeDesktopProgressTreeRowRenderer.Row getElementAt(int index) {
+            return index >= 0 && index < rows.size() ? rows.get(index)
+                    : new JIPipeDesktopProgressTreeRowRenderer.PlaceholderRow(-1);
         }
     }
 

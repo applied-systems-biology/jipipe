@@ -328,6 +328,14 @@ Examples:
 - `1310-cellpose-42-models-actionable-errors`
 - `1308-ro-crate-improvements`
 
+### No Worktrees (IMPORTANT)
+
+Work on a plain branch in the primary checkout - do NOT create a git worktree
+for JIPipe. The IDE and the user test the running app from the main checkout,
+so a worktree copy cannot be verified there. For each issue, cut a branch from
+`master` using the naming convention above and work in place; switch that
+branch into the main checkout so the user can build and run it.
+
 ### No Em Dashes or En Dashes (IMPORTANT)
 
 Do **not** use em dashes (U+2014) or en dashes (U+2013) in code, Javadoc, comments, or

@@ -156,6 +156,11 @@ public class JIPipeDesktopToolBar extends JPanel {
      * can close it before it would reparent a component the popup is showing.
      */
     private JPopupMenu openPopupMenu;
+    /**
+     * Set by {@link #refresh()} when a popup was open and the re-solve had to defer; the
+     * popup-close listener runs the pending re-solve.
+     */
+    private boolean refreshPending;
 
     public JIPipeDesktopToolBar(Mode mode) {
         this.mode = mode;
@@ -173,7 +178,7 @@ public class JIPipeDesktopToolBar extends JPanel {
             // the dock panel's width (no silently hidden operations)
             rowPanel.setLayout(new JIPipeDesktopWrapLayout(FlowLayout.LEFT, 4, 4));
         } else {
-            rowPanel.setLayout(new BoxLayout(rowPanel, BoxLayout.X_AXIS));
+            rowPanel.setLayout(new PreferredSizeLayout());
         }
         applyDesign();
     }
@@ -364,7 +369,7 @@ public class JIPipeDesktopToolBar extends JPanel {
     /**
      * Applies the current design to the toolbar component: the background and opacity, the
      * base border (the island's fixed side padding), and the row panel's transparency. The
-     * layout mode (INLINE BoxLayout row, PANEL wrap layout) is set once in
+     * layout mode (INLINE preferred-size row, PANEL wrap layout) is set once in
      * {@link #initialize()} and is not a design property.
      */
     private void applyDesign() {
@@ -481,7 +486,7 @@ public class JIPipeDesktopToolBar extends JPanel {
             List<Group> visibleGroups = getVisibleGroups();
             // The wrap layout sizes every component at its preferred size, so the
             // separators are measured against the tallest group of the row instead of
-            // stretching like they do on the solver's BoxLayout row. Island decorates
+            // stretching like they do on the solver's row. Island decorates
             // (chips) BEFORE the row height is measured, so the chip heights fold into
             // the wrapped row's height
             List<Component> entries = new ArrayList<>(visibleGroups.size());
@@ -646,8 +651,8 @@ public class JIPipeDesktopToolBar extends JPanel {
             }
             // Attach the chevron to the row when at least one group is in the drawer. It
             // joins the row unboxed (no chip) like any other 25x25 flat button; its maximum
-            // size is pinned to its preferred size (see getChevronButton), so BoxLayout
-            // centers it vertically within the row (the chip height) instead of stretching it,
+            // size is pinned to its preferred size (see getChevronButton), so the row layout
+            // centers it vertically (the chip height) instead of stretching it,
             // keeping it vertically centered next to the uniform chips
             boolean showChevron = !drawerGroups.isEmpty();
             if (showChevron) {
@@ -674,6 +679,107 @@ public class JIPipeDesktopToolBar extends JPanel {
     private int getAvailableWidth() {
         Insets insets = getInsets();
         return Math.max(0, getWidth() - insets.left - insets.right);
+    }
+
+    /**
+     * Re-solves the row for the current content without a width change: call after a visible
+     * control's preferred size changed outside a resize (the level toggles' live record counts
+     * grow their labels, owner report 2026-12-03). The solver runs on width changes only, so a
+     * content-driven growth would otherwise overflow the row until the next resize. An open
+     * popup defers the re-solve: a relayout reparents the components a visible popup is
+     * showing, so the solve runs when the popup closes.
+     */
+    public void refresh() {
+        if (mode != Mode.INLINE) {
+            // The wrap layout re-reads the preferred sizes on every validation
+            revalidate();
+            return;
+        }
+        if (openPopupMenu != null) {
+            refreshPending = true;
+            return;
+        }
+        relayout();
+    }
+
+    /**
+     * Runs the re-solve a {@link #refresh()} deferred while a popup was open. Called when the
+     * tracked popup closes.
+     */
+    private void runPendingRefresh() {
+        if (refreshPending) {
+            refreshPending = false;
+            relayout();
+        }
+    }
+
+    /**
+     * The INLINE row and expanded-wrapper layout: components are laid out left-packed at
+     * their preferred sizes; leftover width stays trailing. BoxLayout stretched the one
+     * control whose maximum width is unbounded (a combo box) over the whole leftover row
+     * width (owner report 2026-12-03: the progress display combo filled the header), and
+     * per-component maximum caps would have clipped controls whose preferred width grows
+     * after the last solve (the level toggles' live record counts). This layout re-reads the
+     * preferred sizes on every pass, so a content-driven width change applies on the next
+     * validation without a re-solve; the solver still re-solves on width changes.
+     * <p>
+     * Vertically it mirrors the BoxLayout behavior it replaces: a child whose maximum height
+     * exceeds the container height stretches (the group wrappers, the stretching separators),
+     * a rigid child is centered (the pinned chevron, the row's buttons).
+     */
+    static class PreferredSizeLayout implements LayoutManager {
+
+        @Override
+        public void addLayoutComponent(String name, Component comp) {
+        }
+
+        @Override
+        public void removeLayoutComponent(Component comp) {
+        }
+
+        @Override
+        public Dimension preferredLayoutSize(Container parent) {
+            Insets insets = parent.getInsets();
+            int width = 0;
+            int height = 0;
+            for (Component child : parent.getComponents()) {
+                if (!child.isVisible()) {
+                    continue;
+                }
+                Dimension preferred = child.getPreferredSize();
+                width += preferred.width;
+                height = Math.max(height, preferred.height);
+            }
+            return new Dimension(insets.left + insets.right + width, insets.top + insets.bottom + height);
+        }
+
+        @Override
+        public Dimension minimumLayoutSize(Container parent) {
+            // Rigid: the row is a fixed-control strip, never squeezed below its content
+            return preferredLayoutSize(parent);
+        }
+
+        @Override
+        public void layoutContainer(Container parent) {
+            Insets insets = parent.getInsets();
+            int availableHeight = parent.getHeight() - insets.top - insets.bottom;
+            int x = insets.left;
+            for (Component child : parent.getComponents()) {
+                if (!child.isVisible()) {
+                    continue;
+                }
+                Dimension preferred = child.getPreferredSize();
+                int height;
+                if (child.getMaximumSize().height > availableHeight) {
+                    height = availableHeight;
+                } else {
+                    height = Math.min(preferred.height, availableHeight);
+                }
+                int y = insets.top + Math.max(0, (availableHeight - height) / 2);
+                child.setBounds(x, y, preferred.width, height);
+                x += preferred.width;
+            }
+        }
     }
 
     private List<Group> collectDrawerGroups(List<Group> visibleGroups, GroupState[] states) {
@@ -714,7 +820,7 @@ public class JIPipeDesktopToolBar extends JPanel {
         JPanel wrapper = expandedWrappers.get(group);
         if (wrapper == null) {
             wrapper = new JPanel();
-            wrapper.setLayout(new BoxLayout(wrapper, BoxLayout.X_AXIS));
+            wrapper.setLayout(new PreferredSizeLayout());
             wrapper.setOpaque(false);
             expandedWrappers.put(group, wrapper);
         }
@@ -788,7 +894,7 @@ public class JIPipeDesktopToolBar extends JPanel {
             }
             // The chevron joins the app's fixed 25x25 flat button convention
             UIUtils.makeButtonFlatWithSize(chevronButton, 25, 3);
-            // Pin the chevron's maximum size to its preferred size so BoxLayout can only
+            // Pin the chevron's maximum size to its preferred size so the row layout can only
             // center it vertically (a child with an unbounded max height gets stretched to
             // the row height instead of centered). The centering is structural, not a
             // coincidence of the 25x25 convention
@@ -825,6 +931,7 @@ public class JIPipeDesktopToolBar extends JPanel {
                     openPopupMenu = null;
                 }
                 restoreExpandedWrappers();
+                runPendingRefresh();
             }
 
             @Override
@@ -833,6 +940,7 @@ public class JIPipeDesktopToolBar extends JPanel {
                     openPopupMenu = null;
                 }
                 restoreExpandedWrappers();
+                runPendingRefresh();
             }
         };
     }
@@ -863,7 +971,7 @@ public class JIPipeDesktopToolBar extends JPanel {
      * Creates the group separator between row entries of the flat design: the 1 px vertical
      * line (the theme's control border color) inset by the mockup's 5 px horizontal margin
      * and a 4 px vertical inset, as a deterministic panel with a fixed width of
-     * {@link #GROUP_SEPARATOR_WIDTH}. The maximum height is unbounded so the INLINE BoxLayout
+     * {@link #GROUP_SEPARATOR_WIDTH}. The maximum height is unbounded so the INLINE row layout
      * row stretches it to the row height. One instance per gap (the toolbar row never adds
      * the same component twice). Package-private: the presentation test pins the
      * solver-budget/separator coupling through it.

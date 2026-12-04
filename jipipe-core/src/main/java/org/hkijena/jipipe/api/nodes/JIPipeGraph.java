@@ -204,6 +204,21 @@ public class JIPipeGraph implements JIPipeValidatable, JIPipeFunctionallyCompara
     }
 
     /**
+     * Sets the alias ID of a node, replacing any generated or existing alias.
+     * No event is triggered: the alias is an identity detail, not a graph change.
+     *
+     * @param node    the node, which must be contained in this graph
+     * @param aliasId the alias ID to assign
+     */
+    public void setAliasIdOf(JIPipeGraphNode node, String aliasId) {
+        UUID uuid = getUUIDOf(node);
+        if (uuid == null) {
+            throw new IllegalArgumentException("Graph does not contain the given node");
+        }
+        nodeAliasIds.put(uuid, aliasId);
+    }
+
+    /**
      * Gets the UUID of a node
      *
      * @param node the node

@@ -24,6 +24,7 @@ import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JPopupMenu;
 import javax.swing.JToggleButton;
 import javax.swing.SwingConstants;
@@ -189,5 +190,21 @@ class JIPipeDesktopToolBarActionPresentationTest {
 
     private static Icon testIcon16() {
         return new ImageIcon(new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB));
+    }
+
+    @Test
+    void normalizeHeightRaisesHeightAndKeepsThePreferredWidthLive() {
+        // The height normalization must not pin a preferred size: a frozen width would clip a
+        // label that grows after the normalization (the level toggles' record counts rendered
+        // "warni...", owner report 2026-12-03). The width must follow the text on every
+        // preferred-size read. A label stands in for the wrapped control: it is shorter than
+        // the standard on every look and feel, so the normalization applies.
+        JLabel label = new JLabel("warning");
+        JIPipeDesktopToolBarAction.normalizeHeight(label);
+        assertEquals(JIPipeDesktopToolBarAction.standardControlHeight(), label.getPreferredSize().height);
+        int widthBefore = label.getPreferredSize().width;
+        label.setText("warning (1234)");
+        assertTrue(label.getPreferredSize().width > widthBefore);
+        assertEquals(JIPipeDesktopToolBarAction.standardControlHeight(), label.getPreferredSize().height);
     }
 }
