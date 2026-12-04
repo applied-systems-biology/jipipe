@@ -24,6 +24,7 @@ import javax.swing.event.PopupMenuListener;
 import java.awt.*;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -99,6 +100,14 @@ public class JIPipeDesktopToolBar extends JPanel {
      */
     private JIPipeDesktopToolBarDesign design = JIPipeDesktopToolBarDesign.Flat.INSTANCE;
     /**
+     * The component index in {@link #rowPanel} where the right run of the right-aligned
+     * composition starts (the right run's entries and the chevron that follows them), or
+     * -1 when the row has no right-aligned composition (no right-aligned group on the row,
+     * or no left-run entry before it). Written by the INLINE compose pass; read by
+     * {@code rowPanel}'s post-layout shift, which moves the tail to the row's right edge.
+     */
+    private int rightRunStartIndex = -1;
+    /**
      * The island strip's composed inner height (round-6 ruling 3, self-correcting row
      * height): the max of the decorated chips' preferred heights (the chip height, content
      * plus the per-side inset), measured on the last INLINE compose pass.
@@ -119,7 +128,21 @@ public class JIPipeDesktopToolBar extends JPanel {
      * presentation and its measurement. Rebuilt from the live items on every layout pass.
      */
     private final Map<Group, JPanel> expandedWrappers = new HashMap<>();
-    private final JPanel rowPanel = new JPanel();
+    /**
+     * The row of entries. The layout manager set in {@link #initialize()} (the INLINE
+     * single-row layout, the PANEL wrap layout) left-packs the entries at their preferred
+     * sizes; after the layout manager runs, {@link #shiftRightRun()} moves the right run of
+     * the right-aligned composition (see {@link JIPipeDesktopToolBar.Group#setRightAligned})
+     * to the row's right edge, so right alignment is independent of the layout manager's
+     * surplus behavior.
+     */
+    private final JPanel rowPanel = new JPanel() {
+        @Override
+        public void doLayout() {
+            super.doLayout();
+            shiftRightRun();
+        }
+    };
     private JButton chevronButton;
     /**
      * The groups currently in the drawer, refreshed on every layout pass. The drawer popup is
@@ -401,6 +424,40 @@ public class JIPipeDesktopToolBar extends JPanel {
     }
 
     // ==================================================================
+    // Right alignment (work item #1433)
+    // ==================================================================
+
+    /**
+     * The left and right runs of the right-aligned composition: the groups that are laid
+     * out before and after the row's right-aligned tail.
+     *
+     * @param left  the non-right-aligned on-row groups, in flat order
+     * @param right the right-aligned on-row groups, in flat order
+     */
+    public record Runs(List<Group> left, List<Group> right) {
+    }
+
+    /**
+     * Partitions the on-row groups into the left and right runs of the right-aligned
+     * composition, preserving the flat (tier, order, insertion) order within each run.
+     * Pure: the solver is unaffected (the composition and the post-layout shift add no
+     * width). {@code relayout()} is the semantic counterpart: it composes the two runs in
+     * this order and shifts the right run to the row's right edge after the layout pass,
+     * so changes here must keep the two in sync.
+     *
+     * @param onRowGroups the groups that are on the row (drawer groups excluded by the caller)
+     * @return the two runs
+     */
+    static Runs partitionRuns(List<Group> onRowGroups) {
+        List<Group> left = new ArrayList<>();
+        List<Group> right = new ArrayList<>();
+        for (Group group : onRowGroups) {
+            (group.isRightAligned() ? right : left).add(group);
+        }
+        return new Runs(List.copyOf(left), List.copyOf(right));
+    }
+
+    // ==================================================================
     // Layout
     // ==================================================================
 
@@ -540,34 +597,56 @@ public class JIPipeDesktopToolBar extends JPanel {
             // for a menu-only group), so the row clips like the old ribbon and the chevron
             // stays hidden (no group is in the drawer). Island decorates each entry into its
             // chip at the strip's inner height (the uniform chip height, round-6 ruling 3);
-            // flat decorates a no-op and adds the entry as before
+            // flat decorates a no-op and adds the entry as before.
+            // The right-aligned run split (work item #1433): the on-row groups partition into
+            // the left run and the right run (same partition rule as partitionRuns); the
+            // right run composes after the left one with no boundary separator, and the
+            // post-layout shift (shiftRightRun) moves it to the row's right edge. The solver
+            // is unaffected: it sees the flat list, and the shift adds no width
             rowPanel.removeAll();
+            rightRunStartIndex = -1;
+            List<Group> onRowGroups = new ArrayList<>();
+            Map<Group, GroupState> stateByGroup = new IdentityHashMap<>();
             for (int i = 0; i < visibleGroups.size(); i++) {
-                Group group = visibleGroups.get(i);
-                switch (states[i]) {
-                    case EXPANDED -> {
-                        // One separator per gap: the flat separator is a fresh stretching
-                        // panel per gap, the island gap a fresh strut (JPanel.add moves a
-                        // second add of the same component, so each gap gets its own)
-                        if (rowPanel.getComponentCount() > 0) {
-                            rowPanel.add(design.createGroupSpacing(this));
+                if (states[i] == GroupState.DRAWER) {
+                    continue;
+                }
+                onRowGroups.add(visibleGroups.get(i));
+                stateByGroup.put(visibleGroups.get(i), states[i]);
+            }
+            Runs runs = partitionRuns(onRowGroups);
+            boolean firstEntry = true;
+            for (int run = 0; run < 2; run++) {
+                List<Group> runGroups = run == 0 ? runs.left() : runs.right();
+                for (Group group : runGroups) {
+                    // One separator per gap inside a run: the flat separator is a fresh
+                    // stretching panel per gap, the island gap a fresh strut (JPanel.add
+                    // moves a second add of the same component, so each gap gets its own).
+                    // The run boundary takes no separator: the right run's post-layout shift
+                    // is the gap
+                    if (!firstEntry) {
+                        rowPanel.add(design.createGroupSpacing(this));
+                    }
+                    firstEntry = false;
+                    switch (stateByGroup.get(group)) {
+                        case EXPANDED -> {
+                            rowPanel.add(design.decorateGroupEntry(this, getExpandedWrapper(group), innerHeight));
                         }
-                        rowPanel.add(design.decorateGroupEntry(this, getExpandedWrapper(group), innerHeight));
-                    }
-                    case COLLAPSED_MENU -> {
-                        if (rowPanel.getComponentCount() > 0) {
-                            rowPanel.add(design.createGroupSpacing(this));
+                        case COLLAPSED_MENU -> {
+                            // The display button is a fresh instance per pass (the measurement
+                            // button is the one cached in the group), so the design decorates it
+                            // here: the island chip around the collapsed presentation, the flat
+                            // design a no-op. Without this the island row would render collapsed
+                            // groups bare, and the solver budget (the cached button's chipped
+                            // width) would no longer match the composed row
+                            rowPanel.add(design.decorateGroupEntry(this, getCollapsedButton(group), innerHeight));
                         }
-                        // The display button is a fresh instance per pass (the measurement
-                        // button is the one cached in the group), so the design decorates it
-                        // here: the island chip around the collapsed presentation, the flat
-                        // design a no-op. Without this the island row would render collapsed
-                        // groups bare, and the solver budget (the cached button's chipped
-                        // width) would no longer match the composed row
-                        rowPanel.add(design.decorateGroupEntry(this, getCollapsedButton(group), innerHeight));
+                        case DRAWER -> {
+                        }
                     }
-                    case DRAWER -> {
-                    }
+                }
+                if (run == 0 && !runs.left().isEmpty() && !runs.right().isEmpty()) {
+                    rightRunStartIndex = rowPanel.getComponentCount();
                 }
             }
             // Attach the chevron to the row when at least one group is in the drawer. It
@@ -910,6 +989,45 @@ public class JIPipeDesktopToolBar extends JPanel {
         return separator;
     }
 
+    /**
+     * Shifts the right run of the right-aligned composition to the row's right edge. Called
+     * after the row's layout manager laid the entries out (left-packed at their preferred
+     * sizes): the shift moves every entry from {@link #rightRunStartIndex} onward (the right
+     * run's entries and the chevron that follows them) right by the surplus between the
+     * row's width and the laid-out content edge, so the right run ends flush at the right
+     * edge at every width.
+     * <p>
+     * The mechanism is independent of the layout manager's surplus behavior: no entry has to
+     * be horizontally rigid, because the shift is computed from the laid-out bounds - an
+     * entry whose layout does absorb the surplus simply leaves less of it, and the row still
+     * ends flush right. Runs outside the shift's scope (no right-aligned composition, PANEL
+     * mode) do nothing.
+     */
+    private void shiftRightRun() {
+        if (mode != Mode.INLINE || rightRunStartIndex < 0) {
+            return;
+        }
+        int contentEdge = 0;
+        boolean any = false;
+        for (Component child : rowPanel.getComponents()) {
+            if (child.isVisible()) {
+                any = true;
+                contentEdge = Math.max(contentEdge, child.getX() + child.getWidth());
+            }
+        }
+        if (!any) {
+            return;
+        }
+        int surplus = rowPanel.getWidth() - contentEdge;
+        if (surplus <= 0) {
+            return;
+        }
+        Component[] children = rowPanel.getComponents();
+        for (int i = rightRunStartIndex; i < children.length; i++) {
+            children[i].setLocation(children[i].getX() + surplus, children[i].getY());
+        }
+    }
+
     // ==================================================================
     // Item and group
     // ==================================================================
@@ -968,6 +1086,7 @@ public class JIPipeDesktopToolBar extends JPanel {
         private String label;
         private boolean visible = true;
         private boolean menuOnly;
+        private boolean rightAligned;
         private final List<Item> items = new ArrayList<>();
         private JButton collapsedMenuButton;
 
@@ -1052,6 +1171,30 @@ public class JIPipeDesktopToolBar extends JPanel {
          */
         public void setMenuOnly(boolean menuOnly) {
             this.menuOnly = menuOnly;
+        }
+
+        /**
+         * @return true when this group belongs to the right-aligned run of the row: INLINE
+         * mode composes it after the left run (no boundary separator) and shifts it, with
+         * everything that follows, to the row's right edge after the layout pass, so the
+         * group stays at the right edge at every width. The shift is computed from the
+         * laid-out bounds, so no rigidity is required of the entries; the solver is
+         * unaffected (the shift adds no width). The change takes effect when the consumer
+         * rebuilds the toolbar. PANEL mode ignores the flag (the wrap layout has no
+         * right edge to hold).
+         */
+        public boolean isRightAligned() {
+            return rightAligned;
+        }
+
+        /**
+         * Sets whether this group belongs to the right-aligned run of the row. The change
+         * takes effect when the consumer rebuilds the toolbar.
+         *
+         * @param rightAligned the right-aligned flag
+         */
+        public void setRightAligned(boolean rightAligned) {
+            this.rightAligned = rightAligned;
         }
 
         /**
