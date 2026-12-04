@@ -18,6 +18,7 @@ import org.hkijena.jipipe.desktop.commons.components.zoom.JIPipeDesktopZoomContr
 import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
+import javax.swing.border.CompoundBorder;
 import java.awt.*;
 import java.awt.Container;
 import java.awt.event.HierarchyEvent;
@@ -634,7 +635,7 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
      * are already at the convention. Every other control keeps the normalized height only.
      * The 25x25 box is set on the control, not on the wrapper: the expanded wrappers
      * (the group wrapper panels filled by the toolbar's {@code fillExpandedWrapper}) are
-     * borderless BoxLayout panels that add the item components as-is, with no decoration
+     * borderless preferred-size panels that add the item components as-is, with no decoration
      * around them, so the control itself defines its 25x25 footprint in the row.
      *
      * @param control the live control
@@ -741,12 +742,26 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
      *
      * @param control the control to normalize
      */
+    /**
+     * Raises a control's preferred height to the standard height: the control keeps its live
+     * preferred width and gains the missing height as inner vertical border padding (which
+     * centers the content without moving the control's outline). The width must stay live: a
+     * pinned preferred size freezes the width measured at construction time, so a later label
+     * change rendered clipped (the level toggles' record counts clipped to "warni...", owner
+     * report 2026-12-03: Swing's compound label layout truncates a text that does not fit the
+     * view rect with an ellipsis).
+     */
     static void normalizeHeight(JComponent control) {
         int standard = standardControlHeight();
         Dimension preferred = control.getPreferredSize();
-        if (preferred.height < standard) {
-            control.setPreferredSize(new Dimension(preferred.width, standard));
+        if (preferred.height >= standard) {
+            return;
         }
+        int extra = standard - preferred.height;
+        int top = extra / 2;
+        int bottom = extra - top;
+        control.setBorder(new CompoundBorder(control.getBorder(),
+                BorderFactory.createEmptyBorder(top, 0, bottom, 0)));
     }
 
     /**

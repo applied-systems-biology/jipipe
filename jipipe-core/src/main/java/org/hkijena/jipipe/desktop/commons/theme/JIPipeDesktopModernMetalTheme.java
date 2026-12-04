@@ -97,6 +97,17 @@ public class JIPipeDesktopModernMetalTheme extends DefaultMetalTheme {
         return toResource(style.getTextForeground());
     }
 
+    /**
+     * The detail-mark color of controls (Metal paints combo arrow heads, spinner arrows, and
+     * similar details with it). The default derives from the darkened primary color, which is
+     * unreadable on the dark styles' near-black control backgrounds (owner report 2026-12-03:
+     * a black combo arrow); the muted text color is the intended readable detail tone.
+     */
+    @Override
+    public ColorUIResource getControlInfo() {
+        return toResource(style.getTextMuted());
+    }
+
     @Override
     public ColorUIResource getWindowBackground() {
         return toResource(style.getWindowBackground());
@@ -585,6 +596,11 @@ public class JIPipeDesktopModernMetalTheme extends DefaultMetalTheme {
         table.put("ToggleButton.background", toResource(style.getButtonBackground()));
         table.put("ToggleButton.border", buttonBorder);
         table.put("ToggleButton.select", toResource(style.getButtonToggled()));
+        // Metal's own default renders disabled toggle text near-black on the dark themes
+        // (unreadable, e.g. the progress panel's Follow button). Some dark styles ship a very
+        // dark secondary text color, so on dark backgrounds the disabled text blends halfway
+        // toward the normal text color; light styles keep the muted color.
+        table.put("ToggleButton.disabledText", toResource(disabledTextColor()));
     }
 
     private void configurePanel(UIDefaults table) {
@@ -603,8 +619,31 @@ public class JIPipeDesktopModernMetalTheme extends DefaultMetalTheme {
         table.put("Button.borderColor", toResource(style.getBorderColor()));
         table.put("Button.focus", toResource(style.getButtonToggled()));
         table.put("Button.highlight", style.getSelectionHighlight());
-        table.put("Button.disabledText", toResource(style.getTextMuted()));
+        table.put("Button.disabledText", toResource(disabledTextColor()));
         table.put("Button.select", toResource(style.getButtonToggled()));
+    }
+
+    /**
+     * The disabled text color of buttons and toggle buttons. Some dark styles ship a very dark
+     * secondary text color (the muted color), which stays unreadable on their near-black
+     * control backgrounds (owner report 2026-12-03, the progress panel's Follow button): on a
+     * dark background it blends halfway toward the normal text color. Light styles keep the
+     * muted color (disabled text must be dimmer than enabled text, not darker).
+     */
+    private Color disabledTextColor() {
+        Color muted = style.getTextMuted();
+        Color background = style.getPanelBackground();
+        double luminance = (0.2126 * background.getRed()
+                + 0.7152 * background.getGreen()
+                + 0.0722 * background.getBlue()) / 255.0;
+        if (luminance >= 0.5) {
+            return muted;
+        }
+        Color foreground = style.getTextForeground();
+        return new Color(
+                Math.round(muted.getRed() + (foreground.getRed() - muted.getRed()) * 0.5f),
+                Math.round(muted.getGreen() + (foreground.getGreen() - muted.getGreen()) * 0.5f),
+                Math.round(muted.getBlue() + (foreground.getBlue() - muted.getBlue()) * 0.5f));
     }
 }
 

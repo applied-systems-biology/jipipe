@@ -158,8 +158,18 @@ public class JIPipeDesktopSplitPane extends JSplitPane {
         @Override
         public void onUpdated(JIPipeDesktopSplitPane splitPane, int dividerLocation) {
             if (canUpdate) {
-                ratio = Math.max(0.01, Math.min(0.99, 1.0 * dividerLocation / splitPane.getMaximumDividerLocation()));
-//                System.out.println("New ratio is " + ratio);
+                // The ratio must be proportional over the same base the re-application
+                // uses: applyRatio() hands the fraction to
+                // JSplitPane.setDividerLocation(double), which multiplies by the size
+                // minus the divider width. The former absorption divided by
+                // getMaximumDividerLocation() instead (the size minus the BOTTOM
+                // component's minimum), so every re-apply drifted the divider by that
+                // minimum - the log dock shrank back toward its pre-drag size on every
+                // open/close cycle (owner report 2026-12-04, work item 1432).
+                int size = splitPane.getOrientation() == JSplitPane.VERTICAL_SPLIT
+                        ? splitPane.getHeight() - splitPane.getDividerSize()
+                        : splitPane.getWidth() - splitPane.getDividerSize();
+                ratio = Math.max(0.01, Math.min(0.99, 1.0 * dividerLocation / Math.max(1, size)));
             }
         }
     }

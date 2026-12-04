@@ -34,6 +34,7 @@ import org.hkijena.jipipe.api.runtimepartitioning.RuntimePartitionReferenceParam
 import org.hkijena.jipipe.api.service.JIPipeService;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.layout.JIPipepGraphAutoLayoutMethod;
 import org.hkijena.jipipe.desktop.app.grapheditor.commons.nodeui.JIPipeCacheIndicatorViewMode;
+import org.hkijena.jipipe.desktop.commons.components.JIPipeProgressDisplayMode;
 import org.hkijena.jipipe.plugins.JIPipePrepackagedDefaultJavaPlugin;
 import org.hkijena.jipipe.plugins.expressions.NumericFunctionExpression;
 import org.hkijena.jipipe.plugins.nodetemplate.JIPipeNodeTemplateDesktopParameterEditorUI;
@@ -555,6 +556,10 @@ public class StandardParametersPlugin extends JIPipePrepackagedDefaultJavaPlugin
                 JIPipeCacheIndicatorViewMode.class,
                 "Cache indicator view mode",
                 "Determines how the cache state of output slots is displayed");
+        registerEnumParameterType("jipipe:ui:progress-display-mode",
+                JIPipeProgressDisplayMode.class,
+                "Progress display mode",
+                "Determines how the progress panel combines the pinned progress zone with the log");
 
         registerEnumParameterType("logical-operation",
                 LogicalOperation.class,

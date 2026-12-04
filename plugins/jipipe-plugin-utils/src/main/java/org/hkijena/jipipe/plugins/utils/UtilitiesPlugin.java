@@ -36,6 +36,7 @@ import org.hkijena.jipipe.plugins.parameters.library.primitives.list.StringList;
 import org.hkijena.jipipe.plugins.utils.algorithms.*;
 import org.hkijena.jipipe.plugins.utils.algorithms.datatable.*;
 import org.hkijena.jipipe.plugins.utils.algorithms.debug.LogHammerAlgorithm;
+import org.hkijena.jipipe.plugins.utils.algorithms.debug.ProgressTesterAlgorithm;
 import org.hkijena.jipipe.plugins.utils.algorithms.debug.SleepAlgorithm;
 import org.hkijena.jipipe.plugins.utils.algorithms.distribute.DistributeDataRandomlyByCountAlgorithm;
 import org.hkijena.jipipe.plugins.utils.algorithms.distribute.DistributeDataRandomlyByPercentageAlgorithm;
@@ -134,6 +135,7 @@ public class UtilitiesPlugin extends JIPipePrepackagedDefaultJavaPlugin {
 
         registerNodeType("sleep", SleepAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/clock.png"));
         registerNodeType("debug-log-hammer", LogHammerAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/bugs.png"));
+        registerNodeType("debug-progress-tester", ProgressTesterAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/run-play.png"));
         registerNodeType("duplicate", DuplicateDataAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/edit-duplicate.png"));
 
         registerNodeType("check-iteration-step-single", SingleIterationStepCheckerAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/package.png"));
