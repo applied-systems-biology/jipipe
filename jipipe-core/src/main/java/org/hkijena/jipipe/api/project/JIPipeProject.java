@@ -39,6 +39,8 @@ import org.hkijena.jipipe.api.environments.*;
 import org.hkijena.jipipe.api.environments.sources.JIPipeEnvironmentConfiguratorProjectSource;
 import org.hkijena.jipipe.api.events.AbstractJIPipeEvent;
 import org.hkijena.jipipe.api.events.JIPipeEventEmitter;
+import org.hkijena.jipipe.api.history.ExecutorJIPipeParameterBurstScheduler;
+import org.hkijena.jipipe.api.history.JIPipeParameterJournalCoalescer;
 import org.hkijena.jipipe.api.history.JIPipeProjectHistoryJournal;
 import org.hkijena.jipipe.api.metadata.JIPipeAuthorMetadata;
 import org.hkijena.jipipe.api.nodes.*;
@@ -97,6 +99,7 @@ public class JIPipeProject implements JIPipeValidatable {
     private final BiMap<UUID, JIPipeProjectCompartment> compartments = HashBiMap.create();
     private final JIPipeLocalProjectMemoryCache cache;
     private final JIPipeProjectHistoryJournal historyJournal;
+    private final JIPipeParameterJournalCoalescer parameterJournalCoalescer;
     private final CompartmentAddedEventEmitter compartmentAddedEventEmitter = new CompartmentAddedEventEmitter();
     private final CompartmentRemovedEventEmitter compartmentRemovedEventEmitter = new CompartmentRemovedEventEmitter();
     private final JIPipeGraphNode.BaseDirectoryChangedEventEmitter baseDirectoryChangedEventEmitter = new JIPipeGraphNode.BaseDirectoryChangedEventEmitter();
@@ -158,6 +161,8 @@ public class JIPipeProject implements JIPipeValidatable {
      */
     public JIPipeProject() {
         this.historyJournal = new JIPipeProjectHistoryJournal(this);
+        this.parameterJournalCoalescer = new JIPipeParameterJournalCoalescer(this, this.historyJournal, new ExecutorJIPipeParameterBurstScheduler());
+        this.historyJournal.setFlushHook(this.parameterJournalCoalescer::flushAll);
         this.cache = new JIPipeLocalProjectMemoryCache(this);
         this.metadata.setDescription(new HTMLText());
         this.graph.attach(JIPipeProject.class, this);
@@ -519,6 +524,7 @@ public class JIPipeProject implements JIPipeValidatable {
      * @throws IOException triggered by the project writer
      */
     public void saveProject(Path fileName, boolean updateSavePath) throws IOException {
+        flushParameterHistory();
         JIPipeProjectIOs.writerFromPath(fileName).write(this, fileName, JIPipeProgressInfo.SILENT);
 
         if (updateSavePath) {
@@ -563,6 +569,11 @@ public class JIPipeProject implements JIPipeValidatable {
 
         this.disposed = true;
         this.workspace = null; // the temporary base directory (and thus the workspace directory) is deleted below
+
+        // Stop the parameter burst coalescer: cancel its pending flushes and unsubscribe it
+        // from the graph and its nodes (the journal dies with the project, so open bursts
+        // are dropped, not flushed)
+        parameterJournalCoalescer.close();
 
         // Clear the cache
         progressInfo.log("Clearing cache ...");
@@ -1672,6 +1683,26 @@ public class JIPipeProject implements JIPipeValidatable {
 
     public JIPipeProjectHistoryJournal getHistoryJournal() {
         return historyJournal;
+    }
+
+    /**
+     * Gets the parameter burst coalescer that turns per-node bursts of parameter changes
+     * into journal entries. Owned by the project next to the history journal (the journal's
+     * flush hook and the save funnel call its {@code flushAll()}); a second coalescer must
+     * only be attached (headless tests) after this one is {@link JIPipeParameterJournalCoalescer#close() closed}.
+     */
+    public JIPipeParameterJournalCoalescer getParameterJournalCoalescer() {
+        return parameterJournalCoalescer;
+    }
+
+    /**
+     * Flushes every open parameter burst into the history journal (one entry per node). The
+     * commit point of the save funnel (every {@code saveProject} that writes a file) and of
+     * the desktop seams (parameter panel focus loss, tab switch, dialog close), so a saved
+     * project or a left editing surface never leaves a burst unrecorded.
+     */
+    public void flushParameterHistory() {
+        parameterJournalCoalescer.flushAll();
     }
 
     /**
