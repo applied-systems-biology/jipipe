@@ -1626,7 +1626,7 @@ public final class JIPipeAutomationAPI {
             finalName = node.getName();
         }
         UUID compartmentUuid = compartment.getProjectCompartmentUUID();
-        snapshotAgentHistory(ctx, "create_note", "Created note '" + kind + "' at (x: " + x + ", y: " + y + ")");
+        snapshotAgentHistory(ctx, "create_note", "Created note '" + kind + "' at (x: " + x + ", y: " + y + ")", compartmentUuid);
         // The location BEFORE the insert: the same canvas race contract as
         // addNode (the canvas creates the note UI inside the synchronous
         // graph change event and needs the stored location to exist)

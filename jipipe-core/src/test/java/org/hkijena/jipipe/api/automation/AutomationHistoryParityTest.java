@@ -343,6 +343,37 @@ public class AutomationHistoryParityTest {
     }
 
     /**
+     * create_note is a graph mutation of the same kind as add_node (a note is a captured
+     * graph node): its entry is attributed to the note's compartment and reverts with the
+     * plain Ctrl+Z path, so a note the agent placed is undoable from the compartment's canvas
+     * like any other node.
+     */
+    @Test
+    void createNoteEntriesAreAttributedToTheNoteCompartment() {
+        JIPipeProject project = new JIPipeProject();
+        JIPipeProjectCompartment compartment = project.addCompartment("Notes");
+        UUID context = compartment.getProjectCompartmentUUID();
+        AutomationContext ctx = createContext(project);
+        JIPipeProjectHistoryJournal journal = project.getHistoryJournal();
+
+        JIPipeAutomationAPI.createNote(ctx, context.toString(), "text-box", "A note", null, 1, 1, null, null);
+
+        JIPipeHistoryEntry noteEntry = (JIPipeHistoryEntry) journal.getSnapshots().stream()
+                .filter(s -> "Agent: create_note".equals(s.getName()))
+                .findFirst()
+                .orElseThrow();
+        assertTrue(noteEntry.isPending(),
+                "the entry is still open: no journal interaction has closed it yet (the undo below closes it)");
+        assertEquals(context, noteEntry.getCompartment(),
+                "the note entry is attributed to the compartment the note was placed in");
+
+        // The Ctrl+Z parity: a plain undo from the compartment reverts the note placement
+        assertTrue(journal.undo(context), "undo(compartment) reverts the create_note entry");
+        assertEquals(0, project.getGraph().getGraphNodes().size(),
+                "the note is gone again: the pre-mutation state is restored");
+    }
+
+    /**
      * Agent and user entries share ONE undo stack per editing context: a user action, then an
      * agent action, then a user action, all in the same compartment. Two plain undos from the
      * compartment walk user -> agent -> user without any special handling: the first crosses
