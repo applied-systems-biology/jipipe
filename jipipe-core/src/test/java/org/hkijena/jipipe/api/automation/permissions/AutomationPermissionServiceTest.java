@@ -18,6 +18,7 @@ import org.hkijena.jipipe.api.automation.AutomationContext;
 import org.hkijena.jipipe.api.automation.AutomationOperation;
 import org.hkijena.jipipe.api.automation.AutomationSchemaUtils;
 import org.hkijena.jipipe.api.automation.operations.CompartmentOperations;
+import org.hkijena.jipipe.api.automation.operations.HistoryOperations;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -137,6 +138,22 @@ public class AutomationPermissionServiceTest {
         service.setUserState("graph.remove_compartment", AutomationPermissionState.Allow);
         assertEquals(AutomationPermissionState.Allow,
                 service.resolve(new CompartmentOperations.RemoveCompartment(), "project-a"));
+    }
+
+    @Test
+    void undoAndRedoResolveAskByDefault() {
+        // undo and redo are non-read-only graph mutations, so the permission service's
+        // category default (non-read-only -> Ask) applies. No explicit setDefaultState
+        // pin is set for them (unlike clear_cache / graph.remove_compartment): the
+        // generic fallback IS the contract, and this test pins that fallback for the real
+        // operations so a future change to the generic rule fails here.
+        AutomationPermissionService service = new AutomationPermissionService();
+        assertEquals(AutomationPermissionState.Ask,
+                service.resolve(new HistoryOperations.Undo(), "project-a"),
+                "undo is non-read-only and must resolve Ask by default");
+        assertEquals(AutomationPermissionState.Ask,
+                service.resolve(new HistoryOperations.Redo(), "project-a"),
+                "redo is non-read-only and must resolve Ask by default");
     }
 
     @Test
