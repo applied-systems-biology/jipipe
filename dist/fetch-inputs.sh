@@ -136,7 +136,7 @@ latest_version_of() {
 download_component() {
     local component="$1" version="$2" target="$3"
     local base="$GITLAB_URL/api/v4/projects/$PROJECT/packages/generic/jipipe-dist-$component/$version"
-    local file="$component-$version.tar.gz"
+    local file="jipipe-dist-$component-$version.tar.gz"
     echo "-> Downloading $component $version ..."
     curl --silent --show-error --fail --location $(auth_args) \
         --output "$target/$file" "$base/$file"
