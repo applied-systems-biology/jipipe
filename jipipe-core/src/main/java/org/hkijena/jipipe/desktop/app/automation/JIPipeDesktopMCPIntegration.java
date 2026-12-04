@@ -1073,16 +1073,6 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
             return false;
         }
 
-        /**
-         * Compatibility answer without a note (the old two-boolean path, kept for the
-         * uninstall deny-all and the grant-always sibling sweep).
-         */
-        private boolean answer(boolean allow, boolean grantAlwaysState) {
-            return answer(allow
-                    ? AutomationAskAnswer.approved(null)
-                    : AutomationAskAnswer.denied(null), grantAlwaysState);
-        }
-
         public String getOperationId() {
             return operationId;
         }
@@ -1115,14 +1105,6 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
          */
         public AutomationAskAnswer getAnswer() {
             return answer;
-        }
-
-        /**
-         * Compatibility view of {@link #getAnswer()}: true when the answer is approved.
-         */
-        public boolean isAllowed() {
-            AutomationAskAnswer answer = this.answer;
-            return answer != null && answer.isApproved();
         }
 
         public boolean isGrantAlways() {
@@ -1172,7 +1154,7 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
         @Override
         public void denyAll() {
             for (PendingAsk ask : pendingAsks) {
-                ask.answer(false, false);
+                ask.answer(AutomationAskAnswer.denied(null), false);
             }
             pendingAsks.clear();
         }

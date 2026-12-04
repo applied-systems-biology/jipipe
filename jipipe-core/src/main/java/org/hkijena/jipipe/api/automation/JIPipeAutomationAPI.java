@@ -3165,14 +3165,19 @@ public final class JIPipeAutomationAPI {
      * throws the canonical fail-loud {@link IllegalArgumentException} (with
      * the list of known compartments) when the reference cannot be resolved.
      * Shared by the query operations so the error message contract stays
-     * identical across them.
+     * identical across them. Public since the wave C2 history operations
+     * ({@code undo}, {@code redo}, {@code list_history}) delegate to it
+     * instead of re-implementing the message locally (the single source of
+     * the "Compartment not found: ..." contract; several older operation
+     * files still carry their own byte-identical copies, a pre-existing
+     * duplication noted for a future cleanup).
      *
      * @param project the project (must not be null)
      * @param ref     the compartment UUID, alias, or display name (must not be null or blank)
      * @return the compartment (never null)
      * @throws IllegalArgumentException if the reference cannot be resolved
      */
-    private static JIPipeProjectCompartment requireCompartment(JIPipeProject project, String ref) {
+    public static JIPipeProjectCompartment requireCompartment(JIPipeProject project, String ref) {
         JIPipeProjectCompartment compartment = findCompartment(project, ref);
         if (compartment == null) {
             StringJoiner knownCompartments = new StringJoiner(", ");

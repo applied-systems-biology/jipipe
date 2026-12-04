@@ -28,7 +28,7 @@ import javax.swing.*;
 import java.awt.*;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The cross-context warning dialog of the history integration: an undo, redo, or restore
@@ -74,6 +75,15 @@ public final class JIPipeDesktopCrossContextUndoDialog {
      * journal's own undo/redo flushes again afterwards, which is then a no-op), peeks the
      * entry the journal call would take, and shows the dialog when its member contexts
      * exceed the acting one.
+     * <p>
+     * Known limitation (documented, accepted): the peek and the journal call are two
+     * separate steps, and the modal dialog pumps the EDT in between, so an agent dispatch
+     * that lands while the dialog is open can record a new entry on top of the stack. The
+     * journal call then acts on THAT entry, not the one the dialog described. This is
+     * accepted instead of a re-peek after OK: the journal call itself stays semantically
+     * valid (it validates and applies the newest entry's delta as always), and a restore
+     * re-validates its chain before applying it, so a stale description never leads to a
+     * corrupt apply, only to an undo/redo of the newest entry rather than the warned one.
      *
      * @param parent the parent component of the dialog
      * @param journal the journal the action acts on
@@ -209,8 +219,12 @@ public final class JIPipeDesktopCrossContextUndoDialog {
         }
         contextPanel.add(new JScrollPane(new JList<>(contextListModel)), BorderLayout.CENTER);
 
-        // Expanded state: the per-context summary groups
-        JScrollPane summaryScrollPane = buildSummaryComponent(project, effect, actingContext, otherContexts);
+        // Expanded state: the per-context summary groups. Built LAZILY on the first
+        // Preview toggle (and cached): the full summary component is only worth
+        // building when the user actually expands it, and it is built off the
+        // dialog-open path, so a dialog dismissed on the plain warning alone never
+        // pays for it.
+        AtomicReference<JScrollPane> summaryCache = new AtomicReference<>();
 
         JPanel swapPanel = new JPanel(new BorderLayout());
         swapPanel.add(contextPanel, BorderLayout.CENTER);
@@ -219,8 +233,15 @@ public final class JIPipeDesktopCrossContextUndoDialog {
         previewToggle.setToolTipText("Shows what the " + actionName.toLowerCase(Locale.ROOT)
                 + " changes in each editing context");
         previewToggle.addActionListener(e -> {
-            swapPanel.removeAll();
-            swapPanel.add(previewToggle.isSelected() ? summaryScrollPane : contextPanel, BorderLayout.CENTER);
+            if (previewToggle.isSelected()) {
+                summaryCache.updateAndGet(cache -> cache != null ? cache
+                        : buildSummaryComponent(project, effect, actingContext, otherContexts));
+                swapPanel.removeAll();
+                swapPanel.add(summaryCache.get(), BorderLayout.CENTER);
+            } else {
+                swapPanel.removeAll();
+                swapPanel.add(contextPanel, BorderLayout.CENTER);
+            }
             swapPanel.revalidate();
             swapPanel.repaint();
         });
@@ -273,16 +294,33 @@ public final class JIPipeDesktopCrossContextUndoDialog {
                     panel.add(mutedLabel(line));
                 }
             }
-            // Lines that touch no resolvable compartment context appear in no group
-            Set<String> grouped = new HashSet<>();
-            for (List<String> lines : groups.values()) {
-                grouped.addAll(lines);
+            // The "Other changes" pass: lines that touch no resolvable compartment
+            // context appear in no summarizeByContext group. Compared by per-string
+            // OCCURRENCE COUNTS (all lines versus the grouped union): a line is
+            // ungrouped only when it occurs more often in allLines than in the union,
+            // so an ungrouped occurrence next to an identical grouped line is not
+            // swallowed (set membership would drop it). The ungrouped lines are emitted
+            // at their positions in allLines (the delta's change order).
+            Map<String, Integer> ungroupedCounts = new HashMap<>();
+            for (String line : allLines) {
+                ungroupedCounts.merge(line, 1, Integer::sum);
             }
+            for (List<String> lines : groups.values()) {
+                for (String line : lines) {
+                    // The grouped union is a multiset subset of allLines, so this never
+                    // goes negative.
+                    ungroupedCounts.computeIfPresent(line, (k, v) -> v - 1);
+                }
+            }
+            Map<String, Integer> emittedUngrouped = new HashMap<>();
             boolean ungroupedHeader = false;
             for (String line : allLines) {
-                if (grouped.contains(line)) {
+                int ungroupedTotal = ungroupedCounts.getOrDefault(line, 0);
+                int alreadyEmitted = emittedUngrouped.getOrDefault(line, 0);
+                if (alreadyEmitted >= ungroupedTotal) {
                     continue;
                 }
+                emittedUngrouped.put(line, alreadyEmitted + 1);
                 if (!ungroupedHeader) {
                     panel.add(groupHeader("Other changes"));
                     ungroupedHeader = true;

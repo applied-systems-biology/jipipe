@@ -27,6 +27,7 @@ import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -57,15 +58,22 @@ public class AutomationUndoRedoOperationsTest {
     }
 
     /**
-     * Returns the info of any registered node type that can be instantiated, or null.
+     * The whitelist of core node-type ids known to instantiate headless (the canvas
+     * annotation nodes, registered by the prepackaged core plugin): the probe used to
+     * instantiate the WHOLE node registry (slow, and it touched every type's constructor)
+     * is narrowed to these. The assumeTrue skip stays: a future environment without the
+     * annotation nodes (or a rename) degrades to a skip instead of a failure.
      */
     private static JIPipeNodeInfo findInstantiableNodeInfo() {
-        for (JIPipeNodeInfo info : JIPipe.getNodes().getRegisteredNodeInfos().values()) {
-            try {
-                info.newInstance();
-                return info;
-            } catch (Exception ignored) {
-                // Uninstantiable node types are skipped
+        for (String id : List.of("graph-annotation-text-box", "graph-annotation-arrow")) {
+            JIPipeNodeInfo info = JIPipe.getNodes().getInfoById(id);
+            if (info != null) {
+                try {
+                    info.newInstance();
+                    return info;
+                } catch (Exception ignored) {
+                    // Uninstantiable in this environment: try the next whitelisted id
+                }
             }
         }
         return null;

@@ -171,6 +171,29 @@ public class AutomationAskEnvelopeTest {
         assertTrue(body.get("result").get("asked").asBoolean());
     }
 
+    @Test
+    public void failedExecutionOfApprovedAskCarriesTheNote() throws Exception {
+        // Task 9 sweep: the user approved WITH a note ("please verify"), the execution
+        // then threw. The note must survive in the failed envelope (same field and
+        // blank-omission rule as the success and denied cases): it is the user's
+        // guidance for exactly this failure.
+        startEndpoint((ctx, params) -> {
+            throw new IllegalStateException("The node exploded");
+        });
+        askHandler.answer = AutomationAskAnswer.approved("please verify");
+        HttpResponse<String> response = postOperation("ask_test", endpoint.getSecret(),
+                "{\"project-key\":\"proj1\",\"params\":{}}");
+        JsonNode body = json(response.body());
+        assertEquals(200, response.statusCode());
+        assertFalse(body.get("ok").asBoolean());
+        assertEquals("failed", body.get("code").asText());
+        assertEquals("The node exploded", body.get("error").asText());
+        assertEquals("please verify", body.get("user-note").asText(),
+                "a failed execution of an approved-with-note ask must keep the note");
+        assertEquals(1, listener.calls.size());
+        assertEquals("failed", listener.calls.get(0).outcome());
+    }
+
     // ----------------------------------------------------------- broker-side mapping
 
     @Test
@@ -210,18 +233,37 @@ public class AutomationAskEnvelopeTest {
                 "the descriptive rejection message is kept, got: " + denyText);
         assertTrue(denyText.contains("User note: don't touch that"),
                 "the deny note must be appended to the error text, got: " + denyText);
+
+        // Part D (Task 9 sweep): an image result with a note returns the image content
+        // plus a SECOND text content carrying the note (the note cannot ride inside the
+        // image payload).
+        stubMode = STUB_IMAGE_NOTE;
+        JsonNode imageResult = callBrokerTool();
+        assertNotNull(imageResult);
+        assertFalse(imageResult.get("isError").asBoolean(), "an approved image result is not an error");
+        JsonNode content = imageResult.get("content");
+        assertEquals(2, content.size(), "image content + note text content");
+        assertEquals("image", content.get(0).path("type").asText());
+        assertTrue(content.get(0).toString().contains("image/png"),
+                "the image content carries the mime, got: " + content.get(0));
+        assertEquals("text", content.get(1).path("type").asText());
+        assertEquals("User note: image note", content.get(1).path("text").asText(),
+                "the note must travel as a second text content after the image");
     }
 
     // ---------------------------------------------------------- endpoint harness
 
     private void startEndpoint() throws Exception {
+        startEndpoint((ctx, params) -> JsonUtils.getObjectMapper().createObjectNode().put("asked", true));
+    }
+
+    private void startEndpoint(OpBody opBody) throws Exception {
         AutomationPermissionService permissionService = new AutomationPermissionService();
         permissionService.setUserState("ask_test", AutomationPermissionState.Ask);
         listener = new RecordingListener();
         askHandler = new RecordingAskHandler();
         AutomationOperationRegistry registry = new AutomationOperationRegistry();
-        registry.register("ask_test", stubOperation("ask_test", EMPTY_SCHEMA,
-                (ctx, params) -> JsonUtils.getObjectMapper().createObjectNode().put("asked", true)));
+        registry.register("ask_test", stubOperation("ask_test", EMPTY_SCHEMA, opBody));
         AutomationEndpointHandlers handlers = new EndpointStubHandlers(registry);
         endpoint = new AutomationInstanceEndpoint(registry, permissionService, handlers, askHandler, listener);
         endpoint.start();
@@ -328,6 +370,7 @@ public class AutomationAskEnvelopeTest {
     private static final int STUB_AFK = 0;
     private static final int STUB_NOTE = 1;
     private static final int STUB_DENY_NOTE = 2;
+    private static final int STUB_IMAGE_NOTE = 3;
     private int stubMode = STUB_AFK;
 
     private void startBroker() throws Exception {
@@ -367,6 +410,9 @@ public class AutomationAskEnvelopeTest {
         } else if (stubMode == STUB_DENY_NOTE) {
             response = "{\"ok\":false,\"code\":\"denied\",\"error\":\"Operation 'ask_test' was not approved\","
                     + "\"user-note\":\"don't touch that\"}";
+        } else if (stubMode == STUB_IMAGE_NOTE) {
+            response = "{\"ok\":true,\"result\":{\"image-base64\":\"aGVsbG8=\",\"mime\":\"image/png\"},"
+                    + "\"user-note\":\"image note\"}";
         } else {
             response = "{\"ok\":false,\"code\":\"afk\",\"error\":\"User is afk: no decision within 300 seconds\"}";
         }

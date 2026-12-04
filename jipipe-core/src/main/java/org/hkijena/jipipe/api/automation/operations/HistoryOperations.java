@@ -22,7 +22,6 @@ import org.hkijena.jipipe.api.automation.AutomationOperation;
 import org.hkijena.jipipe.api.automation.AutomationOperationCategory;
 import org.hkijena.jipipe.api.automation.AutomationSchemaSpec;
 import org.hkijena.jipipe.api.automation.JIPipeAutomationAPI;
-import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
 import org.hkijena.jipipe.api.history.JIPipeHistoryJournalSnapshot;
 import org.hkijena.jipipe.api.history.JIPipeProjectHistoryJournal;
 import org.hkijena.jipipe.api.nodes.JIPipeGraph;
@@ -119,7 +118,9 @@ public class HistoryOperations {
      * The shared context resolution of undo/redo: named context to its sentinel,
      * otherwise a compartment reference (UUID, alias, or display name) with the
      * requireCompartment contract, then the agent's stage context, failing by naming the
-     * accepted selectors.
+     * accepted selectors. Blank means absent (the same convention as the other
+     * operations that take a compartment-id parameter): a blank selector is treated as
+     * if the parameter were omitted.
      */
     private static UUID resolveContext(JIPipeProject project, String selector, AutomationContext ctx) {
         if (selector != null) {
@@ -130,8 +131,10 @@ public class HistoryOperations {
                     return named;
                 }
                 // A compartment reference (UUID, alias, or display name) with the shared
-                // requireCompartment contract: IAE naming the known compartments (invalid)
-                return requireCompartment(project, selector).getProjectCompartmentUUID();
+                // canonical requireCompartment contract: IAE naming the known compartments
+                // (invalid)
+                return JIPipeAutomationAPI.requireCompartment(project, selector)
+                        .getProjectCompartmentUUID();
             }
         }
         UUID stageContext = stageContextOf(ctx);
@@ -156,7 +159,8 @@ public class HistoryOperations {
                 if (named != null) {
                     return named;
                 }
-                return requireCompartment(project, selector).getProjectCompartmentUUID();
+                return JIPipeAutomationAPI.requireCompartment(project, selector)
+                        .getProjectCompartmentUUID();
             }
         }
         return null;
@@ -173,25 +177,6 @@ public class HistoryOperations {
             case "project-settings" -> JIPipeProjectHistoryJournal.PROJECT_SETTINGS_CONTEXT;
             default -> null;
         };
-    }
-
-    private static JIPipeProjectCompartment requireCompartment(JIPipeProject project, String ref) {
-        JIPipeProjectCompartment compartment = JIPipeAutomationAPI.findCompartment(project, ref);
-        if (compartment == null) {
-            // The message mirrors JIPipeAutomationAPI.requireCompartment (private there):
-            // the same contract, so an unknown compartment is invalid exactly like it is
-            // on add_node and friends
-            StringBuilder knownCompartments = new StringBuilder();
-            for (JIPipeProjectCompartment known : project.getCompartments().values()) {
-                if (knownCompartments.length() > 0) {
-                    knownCompartments.append(", ");
-                }
-                knownCompartments.append(known.getName());
-            }
-            throw new IllegalArgumentException("Compartment not found: '" + ref
-                    + "'. Known compartments: " + knownCompartments);
-        }
-        return compartment;
     }
 
     /**
@@ -213,6 +198,8 @@ public class HistoryOperations {
     private static UUID stageContextOf(AutomationContext ctx) {
         JIPipeProject project = ctx.getProject();
         JIPipeGraph graph = ctx.getGraph();
+        // The caller (resolveContext) only reaches this with a non-null project; the clause
+        // keeps this helper safe for any future direct call.
         if (project == null || graph == null || graph == project.getGraph()) {
             // No override (or no project): the stage branch does not apply
             return null;
@@ -474,15 +461,18 @@ public class HistoryOperations {
     }
 
     /**
-     * The id of a journal snapshot: the entry's own id for project-journal entries, and a
-     * name-based fallback for any other snapshot implementation (the project journal is
-     * the production implementation, where the entry id is the canonical value).
+     * The id of a journal snapshot. The project journal's entries
+     * ({@link org.hkijena.jipipe.api.history.JIPipeHistoryEntry}) carry the
+     * session-stable UUID; every other snapshot implementation (none today:
+     * the dedicated graph journal is not reachable from an {@link
+     * AutomationContext}) is refused instead of silently misidentified.
      */
     private static String entryIdOf(JIPipeHistoryJournalSnapshot snapshot) {
         if (snapshot instanceof org.hkijena.jipipe.api.history.JIPipeHistoryEntry entry) {
             return entry.getId();
         }
-        return snapshot.getName();
+        throw new IllegalStateException("The snapshot of type '" + snapshot.getClass().getName()
+                + "' does not carry an entry id");
     }
 
     /**

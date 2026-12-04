@@ -53,9 +53,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * ({@code ok:true} + {@code result} + {@code user-note}). A DENIED answer may carry
  * the note too (the design's example notes, "don't touch that" and "please verify",
  * accompany a deny): it then rides the error envelope
- * ({@code ok:false} + {@code code} + {@code error} + {@code user-note}). The field is
- * OMITTED when the note is blank or null in both cases, so note-less answers keep the
- * plain shape.
+ * ({@code ok:false} + {@code code} + {@code error} + {@code user-note}). When an
+ * approved operation then FAILS at execution, the note rides the {@code failed}
+ * envelope the same way (the user's guidance for the failure is lost if it is
+ * dropped here). The field is OMITTED when the note is blank or null in all
+ * cases, so note-less answers keep the plain shape.
  * <p>
  * Fail-closed schemas: an operation whose input schema is null or not a JSON object is refused
  * with code {@code invalid} instead of being dispatched without validation.
@@ -383,7 +385,13 @@ public class AutomationInstanceEndpoint {
             // is indistinguishable and also maps to invalid (see class Javadoc).
             return new DispatchOutcome(DispatchResult.of("invalid", describe(e)), effectiveKey);
         } catch (Exception e) {
-            return new DispatchOutcome(DispatchResult.of("failed", describe(e)), effectiveKey);
+            // The approved answer's note rides the FAILED envelope too (same field and
+            // blank-omission rule as the success and denied cases): the user approved with
+            // a note, the execution then threw, and the note is the user's guidance for
+            // that failure ("don't touch that") - dropping it here would lose it in exactly
+            // the case it was written for.
+            return new DispatchOutcome(DispatchResult.of("failed", describe(e),
+                    askAnswer != null ? askAnswer.getNote() : null), effectiveKey);
         }
     }
 

@@ -479,7 +479,8 @@ public class MCPBrokerServer {
             // is surfaced instead of collapsed. The afk outcome is a distinct, retryable
             // signal (the user was away), not a denial; every other code keeps the
             // descriptive rejection message. A denied Ask answer may carry the user's
-            // note (the envelope's "user-note" field), appended below exactly like the
+            // note (the envelope's "user-note" field), as does a FAILED execution of an
+            // approved-with-note answer; both are appended below exactly like the
             // approved case; afk never carries one.
             String message;
             if (AFK_ENVELOPE_CODE.equals(e.getCode())) {

@@ -418,6 +418,16 @@ public class JIPipeDesktopAIManager extends JIPipeDesktopProjectWorkbenchPanel
             // Dismissed: the ask stays pending (it keeps waiting, and eventually afks out).
             return;
         }
+        // A stale decision: the ask was already resolved while the dialog was open (it
+        // afked out at the bound, or another window's bubble answered it). The integration
+        // would discard the answer with a warn log only, so surface it on the status bar,
+        // like the dock's "Undo refused: ..." feedback, instead of swallowing it.
+        if (ask.isAnswered()) {
+            getDesktopProjectWorkbench().sendStatusBarText(
+                    "MCP request for '" + ask.getOperationId()
+                            + "' was already resolved; your decision was discarded");
+            return;
+        }
         String note = noteField.getText();
         if (note.isBlank()) {
             note = null;
