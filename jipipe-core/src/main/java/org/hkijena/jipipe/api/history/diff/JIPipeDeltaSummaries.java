@@ -31,9 +31,8 @@ import java.util.UUID;
  * The headless renderer of a {@link JIPipeProjectDelta} into the per-action summary strings the
  * reworked history dock and the cross-context preview dialog show. One line per changed aspect of
  * the delta, following the delta's own change order: the project graph's node changes, then its
- * edge changes, then the compartment graph's node changes (within each list, the order the
- * differ produced; membership-only node moves are summed per destination, see below; compartment
- * graph edges render no line).
+ * edge changes, then the compartment graph's node and edge changes (within each list, the order
+ * the differ produced; membership-only node moves are summed per destination, see below).
  * <p>
  * <b>Grammar (pinned by {@code JIPipeDeltaSummariesTest}).</b>
  * <ul>
@@ -42,14 +41,15 @@ import java.util.UUID;
  * <li>"Changed N parameters of node 'X'" for a node with two or more changed parameters</li>
  * <li>"Moved node 'X' to compartment 'B'" / "Moved N nodes to compartment 'B'" for membership-only
  * moves, the consecutive moves to one destination summed into a single line</li>
- * <li>"Connected 'X' to 'Y'" / "Disconnected 'X' from 'Y'" for project-graph edge additions and
- * removals</li>
+ * <li>"Connected 'X' to 'Y'" / "Disconnected 'X' from 'Y'" / "Changed connection between 'X' and
+ * 'Y'" for edge additions, removals, and in-place changes (a metadata-only or flag-only change,
+ * for example the "draw edge as elbow/line" toggle), in both the project graph (node names) and
+ * the compartment graph (compartment names)</li>
  * <li>"Added compartment 'B'" / "Removed compartment 'B'" for compartment-graph node changes</li>
  * </ul>
  * Any other project-graph node change (a visibility-set-only change, a slot relabel, a metadata
  * edit) renders "Changed node 'X'". A changed compartment is classified the same way as a
- * changed node (a compartment is a node), and a project-graph edge whose only change is its
- * metadata renders no line.
+ * changed node (a compartment is a node).
  * <p>
  * <b>Names.</b> A node's display name comes from its stored JSON when present
  * ({@code jipipe:node:name}, falling back to {@code jipipe:node-info-id}), else from the
@@ -58,14 +58,14 @@ import java.util.UUID;
  * a node change of the delta and whose name the resolver cannot supply renders its UUID string.
  * <p>
  * <b>Context grouping.</b> {@link #summarizeByContext} assigns every line to the compartment
- * contexts its change touches: a node change to its before- AND after-compartment (via
- * {@link JIPipeGraphState#compartmentOf(JsonNode)}), an edge change to the compartments of both
- * endpoints as readable from the delta (an endpoint that is not a node change of the delta has
- * no compartment in the delta, and the pinned resolver exposes no compartments, so it is
- * omitted), and a compartment-graph change to {@link JIPipeProjectHistoryJournal#COMPARTMENTS_CONTEXT}
- * plus the changed compartment UUID. A compartment-less location (the default location) is not a
- * context and is omitted. A line that touches no context is grouped nowhere (it still appears
- * in {@link #summarize}).
+ * contexts its change touches: a project-graph node change to its before- AND after-compartment
+ * (via {@link JIPipeGraphState#compartmentOf(JsonNode)}), a project-graph edge change to the
+ * compartments of both endpoints as readable from the delta (an endpoint that is not a node
+ * change of the delta has no compartment in the delta, and the pinned resolver exposes no
+ * compartments, so it is omitted), and a compartment-graph change (a node or an edge) to
+ * {@link JIPipeProjectHistoryJournal#COMPARTMENTS_CONTEXT} plus the changed compartment UUIDs.
+ * A compartment-less location (the default location) is not a context and is omitted. A line
+ * that touches no context is grouped nowhere (it still appears in {@link #summarize}).
  * <p>
  * Pure and UI-free: the input delta is never modified, and the stored-JSON names are read without
  * a JIPipe instance (the resolver supplies the live names).
@@ -178,7 +178,7 @@ public final class JIPipeDeltaSummaries {
      * Builds every line of the delta in change order. The project graph's node changes are
      * rendered first, with consecutive membership-only moves to one destination summed into a
      * single line (the "Moved N nodes" grammar), then the project graph's edge changes, then the
-     * compartment graph's node changes (its edge changes render no line).
+     * compartment graph's node changes, then the compartment graph's edge changes.
      */
     private static List<Line> allLines(JIPipeProjectDelta delta, NameResolver resolver) {
         List<Line> lines = new ArrayList<>();
@@ -211,11 +211,13 @@ public final class JIPipeDeltaSummaries {
         }
 
         JIPipeGraphDelta compartmentGraph = delta.getCompartmentGraph();
+        Map<String, JsonNode> compartmentNodeTrees = nodeTreesOf(compartmentGraph.getNodeChanges());
         for (JIPipeGraphElementChange change : compartmentGraph.getNodeChanges()) {
             lines.addAll(compartmentNodeLines(change, resolver));
         }
-        // Compartment-graph edge changes carry no summary line (there is no pinned grammar for
-        // compartment connections; the compartments' own lines cover their changes)
+        for (JIPipeGraphElementChange change : compartmentGraph.getEdgeChanges()) {
+            lines.addAll(compartmentEdgeLines(change, compartmentNodeTrees, resolver));
+        }
         return lines;
     }
 
@@ -314,16 +316,14 @@ public final class JIPipeDeltaSummaries {
 
     /**
      * The lines of one project-graph edge change: an Added edge renders "Connected 'X' to 'Y'",
-     * a Removed edge renders "Disconnected 'X' from 'Y'", a Changed edge (a metadata-only or
-     * flag-only change) renders no line. The endpoints' names come from the delta's stored trees
+     * a Removed edge renders "Disconnected 'X' from 'Y'", and a Changed edge (a metadata-only or
+     * flag-only change, for example the "draw edge as elbow/line" toggle) renders "Changed
+     * connection between 'X' and 'Y'". The endpoints' names come from the delta's stored trees
      * when the endpoint is a node change of the delta, else from the resolver, else from the
      * UUID string; the contexts are the compartments readable from the delta for the endpoints.
      */
     private static List<Line> projectEdgeLines(JIPipeGraphElementChange change, Map<String, JsonNode> nodeTrees,
                                                NameResolver resolver) {
-        if (change.getType() == JIPipeGraphElementChange.Type.Changed) {
-            return List.of();
-        }
         String[] endpoints = parseEdgeKey(change.getKey());
         if (endpoints == null) {
             return List.of();
@@ -333,9 +333,18 @@ public final class JIPipeDeltaSummaries {
         Set<UUID> contexts = nonNull(
                 JIPipeGraphState.compartmentOf(nodeTrees.get(endpoints[0])),
                 JIPipeGraphState.compartmentOf(nodeTrees.get(endpoints[1])));
-        String text = change.getType() == JIPipeGraphElementChange.Type.Added
-                ? "Connected '" + sourceName + "' to '" + targetName + "'"
-                : "Disconnected '" + sourceName + "' from '" + targetName + "'";
+        String text;
+        switch (change.getType()) {
+            case Added:
+                text = "Connected '" + sourceName + "' to '" + targetName + "'";
+                break;
+            case Removed:
+                text = "Disconnected '" + sourceName + "' from '" + targetName + "'";
+                break;
+            default:
+                text = "Changed connection between '" + sourceName + "' and '" + targetName + "'";
+                break;
+        }
         return List.of(new Line(text, contexts));
     }
 
@@ -366,6 +375,44 @@ public final class JIPipeDeltaSummaries {
                 break;
             default:
                 text = changedNodeText(change, name);
+                break;
+        }
+        return List.of(new Line(text, contexts));
+    }
+
+    /**
+     * The lines of one compartment-graph edge change: an Added edge renders "Connected 'A' to
+     * 'B'", a Removed edge renders "Disconnected 'A' from 'B'", and a Changed edge renders
+     * "Changed connection between 'A' and 'B'" (the endpoints are the two compartments; the
+     * change key IS the edge key, so its endpoints are compartment UUIDs). The names come from
+     * the delta's stored trees when the compartment is a node change of the delta, else from the
+     * resolver, else from the UUID string; the contexts are COMPARTMENTS_CONTEXT plus both
+     * endpoint compartment UUIDs.
+     */
+    private static List<Line> compartmentEdgeLines(JIPipeGraphElementChange change, Map<String, JsonNode> compartmentNodeTrees,
+                                                   NameResolver resolver) {
+        String[] endpoints = parseEdgeKey(change.getKey());
+        if (endpoints == null) {
+            return List.of();
+        }
+        UUID sourceUuid = parseUuidOrNull(endpoints[0]);
+        UUID targetUuid = parseUuidOrNull(endpoints[1]);
+        String sourceName = nameOfCompartment(compartmentNodeTrees.get(endpoints[0]), sourceUuid, resolver);
+        String targetName = nameOfCompartment(compartmentNodeTrees.get(endpoints[1]), targetUuid, resolver);
+        Set<UUID> contexts = nonNull(
+                JIPipeProjectHistoryJournal.COMPARTMENTS_CONTEXT,
+                sourceUuid,
+                targetUuid);
+        String text;
+        switch (change.getType()) {
+            case Added:
+                text = "Connected '" + sourceName + "' to '" + targetName + "'";
+                break;
+            case Removed:
+                text = "Disconnected '" + sourceName + "' from '" + targetName + "'";
+                break;
+            default:
+                text = "Changed connection between '" + sourceName + "' and '" + targetName + "'";
                 break;
         }
         return List.of(new Line(text, contexts));
@@ -421,10 +468,11 @@ public final class JIPipeDeltaSummaries {
     /**
      * The top-level parameter keys of one node tree that differ between the before and after
      * trees, in the tree diff's field order: every changed top-level field that is not a
-     * structural field (the {@link #STRUCTURAL_FIELDS} set), de-duplicated.
+     * structural field (the {@link #STRUCTURAL_FIELDS} set), de-duplicated (a
+     * {@link LinkedHashSet} preserves the first-seen order without a repeated membership scan).
      */
     private static List<String> changedParameterKeys(List<JIPipeTreeDiff.Entry> entries) {
-        List<String> keys = new ArrayList<>();
+        Set<String> keys = new LinkedHashSet<>();
         for (JIPipeTreeDiff.Entry entry : entries) {
             String path = entry.getPath();
             if (path.isEmpty()) {
@@ -432,12 +480,11 @@ public final class JIPipeDeltaSummaries {
             }
             int dot = path.indexOf('.');
             String topLevel = dot < 0 ? path : path.substring(0, dot);
-            if (STRUCTURAL_FIELDS.contains(topLevel) || keys.contains(topLevel)) {
-                continue;
+            if (!STRUCTURAL_FIELDS.contains(topLevel)) {
+                keys.add(topLevel);
             }
-            keys.add(topLevel);
         }
-        return keys;
+        return new ArrayList<>(keys);
     }
 
     /**
@@ -506,6 +553,18 @@ public final class JIPipeDeltaSummaries {
             }
         }
         return compartmentUuid == null ? "" : compartmentUuid.toString();
+    }
+
+    /**
+     * Parses a UUID string, returning null instead of throwing for a malformed value (an edge
+     * endpoint that is not a UUID renders the UUID string via the name helpers' fallback).
+     */
+    private static UUID parseUuidOrNull(String value) {
+        try {
+            return UUID.fromString(value);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /**
