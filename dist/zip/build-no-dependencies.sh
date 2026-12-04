@@ -35,7 +35,6 @@ for component in jipipe-ro-crate-java-2.1.0; do
 	cp -v "$local_jar" "./package/jars/$component.jar"
 done
 
-cp -v README.txt package
 cp -v ../../LICENSE package/LICENSE_JIPipe.txt
 rm -f JIPipe-$JIPIPE_VERSION.zip
 pushd package || exit

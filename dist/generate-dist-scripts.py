@@ -75,7 +75,9 @@ def write_generator(f, no_dependencies=False):
     wl()
 
     # Copy other things
-    wl("cp -v README.txt package")
+    # (the historical "cp -v README.txt package" line is gone: dist/zip has
+    # never contained a README.txt, the copy silently failed without set -e,
+    # and shipped packages never had one)
     wl("cp -v ../../LICENSE package/LICENSE_JIPipe.txt")
     # wl("cp -v $OPENCV_DIR/LICENSE.txt package/LICENSE_OpenCV.txt")
 
