@@ -711,10 +711,12 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
      * Builds the toolbar groups (work item #1433). The flat sort order is both the row
      * order and the degradation order (higher tier degrades first), so the tiers and the
      * right-aligned flags are chosen jointly: the tools and the selection context buttons
-     * form the left run, the zoom/edit/view cluster the right-aligned right run (a glue
-     * between the runs keeps it at the row's right edge), and under width pressure the
-     * context group gives way first, then the view group, then undo/redo, then zoom; the
-     * tools (ANCHOR) never degrade.
+     * form the left run, and the right-aligned right run renders edit, view, zoom with the
+     * zoom control at the row's right edge (eye-pass ruling 2026-12-04: the zoom control
+     * sits right-most as it did before the port; within the P1 coupling this makes it the
+     * first right-cluster group to collapse under width pressure, where its zoom menu
+     * mirrors into the collapsed presentation). Under width pressure the context group
+     * gives way first, then zoom, then view, then edit; the tools (ANCHOR) never degrade.
      */
     private void initializeToolBar() {
         JIPipeDesktopToolBar.Group toolsGroup = toolBar.getOrCreateGroup("tools", "Tools", Tier.ANCHOR, 0);
@@ -730,12 +732,12 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
         JIPipeDesktopToolBar.Group contextGroup = toolBar.getOrCreateGroup("context", "Selection", Tier.TERTIARY, 0);
         contextGroup.setVisible(false); // rebuilt by updateContextToolbar() on selection changes
 
-        JIPipeDesktopToolBar.Group zoomGroup = toolBar.getOrCreateGroup("zoom", "Zoom", Tier.PRIMARY, 0);
+        JIPipeDesktopToolBar.Group zoomGroup = toolBar.getOrCreateGroup("zoom", "Zoom", Tier.PRIMARY, 2);
         zoomGroup.setRightAligned(true);
         zoomGroup.addAction(JIPipeDesktopToolBarAction.zoomControl(new JIPipeDesktopZoomControlUI(new GraphCanvasZoomBinding())));
 
         if (getHistoryJournal() != null) {
-            JIPipeDesktopToolBar.Group editGroup = toolBar.getOrCreateGroup("edit", "Edit", Tier.PRIMARY, 1);
+            JIPipeDesktopToolBar.Group editGroup = toolBar.getOrCreateGroup("edit", "Edit", Tier.PRIMARY, 0);
             editGroup.setRightAligned(true);
             editGroup.addAction(JIPipeDesktopToolBarAction.button("Undo",
                     TooltipUtils.createTooltipWithShortcutText("Undo", null, shortcutVariantsText(JIPipeShortcutActions.EDITOR_UNDO.id())),
@@ -745,7 +747,7 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
                     JIPipe.RESOURCES.getIcon16("actions/edit-redo.png"), this::redo));
         }
 
-        JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("view", "View", Tier.SECONDARY, 0);
+        JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("view", "View", Tier.PRIMARY, 1);
         viewGroup.setRightAligned(true);
         for (JIPipeDesktopGraphEditorTool tool : collectTools(JIPipeDesktopActionGraphEditorTool.class)) {
             viewGroup.addAction(JIPipeDesktopToolBarAction.button(tool.getName(),

@@ -23,8 +23,9 @@ unreachable.
   then the drawer chevron); the row never silently clips its right side.
 - The editor tools stay on the row at any width (ANCHOR tier, the established
   "selection tools stay visible" precedent of the image viewer panel toolbars).
-- The zoom control stays on the row as long as possible: its own PRIMARY group, degrading
-  only after every lower-tier group.
+- The zoom control sits at the row's right edge: its own right-aligned PRIMARY group,
+  ordered last in the right run (eye-pass ruling 2026-12-04; the position wins over the
+  earlier "degrades last" intent, see the groups section).
 - The selection-dependent context buttons keep their dynamic behavior: visible only when
   the current selection matches at least one toolbar action, rebuilt on every selection
   change.
@@ -110,22 +111,25 @@ groups: `zoom`, `edit`, `view`.
 |----|-------|-------------|---------------|----------|
 | `tools` | Tools | ANCHOR, 0 | no | every registered toggleable tool in category+priority order (No tool, Move nodes, Connect slots, Rewire, then the notes tools). Each toggle carries the tool name as label data and the shortcut-aware tooltip |
 | `context` | Selection | TERTIARY, 0 | no | one button per `GraphInteractiveObjectUIContextAction` with `isDisplayedInToolbar()` that matches the current selection; the group is hidden when that set is empty |
-| `zoom` | Zoom | PRIMARY, 0 | yes | the existing `JIPipeDesktopZoomControlUI` wrapped via `zoomControl()`; the canvas binding, zoom menu rows, and shortcut-aware status tooltip are unchanged |
-| `edit` | Edit | PRIMARY, 1 | yes | undo, redo (the group exists only when a history journal is present, as today) |
-| `view` | View | SECONDARY, 0 | yes | center-view action tool, layout menu button, snapshot (export) menu button, map toggle |
+| `edit` | Edit | PRIMARY, 0 | yes | undo, redo (the group exists only when a history journal is present, as today) |
+| `view` | View | PRIMARY, 1 | yes | center-view action tool, layout menu button, snapshot (export) menu button, map toggle |
+| `zoom` | Zoom | PRIMARY, 2 | yes | the existing `JIPipeDesktopZoomControlUI` wrapped via `zoomControl()`; the canvas binding, zoom menu rows, and shortcut-aware status tooltip are unchanged |
 
-Flat sort (left to right): tools, zoom, edit, view, context. Partitioned by the flag into
-the left run `tools`, `context` and the right run `zoom`, `edit`, `view`.
+Flat sort (left to right): tools, edit, view, zoom, context. Partitioned by the flag into
+the left run `tools`, `context` and the right run `edit`, `view`, `zoom`.
 
-Row at ample width: `tools` | `context` | **gap** | `zoom` | `edit` | `view` - the same
-two clusters as today (the right cluster carries its leading group separator, as the old
-row did).
+Row at ample width: `tools` | `context` | **gap** | `edit` | `view` | `zoom` - the same
+two clusters as today, with the zoom control right-most as it was before the port (the
+right cluster carries its leading group separator, as the old row did).
 
 Degradation order (highest tier first, larger order within a tier first): `context`
-collapses to its menu button first, then `view`, then `edit`, then `zoom`; `tools`
-(ANCHOR) never degrades. This keeps the ephemeral selection buttons and the view menus as
-the first to give way, holds undo/redo, and lets the zoom control persist longest - the
-most-used control of the right cluster.
+collapses to its menu button first, then `zoom`, then `view`, then `edit`; `tools`
+(ANCHOR) never degrades. Amended by eye-pass ruling 2026-12-04: the user ruled the zoom
+control's position (right-most, as before the port) outweighs its inline persistence
+under width pressure - within the P1 coupling, position and degrade order are the same
+axis, so the zoom group is the first right-cluster group to collapse; its zoom menu
+mirrors into the collapsed presentation (the round-3 titled submenu), keeping the zoom
+rows one click away.
 
 ### Mechanics
 
@@ -177,8 +181,9 @@ most-used control of the right cluster.
 - The new unit tests pass: the right-alignment partition helper and the popup refill
   hook.
 - The user verifies the running app by eye: ample width (two clusters with the
-  right cluster at the right edge), narrow width (context/view collapse, then edit; zoom
-  and tools stay on the row; the right cluster keeps its right alignment), collapsed-menu
+  zoom control at the right edge of the right cluster), narrow width (context collapses,
+  then zoom, then view, then edit; tools stay on the row; the right cluster keeps its
+  right alignment), collapsed-menu
   popups, drawer, selection changes, tool switching, map toggle, zoom.
 - Eye-pass checklist from the final review (adjudicate explicitly, they are conscious
   deltas from the old row):

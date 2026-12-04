@@ -15,17 +15,17 @@ class JIPipeDesktopToolBarRightAlignmentTest {
         JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar(JIPipeDesktopToolBar.Mode.INLINE);
         toolBar.getOrCreateGroup("tools", "Tools", Tier.ANCHOR, 0);
         toolBar.getOrCreateGroup("context", "Selection", Tier.TERTIARY, 0);
-        toolBar.getOrCreateGroup("zoom", "Zoom", Tier.PRIMARY, 0).setRightAligned(true);
-        toolBar.getOrCreateGroup("edit", "Edit", Tier.PRIMARY, 1).setRightAligned(true);
-        toolBar.getOrCreateGroup("view", "View", Tier.SECONDARY, 0).setRightAligned(true);
+        toolBar.getOrCreateGroup("edit", "Edit", Tier.PRIMARY, 0).setRightAligned(true);
+        toolBar.getOrCreateGroup("view", "View", Tier.PRIMARY, 1).setRightAligned(true);
+        toolBar.getOrCreateGroup("zoom", "Zoom", Tier.PRIMARY, 2).setRightAligned(true);
 
         List<JIPipeDesktopToolBar.Group> flat = toolBar.getVisibleGroups();
-        assertEquals(List.of("tools", "zoom", "edit", "view", "context"),
+        assertEquals(List.of("tools", "edit", "view", "zoom", "context"),
                 flat.stream().map(JIPipeDesktopToolBar.Group::getId).toList());
 
         JIPipeDesktopToolBar.Runs runs = JIPipeDesktopToolBar.partitionRuns(flat);
         assertEquals(List.of("tools", "context"), runs.left().stream().map(JIPipeDesktopToolBar.Group::getId).toList());
-        assertEquals(List.of("zoom", "edit", "view"), runs.right().stream().map(JIPipeDesktopToolBar.Group::getId).toList());
+        assertEquals(List.of("edit", "view", "zoom"), runs.right().stream().map(JIPipeDesktopToolBar.Group::getId).toList());
     }
 
     @Test
