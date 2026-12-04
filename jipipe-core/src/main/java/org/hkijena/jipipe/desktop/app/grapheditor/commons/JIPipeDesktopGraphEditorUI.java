@@ -57,6 +57,8 @@ import org.hkijena.jipipe.desktop.app.shortcuts.JIPipeDesktopShortcutDispatcher;
 import org.hkijena.jipipe.desktop.app.shortcuts.ShortcutScope;
 import org.hkijena.jipipe.desktop.commons.components.icons.SolidColorIcon;
 import org.hkijena.jipipe.desktop.commons.components.renderers.JIPipeDesktopGenericListCellRenderer;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.desktop.commons.components.zoom.JIPipeDesktopZoomControlUI;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.canvasnotes.tools.ArrowNoteGraphNodeTool;
@@ -88,6 +90,11 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.List;
+
+import javax.swing.event.PopupMenuEvent;
+import javax.swing.event.PopupMenuListener;
+
+import static org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver.Tier;
 
 /**
  * A panel around {@link JIPipeDesktopGraphCanvasUI} that comes with scrolling/panning, properties panel,
@@ -138,9 +145,8 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
     private final List<JIPipeDesktopGraphEditorTool> tools = new ArrayList<>();
     private final Map<Class<? extends JIPipeDesktopGraphEditorTool>, JIPipeDesktopGraphEditorTool> toolMap = new HashMap<>();
     private final BiMap<JIPipeDesktopToggleableGraphEditorTool, JToggleButton> toolToggles = HashBiMap.create();
-    private final JToolBar toolBar = new JToolBar();
+    private final JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar();
     private final JIPipeDesktopDockPanel dockPanel = new JIPipeDesktopDockPanel();
-    private final List<JButton> contextToolbarButtons = new ArrayList<>();
     private final JIPipeDesktopGraphEditorContextPanel contextPanel = new JIPipeDesktopGraphEditorContextPanel(this);
     /**
      * The live binding to {@link SettingsKeys#SHOW_DOCK_TOOLBAR_LABELS}. Bound
@@ -222,7 +228,6 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
     private boolean disposed;
     private Set<JIPipeNodeInfo> addableAlgorithms = new HashSet<>();
     private JIPipeDesktopToggleableGraphEditorTool currentTool;
-    private int contextToolbarInsertLocation;
 
     /**
      * @param workbenchUI    the workbench
@@ -603,8 +608,6 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
         JIPipeDesktopShortcutDispatcher.install();
         setLayout(new BorderLayout());
 
-        toolBar.setFloatable(false);
-
         canvasUI.updateInteractiveObjects(true);
         canvasUI.getSelectionManager().getNodeUISelectedEventEmitter().subscribe(this);
         canvasUI.getSelectionManager().getNodeSelectionChangedEventEmitter().subscribe(this);
@@ -657,14 +660,7 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
 
         add(dockPanel, BorderLayout.CENTER);
 
-        initializeEditingToolbar(JIPipeDesktopToggleableGraphEditorTool.class);
-        toolBar.add(UIUtils.createVerticalSeparator());
-        contextToolbarInsertLocation = toolBar.getComponentCount();
-        toolBar.add(Box.createHorizontalGlue());
-        toolBar.add(UIUtils.createVerticalSeparator());
-        initializeEditingToolbar(JIPipeDesktopActionGraphEditorTool.class);
-        toolBar.addSeparator();
-        initializeCommonToolbar();
+        initializeToolBar();
     }
 
     /**
@@ -711,96 +707,191 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
         }
     }
 
-    private void initializeCommonToolbar() {
-        if (getHistoryJournal() != null) {
-            JButton undoButton = new JButton(JIPipe.RESOURCES.getIcon16("actions/undo.png"));
-            undoButton.setToolTipText(TooltipUtils.createTooltipWithShortcutText("Undo", null, shortcutVariantsText(JIPipeShortcutActions.EDITOR_UNDO.id())));
-            UIUtils.makeButtonFlatWithSize(undoButton, 32, 3);
-            undoButton.addActionListener(e -> undo());
-            toolBar.add(undoButton);
-
-            JButton redoButton = new JButton(JIPipe.RESOURCES.getIcon16("actions/edit-redo.png"));
-            redoButton.setToolTipText(TooltipUtils.createTooltipWithShortcutText("Redo", null, shortcutVariantsText(JIPipeShortcutActions.EDITOR_REDO.id())));
-            UIUtils.makeButtonFlatWithSize(redoButton, 32, 3);
-            redoButton.addActionListener(e -> redo());
-            toolBar.add(redoButton);
-
-            toolBar.addSeparator();
+    /**
+     * Builds the toolbar groups (work item #1433). The flat sort order is both the row
+     * order and the degradation order (higher tier degrades first), so the tiers and the
+     * right-aligned flags are chosen jointly: the tools and the selection context buttons
+     * form the left run, the zoom/edit/view cluster the right-aligned right run (a glue
+     * between the runs keeps it at the row's right edge), and under width pressure the
+     * context group gives way first, then the view group, then undo/redo, then zoom; the
+     * tools (ANCHOR) never degrade.
+     */
+    private void initializeToolBar() {
+        JIPipeDesktopToolBar.Group toolsGroup = toolBar.getOrCreateGroup("tools", "Tools", Tier.ANCHOR, 0);
+        for (JIPipeDesktopGraphEditorTool tool : collectTools(JIPipeDesktopToggleableGraphEditorTool.class)) {
+            JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.toggle(tool.getName(),
+                    TooltipUtils.createTooltipWithShortcutText(tool.getName(), tool.getTooltip(),
+                            shortcutVariantsText(TOOL_SHORTCUT_IDS.get(tool.getClass()))),
+                    tool.getIcon(), false, button -> selectTool(tool));
+            toolToggles.put((JIPipeDesktopToggleableGraphEditorTool) tool, (JToggleButton) action.getFirstComponent());
+            toolsGroup.addAction(action);
         }
-        initializeCommonToolbarLayout();
-        initializeCommonToolbarExport();
-        toolBar.addSeparator();
 
-        mapToggle = new JToggleButton(JIPipe.RESOURCES.getIcon16("actions/map.png"));
-        mapToggle.setToolTipText("Show or hide the floating map");
-        UIUtils.makeButtonFlatWithSize(mapToggle, 32, 3);
-        mapToggle.addActionListener(e -> setMapVisible(mapToggle.isSelected()));
-        toolBar.add(mapToggle);
+        JIPipeDesktopToolBar.Group contextGroup = toolBar.getOrCreateGroup("context", "Selection", Tier.TERTIARY, 0);
+        contextGroup.setVisible(false); // rebuilt by updateContextToolbar() on selection changes
 
-        initializeCommonToolbarZoom();
+        JIPipeDesktopToolBar.Group zoomGroup = toolBar.getOrCreateGroup("zoom", "Zoom", Tier.PRIMARY, 0);
+        zoomGroup.setRightAligned(true);
+        zoomGroup.addAction(JIPipeDesktopToolBarAction.zoomControl(new JIPipeDesktopZoomControlUI(new GraphCanvasZoomBinding())));
 
-        toolBar.add(Box.createHorizontalStrut(8));
+        if (getHistoryJournal() != null) {
+            JIPipeDesktopToolBar.Group editGroup = toolBar.getOrCreateGroup("edit", "Edit", Tier.PRIMARY, 1);
+            editGroup.setRightAligned(true);
+            editGroup.addAction(JIPipeDesktopToolBarAction.button("Undo",
+                    TooltipUtils.createTooltipWithShortcutText("Undo", null, shortcutVariantsText(JIPipeShortcutActions.EDITOR_UNDO.id())),
+                    JIPipe.RESOURCES.getIcon16("actions/undo.png"), this::undo));
+            editGroup.addAction(JIPipeDesktopToolBarAction.button("Redo",
+                    TooltipUtils.createTooltipWithShortcutText("Redo", null, shortcutVariantsText(JIPipeShortcutActions.EDITOR_REDO.id())),
+                    JIPipe.RESOURCES.getIcon16("actions/edit-redo.png"), this::redo));
+        }
+
+        JIPipeDesktopToolBar.Group viewGroup = toolBar.getOrCreateGroup("view", "View", Tier.SECONDARY, 0);
+        viewGroup.setRightAligned(true);
+        for (JIPipeDesktopGraphEditorTool tool : collectTools(JIPipeDesktopActionGraphEditorTool.class)) {
+            viewGroup.addAction(JIPipeDesktopToolBarAction.button(tool.getName(),
+                    TooltipUtils.createTooltipWithShortcutText(tool.getName(), tool.getTooltip(),
+                            shortcutVariantsText(TOOL_SHORTCUT_IDS.get(tool.getClass()))),
+                    tool.getIcon(), () -> selectTool(tool)));
+        }
+        viewGroup.addAction(createLayoutMenuAction());
+        viewGroup.addAction(createSnapshotMenuAction());
+        JIPipeDesktopToolBarAction mapAction = JIPipeDesktopToolBarAction.toggle("Show map", "Show or hide the floating map",
+                JIPipe.RESOURCES.getIcon16("actions/map.png"), false, button -> setMapVisible(button.isSelected()));
+        mapToggle = (JToggleButton) mapAction.getFirstComponent();
+        viewGroup.addAction(mapAction);
+
+        toolBar.rebuild();
     }
 
-    private void initializeCommonToolbarLayout() {
-
-        JPopupMenu layoutMenu = new JPopupMenu();
-
-        JButton layoutButton = new JButton(JIPipe.RESOURCES.getIcon16("actions/sidebar.png"));
-        UIUtils.makeButtonFlatWithSize(layoutButton, 32, 3);
-        toolBar.add(layoutButton);
-
-        UIUtils.addReloadablePopupMenuToButton(layoutButton, layoutMenu, () -> {
-            layoutMenu.removeAll();
-
-            layoutMenu.add(UIUtils.createMenuItem("Reset layout", "Resets the layout", JIPipe.RESOURCES.getIcon16("actions/edit-clear-history.png"), () -> {
-                restoreDefaultDockState();
-                saveDockStateToSettings();
-            }));
-
-            if (getDockStateTemplates() != null) {
-
-                for (StringAndStringPairParameter template : getDockStateTemplates()) {
-                    layoutMenu.add(UIUtils.createMenuItem(template.getKey(), "Loads the layout", JIPipe.RESOURCES.getIcon16("actions/sidebar.png"), () -> restoreDockStateTemplate(template.getValue())));
+    /**
+     * Collects the registered tools of the given base class that support this editor,
+     * registers them in {@link #toolMap} and {@link #tools}, and returns them sorted by
+     * category and priority (the tool-collection half of the old initializeEditingToolbar).
+     *
+     * @param baseClass the tool base class
+     * @return the new tools, sorted by category and priority
+     */
+    private List<JIPipeDesktopGraphEditorTool> collectTools(Class<? extends JIPipeDesktopGraphEditorTool> baseClass) {
+        List<JIPipeDesktopGraphEditorTool> newTools = new ArrayList<>();
+        for (Class<? extends JIPipeDesktopGraphEditorTool> klass : JIPipe.getInstance().getGraphEditorTools().getRegisteredTools()) {
+            if (baseClass.isAssignableFrom(klass) && !toolMap.containsKey(klass)) {
+                JIPipeDesktopGraphEditorTool tool = (JIPipeDesktopGraphEditorTool) ReflectionUtils.newInstance(klass);
+                if (tool.supports(this)) {
+                    tool.setGraphEditor(this);
+                    toolMap.put(klass, tool);
+                    newTools.add(tool);
                 }
+            }
+        }
+        newTools.sort(Comparator.comparing(JIPipeDesktopGraphEditorTool::getCategory).thenComparing(JIPipeDesktopGraphEditorTool::getPriority));
+        tools.addAll(newTools);
+        return newTools;
+    }
 
-                layoutMenu.addSeparator();
+    /**
+     * Creates the layout menu action of the view group: a menu button whose popup is
+     * refilled on every show (dock state templates can change at runtime), and whose
+     * refill also runs when the rows are mirrored into a collapsed-menu or drawer popup,
+     * so the mirror is as fresh as the expanded popup.
+     *
+     * @return the action
+     */
+    private JIPipeDesktopToolBarAction createLayoutMenuAction() {
+        JIPipeDesktopToolBarAction action = JIPipeDesktopToolBarAction.menuButton("Layout", "Layout",
+                JIPipe.RESOURCES.getIcon16("actions/sidebar.png"));
+        Runnable refill = () -> fillLayoutMenu(action.getPopupMenu());
+        action.getPopupMenu().addPopupMenuListener(new PopupMenuListener() {
+            @Override
+            public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
+                refill.run();
+            }
 
-                layoutMenu.add(UIUtils.createMenuItem("Save layout ...", "Saves the current layout", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::createDockStateTemplate));
-                layoutMenu.add(UIUtils.createMenuItem("Manage layouts ...", "Manages the list of layouts", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::manageDockStateTemplates));
+            @Override
+            public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
+
+            }
+
+            @Override
+            public void popupMenuCanceled(PopupMenuEvent e) {
+
+            }
+        });
+        action.setPopupRefill(refill);
+        return action;
+    }
+
+    /**
+     * Refills the layout menu: the exact items of the old reloadable layout button.
+     *
+     * @param layoutMenu the popup to refill
+     */
+    private void fillLayoutMenu(JPopupMenu layoutMenu) {
+        layoutMenu.removeAll();
+
+        layoutMenu.add(UIUtils.createMenuItem("Reset layout", "Resets the layout", JIPipe.RESOURCES.getIcon16("actions/edit-clear-history.png"), () -> {
+            restoreDefaultDockState();
+            saveDockStateToSettings();
+        }));
+
+        if (getDockStateTemplates() != null) {
+
+            for (StringAndStringPairParameter template : getDockStateTemplates()) {
+                layoutMenu.add(UIUtils.createMenuItem(template.getKey(), "Loads the layout", JIPipe.RESOURCES.getIcon16("actions/sidebar.png"), () -> restoreDockStateTemplate(template.getValue())));
             }
 
             layoutMenu.addSeparator();
 
-            JMenuItem autoLayoutItem = new JMenuItem("Auto-layout all nodes", JIPipe.RESOURCES.getIcon16("actions/distribute-unclump.png"));
-            autoLayoutItem.addActionListener(e -> {
-                if (getHistoryJournal() != null) {
-                    getHistoryJournal().snapshot("Auto-layout", "Apply auto-layout", getEditingContext(), JIPipe.RESOURCES.getIcon16("actions/distribute-unclump.png"));
-                }
-                canvasUI.autoLayoutAll();
-            });
-            layoutMenu.add(autoLayoutItem);
+            layoutMenu.add(UIUtils.createMenuItem("Save layout ...", "Saves the current layout", JIPipe.RESOURCES.getIcon16("actions/filesave.png"), this::createDockStateTemplate));
+            layoutMenu.add(UIUtils.createMenuItem("Manage layouts ...", "Manages the list of layouts", JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::manageDockStateTemplates));
+        }
 
-            JCheckBoxMenuItem layoutOnConnectItem = new JCheckBoxMenuItem("Layout nodes on connect",
-                    JIPipe.RESOURCES.getIcon16("actions/connector-avoid.png"),
-                    JIPipeGraphEditorUIApplicationSettings.getInstance().isLayoutAfterConnect());
-            layoutOnConnectItem.setToolTipText("Auto-layout layout on making data slot connections");
-            layoutOnConnectItem.addActionListener(e -> {
-                JIPipeGraphEditorUIApplicationSettings.getInstance().setLayoutAfterConnect(layoutOnConnectItem.isSelected());
-            });
+        layoutMenu.addSeparator();
 
-            layoutMenu.add(layoutOnConnectItem);
+        JMenuItem autoLayoutItem = new JMenuItem("Auto-layout all nodes", JIPipe.RESOURCES.getIcon16("actions/distribute-unclump.png"));
+        autoLayoutItem.addActionListener(e -> {
+            if (getHistoryJournal() != null) {
+                getHistoryJournal().snapshot("Auto-layout", "Apply auto-layout", getEditingContext(), JIPipe.RESOURCES.getIcon16("actions/distribute-unclump.png"));
+            }
+            canvasUI.autoLayoutAll();
+        });
+        layoutMenu.add(autoLayoutItem);
 
-            JCheckBoxMenuItem layoutOnAlgorithmFinderItem = new JCheckBoxMenuItem("Layout nodes on 'Find matching node'",
-                    JIPipe.RESOURCES.getIcon16("actions/connector-avoid.png"),
-                    JIPipeGraphEditorUIApplicationSettings.getInstance().isLayoutAfterAlgorithmFinder());
-            layoutOnAlgorithmFinderItem.setToolTipText("Auto-layout layout on utilizing the 'Find matching node' feature");
-            layoutOnAlgorithmFinderItem.addActionListener(e -> {
-                JIPipeGraphEditorUIApplicationSettings.getInstance().setLayoutAfterAlgorithmFinder(layoutOnAlgorithmFinderItem.isSelected());
-            });
-            layoutMenu.add(layoutOnAlgorithmFinderItem);
+        JCheckBoxMenuItem layoutOnConnectItem = new JCheckBoxMenuItem("Layout nodes on connect",
+                JIPipe.RESOURCES.getIcon16("actions/connector-avoid.png"),
+                JIPipeGraphEditorUIApplicationSettings.getInstance().isLayoutAfterConnect());
+        layoutOnConnectItem.setToolTipText("Auto-layout layout on making data slot connections");
+        layoutOnConnectItem.addActionListener(e -> {
+            JIPipeGraphEditorUIApplicationSettings.getInstance().setLayoutAfterConnect(layoutOnConnectItem.isSelected());
         });
 
+        layoutMenu.add(layoutOnConnectItem);
+
+        JCheckBoxMenuItem layoutOnAlgorithmFinderItem = new JCheckBoxMenuItem("Layout nodes on 'Find matching node'",
+                JIPipe.RESOURCES.getIcon16("actions/connector-avoid.png"),
+                JIPipeGraphEditorUIApplicationSettings.getInstance().isLayoutAfterAlgorithmFinder());
+        layoutOnAlgorithmFinderItem.setToolTipText("Auto-layout layout on utilizing the 'Find matching node' feature");
+        layoutOnAlgorithmFinderItem.addActionListener(e -> {
+            JIPipeGraphEditorUIApplicationSettings.getInstance().setLayoutAfterAlgorithmFinder(layoutOnAlgorithmFinderItem.isSelected());
+        });
+        layoutMenu.add(layoutOnAlgorithmFinderItem);
+    }
+
+    /**
+     * Creates the snapshot menu action of the view group: the export items of the old
+     * snapshot button (clipboard, PNG, SVG).
+     *
+     * @return the action
+     */
+    private JIPipeDesktopToolBarAction createSnapshotMenuAction() {
+        JMenuItem exportToClipboardItem = new JMenuItem("Copy snapshot to clipboard", JIPipe.RESOURCES.getIcon16("actions/edit-copy.png"));
+        exportToClipboardItem.addActionListener(e -> createScreenshotClipboard());
+        JMenuItem exportAsPngItem = new JMenuItem("Export as *.png", JIPipe.RESOURCES.getIcon16("actions/viewimage.png"));
+        exportAsPngItem.addActionListener(e -> createScreenshotPNG());
+        JMenuItem exportAsSvgItem = new JMenuItem("Export as *.svg", JIPipe.RESOURCES.getIcon16("actions/viewimage.png"));
+        exportAsSvgItem.addActionListener(e -> createScreenshotSVG());
+        return JIPipeDesktopToolBarAction.menuButton("Snapshot", "Snapshot",
+                JIPipe.RESOURCES.getIcon16("actions/camera.png"),
+                exportToClipboardItem, exportAsPngItem, exportAsSvgItem);
     }
 
     private void restoreDockStateTemplate(String value) {
@@ -883,30 +974,6 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
 
     protected abstract void restoreDefaultDockState();
 
-    private void initializeCommonToolbarExport() {
-        JButton snapshotButton = new JButton(JIPipe.RESOURCES.getIcon16("actions/camera.png"));
-        UIUtils.makeButtonFlatWithSize(snapshotButton, 32, 3);
-        JPopupMenu popupMenu = UIUtils.addPopupMenuToButton(snapshotButton);
-
-        JMenuItem exportToClipboardItem = new JMenuItem("Copy snapshot to clipboard", JIPipe.RESOURCES.getIcon16("actions/edit-copy.png"));
-        exportToClipboardItem.addActionListener(e -> createScreenshotClipboard());
-        popupMenu.add(exportToClipboardItem);
-        JMenuItem exportAsPngItem = new JMenuItem("Export as *.png", JIPipe.RESOURCES.getIcon16("actions/viewimage.png"));
-        exportAsPngItem.addActionListener(e -> createScreenshotPNG());
-        popupMenu.add(exportAsPngItem);
-        JMenuItem exportAsSvgItem = new JMenuItem("Export as *.svg", JIPipe.RESOURCES.getIcon16("actions/viewimage.png"));
-        exportAsSvgItem.addActionListener(e -> createScreenshotSVG());
-        popupMenu.add(exportAsSvgItem);
-
-        toolBar.add(snapshotButton);
-    }
-
-    private void initializeCommonToolbarZoom() {
-
-        JIPipeDesktopZoomControlUI zoomControl = new JIPipeDesktopZoomControlUI(new GraphCanvasZoomBinding());
-        toolBar.add(zoomControl);
-    }
-
     /**
      * The binding of the common toolbar's zoom control: delegates to the graph canvas UI and
      * carries the canvas zoom menu rows and the shortcut-aware button tooltips.
@@ -984,47 +1051,6 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
         @Override
         public void addZoomChangedListener(Runnable listener) {
             canvasUI.getZoomChangedEventEmitter().subscribeLambda((emitter, event) -> listener.run());
-        }
-    }
-
-    private void initializeEditingToolbar(Class<? extends JIPipeDesktopGraphEditorTool> baseClass) {
-        List<JIPipeDesktopGraphEditorTool> newTools = new ArrayList<>();
-        for (Class<? extends JIPipeDesktopGraphEditorTool> klass : JIPipe.getInstance().getGraphEditorTools().getRegisteredTools()) {
-            if (baseClass.isAssignableFrom(klass) && !toolMap.containsKey(klass)) {
-                JIPipeDesktopGraphEditorTool tool = (JIPipeDesktopGraphEditorTool) ReflectionUtils.newInstance(klass);
-                if (tool.supports(this)) {
-                    tool.setGraphEditor(this);
-                    toolMap.put(klass, tool);
-                    newTools.add(tool);
-                }
-            }
-        }
-        newTools.sort(Comparator.comparing(JIPipeDesktopGraphEditorTool::getCategory).thenComparing(JIPipeDesktopGraphEditorTool::getPriority));
-        tools.addAll(newTools);
-
-        for (int i = 0; i < newTools.size(); i++) {
-            JIPipeDesktopGraphEditorTool tool = newTools.get(i);
-            if (i > 0 && !Objects.equals(tool.getCategory(), newTools.get(i - 1).getCategory())) {
-                toolBar.addSeparator();
-            }
-
-            if (tool instanceof JIPipeDesktopToggleableGraphEditorTool toggleableGraphEditorTool) {
-
-                JToggleButton button = new JToggleButton(tool.getIcon());
-                button.setToolTipText(TooltipUtils.createTooltipWithShortcutText(tool.getName(), tool.getTooltip(), shortcutVariantsText(TOOL_SHORTCUT_IDS.get(tool.getClass()))));
-                button.addActionListener(e -> selectTool(tool));
-                UIUtils.makeButtonFlatWithSize(button, 32, 3);
-                toolBar.add(button);
-                toolToggles.put(toggleableGraphEditorTool, button);
-
-            } else {
-                JButton button = new JButton(tool.getIcon());
-                button.setToolTipText(TooltipUtils.createTooltipWithShortcutText(tool.getName(), tool.getTooltip(), shortcutVariantsText(TOOL_SHORTCUT_IDS.get(tool.getClass()))));
-                button.addActionListener(e -> selectTool(tool));
-                UIUtils.makeButtonFlatWithSize(button, 32, 3);
-                toolBar.add(button);
-            }
-
         }
     }
 
@@ -1352,29 +1378,30 @@ public abstract class JIPipeDesktopGraphEditorUI extends JIPipeDesktopWorkbenchP
     }
 
     public void updateContextToolbar() {
-        for (JButton button : contextToolbarButtons) {
-            toolBar.remove(button);
+        JIPipeDesktopToolBar.Group contextGroup = toolBar.getGroup("context");
+        if (contextGroup == null) {
+            return; // initializeToolBar() has not run yet
         }
+        contextGroup.clear();
 
         Set<JIPipeDesktopGraphInteractiveObjectUI> selection = getSelectionManager().getSelection();
+        boolean any = false;
         for (GraphInteractiveObjectUIContextAction contextAction : canvasUI.getContextActions()) {
             if (contextAction != null && contextAction.isDisplayedInToolbar() && contextAction.matches(selection)) {
-                JButton button = new JButton(contextAction.getIcon());
-                button.setToolTipText(TooltipUtils.createTooltipWithShortcutText(contextAction.getName(), contextAction.getDescription(), shortcutVariantsText(contextAction.getShortcutActionId())));
-                button.addActionListener(e -> {
-                    contextAction.run(canvasUI, selection);
-                    if (contextAction.isDisplayedInToolbar()) {
-                        updateContextToolbar();
-                    }
-                });
-                UIUtils.makeButtonFlatWithSize(button, 32, 3);
-                toolBar.add(button, contextToolbarInsertLocation);
-                contextToolbarButtons.add(button);
+                contextGroup.addAction(JIPipeDesktopToolBarAction.button(contextAction.getName(),
+                        TooltipUtils.createTooltipWithShortcutText(contextAction.getName(), contextAction.getDescription(),
+                                shortcutVariantsText(contextAction.getShortcutActionId())),
+                        contextAction.getIcon(), () -> {
+                            contextAction.run(canvasUI, selection);
+                            if (contextAction.isDisplayedInToolbar()) {
+                                updateContextToolbar();
+                            }
+                        }));
+                any = true;
             }
         }
-
-        toolBar.revalidate();
-        toolBar.repaint();
+        contextGroup.setVisible(any);
+        toolBar.rebuild();
     }
 
 
