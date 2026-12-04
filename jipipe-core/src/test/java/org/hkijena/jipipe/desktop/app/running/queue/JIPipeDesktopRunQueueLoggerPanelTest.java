@@ -8,7 +8,9 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import javax.swing.SwingUtilities;
 import java.awt.GraphicsEnvironment;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
@@ -20,7 +22,12 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
  * NPE from {@code updateLoggerVisibility()} (the apply ran before
  * {@code initialize()} created the component) - which crashed project-window
  * startup on tab restore (the compartments/pipeline graph editor hosts a
- * logger panel, created the moment the project loads).
+ * logger panel, created the moment the project loads). The construction runs
+ * on the EDT like it does in the app: the adaptive header toolbar (#1400)
+ * solves its row on the EDT only, and the count labels (#1432) refresh the
+ * toolbar during construction, so an off-EDT construction (which the app
+ * never does) would throw the toolbar's guard instead of testing the apply
+ * order.
  */
 class JIPipeDesktopRunQueueLoggerPanelTest {
 
@@ -49,11 +56,12 @@ class JIPipeDesktopRunQueueLoggerPanelTest {
         boolean original = binding.get();
         binding.set(false);
         try {
-            assertDoesNotThrow(() -> {
-                JIPipeDesktopRunQueueLoggerPanel panel =
-                        new JIPipeDesktopRunQueueLoggerPanel(null, new JIPipeQueuedRunnableExecutor("test-queue"));
-                panel.dispose();
-            }, "the stored show-log value is applied to the panel UI at construction - it must not crash");
+            AtomicReference<JIPipeDesktopRunQueueLoggerPanel> panel = new AtomicReference<>();
+            // Construction runs on the EDT like in the app (see the class javadoc)
+            assertDoesNotThrow(() -> SwingUtilities.invokeAndWait(() -> {
+                panel.set(new JIPipeDesktopRunQueueLoggerPanel(null, new JIPipeQueuedRunnableExecutor("test-queue")));
+                panel.get().dispose();
+            }), "the stored show-log value is applied to the panel UI at construction - it must not crash");
         } finally {
             binding.set(original);
             binding.close();
@@ -66,11 +74,11 @@ class JIPipeDesktopRunQueueLoggerPanelTest {
         boolean original = binding.get();
         binding.set(true);
         try {
-            assertDoesNotThrow(() -> {
-                JIPipeDesktopRunQueueLoggerPanel panel =
-                        new JIPipeDesktopRunQueueLoggerPanel(null, new JIPipeQueuedRunnableExecutor("test-queue"));
-                panel.dispose();
-            }, "the stored show-log value is applied to the panel UI at construction - it must not crash");
+            AtomicReference<JIPipeDesktopRunQueueLoggerPanel> panel = new AtomicReference<>();
+            assertDoesNotThrow(() -> SwingUtilities.invokeAndWait(() -> {
+                panel.set(new JIPipeDesktopRunQueueLoggerPanel(null, new JIPipeQueuedRunnableExecutor("test-queue")));
+                panel.get().dispose();
+            }), "the stored show-log value is applied to the panel UI at construction - it must not crash");
         } finally {
             binding.set(original);
             binding.close();
