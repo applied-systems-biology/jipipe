@@ -334,7 +334,7 @@ if [ ! -e "./dependencies/jsvg-2.2.0.jar" ]; then
 	wget -O ./dependencies/jsvg-2.2.0.jar https://repo1.maven.org/maven2/com/github/weisj/jsvg/2.2.0/jsvg-2.2.0.jar || exit 1
 fi
 
-rm -r package
+rm -rf package
 mkdir -p package/plugins/JIPipe
 mkdir -p package/jars
 copy_component() {
@@ -358,7 +358,7 @@ done
 
 cp -v README.txt package
 cp -v ../../LICENSE package/LICENSE_JIPipe.txt
-rm -r JIPipe-$JIPIPE_VERSION.zip
+rm -f JIPipe-$JIPIPE_VERSION.zip
 pushd package || exit
 	zip -r ../JIPipe-$JIPIPE_VERSION.zip .
 popd || exit

@@ -39,9 +39,10 @@ def write_generator(f, no_dependencies=False):
     else:
         print("Skipping generation of dependency downloads")
 
-    # Cleaning up old package
+    # Cleaning up old package (idempotent; the generated script runs with
+    # set -e, so the removals must not fail on a fresh tree)
     wl()
-    wl("rm -r package")
+    wl("rm -rf package")
     wl("mkdir -p package/plugins/JIPipe")
     wl("mkdir -p package/jars")
 
@@ -78,7 +79,7 @@ def write_generator(f, no_dependencies=False):
     # wl("cp -v $OPENCV_DIR/LICENSE.txt package/LICENSE_OpenCV.txt")
 
     # ZIP package
-    wl("rm -r JIPipe-$JIPIPE_VERSION.zip")
+    wl("rm -f JIPipe-$JIPIPE_VERSION.zip")
     wl("pushd package || exit")
     wl("zip -r ../JIPipe-$JIPIPE_VERSION.zip .", tab=1)
     wl("popd || exit")
