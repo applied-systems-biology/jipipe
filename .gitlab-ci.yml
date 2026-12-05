@@ -677,7 +677,7 @@ publish_stable:
       OUTDIR="$(dirname "$VERSION_FILE")"
       VERSION="$(cat "$VERSION_FILE")"
       echo "Publishing stable $VERSION (pipeline IID ${CI_PIPELINE_IID})"
-    - python3 -m release.cipublish manifest --repo . --version "$VERSION" --out "publication-manifest-${VERSION}.json" --artifacts-dir "$OUTDIR" --evidence-file stable-verify.json
+    - python3 -m release.cipublish manifest --version "$VERSION" --out "publication-manifest-${VERSION}.json" --artifacts-dir "$OUTDIR" --evidence-file stable-verify.json
     - |
       test -n "${PACKAGE_UPLOAD_TOKEN:-}" || {
         echo "PACKAGE_UPLOAD_TOKEN is not set (a masked protected CI/CD variable with api scope)."
