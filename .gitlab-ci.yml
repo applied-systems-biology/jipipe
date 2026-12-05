@@ -180,14 +180,14 @@ upload_to_package_registry:
       fi
 
     - |
-      SNAPSHOT_SUFFIX="${VERSION#${VERSION_BASE}-}"
-
+      # Rolling package names are exact: the version carries no filename
+      # marker (M_DBRANCH is empty for the rolling and release flavors).
       FILES="$(
         find "$OUTDIR" -maxdepth 1 -type f -size +0c \( \
-          -name "JIPipe-*-${SNAPSHOT_SUFFIX}-Installer-Win64.exe" -o \
-          -name "JIPipe-*-${SNAPSHOT_SUFFIX}-Prepackaged-Win64.zip" -o \
-          -name "JIPipe-*-${SNAPSHOT_SUFFIX}-Prepackaged-macOS.zip" -o \
-          -name "JIPipe-*-${SNAPSHOT_SUFFIX}-Prepackaged-Linux64.tar.gz" -o \
+          -name "JIPipe-${VERSION}-Installer-Win64.exe" -o \
+          -name "JIPipe-${VERSION}-Prepackaged-Win64.zip" -o \
+          -name "JIPipe-${VERSION}-Prepackaged-macOS.zip" -o \
+          -name "JIPipe-${VERSION}-Prepackaged-Linux64.tar.gz" -o \
           -name "JIPipe-${VERSION}.zip" \
         \) | sort
       )"
