@@ -95,6 +95,17 @@ def build_parser():
     openmr.add_argument("--remote", default="origin", help="git remote to push to")
     openmr.add_argument("--target", default="stable", help="target branch of the MR")
 
+    merge = subparsers.add_parser(
+        "merge",
+        help="perform the controlled merge of a promotion MR (brief 6.2)",
+        parents=[common],
+    )
+    merge.add_argument("--mr", required=True, type=int, help="the promotion MR iid")
+    merge.add_argument("--plan", required=True, help="path to the plan JSON")
+    merge.add_argument("--worktree", required=True, help="the prepared worktree")
+    merge.add_argument("--remote", default="origin")
+    merge.add_argument("--target", default="stable")
+
     return parser
 
 
@@ -341,6 +352,38 @@ def _classify(args, repo):
     return 0
 
 
+def _merge(args, repo):
+    """Controlled merge of a promotion MR (Phase 6, brief 6.2)."""
+    import json as _json
+
+    from release.gitlab import GitLabClient
+    from release.promote import merge_mr
+
+    token = os.environ.get("JIPIPE_RELEASE_GITLAB_TOKEN")
+    if not token:
+        raise ReleaseError(
+            "JIPIPE_RELEASE_GITLAB_TOKEN is not set; merge requires write "
+            "authorization"
+        )
+    url = os.environ.get("JIPIPE_RELEASE_GITLAB_URL", DEFAULT_GITLAB_URL)
+    project_id = os.environ.get("JIPIPE_RELEASE_PROJECT_ID", DEFAULT_PROJECT_ID)
+    client = GitLabClient(base_url=url, project_id=project_id, token=token)
+    plan = _load_plan_or_none(args)
+    receipt = merge_mr(
+        plan,
+        repo,
+        args.worktree,
+        client,
+        mr_iid=args.mr,
+        remote=args.remote,
+        target_branch=args.target,
+    )
+    print("merge receipt (evidence for the stable publication gate):")
+    print(_json.dumps(receipt, indent=2, sort_keys=True))
+    print("next: the stable publication pipeline verifies this receipt and publishes")
+    return 0
+
+
 def main(argv=None, planner_factory=None):
     args = build_parser().parse_args(argv)
     if args.command == "validate-mr":
@@ -351,6 +394,8 @@ def main(argv=None, planner_factory=None):
             return _prepare(args, repo)
         if args.command == "open-mr":
             return _open_mr(args, repo)
+        if args.command == "merge":
+            return _merge(args, repo)
         if args.command == "classify":
             return _classify(args, repo)
         planner = (planner_factory or _default_planner_factory)(args, repo)

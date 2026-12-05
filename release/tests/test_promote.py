@@ -67,8 +67,11 @@ def prepared(repo_factory, tmp_path):
 class RoutingTransport:
     """Route-based fake for the GitLab API layer.
 
-    routes: list of (method, path-substring, status, payload). The first
-    matching route wins; calls are recorded with method, url and body.
+    routes: list of (method, path-substring, status, payload) or
+    (method, path-substring, status, payload, action). The first matching
+    route wins; calls are recorded with method, url and body; an action
+    runs (side effects, e.g. simulating the server-side merge) before the
+    payload returns.
     """
 
     def __init__(self, routes):
@@ -79,8 +82,12 @@ class RoutingTransport:
         self.calls.append(
             {"method": method, "url": url, "params": dict(params or {}), "body": json_body}
         )
-        for route_method, path, status, payload in self.routes:
+        for route in self.routes:
+            route_method, path, status, payload = route[:4]
+            action = route[4] if len(route) > 4 else None
             if route_method == method and path in url:
+                if action is not None:
+                    action(self.calls[-1])
                 return status, {}, payload
         raise AssertionError(f"no route for {method} {url}")
 

@@ -107,6 +107,183 @@ def open_mr(plan, repo, worktree, client, remote="origin", target_branch="stable
     return mr, True
 
 
+def _ls_remote_tip(repo, remote, ref):
+    output = _git(repo, "ls-remote", remote, ref)
+    for line in output.splitlines():
+        sha, _, name = line.partition("\t")
+        if name.strip() == ref:
+            return sha.strip()
+    return None
+
+
+def merge_mr(plan, repo, worktree, client, mr_iid, remote="origin", target_branch="stable"):
+    """The controlled merge (brief 6.2): recheck every precondition, merge
+    with the source SHA pinned, then verify the resulting merge commit and
+    tree. Returns the merge receipt (the publication gate's evidence)."""
+    require_current_plan(plan)
+    branch = promotion_branch(plan)
+    head = prepared_head(plan, worktree)
+
+    # 1. the MR: open, correct target and source branch
+    mr = client.get(f"merge_requests/{mr_iid}")
+    if mr.get("state") != "opened":
+        raise PromotionError(
+            f"MR !{mr_iid} is {mr.get('state')!r}, not opened; refusing to merge"
+        )
+    if mr.get("target_branch") != target_branch:
+        raise PromotionError(
+            f"MR !{mr_iid} targets {mr.get('target_branch')!r}, not {target_branch!r}"
+        )
+    if mr.get("source_branch") != branch:
+        raise PromotionError(
+            f"MR !{mr_iid}'s source branch is {mr.get('source_branch')!r}, not "
+            f"{branch!r} (the plan's promotion branch)"
+        )
+
+    # 2. the validation pipeline: green, on the exact source SHA, and it ran
+    # validate_promotion (a branch pipeline, stale pipeline or skipped
+    # validation must never substitute)
+    pipeline_ref = mr.get("head_pipeline") or {}
+    pipeline_id = pipeline_ref.get("id")
+    if not pipeline_id:
+        raise PromotionError(
+            f"MR !{mr_iid} has no head pipeline; the promotion must be validated"
+        )
+    pipeline = client.get(f"pipelines/{pipeline_id}")
+    if pipeline.get("status") != "success":
+        raise PromotionError(
+            f"MR !{mr_iid}'s head pipeline {pipeline_id} is "
+            f"{pipeline.get('status')!r}, not success; refusing to merge"
+        )
+    if pipeline.get("sha") != head:
+        raise PromotionError(
+            f"pipeline {pipeline_id} was for source SHA {str(pipeline.get('sha'))[:12]}, "
+            f"not the validated source {head[:12]}; a stale pipeline must never "
+            "substitute - regenerate the MR"
+        )
+    jobs = client.get(f"pipelines/{pipeline_id}/jobs") or []
+    validation_jobs = [job for job in jobs if job.get("name") == "validate_promotion"]
+    if not validation_jobs or validation_jobs[0].get("status") != "success":
+        state = validation_jobs[0].get("status") if validation_jobs else "absent"
+        raise PromotionError(
+            f"pipeline {pipeline_id} has no successful validate_promotion job "
+            f"(found: {state}); refusing to merge an unvalidated promotion"
+        )
+
+    # 3. serialization: fetch the remote refs and refuse an unfinished
+    # earlier publication (brief 5.1.1: recover that release first)
+    from release.publishing import unfinished_publications
+
+    _git(repo, "fetch", "-q", remote, target_branch)
+    stable_before = _git(repo, "rev-parse", f"{remote}/{target_branch}")
+    pending = unfinished_publications(client, repo, f"{remote}/{target_branch}")
+    if pending:
+        raise PromotionError(
+            f"stable carries unfinished publication(s) {', '.join(pending)}; "
+            "recover that release first (release resume), then merge"
+        )
+
+    # 4. the pinned base: stable must still sit exactly where the plan
+    # pinned it; if it moved, regenerate from the new base (brief 6.2)
+    if stable_before != plan.stable_base:
+        raise PromotionError(
+            f"stable moved: {stable_before[:12]} is not the pinned base "
+            f"{plan.stable_base[:12]}; regenerate the promotion from the new base"
+        )
+
+    # 5. ordering invariant (design 3.2.6): master's x.y >= stable's x.y;
+    # compared only when both sides carry a root POM
+    _require_master_not_below_stable(repo, remote, worktree)
+
+    # 6. the remote source branch still carries the validated tree
+    remote_tip = _ls_remote_tip(repo, remote, f"refs/heads/{branch}")
+    if remote_tip != head:
+        raise PromotionError(
+            f"source branch {branch} on {remote} is {str(remote_tip)[:12]}, not the "
+            f"validated source {head[:12]}; the branch moved - regenerate"
+        )
+
+    # 7. the merge itself: source SHA pinned, no squash, source removal
+    client.put(
+        f"merge_requests/{mr_iid}/merge",
+        json_body={
+            "sha": head,
+            "squash": False,
+            "should_remove_source_branch": True,
+        },
+    )
+
+    # 8. post-merge verification: the actual stable commit, its first
+    # parent and its tree against the validated candidate
+    _git(repo, "fetch", "-q", remote, target_branch)
+    merged = _git(repo, "rev-parse", f"{remote}/{target_branch}")
+    updated_mr = client.get(f"merge_requests/{mr_iid}")
+    if updated_mr.get("state") != "merged":
+        raise PromotionError(
+            f"MR !{mr_iid} reports state {updated_mr.get('state')!r} after the "
+            "merge; refusing to trust this publication path"
+        )
+    parents = _git(repo, "log", "-1", "--format=%P", merged).split()
+    if len(parents) != 2 or parents[0] != stable_before:
+        raise PromotionError(
+            f"stable's new commit {merged[:12]} is not the expected merge of "
+            f"{branch} into {stable_before[:12]} (parents: {parents}); a race or "
+            "unauthorized merge occurred - do not publish, alert the maintainer"
+        )
+    merged_tree = _git(repo, "rev-parse", f"{merged}^{{tree}}")
+    candidate_tree = _git(worktree, "rev-parse", "HEAD^{tree}")
+    if merged_tree != candidate_tree:
+        raise PromotionError(
+            f"the merged tree {merged_tree[:12]} differs from the validated "
+            f"candidate tree {candidate_tree[:12]}; refuse publication, alert "
+            "the maintainer, recover through a reviewed corrective MR"
+        )
+    return {
+        "plan_id": plan.digest(),
+        "mr_iid": mr_iid,
+        "source_sha": head,
+        "stable_before": stable_before,
+        "merge_commit_sha": merged,
+        "tree_sha": merged_tree,
+        "pipeline_id": pipeline_id,
+        "milestone_ids": sorted(plan.include_milestones),
+    }
+
+
+def _require_master_not_below_stable(repo, remote, worktree):
+    """Design 3.2.6's ordering invariant, checked when both sides carry a
+    root POM (before bootstrap, refs without POMs skip the check)."""
+    from pathlib import Path
+
+    from release.poms import base_xy, project_version_from_pom_text
+    from release.units import ReleaseError
+
+    def pom_text(ref):
+        result = subprocess.run(
+            ["git", "-C", str(repo), "show", f"{ref}:pom.xml"],
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout if result.returncode == 0 else None
+
+    master_text = pom_text(f"{remote}/master")
+    stable_text = pom_text(f"{remote}/stable")
+    if not master_text or not stable_text:
+        return
+    try:
+        master_xy = base_xy(project_version_from_pom_text(master_text))
+        stable_xy = base_xy(project_version_from_pom_text(stable_text))
+    except ReleaseError:
+        return
+    master_tuple = tuple(int(part) for part in master_xy.split("."))
+    stable_tuple = tuple(int(part) for part in stable_xy.split("."))
+    if master_tuple < stable_tuple:
+        raise PromotionError(
+            f"master's x.y ({master_xy}) is below stable's ({stable_xy}); the "
+            "ordering invariant is violated - refusing the promotion"
+        )
+
+
 def render_classification(plan, worktree=None):
     """The stable-side classification lines: the resulting POM base (read
     from the pinned stable_base's POM and replayed forward by the plan's
