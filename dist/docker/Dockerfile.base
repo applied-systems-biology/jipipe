@@ -1,0 +1,39 @@
+# Base image for the JIPipe application container: the OS and the native
+# libraries the application needs. Maintained separately from the payload
+# (dist/docker/Dockerfile) so the apt layer is baked once per package-list
+# change instead of once per publication (the apt step took ~3.7 minutes of
+# every docker_build_push run).
+#
+# Built and pushed by the jipipe_base_image CI job, tagged with a content
+# hash of this file (base-<sha256-12>) plus the moving :24.04 convenience
+# tag. Do not add payload-dependent content here.
+FROM ubuntu:24.04
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libxrender1 \
+    libxtst6 \
+    libxi6 \
+    libxext6 \
+    libx11-6 \
+    libgl1 \
+    libglib2.0-0 \
+    libfontconfig1 \
+    libfreetype6 \
+    libnspr4 \
+    libnss3 \
+    libdbus-1-3 \
+    libatk1.0-0 \
+    libatk-bridge2.0-0 \
+    libcups2 \
+    libdrm2 \
+    libxcb1 \
+    libxcomposite1 \
+    libxdamage1 \
+    libxfixes3 \
+    libxrandr2 \
+    libgbm1 \
+    libpango-1.0-0 \
+    libcairo2 \
+    libasound2t64 \
+    libopencv-dev \
+    && rm -rf /var/lib/apt/lists/*

@@ -1,33 +1,9 @@
-FROM ubuntu:24.04
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libxrender1 \
-    libxtst6 \
-    libxi6 \
-    libxext6 \
-    libx11-6 \
-    libgl1 \
-    libglib2.0-0 \
-    libfontconfig1 \
-    libfreetype6 \
-    libnspr4 \
-    libnss3 \
-    libdbus-1-3 \
-    libatk1.0-0 \
-    libatk-bridge2.0-0 \
-    libcups2 \
-    libdrm2 \
-    libxcb1 \
-    libxcomposite1 \
-    libxdamage1 \
-    libxfixes3 \
-    libxrandr2 \
-    libgbm1 \
-    libpango-1.0-0 \
-    libcairo2 \
-    libasound2t64 \
-    libopencv-dev \
-    && rm -rf /var/lib/apt/lists/*
+# JIPipe application container. The OS + native library layer lives in
+# dist/docker/Dockerfile.base (pushed as appsysbiohkijena/jipipe-base by the
+# jipipe_base_image CI job); this stage only adds the payload, so a fresh
+# publication does not repeat the apt step.
+ARG BASE_IMAGE=appsysbiohkijena/jipipe-base:24.04
+FROM ${BASE_IMAGE}
 
 ARG PACKAGE_PATH
 
