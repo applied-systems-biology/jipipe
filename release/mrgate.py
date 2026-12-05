@@ -20,6 +20,22 @@ from release.gitlab import GitLabClient, GitLabError
 _LINKED_PATTERN = re.compile(
     r"(?:closes|fixes|resolves|relates to)\s+#(\d+)", re.IGNORECASE
 )
+# Controller-generated promotion MRs (Phase 6): source branch
+# promotion/<plan digest prefix>, target stable. The brief (5.3) forbids
+# setting the singular MR milestone field on them - included milestones
+# ride the description and the structured plan, and their attribution was
+# resolved at plan time. They are exempt from the milestone rule and the
+# semver warning.
+_PROMOTION_BRANCH = re.compile(r"^promotion/[0-9a-f]{12}$")
+_PROMOTION_TARGET = "stable"
+
+
+def is_controller_promotion(merge_request):
+    """True for a controller-generated promotion MR (exempt from the gate)."""
+    return bool(
+        _PROMOTION_BRANCH.match(merge_request.get("source_branch") or "")
+        and merge_request.get("target_branch") == _PROMOTION_TARGET
+    )
 
 
 def linked_issue_iids(description):
@@ -42,6 +58,12 @@ def gate_decision(merge_request, issues_by_iid):
     """
     reasons = []
     warnings = []
+    if is_controller_promotion(merge_request):
+        return GateDecision(
+            status="pass",
+            reasons=[],
+            warnings=[],
+        )
 
     milestone = _first_open_milestone(
         [merge_request.get("milestone")]

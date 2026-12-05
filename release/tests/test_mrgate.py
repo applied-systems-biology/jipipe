@@ -106,3 +106,37 @@ def test_merged_linked_issue_with_open_milestone_still_satisfies():
         {429: issue(429, milestone=ACTIVE, state="closed")},
     )
     assert decision.status == "pass"
+
+
+def test_controller_promotion_mr_is_exempt_from_the_milestone_rule():
+    """Phase 6: the controller generates the promotion MR (source branch
+    promotion/<digest>, target stable) and the brief forbids setting the
+    singular MR milestone field - the included milestones live in the
+    description and the structured plan. The exemption must cover both the
+    milestone rule and the semver warning."""
+    promotion = mr(description="Promotion 0123456789ab: Wave A", labels=[])
+    promotion["source_branch"] = "promotion/0123456789ab"
+    promotion["target_branch"] = "stable"
+    decision = gate_decision(promotion, {})
+    assert decision.status == "pass"
+    assert decision.warnings == []
+
+
+def test_promotion_branch_mr_into_master_is_not_exempt():
+    """Only promotion -> stable is controller-generated; anything else on
+    a promotion-named branch stays subject to the normal gate."""
+    odd = mr(description="Promotion 0123456789ab")
+    odd["source_branch"] = "promotion/0123456789ab"
+    odd["target_branch"] = "master"
+    decision = gate_decision(odd, {})
+    assert decision.status == "fail"
+
+
+def test_regular_mr_with_promotion_like_branch_prefix_is_not_exempt():
+    """The exemption keys on the exact promotion branch shape, not on a
+    human branch that merely starts with the word."""
+    lookalike = mr(description="my work", labels=["semver::minor"])
+    lookalike["source_branch"] = "promotion-templates-rework"
+    lookalike["target_branch"] = "stable"
+    decision = gate_decision(lookalike, {})
+    assert decision.status == "fail"
