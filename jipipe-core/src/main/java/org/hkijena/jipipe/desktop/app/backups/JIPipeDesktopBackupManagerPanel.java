@@ -96,7 +96,7 @@ public class JIPipeDesktopBackupManagerPanel extends JIPipeDesktopWorkbenchPanel
         if (workbench.getWindow() instanceof JFrame) {
             frame.setTitle(((JFrame) workbench.getWindow()).getTitle() + " - Backups");
         } else {
-            frame.setTitle("JIPipe - Backups");
+            frame.setTitle(UIUtils.getWindowTitle("Backups"));
         }
         frame.setIconImage(UIUtils.getJIPipeIcon128());
         JIPipeDesktopBackupManagerPanel panel = new JIPipeDesktopBackupManagerPanel(workbench);

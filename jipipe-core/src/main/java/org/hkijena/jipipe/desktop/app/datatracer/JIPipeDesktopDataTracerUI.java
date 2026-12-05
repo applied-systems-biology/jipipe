@@ -78,7 +78,7 @@ public class JIPipeDesktopDataTracerUI extends JIPipeDesktopProjectWorkbenchPane
 
     public static void openWindow(JIPipeDesktopProjectWorkbench workbench, String targetId) {
         JFrame frame = new JFrame();
-        frame.setTitle("JIPipe - Data trace");
+        frame.setTitle(UIUtils.getWindowTitle("Data trace"));
         frame.setIconImage(UIUtils.getJIPipeIcon128());
 
         JIPipeDataTable targetTable = null;
@@ -109,7 +109,7 @@ public class JIPipeDesktopDataTracerUI extends JIPipeDesktopProjectWorkbenchPane
         }
 
         if (targetTable != null) {
-            frame.setTitle("JIPipe - Data trace - " + targetNode.getCompartmentDisplayName() + "/" + targetNode.getName() + "/" + targetSlotName + "/" + targetTableRow);
+            frame.setTitle(UIUtils.getWindowTitle("Data trace - " + targetNode.getCompartmentDisplayName() + "/" + targetNode.getName() + "/" + targetSlotName + "/" + targetTableRow));
             JIPipeDesktopDataTracerUI tracerUI = new JIPipeDesktopDataTracerUI(workbench, targetNode, targetSlotName, targetNodeUUID, targetTable, targetTableRow);
             tracerUI.statusBar.add(new JIPipeDesktopAlwaysOnTopToggle(frame));
             frame.setContentPane(tracerUI);

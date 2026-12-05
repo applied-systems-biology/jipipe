@@ -62,7 +62,7 @@ public class JIPipeDesktopThemeEditor extends JFrame implements JIPipeParameterC
     }
 
     private void initialize() {
-        setTitle("JIPipe - Theme editor");
+        setTitle(UIUtils.getWindowTitle("Theme editor"));
         setIconImage(UIUtils.getJIPipeIcon128());
         setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
         getContentPane().setLayout(new BorderLayout(8, 8));
@@ -170,7 +170,7 @@ public class JIPipeDesktopThemeEditor extends JFrame implements JIPipeParameterC
         document = new JIPipeDesktopThemeEditorDocument(style);
         document.getParameterChangedEventEmitter().subscribe(this);
         settingsPanel.setDisplayedParameters(document);
-        setTitle("JIPipe - Theme editor - Untitled");
+        setTitle(UIUtils.getWindowTitle("Theme editor - Untitled"));
         refreshPreview();
         modified = false;
     }
@@ -181,9 +181,9 @@ public class JIPipeDesktopThemeEditor extends JFrame implements JIPipeParameterC
         document.getParameterChangedEventEmitter().subscribe(this);
         settingsPanel.setDisplayedParameters(document);
         if (newDocument.getSavePath() != null) {
-            setTitle("JIPipe - Theme editor - " + newDocument.getSavePath().getFileName());
+            setTitle(UIUtils.getWindowTitle("Theme editor - " + newDocument.getSavePath().getFileName()));
         } else {
-            setTitle("JIPipe - Theme editor - Untitled");
+            setTitle(UIUtils.getWindowTitle("Theme editor - Untitled"));
         }
         modified = false;
         refreshPreview();

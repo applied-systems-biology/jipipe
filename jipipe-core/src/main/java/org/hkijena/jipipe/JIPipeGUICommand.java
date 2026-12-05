@@ -159,7 +159,7 @@ public class JIPipeGUICommand implements Command {
                         }
 
                         JFrame frame = new JFrame();
-                        frame.setTitle("JIPipe - Notifications");
+                        frame.setTitle(UIUtils.getWindowTitle("Notifications"));
                         frame.setIconImage(UIUtils.getJIPipeIcon128());
 
 

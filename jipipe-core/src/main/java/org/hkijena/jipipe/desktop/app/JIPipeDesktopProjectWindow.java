@@ -38,20 +38,35 @@ import org.hkijena.jipipe.api.service.components.JIPipePluginsServiceComponent;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReport;
 import org.hkijena.jipipe.api.validation.JIPipeValidationRuntimeException;
 import org.hkijena.jipipe.api.validation.contexts.UnspecifiedValidationReportContext;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.JIPipeDesktop;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.commandbar.JIPipeDesktopCommandBar;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.project.*;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.resultanalysis.JIPipeDesktopResultUI;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.running.JIPipeDesktopRunExecuteUI;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.running.logs.JIPipeDesktopRunnableLogsCollection;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.shortcuts.JIPipeDesktopShortcutDispatcher;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.components.app.JIPipeDesktopSplashScreen;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.components.tabs.JIPipeDesktopTabPane;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.dialogs.Button;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.events.WindowClosedEvent;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.events.WindowClosedEventEmitter;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.events.WindowOpenedEvent;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.events.WindowOpenedEventEmitter;
 import org.hkijena.jipipe.plugins.cef.JIPipeCefClientService;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
@@ -517,13 +532,13 @@ public class JIPipeDesktopProjectWindow extends JFrame {
      */
     public void updateTitle() {
         if (projectWorkbench == null) {
-            setTitle("JIPipe");
+            setTitle(UIUtils.getWindowTitle());
             return;
         }
         if (projectSavePath == null) {
-            setTitle("JIPipe - New project" + (projectWorkbench.isProjectModified() ? "*" : ""));
+            setTitle(UIUtils.getWindowTitle("New project" + (projectWorkbench.isProjectModified() ? "*" : "")));
         } else {
-            setTitle("JIPipe - " + projectSavePath + (projectWorkbench.isProjectModified() ? "*" : ""));
+            setTitle(UIUtils.getWindowTitle(projectSavePath + (projectWorkbench.isProjectModified() ? "*" : "")));
         }
     }
 

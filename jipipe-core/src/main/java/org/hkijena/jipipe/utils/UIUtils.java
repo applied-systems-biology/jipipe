@@ -18,6 +18,7 @@ import net.java.balloontip.BalloonTip;
 import net.java.balloontip.styles.EdgedBalloonStyle;
 import org.apache.commons.lang3.SystemUtils;
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.JIPipeWorkbench;
 import org.hkijena.jipipe.api.data.JIPipeDataInfo;
@@ -397,7 +398,10 @@ public class UIUtils {
      * @return the formatted window title
      */
     public static String getWindowTitle(Object... components) {
-        String s = "JIPipe " + VersionUtils.getJIPipeVersion();
+        // The title base follows the application identity (work item #1372):
+        // stable shows the plain product name, volvox carries x.y, explicit
+        // the full version, dev shows 'JIPipe dev'.
+        String s = JIPipeApplicationIdentity.current().getWindowTitle();
         if (components.length == 0) {
             return s;
         } else if (components.length == 1) {
