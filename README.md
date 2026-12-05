@@ -15,8 +15,6 @@ Adolf-Reichwein-Straße 23, 07745 Jena, Germany
 The project code is licensed under MIT.\
 See the LICENSE file provided with the code for the full license.
 
-[![](https://github.com/applied-systems-biology/jipipe/actions/workflows/build-main.yml/badge.svg)](https://github.com/applied-systems-biology/jipipe/actions/workflows/build-main.yml)
-
 ## Downloading JIPipe
 
 You can find the latest release of JIPipe by visiting https://jipipe.hki-jena.de/download/
