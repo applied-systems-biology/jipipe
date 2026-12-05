@@ -29,6 +29,7 @@ class JIPipeApplicationIdentityTest {
     @AfterEach
     void restoreIdentity() {
         JIPipeApplicationIdentity.resetForTests();
+        JIPipeBuildInfo.setForTests(null);
     }
 
     private static void setStamp(String version, String channel) {

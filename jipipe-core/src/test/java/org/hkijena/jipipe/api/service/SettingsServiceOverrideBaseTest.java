@@ -16,6 +16,7 @@ package org.hkijena.jipipe.api.service;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.service.components.JIPipeSettingsServiceComponent;
 import org.hkijena.jipipe.api.settings.SettingsScope;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
 import org.hkijena.jipipe.utils.VersionUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -96,7 +97,10 @@ class SettingsServiceOverrideBaseTest {
             Path preOverrideDir = JIPipe.getJIPipeUserDir(false);
 
             // CLI: --override-profile, then the startup migration/load.
-            Path expectedProfileDir = tempBase.resolve(VersionUtils.getJIPipeVersion());
+            // The profile directory is keyed by the application identity
+            // (work item #1372): x.y for launcher modes, the full version for
+            // explicit installs, 'dev' for unstamped builds.
+            Path expectedProfileDir = tempBase.resolve(JIPipeApplicationIdentity.current().getProfileKey());
             JIPipe.getInstance().getInitializationSettings().setOverrideUserDirBase(tempBase);
             assertEquals(expectedProfileDir, JIPipe.getJIPipeUserDir(false));
 
