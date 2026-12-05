@@ -188,3 +188,50 @@ def test_controller_error_exits_two_with_message(history, capsys):
     )
     assert code == 2
     assert "baseline is not an ancestor" in capsys.readouterr().err
+
+
+def test_validate_mr_accepts_a_valid_ledger(tmp_path, capsys):
+    import json
+
+    ledger_dir = tmp_path / "promotions"
+    ledger_dir.mkdir()
+    payload = {
+        "schema_version": 1,
+        "plan_id": "plan-a",
+        "baseline_sha": "a" * 40,
+        "master_sha": "b" * 40,
+        "stable_base_sha": "c" * 40,
+        "milestone_ids": [42],
+        "changes": [
+            {
+                "source_sha": "1" * 40,
+                "kind": "merge-delta",
+                "mainline": 1,
+                "mr_iid": 240,
+                "milestone_ids": [42],
+                "promotion_commit_sha": "d" * 40,
+            }
+        ],
+    }
+    (ledger_dir / "plan-a.json").write_text(json.dumps(payload, indent=2))
+    code = main(["validate-mr", "--ledger-dir", str(ledger_dir)])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "plan-a" in out
+    assert "1 integrated unit" in out
+
+
+def test_validate_mr_fails_without_a_ledger(tmp_path, capsys):
+    missing = tmp_path / "promotions"
+    code = main(["validate-mr", "--ledger-dir", str(missing)])
+    assert code == 1
+    assert "no promotion ledger" in capsys.readouterr().err
+
+
+def test_validate_mr_fails_on_a_broken_ledger(tmp_path, capsys):
+    ledger_dir = tmp_path / "promotions"
+    ledger_dir.mkdir()
+    (ledger_dir / "broken.json").write_text("{not json")
+    code = main(["validate-mr", "--ledger-dir", str(ledger_dir)])
+    assert code == 1
+    assert "broken.json" in capsys.readouterr().err

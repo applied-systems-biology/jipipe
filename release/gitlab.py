@@ -91,6 +91,7 @@ class GitLabClient:
         max_attempts=3,
         timeout=30,
         backoff_seconds=0.5,
+        auth_header="PRIVATE-TOKEN",
     ):
         self.base_url = base_url.rstrip("/")
         self.project_id = str(project_id)
@@ -99,6 +100,7 @@ class GitLabClient:
         self.max_attempts = max_attempts
         self.timeout = timeout
         self.backoff_seconds = backoff_seconds
+        self.auth_header = auth_header
         self._last_next_page = None
         self._last_total_pages = None
 
@@ -108,7 +110,7 @@ class GitLabClient:
     def _headers(self):
         headers = {"Accept": "application/json"}
         if self.token:
-            headers["PRIVATE-TOKEN"] = self.token
+            headers[self.auth_header] = self.token
         return headers
 
     def request(self, method, path, params=None):

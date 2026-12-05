@@ -11,9 +11,13 @@
 #                                                evaluated from the source
 #                                                tree's Maven project
 #                         [--iid N]              build number (snapshot/beta
-#                                                suffix); required unless
+#                                                suffix; the rolling patch
+#                                                component); required unless
 #                                                --flavor release
-#                         [--flavor snapshot|beta|release]   default snapshot
+#                         [--flavor snapshot|beta|release|rolling]
+#                                                default snapshot; rolling is
+#                                                the master channel (x.y.IID,
+#                                                volvox stamp, no marker)
 #                         [--platform linux|windows|macos|all]  default all
 #                         [--source DIR]         JIPipe checkout; default: the
 #                                                repository containing this
@@ -91,7 +95,7 @@ while [ $# -gt 0 ]; do
 done
 
 case "$FLAVOR" in
-    snapshot|beta|release) ;;
+    snapshot|beta|release|rolling) ;;
     *) echo "ERROR: unknown flavor '$FLAVOR'" >&2; exit 1 ;;
 esac
 case "$PLATFORM" in
@@ -222,6 +226,16 @@ if [ -z "$VERSION" ]; then
     echo "ERROR: could not determine the JIPipe version" >&2
     exit 1
 fi
+if [ "$FLAVOR" = "rolling" ]; then
+    # Rolling version = MAJOR.MINOR.CI_PIPELINE_IID (work item #1348): x.y
+    # from the POM base version, z is this publication pipeline's IID.
+    XY="$(printf '%s' "$VERSION" | grep -Po '^[0-9]+\.[0-9]+' || true)"
+    if [ -z "$XY" ]; then
+        echo "ERROR: could not derive the x.y base from version '$VERSION'" >&2
+        exit 1
+    fi
+    VERSION="${XY}.${IID}"
+fi
 echo "-> Maven artifact version: $MAVEN_VERSION"
 echo "-> Display version: $VERSION"
 
@@ -241,6 +255,11 @@ case "$FLAVOR" in
     release)
         M_BRANCH=""; M_BBRANCH=""; M_FBRANCH="release"; M_DBRANCH=""; M_CBRANCH=""
         ;;
+    rolling)
+        # The rolling channel (work item #1348): plain x.y.IID naming, no
+        # marker; the channel is stamped into the build.
+        M_BRANCH=""; M_BBRANCH=""; M_FBRANCH="rolling"; M_DBRANCH=""; M_CBRANCH=""
+        ;;
 esac
 
 OUT_NAME="$VERSION$M_DBRANCH"
@@ -258,8 +277,17 @@ SOURCE_SHA="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
 if [ "$SKIP_MVN" -eq 1 ]; then
     echo "-> Skipping the Maven build (--skip-mvn); reusing existing target/ jars"
 else
+    # The build stamp (work item #1372): rolling builds carry their x.y.IID
+    # version and the volvox channel, stable releases the stable channel;
+    # internal feature-branch builds (snapshot/beta) stay unstamped (dev).
+    MVN_STAMP_ARGS=()
+    if [ "$FLAVOR" = "rolling" ]; then
+        MVN_STAMP_ARGS+=("-Djipipe.build.version=${VERSION}" "-Djipipe.build.channel=volvox")
+    elif [ "$FLAVOR" = "release" ]; then
+        MVN_STAMP_ARGS+=("-Djipipe.build.version=${VERSION}" "-Djipipe.build.channel=stable")
+    fi
     echo "-> Building JIPipe (mvn clean package; this also runs the test suite)"
-    ( cd "$BUILD_TREE" && mvn -B -ntp clean package )
+    ( cd "$BUILD_TREE" && mvn -B -ntp clean package ${MVN_STAMP_ARGS[@]+"${MVN_STAMP_ARGS[@]}"} )
 fi
 
 ##################################
@@ -543,6 +571,10 @@ with open(os.path.join(out_dir, "build-manifest.json"), "w") as f:
     json.dump(manifest, f, indent=2, sort_keys=True)
     f.write("\n")
 EOF
+
+# Flat version file for the publish jobs: the CI jobs read the final version
+# from here instead of parsing package file names (work item #1348).
+printf '%s\n' "$VERSION" > "$OUT_DIR/build-version.txt"
 
 ##################################
 # Done
