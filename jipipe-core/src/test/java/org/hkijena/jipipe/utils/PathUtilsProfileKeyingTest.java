@@ -12,9 +12,11 @@
 
 package org.hkijena.jipipe.utils;
 
+import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
 import org.hkijena.jipipe.api.JIPipeBuildInfo;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -34,11 +36,33 @@ class PathUtilsProfileKeyingTest {
 
     private final java.util.List<Path> createdBases = new java.util.ArrayList<>();
 
+    private String sessionOverrideProperty;
+
+    @BeforeEach
+    void rememberSessionIsolation() {
+        // The launcher session listener installs the test profile base as
+        // this property; this class overwrites it per test, so remember the
+        // session's value and restore it afterwards. Clearing it instead
+        // (the old behavior) disabled the suite's profile isolation for the
+        // rest of the JVM and broke TestProfileIsolationGuardTest when the
+        // class order placed this test first (CI failure 2026-12-05).
+        sessionOverrideProperty = System.getProperty("jipipe.override.user.dir.base");
+    }
+
     @AfterEach
     void restoreIdentity() throws Exception {
         JIPipeApplicationIdentity.resetForTests();
         JIPipeBuildInfo.setForTests(null);
-        System.clearProperty("jipipe.override.user.dir.base");
+        if (sessionOverrideProperty != null) {
+            System.setProperty("jipipe.override.user.dir.base", sessionOverrideProperty);
+        } else {
+            System.clearProperty("jipipe.override.user.dir.base");
+        }
+        // The initialization settings carry their own user-dir override that
+        // shadows the property; reset it as well.
+        if (JIPipe.getInstance() != null) {
+            JIPipe.getInstance().getInitializationSettings().setOverrideUserDirBase(null);
+        }
         for (Path base : createdBases) {
             try (var stream = Files.walk(base)) {
                 stream.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
