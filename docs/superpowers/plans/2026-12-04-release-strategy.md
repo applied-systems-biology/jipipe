@@ -129,12 +129,12 @@ Exact commands from brief section 3, executed only after approval: pin the teste
 
 **#1373** changes: `ci/scripts/version.sh` and the merge-commit walk-back are deleted (version = POM base x.y + `CI_PIPELINE_IID`, stamped by Maven resource filtering); `mr_gate`, the `version_reconcile` job (per-MR bump, design 3.2), channel-aware builds, `release_volvox`/`release_stable`, docker tag split and snapshot-name cleanup stand; add the rolling ordering guard and the `validate_promotion` rule; stable publication requires the merge receipt and tree-equality check.
 
-## In-flight work (checked 2026-12-04)
+## In-flight work (updated 2026-12-05)
 
 - **Bug-fix MRs merged on purpose (maintainer clarification, 2026-12-04):** the maintainer does not want the *bugs* in 6.0.0, so the fix MRs merged first; everything that is on master is in 6.0.0. Landed 2026-12-04: !250 (feat #1419 wave D), !252 (fix #1419), !254 (fix #1436). There is no exclusion list; the Phase 7 pin is simply the tested master revision at bootstrap time (at or after the current head). !229 (plots-next) needs further work and will be handled through the new release cycle (rolling first, then promotion).
-- **#1419 (wave D, persistent history / time machine)** first wave merged as MR !250 (merge commit `6512b5634e`); the follow-up bug fixes (!252 and the ones still incoming) are the master-only exclusions listed above, and the remaining waves land under the new policy (semver marker + milestone on MR or linked item, reconciler, semi-linear). Its timeline surface and restore dialog pick up their version identity from the Phase 3 build stamp / `JIPipeApplicationIdentity`; no special handling needed.
-- The #1332 undo/redo line (parents #1332, #1419; merged #1418, #1342) has **no milestone** on any of its work items. Follow-up: create a roadmap milestone for it (e.g. "Undo/redo and history") and attach the open wave items, so `mr_gate` can point at a real milestone.
-- Open MRs when the policy went live: !229 (plots-next, external contributor, long-running branch) and !203 (outdated release-strategy spec, redirected by task 1.6). Both were behind master and now require the rebase step semi-linear demands.
+- **The #1419/#1332 line is fully merged (verified 2026-12-05)** - !248, !250, !252 landed; work items #1419, #1332, #1418, #1342 are closed. They carry no milestone, which is a promotion-time attribution question for the controller (the units predate the policy), not a `mr_gate` concern: the gate applies to new MRs only, and nothing is in flight. Do not create a retroactive milestone for them.
+- **The only open MR is !229 (plots-next)** - explicitly deferred by the maintainer to the new release cycle; it gets a milestone and a semver marker when it returns. !203 (outdated spec) was closed on 2026-12-04.
+- `mr_gate` therefore goes live **enforcing** (milestone on the MR or a linked item, and open); there is no in-flight work to break.
 
 ## Deferred minors
 
