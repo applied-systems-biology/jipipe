@@ -260,3 +260,41 @@ def test_description_without_bumps_has_no_classification_section(prepared):
     plan = prepared["plan"]
     description = render_description(plan, {42: "Wave A"}, "head123", "stable", worktree=prepared["repo"])
     assert "Classification" not in description
+
+
+def test_open_mr_retries_when_gitlab_has_not_indexed_the_branch(prepared):
+    """Rehearsal finding 2026-12-06: the push returns before GitLab has
+    indexed the new branch; the immediate POST fails 400 with
+    'source_branch does not exist'. open-mr retries briefly instead of
+    failing the promotion."""
+    calls = {"n": 0}
+
+    class FlakyTransport:
+        def __init__(self):
+            self.posts = []
+
+        def __call__(self, method, url, headers, params, timeout, json_body=None):
+            if method == "GET" and "merge_requests" in url:
+                return 200, {}, []
+            if method == "GET" and "milestones" in url:
+                return 200, {}, {"id": 42, "title": "Wave A"}
+            if method == "POST":
+                calls["n"] += 1
+                self.posts.append(json_body)
+                if calls["n"] == 1:
+                    return 400, {}, {"source_branch": ["does not exist"]}
+                return 201, {}, {"iid": 78, "web_url": "https://gitlab.example/mr/78"}
+            raise AssertionError(f"unexpected {method} {url}")
+
+    from release.gitlab import GitLabClient
+
+    client = GitLabClient(
+        base_url="https://gitlab.example", project_id="131", token="t",
+        transport=FlakyTransport(), backoff_seconds=0.01,
+    )
+    mr, created = open_mr(
+        prepared["plan"], prepared["repo"], prepared["worktree"], client
+    )
+    assert created is True
+    assert mr["iid"] == 78
+    assert len(client.transport.posts) == 2

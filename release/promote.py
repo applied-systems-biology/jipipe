@@ -102,17 +102,30 @@ def open_mr(plan, repo, worktree, client, remote="origin", target_branch="stable
     description = render_description(
         plan, titles, head, target_branch, worktree=worktree
     )
-    mr = client.post(
-        "merge_requests",
-        json_body={
-            "source_branch": branch,
-            "target_branch": target_branch,
-            "title": title,
-            "description": description,
-            "remove_source_branch": True,
-            "squash": False,
-        },
-    )
+    body = {
+        "source_branch": branch,
+        "target_branch": target_branch,
+        "title": title,
+        "description": description,
+        "remove_source_branch": True,
+        "squash": False,
+    }
+    # GitLab indexes a just-pushed branch asynchronously: the immediate
+    # POST can 400 with 'source_branch does not exist' (rehearsal finding
+    # 2026-12-06). Retry briefly, then fail with the API's error.
+    import time
+
+    from release.gitlab import GitLabError
+
+    mr = None
+    for attempt in range(5):
+        try:
+            mr = client.post("merge_requests", json_body=body)
+            break
+        except GitLabError as error:
+            if "source_branch" not in str(error) or attempt == 4:
+                raise
+            time.sleep(0.5 * (attempt + 1))
     return mr, True
 
 

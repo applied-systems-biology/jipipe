@@ -162,6 +162,10 @@ class GitLabClient:
         detail = ""
         if isinstance(last_payload, dict) and last_payload.get("message"):
             detail = f": {last_payload['message']}"
+        elif last_payload is not None:
+            # validation errors carry field maps, not a message; include the
+            # payload so callers can recognize the failure mode
+            detail = f": {json.dumps(last_payload, default=str)[:400]}"
         raise GitLabError(
             f"{method} {path} failed with status {last_status}{detail} "
             f"after {attempts_used} attempt{'s' if attempts_used != 1 else ''}"
