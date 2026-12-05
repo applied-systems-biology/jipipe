@@ -22,8 +22,15 @@ class FakeTransport:
         self.responses = responses
         self.calls = []
 
-    def __call__(self, method, url, headers, params, timeout):
-        self.calls.append({"method": method, "url": url, "params": dict(params or {})})
+    def __call__(self, method, url, headers, params, timeout, json_body=None):
+        self.calls.append(
+            {
+                "method": method,
+                "url": url,
+                "params": dict(params or {}),
+                "json_body": json_body,
+            }
+        )
         index = min(self.calls.__len__() - 1, len(self.responses) - 1)
         item = self.responses[index]
         if isinstance(item, Exception):

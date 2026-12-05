@@ -22,7 +22,13 @@ from release.coupling import (
     prerequisite_closure,
 )
 from release.ledger import IntegrationLedger, LedgerState
-from release.units import ReleaseError, UnitEnumerator
+from release.pi import PiError, resolve_classified_bump
+from release.semver import MARKER_TO_BUMP
+from release.units import (
+    ReleaseError,
+    UnitEnumerator,
+    is_version_only_commit,
+)
 
 _BLOCKING_UNIT_FLAGS = (
     "octopus",
@@ -34,6 +40,7 @@ _BLOCKING_ATTRIBUTION_FLAGS = (
     "unattributed",
     "master-only-requires-reason",
     "independent-fix-requires-issue",
+    "conflicting-semver-markers",
 )
 
 
@@ -61,10 +68,23 @@ class Plan:
     excluded: dict
     blocked: bool
     reasons: list
+    # Phase 6 (review M8): schema 2 carries the evidence v1 discarded.
+    # digest_stored is set only by planfile.load_plan; a planner-built plan
+    # is current by construction.
+    schema_version: int = 2
+    digest_stored: str = None
+    dependencies: dict = field(default_factory=dict)
+    coupling_groups: list = field(default_factory=list)
+    readiness: dict = field(default_factory=dict)
+    satisfied_prerequisites: list = field(default_factory=list)
+    # per-unit semver bumps (sha -> "none"|"minor"|"major"|None) and their
+    # evidence; None means the unit is unclassified (the plan is blocked)
+    bumps: dict = field(default_factory=dict)
+    bump_evidence: dict = field(default_factory=dict)
 
     def canonical(self):
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "baseline_sha": self.baseline,
             "head_sha": self.head,
             "stable_base_sha": self.stable_base,
@@ -82,9 +102,28 @@ class Plan:
                     "issue_iids": sorted(self.attributions[unit.sha].issue_iids),
                     "release_class": self.attributions[unit.sha].release_class,
                     "revert_of": unit.revert_of,
+                    "flags": sorted(unit.flags),
+                    "attribution_reason": self.attributions[unit.sha].reason,
+                    "attribution_flags": sorted(self.attributions[unit.sha].flags),
+                    "bump": self.bumps.get(unit.sha),
+                    "bump_evidence": self.bump_evidence.get(unit.sha),
                 }
                 for unit in self.units
             ],
+            "dependencies": {
+                str(milestone): sorted(deps)
+                for milestone, deps in sorted(
+                    self.dependencies.items(), key=lambda item: str(item[0])
+                )
+            },
+            "coupling_groups": sorted(
+                sorted(group) for group in self.coupling_groups
+            ),
+            "readiness": {
+                str(milestone): dict(self.readiness[milestone])
+                for milestone in sorted(self.readiness, key=str)
+            },
+            "satisfied_prerequisites": sorted(self.satisfied_prerequisites),
             "excluded": {sha: reason for sha, reason in sorted(self.excluded.items())},
             "reasons": sorted(self.reasons),
             "blocked": self.blocked,
@@ -112,6 +151,8 @@ class ReleasePlanner:
         ledger_dir=None,
         published_milestones=None,
         mainline_branch="master",
+        decision_dir=None,
+        preloaded_ledger=None,
     ):
         self.repo = str(repo)
         self.enumerator = UnitEnumerator(
@@ -124,6 +165,11 @@ class ReleasePlanner:
         self.readiness = readiness or (lambda milestone_id: (False, "no readiness source"))
         self.ledger_dir = ledger_dir
         self.published_milestones = set(published_milestones or ())
+        self.decision_dir = decision_dir
+        # the promotion ledger lives on STABLE; the CLI loads it from the
+        # pinned stable ref and hands it in preloaded (rehearsal finding
+        # 2026-12-06: the working-tree copy does not exist for promotions)
+        self.preloaded_ledger = preloaded_ledger
 
     def status(self, baseline, head):
         units = self.enumerator.enumerate(baseline, head)
@@ -151,9 +197,13 @@ class ReleasePlanner:
             attribution.flags.remove("unattributed")
             attribution.flags.append("attribution-inherited-from-revert")
         ledger = (
-            IntegrationLedger.load(self.ledger_dir)
-            if self.ledger_dir
-            else LedgerState()
+            self.preloaded_ledger
+            if self.preloaded_ledger is not None
+            else (
+                IntegrationLedger.load(self.ledger_dir)
+                if self.ledger_dir
+                else LedgerState()
+            )
         )
         report = StatusReport(
             baseline=baseline,
@@ -170,6 +220,11 @@ class ReleasePlanner:
         for unit in units:
             if unit.sha in report.promoted_source_shas:
                 report.excluded[unit.sha] = "already promoted (ledger)"
+                continue
+            if is_version_only_commit(self.repo, unit):
+                # design 3.2: master's version reconciler bot commits never
+                # enter a promotion; stable normalizes its own POM.
+                report.excluded[unit.sha] = "version-only (reconciler bot commit)"
                 continue
             attribution = report.attributions[unit.sha]
             if attribution.release_class == "master-only":
@@ -276,7 +331,7 @@ class ReleasePlanner:
         group_milestones = set()
         for group in groups:
             group_milestones.update(group)
-        include, _satisfied = prerequisite_closure(
+        include, satisfied = prerequisite_closure(
             selected=[
                 milestone for milestone in selected_milestones if milestone in group_milestones
             ],
@@ -284,6 +339,17 @@ class ReleasePlanner:
             groups=groups,
             published=self.published_milestones,
         )
+        # Phase 6 (M8): the plan carries its dependency, coupling, readiness
+        # and satisfied-prerequisite evidence instead of discarding it.
+        plan_dependencies = {
+            milestone: list(depends.get(milestone, ()))
+            for milestone in sorted(include)
+            if milestone in depends
+        }
+        plan_groups = sorted(
+            (group for group in groups if group & include), key=sorted
+        )
+        plan_readiness = {}
 
         selected_units = []
         excluded = dict(report.excluded)
@@ -323,8 +389,38 @@ class ReleasePlanner:
             else:
                 excluded[unit.sha] = f"blocked out of scope: {', '.join(unit_reasons)}"
 
+        # Phase 6 (design 3.2.6): resolve each included unit's semver bump -
+        # marker first, then a recorded Pi decision or override; with
+        # neither, the plan blocks instead of guessing (brief 7).
+        bumps = {}
+        bump_evidence = {}
+        for unit in selected_units:
+            attribution = report.attributions[unit.sha]
+            if attribution.semver_marker:
+                bumps[unit.sha] = MARKER_TO_BUMP[attribution.semver_marker]
+                bump_evidence[unit.sha] = f"marker {attribution.semver_marker}"
+                continue
+            if self.decision_dir:
+                try:
+                    bump, evidence = resolve_classified_bump(self.decision_dir, unit.sha)
+                except PiError as error:
+                    raise ReleaseError(
+                        f"classification for unit {unit.sha[:12]} failed closed: {error}"
+                    )
+                if bump is not None:
+                    bumps[unit.sha] = bump
+                    bump_evidence[unit.sha] = evidence
+                    continue
+            bumps[unit.sha] = None
+            reasons.append(
+                f"unit {unit.sha[:12]} classification required: no semver marker "
+                "on its MRs and no recorded Pi decision or override "
+                f"({unit.subject})"
+            )
+
         for milestone in sorted(include):
             ready, evidence = self.readiness(milestone)
+            plan_readiness[milestone] = {"ready": ready, "evidence": evidence}
             if not ready:
                 reasons.append(f"milestone {milestone} not ready: {evidence}")
         reasons.extend(review_reasons)
@@ -341,6 +437,12 @@ class ReleasePlanner:
             excluded=excluded,
             blocked=blocked,
             reasons=reasons,
+            dependencies=plan_dependencies,
+            coupling_groups=plan_groups,
+            readiness=plan_readiness,
+            satisfied_prerequisites=sorted(satisfied),
+            bumps=bumps,
+            bump_evidence=bump_evidence,
         )
 
 

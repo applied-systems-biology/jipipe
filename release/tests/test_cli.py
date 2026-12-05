@@ -7,6 +7,7 @@ the read-only guarantee.
 
 import hashlib
 import json
+from pathlib import Path
 import subprocess
 import sys
 
@@ -14,13 +15,13 @@ import pytest
 
 from release.cli import main
 from release.planner import ReleasePlanner
-from release.tests.conftest import commit_file
+from release.tests.conftest import commit_file, nobump_mr_provider
 
 
 def make_planner(repo, readiness=None, ledger_dir=None):
     return ReleasePlanner(
         repo,
-        mr_provider=lambda sha: [],
+        mr_provider=nobump_mr_provider(),
         milestone_descriptions={},
         readiness=readiness or (lambda milestone_id: (True, "test: ready")),
         ledger_dir=ledger_dir,
@@ -48,6 +49,8 @@ def plan_argv(repo, baseline, head, milestones, extra=()):
         baseline,
         "--head",
         head,
+        "--stable-base",
+        baseline,
         "--milestones",
         milestones,
         *extra,
@@ -235,3 +238,79 @@ def test_validate_mr_fails_on_a_broken_ledger(tmp_path, capsys):
     code = main(["validate-mr", "--ledger-dir", str(ledger_dir)])
     assert code == 1
     assert "broken.json" in capsys.readouterr().err
+
+
+def test_validate_mr_runs_without_pyyaml(tmp_path):
+    """Regression (review 2026-12-06): validate_promotion runs on
+    python:3.12-slim, which has no PyYAML; the validate-mr path must not
+    import the planner stack (release/coupling imports yaml)."""
+    import json
+    import subprocess
+    import sys
+
+    ledger_dir = tmp_path / ".releases" / "promotions"
+    ledger_dir.mkdir(parents=True)
+    (ledger_dir / "plan-1.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "plan_id": "plan-1",
+                "baseline_sha": "b",
+                "master_sha": "m",
+                "stable_base_sha": "s",
+                "milestone_ids": [42],
+                "changes": [
+                    {
+                        "source_sha": "aaa",
+                        "kind": "direct",
+                        "mainline": 0,
+                        "mr_iid": None,
+                        "milestone_ids": [42],
+                        "promotion_commit_sha": "bbb",
+                    }
+                ],
+            }
+        )
+    )
+    script = (
+        "import sys; sys.modules['yaml'] = None; "
+        "from release.cli import main; "
+        f"sys.exit(main(['validate-mr', '--ledger-dir', {str(ledger_dir)!r}]))"
+    )
+    repo_root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        cwd=str(repo_root),
+    )
+    assert result.returncode == 0, result.stderr
+    assert "PASS" in result.stdout
+
+
+def test_classify_rejects_short_source_shas(repo_factory, tmp_path):
+    """Rehearsal finding 2026-12-06: a record keyed by a short SHA can never
+    match the planner's full-SHA lookup; classify refuses instead of
+    writing a dead record."""
+    from release.cli import main
+
+    exit_code = main(
+        [
+            "classify",
+            "--repo",
+            str(repo_factory()),
+            "--source-sha",
+            "9d7d94016db7",
+            "--override-bump",
+            "none",
+            "--override-reason",
+            "x",
+            "--recorded-by",
+            "t",
+            "--decision-dir",
+            str(tmp_path),
+        ]
+    )
+    assert exit_code == 2
+    assert list(tmp_path.glob("*.json")) == []
+    assert list(tmp_path.glob("*.override.json")) == []

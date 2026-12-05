@@ -61,6 +61,53 @@ class IntegrationUnit:
         )
         return [line for line in output.splitlines() if line]
 
+    def _net_delta_base(self):
+        """The base SHA the unit's net delta is measured against."""
+        if self.kind in ("merge-delta", "octopus"):
+            return self.mainline_parent
+        if self.parents:
+            return self.parents[0]
+        return "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # empty tree
+
+
+_SNAPSHOT_VERSION_LINE = re.compile(
+    r"^\s*<version>\d+\.\d+\.\d+-SNAPSHOT</version>\s*$"
+)
+
+
+def is_version_only_commit(repo, unit):
+    """True when a unit's net delta touches only pom.xml files and only
+    -SNAPSHOT project version lines (design 3.2: master's version
+    reconciler bot commits).
+
+    The promotion must not replay those commits into stable - the
+    promotion MR normalizes stable's POM itself. Anything else (a plain
+    dependency bump, a pom content change) is real work and stays subject
+    to attribution; a non-matching unit is never silently dropped.
+    """
+    try:
+        files = unit.changed_files(repo)
+    except ReleaseError:
+        return False
+    if not files or any(not name.endswith("pom.xml") for name in files):
+        return False
+    base = unit._net_delta_base()
+    if base is None:
+        return False
+    result = _run(
+        repo, "diff-tree", "-p", "--no-commit-id", base, unit.sha, "--", *files
+    )
+    if result.returncode != 0:
+        return False
+    changed_lines = [
+        line[1:]
+        for line in result.stdout.splitlines()
+        if line[:1] in ("+", "-") and not line.startswith(("+++", "---"))
+    ]
+    return bool(changed_lines) and all(
+        _SNAPSHOT_VERSION_LINE.match(line) for line in changed_lines
+    )
+
 
 class UnitEnumerator:
     def __init__(self, repo, mr_provider=None, mainline_branch="master"):

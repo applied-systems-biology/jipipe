@@ -12,6 +12,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 
+from release.semver import MARKER_TO_BUMP
 from release.units import ReleaseError, UnitEnumerator
 
 _ALLOWED_RELEASE_CLASSES = ("independent-fix", "master-only")
@@ -53,6 +54,10 @@ class Attribution:
     reason: str = None
     mr_iids: list = field(default_factory=list)
     flags: list = field(default_factory=list)
+    # the unit's semver marker from its MRs' labels (design 3.2); None when
+    # the MRs declare nothing (a recorded decision or override classifies
+    # the unit instead)
+    semver_marker: str = None
 
 
 class AttributionResolver:
@@ -89,6 +94,12 @@ class AttributionResolver:
         reason_values = trailers.get("Reason", [])
         attribution.reason = reason_values[0] if reason_values else None
 
+        markers = self._mr_semver_markers(unit)
+        if len(markers) > 1:
+            attribution.flags.append("conflicting-semver-markers")
+        elif markers:
+            attribution.semver_marker = next(iter(markers))
+
         if not attribution.milestone_ids and attribution.release_class is None:
             attribution.flags.append("unattributed")
         if attribution.release_class == "master-only" and not attribution.reason:
@@ -117,6 +128,15 @@ class AttributionResolver:
             if milestone and milestone.get("id") is not None:
                 ids.add(int(milestone["id"]))
         return ids
+
+    def _mr_semver_markers(self, unit):
+        """Distinct semver::* markers declared by the unit's MR labels."""
+        markers = set()
+        for mr in self.mr_provider(unit.sha):
+            for label in mr.get("labels") or []:
+                if label in MARKER_TO_BUMP:
+                    markers.add(label)
+        return markers
 
     def _collect_issues(self, trailers, unit):
         issues = set()

@@ -56,6 +56,11 @@ def _git(repo, *args, check=True):
 def prepare(plan, repo, worktree_path):
     repo = Path(repo)
     worktree_path = Path(worktree_path)
+    # the write path demands a current plan (prepare is the dry run of the
+    # promotion; a stale v1 plan must be regenerated, review 2026-12-06)
+    from release.promote import require_current_plan
+
+    require_current_plan(plan)
     if not plan.units:
         raise PrepareError(
             "plan has no units; refusing a no-op release (brief 5.2)"
@@ -111,7 +116,7 @@ def prepare(plan, repo, worktree_path):
             mappings.append(
                 PickMapping(source_sha=unit.sha, promotion_commit_sha=promotion_sha)
             )
-        ledger_commit = _commit_ledger(plan, worktree_path, mappings, stable_base)
+        ledger_commit = _commit_promotion_metadata(plan, worktree_path, mappings, stable_base)
     except Exception:
         _discard(repo, worktree_path)
         raise
@@ -124,8 +129,29 @@ def prepare(plan, repo, worktree_path):
     )
 
 
-def _commit_ledger(plan, worktree_path, mappings, stable_base):
+def _commit_promotion_metadata(plan, worktree_path, mappings, stable_base):
+    """The final promotion commit: the integration ledger plus the
+    stable-side POM base normalization (design 3.2.6)."""
     by_source = {mapping.source_sha: mapping.promotion_commit_sha for mapping in mappings}
+
+    # Replay the plan's bumps in first-parent order onto stable's current
+    # POM base; a none/no-bump plan leaves every POM untouched.
+    changed_poms = []
+    bumps = getattr(plan, "bumps", None) or {}
+    if any(bump in ("minor", "major") for bump in bumps.values()):
+        from release.poms import base_xy, normalize_pom_versions, normalized_version, read_project_version
+        from release.semver import advance_xy
+
+        old_version = read_project_version(worktree_path)
+        xy = base_xy(old_version)
+        for unit in plan.units:
+            bump = bumps.get(unit.sha)
+            if bump in ("minor", "major"):
+                xy = advance_xy(xy, bump)
+        new_version = normalized_version(old_version, xy)
+        if new_version != old_version:
+            changed_poms = normalize_pom_versions(worktree_path, old_version, new_version)
+
     changes = []
     for unit in plan.units:
         changes.append(
@@ -153,13 +179,17 @@ def _commit_ledger(plan, worktree_path, mappings, stable_base):
     ledger_file = ledger_dir / f"{plan.digest()}.json"
     ledger_file.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
     _git(worktree_path, "add", ".releases/promotions")
-    _git(
-        worktree_path,
-        "commit",
-        "--no-edit",
-        "-m",
-        f"promotion: record integration ledger for plan {plan.digest()[:12]}",
-    )
+    if changed_poms:
+        _git(worktree_path, "add", *changed_poms)
+    message = f"promotion: record integration ledger for plan {plan.digest()[:12]}"
+    if changed_poms:
+        from release.poms import base_xy, read_project_version
+
+        new_version = read_project_version(worktree_path)
+        message += (
+            f" and normalize the POM base version to {base_xy(new_version)}"
+        )
+    _git(worktree_path, "commit", "--no-edit", "-m", message)
     return _git(worktree_path, "rev-parse", "HEAD")
 
 
