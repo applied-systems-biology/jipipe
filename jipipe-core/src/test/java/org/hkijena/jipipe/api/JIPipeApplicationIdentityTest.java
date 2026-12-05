@@ -88,7 +88,9 @@ class JIPipeApplicationIdentityTest {
 
     @Test
     void unstampedBuildDefaultsToDevMode() {
-        JIPipeBuildInfo.setForTests(null);
+        // An empty build info = unstamped; the ambient filtered resource
+        // may carry a real stamp in release CI builds.
+        JIPipeBuildInfo.setForTests(new JIPipeBuildInfo(new Properties()));
         JIPipeApplicationIdentity.resetForTests();
         assertEquals(JIPipeApplicationIdentity.DisplayMode.DEV,
                 JIPipeApplicationIdentity.current().getDisplayMode());

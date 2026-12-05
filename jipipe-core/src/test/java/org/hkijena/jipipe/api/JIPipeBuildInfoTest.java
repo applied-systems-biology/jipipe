@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
  * Tests the build stamp ({@link JIPipeBuildInfo}): the filtered
@@ -45,12 +46,14 @@ class JIPipeBuildInfoTest {
     }
 
     @Test
-    void filteredResourceIsPresentWithDevDefaults() {
-        // The Maven build filters build-info.properties into the classpath
-        // with dev defaults; a plain `mvn test` build therefore reports dev.
+    void filteredResourceIsPresentAndParsesConsistently() {
+        // The Maven build filters build-info.properties into the classpath;
+        // its values follow the build's -Djipipe.build.* flags (dev for
+        // plain builds, the x.y.IID stamp plus channel for release CI), so
+        // only presence and internal consistency are pinned here.
         JIPipeBuildInfo info = JIPipeBuildInfo.loadFromResources();
-        assertEquals("dev", info.getVersion());
-        assertEquals("dev", info.getChannel());
+        assertNotNull(info);
+        assertEquals("dev".equals(info.getVersion()), info.isDev());
     }
 
     @Test
