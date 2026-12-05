@@ -9,6 +9,9 @@ MARKER_TO_BUMP = {
     "semver::major": "major",
     "semver::minor": "minor",
     "semver::nobump": "none",
+    # alias: the instance carried semver::none before the nobump ruling
+    # (Phase 5, 2026-12-05); both mean 'no bump'
+    "semver::none": "none",
 }
 
 BUMP_ORDER = ("none", "minor", "major")

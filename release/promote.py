@@ -80,7 +80,16 @@ def open_mr(plan, repo, worktree, client, remote="origin", target_branch="stable
     head = prepared_head(plan, worktree)
     existing = client.get("merge_requests", {"source_branch": branch, "state": "opened"})
     if existing:
-        return existing[0], False
+        mr = existing[0]
+        remote_head = (mr.get("diff_refs") or {}).get("head_sha")
+        if remote_head and remote_head != head:
+            raise PromotionError(
+                f"an open promotion MR !{mr.get('iid')} already exists but its "
+                f"source ({str(remote_head)[:12]}) is not the freshly prepared "
+                f"head {head[:12]}; close it and re-run open-mr (a re-prepared "
+                "plan gets a new ledger commit)"
+            )
+        return mr, False
     _git(worktree, "push", remote, f"HEAD:refs/heads/{branch}")
     titles = {}
     for milestone in plan.include_milestones:
@@ -161,7 +170,7 @@ def merge_mr(plan, repo, worktree, client, mr_iid, remote="origin", target_branc
             f"not the validated source {head[:12]}; a stale pipeline must never "
             "substitute - regenerate the MR"
         )
-    jobs = client.get(f"pipelines/{pipeline_id}/jobs") or []
+    jobs = client.paged(f"pipelines/{pipeline_id}/jobs") or []
     validation_jobs = [job for job in jobs if job.get("name") == "validate_promotion"]
     if not validation_jobs or validation_jobs[0].get("status") != "success":
         state = validation_jobs[0].get("status") if validation_jobs else "absent"
@@ -171,10 +180,12 @@ def merge_mr(plan, repo, worktree, client, mr_iid, remote="origin", target_branc
         )
 
     # 3. serialization: fetch the remote refs and refuse an unfinished
-    # earlier publication (brief 5.1.1: recover that release first)
+    # earlier publication (brief 5.1.1: recover that release first). Master
+    # is fetched alongside stable so the ordering invariant reads current
+    # refs (review 2026-12-06, Minor 7).
     from release.publishing import unfinished_publications
 
-    _git(repo, "fetch", "-q", remote, target_branch)
+    _git(repo, "fetch", "-q", remote, target_branch, "master")
     stable_before = _git(repo, "rev-parse", f"{remote}/{target_branch}")
     pending = unfinished_publications(client, repo, f"{remote}/{target_branch}")
     if pending:

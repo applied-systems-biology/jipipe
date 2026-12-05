@@ -13,6 +13,7 @@ import pytest
 
 from release.prepare import PrepareError, prepare
 from release.planner import ReleasePlanner
+from release.promote import PromotionError
 from release.tests.conftest import commit_file, run_git, nobump_mr_provider
 
 
@@ -132,7 +133,7 @@ def test_prepare_refuses_blocked_plans(repo_factory, tmp_path):
     )
     plan = planner.plan([42], baseline, head, stable_base=baseline)
     assert plan.blocked
-    with pytest.raises(PrepareError, match="blocked"):
+    with pytest.raises(PromotionError, match="blocked"):
         prepare(plan, repo, tmp_path / "worktree")
 
 

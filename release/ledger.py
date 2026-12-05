@@ -91,7 +91,13 @@ class IntegrationLedger:
             if not name.endswith(".json"):
                 continue
             body = git("show", f"{ref}:{directory}/{name}")
-            payload = _validated_plan_payload(json.loads(body), name)
+            try:
+                payload = json.loads(body)
+            except ValueError as error:
+                raise LedgerError(
+                    f"malformed ledger file {name} at {ref}: {error}"
+                ) from error
+            payload = _validated_plan_payload(payload, name)
             _absorb_plan(state, payload, name, seen_sources)
         return state
 

@@ -127,45 +127,50 @@ def verify(repo, client, baseline_sha=None, baseline_version=None, iid=None):
 
     # MR and validation-pipeline evidence for the integrated source: the
     # controller checked this before the merge; the publication verifies it
-    # independently (trusted verification, not an assumed receipt).
-    mr = _mr_for_source(client, source_sha)
-    mr_iid = mr["iid"]
-    record = client.get(f"merge_requests/{mr_iid}")
-    pipeline_ref = record.get("head_pipeline") or {}
-    pipeline_id = pipeline_ref.get("id")
-    if not pipeline_id:
-        raise PublicationError(f"MR !{mr_iid} has no head pipeline")
-    pipeline = client.get(f"pipelines/{pipeline_id}")
-    if pipeline.get("status") != "success":
-        raise PublicationError(
-            f"the promotion MR's pipeline {pipeline_id} is "
-            f"{pipeline.get('status')!r}; a failed or skipped validation "
-            "never publishes"
-        )
-    if pipeline.get("sha") != source_sha:
-        raise PublicationError(
-            f"pipeline {pipeline_id} was for {str(pipeline.get('sha'))[:12]}, not "
-            f"the integrated source {source_sha[:12]}; refusing stale evidence"
-        )
-    jobs = client.get(f"pipelines/{pipeline_id}/jobs") or []
-    validation = [job for job in jobs if job.get("name") == "validate_promotion"]
-    if not validation or validation[0].get("status") != "success":
-        raise PublicationError(
-            f"pipeline {pipeline_id} has no successful validate_promotion job"
-        )
+    # independently (trusted verification, not an assumed receipt). The
+    # bootstrap baseline predates the promotion flow and carries none.
+    mr_iid = None
+    pipeline_id = None
+    if not bootstrap:
+        mr = _mr_for_source(client, source_sha)
+        mr_iid = mr["iid"]
+        record = client.get(f"merge_requests/{mr_iid}")
+        pipeline_ref = record.get("head_pipeline") or {}
+        pipeline_id = pipeline_ref.get("id")
+        if not pipeline_id:
+            raise PublicationError(f"MR !{mr_iid} has no head pipeline")
+        pipeline = client.get(f"pipelines/{pipeline_id}")
+        if pipeline.get("status") != "success":
+            raise PublicationError(
+                f"the promotion MR's pipeline {pipeline_id} is "
+                f"{pipeline.get('status')!r}; a failed or skipped validation "
+                "never publishes"
+            )
+        if pipeline.get("sha") != source_sha:
+            raise PublicationError(
+                f"pipeline {pipeline_id} was for {str(pipeline.get('sha'))[:12]}, not "
+                f"the integrated source {source_sha[:12]}; refusing stale evidence"
+            )
+        jobs = client.paged(f"pipelines/{pipeline_id}/jobs") or []
+        validation = [job for job in jobs if job.get("name") == "validate_promotion"]
+        if not validation or validation[0].get("status") != "success":
+            raise PublicationError(
+                f"pipeline {pipeline_id} has no successful validate_promotion job"
+            )
 
     # Ordering guard and retry semantics: never overwrite a newer stable
     # publication; republishing the same version requires identical content.
+    # The guard compares STABLE manifests only (the rolling track publishes
+    # under the same package name with the same x.y.IID shape and must never
+    # gate stable - brief 7: the two tracks are not one upgrade stream).
     if iid is None:
         iid = _iid()
     retry_of = None
+    newest_published = None
     for manifest in publication_manifests(client).values():
         existing_iid = int(str(manifest["version"]).rsplit(".", 1)[1])
-        if existing_iid > iid:
-            raise PublicationError(
-                f"a newer stable publication {manifest['version']} exists; this "
-                f"older pipeline (IID {iid}) must not publish"
-            )
+        if newest_published is None or existing_iid > newest_published:
+            newest_published = existing_iid
         if manifest["version"] == version:
             if manifest["tree_sha"] == tree_sha:
                 retry_of = version
@@ -174,6 +179,11 @@ def verify(repo, client, baseline_sha=None, baseline_version=None, iid=None):
                     f"version {version} was already published with different "
                     "content; a version must never be reallocated"
                 )
+    if newest_published is not None and newest_published > iid:
+        raise PublicationError(
+            f"a newer stable publication (IID {newest_published}) exists; this "
+            f"older pipeline (IID {iid}) must not publish"
+        )
 
     return {
         "bootstrap": bootstrap,
@@ -185,6 +195,7 @@ def verify(repo, client, baseline_sha=None, baseline_version=None, iid=None):
         "validation_pipeline_id": pipeline_id,
         "plan_ids": plan_ids if not bootstrap else [],
         "retry_of": retry_of,
+        "newest_published_stable_iid": newest_published,
     }
 
 

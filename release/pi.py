@@ -143,6 +143,10 @@ def _record_path(decision_dir, source_sha):
     return Path(decision_dir) / f"{source_sha}.json"
 
 
+def _override_path(decision_dir, source_sha):
+    return Path(decision_dir) / f"{source_sha}.override.json"
+
+
 def _now():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -168,23 +172,31 @@ def save_decision_record(decision_dir, source_sha, decision, input_payload, comm
 
 
 def load_decision_record(decision_dir, source_sha):
-    """Load the record for a source SHA; None when absent; fail closed on
-    malformed or mismatched records."""
-    path = _record_path(decision_dir, source_sha)
+    """Load the decision record for a source SHA; None when absent; fail
+    closed on malformed or mismatched records."""
+    return _load_record(_record_path(decision_dir, source_sha), source_sha, "decision")
+
+
+def load_override_record(decision_dir, source_sha):
+    """Load the override record for a source SHA; None when absent."""
+    return _load_record(_override_path(decision_dir, source_sha), source_sha, "override")
+
+
+def _load_record(path, source_sha, kind):
     if not path.is_file():
         return None
     try:
         record = json.loads(path.read_text())
     except ValueError as error:
-        raise PiError(f"malformed decision record {path.name}: {error}") from error
+        raise PiError(f"malformed {kind} record {path.name}: {error}") from error
     if record.get("schema_version") != 1:
         raise PiError(
-            f"decision record {path.name} has unsupported schema_version "
+            f"{kind} record {path.name} has unsupported schema_version "
             f"{record.get('schema_version')!r}"
         )
     if record.get("source_sha") != source_sha:
         raise PiError(
-            f"decision record {path.name} is for source {record.get('source_sha')!r}, "
+            f"{kind} record {path.name} is for source {record.get('source_sha')!r}, "
             f"not {source_sha!r}"
         )
     if record.get("decision"):
@@ -193,7 +205,9 @@ def load_decision_record(decision_dir, source_sha):
 
 
 def save_override_record(decision_dir, source_sha, bump, reason, recorded_by):
-    """Persist a human override; it wins over any recorded decision."""
+    """Persist a human override in its own file; it wins over any recorded
+    decision, and the model decision record stays intact (brief 7: persist
+    model decision AND override)."""
     if bump not in ALLOWED_BUMPS:
         raise PiError(
             f"override bump {bump!r} is not allowed (allowed: {', '.join(ALLOWED_BUMPS)})"
@@ -202,7 +216,7 @@ def save_override_record(decision_dir, source_sha, bump, reason, recorded_by):
         raise PiError("an override requires a reason")
     if not recorded_by or not str(recorded_by).strip():
         raise PiError("an override requires who recorded it")
-    path = _record_path(decision_dir, source_sha)
+    path = _override_path(decision_dir, source_sha)
     path.parent.mkdir(parents=True, exist_ok=True)
     record = {
         "schema_version": 1,
@@ -222,15 +236,16 @@ def resolve_classified_bump(decision_dir, source_sha):
     """(bump, evidence) from a recorded override or Pi decision for a
     source SHA; (None, None) when nothing is recorded. Malformed records
     fail closed."""
-    record = load_decision_record(decision_dir, source_sha)
-    if record is None:
-        return None, None
-    override = record.get("override")
-    if override:
+    override_record = load_override_record(decision_dir, source_sha)
+    if override_record is not None:
+        override = override_record["override"]
         return (
             override["bump"],
             "recorded override by {recorded_by}: {reason}".format(**override),
         )
+    record = load_decision_record(decision_dir, source_sha)
+    if record is None:
+        return None, None
     decision = record.get("decision")
     if decision:
         return (

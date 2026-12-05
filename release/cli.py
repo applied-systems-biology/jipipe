@@ -20,9 +20,12 @@ import os
 import sys
 from pathlib import Path
 
-from release.gitlab import GitLabClient, gitlab_mr_provider, gitlab_milestone_descriptions, gitlab_readiness
-from release.planner import ReleasePlanner
 from release.units import ReleaseError
+
+# The planner and GitLab imports stay function-local: `validate-mr` (and the
+# CI image it runs on) has no PyYAML, and the planner stack needs it
+# (regression found in review 2026-12-06: the promotion MR's validation
+# pipeline crashed on import before ever validating).
 
 DEFAULT_GITLAB_URL = "https://asb-git.hki-jena.de"
 DEFAULT_PROJECT_ID = "131"
@@ -44,7 +47,12 @@ def build_parser():
     plan.add_argument("--head", default=DEFAULT_MAINLINE)
     plan.add_argument("--milestones", required=True, help="comma separated milestone ids")
     plan.add_argument("--fix-issues", default="", help="comma separated issue iids of selected independent fixes")
-    plan.add_argument("--stable-base", default=None)
+    plan.add_argument(
+        "--stable-base",
+        required=True,
+        help="the pinned stable commit this promotion builds on (review "
+        "2026-12-06: a plan without it can never be prepared or merged safely)",
+    )
     plan.add_argument("--ledger-dir", default=None)
     plan.add_argument(
         "--decision-dir",
@@ -168,6 +176,14 @@ def _default_decision_dir(repo):
 
 
 def _default_planner_factory(args, repo):
+    from release.gitlab import (
+        GitLabClient,
+        gitlab_milestone_descriptions,
+        gitlab_mr_provider,
+        gitlab_readiness,
+    )
+    from release.planner import ReleasePlanner
+
     token = os.environ.get("JIPIPE_RELEASE_GITLAB_TOKEN")
     url = os.environ.get("JIPIPE_RELEASE_GITLAB_URL", DEFAULT_GITLAB_URL)
     project_id = os.environ.get("JIPIPE_RELEASE_PROJECT_ID", DEFAULT_PROJECT_ID)
@@ -220,9 +236,10 @@ def _validate_mr(ledger_dir):
             file=sys.stderr,
         )
         return 1
+    units = sum(1 for entry in state.entries if entry["promotion_commit_sha"])
     for plan_id in state.plan_ids:
-        units = sum(1 for entry in state.entries if entry["promotion_commit_sha"])
-        print(f"validate-mr: plan {plan_id}: {units} integrated unit(s)")
+        print(f"validate-mr: plan {plan_id}")
+    print(f"validate-mr: {len(state.plan_ids)} plan(s), {units} integrated unit(s)")
     print("validate-mr: PASS")
     return 0
 
@@ -353,12 +370,27 @@ def _classify(args, repo):
         text=True,
         check=True,
     ).stdout.strip()
+    trailers = subprocess.run(
+        ["git", "-C", str(repo), "show", "-s", "--format=%B", args.source_sha],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    parsed = subprocess.run(
+        ["git", "interpret-trailers", "--parse"],
+        input=trailers.stdout,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    trailer_lines = [line.strip() for line in parsed.splitlines() if line.strip()]
     input_payload = {
         "source_sha": args.source_sha,
         "base_sha": base,
         "subject": subject,
         "files": files,
         "diff_stat": shortstat,
+        "release_trailers": trailer_lines,
         "compatibility_policy": COMPATIBILITY_POLICY,
     }
     command = shlex.split(args.pi_command)

@@ -48,6 +48,8 @@ def plan_argv(repo, baseline, head, milestones, extra=()):
         baseline,
         "--head",
         head,
+        "--stable-base",
+        baseline,
         "--milestones",
         milestones,
         *extra,
@@ -235,3 +237,50 @@ def test_validate_mr_fails_on_a_broken_ledger(tmp_path, capsys):
     code = main(["validate-mr", "--ledger-dir", str(ledger_dir)])
     assert code == 1
     assert "broken.json" in capsys.readouterr().err
+
+
+def test_validate_mr_runs_without_pyyaml(tmp_path):
+    """Regression (review 2026-12-06): validate_promotion runs on
+    python:3.12-slim, which has no PyYAML; the validate-mr path must not
+    import the planner stack (release/coupling imports yaml)."""
+    import json
+    import subprocess
+    import sys
+
+    ledger_dir = tmp_path / ".releases" / "promotions"
+    ledger_dir.mkdir(parents=True)
+    (ledger_dir / "plan-1.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "plan_id": "plan-1",
+                "baseline_sha": "b",
+                "master_sha": "m",
+                "stable_base_sha": "s",
+                "milestone_ids": [42],
+                "changes": [
+                    {
+                        "source_sha": "aaa",
+                        "kind": "direct",
+                        "mainline": 0,
+                        "mr_iid": None,
+                        "milestone_ids": [42],
+                        "promotion_commit_sha": "bbb",
+                    }
+                ],
+            }
+        )
+    )
+    script = (
+        "import sys; sys.modules['yaml'] = None; "
+        "from release.cli import main; "
+        f"sys.exit(main(['validate-mr', '--ledger-dir', {str(ledger_dir)!r}]))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        cwd="/fastdata/src/jipipe-3",
+    )
+    assert result.returncode == 0, result.stderr
+    assert "PASS" in result.stdout

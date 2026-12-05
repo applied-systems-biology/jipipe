@@ -680,23 +680,6 @@ publish_stable:
         exit 1
       }
     - |
-      # Ordering guard against the registry's published stable versions.
-      XY="${VERSION%.*}"
-      MY_IID="${VERSION##*.}"
-      NEWEST_PUBLISHED_IID="$(
-        curl --silent --fail --show-error \
-          --header "PRIVATE-TOKEN: $PACKAGE_UPLOAD_TOKEN" \
-          "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages?package_name=jipipe&per_page=100" \
-          | grep -o "\"version\":\"${XY}\.[0-9]*\"" \
-          | grep -o "[0-9]*$" \
-          | sort -n | tail -n 1 || true
-      )"
-      if [ -n "$NEWEST_PUBLISHED_IID" ] && [ "$NEWEST_PUBLISHED_IID" -gt "$MY_IID" ]; then
-        echo "A newer stable publication ($XY.$NEWEST_PUBLISHED_IID) already exists;"
-        echo "this older pipeline (IID $MY_IID) must not overwrite it."
-        exit 1
-      fi
-    - |
       PKG="jipipe"
       BASE_API="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/$PKG/$VERSION"
       FILES="$(

@@ -141,4 +141,11 @@ python3 -m release classify --source-sha <sha> \
     --recorded-by <maintainer>
 ```
 
-Re-run `release plan`; the recorded override classifies the unit.
+Re-run `release plan`; the recorded override classifies the unit. The
+override and the model decision are persisted as separate records
+(`<sha>.override.json` / `<sha>.json`) under the classifications
+directory; both survive and the override wins. Note that the
+classifications directory is working-tree-local: the durable
+classification evidence for a published version is the promotion MR
+description (which the controller renders from the plan), so keep the
+records until the promotion is merged.

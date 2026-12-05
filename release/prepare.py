@@ -56,6 +56,11 @@ def _git(repo, *args, check=True):
 def prepare(plan, repo, worktree_path):
     repo = Path(repo)
     worktree_path = Path(worktree_path)
+    # the write path demands a current plan (prepare is the dry run of the
+    # promotion; a stale v1 plan must be regenerated, review 2026-12-06)
+    from release.promote import require_current_plan
+
+    require_current_plan(plan)
     if not plan.units:
         raise PrepareError(
             "plan has no units; refusing a no-op release (brief 5.2)"

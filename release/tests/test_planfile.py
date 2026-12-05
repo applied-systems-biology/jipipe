@@ -165,3 +165,30 @@ def test_loaded_plan_feeds_prepare(planned, tmp_path):
     assert len(result.mappings) == 1
     assert result.mappings[0].source_sha == head
     assert result.branch == f"promotion/{plan.digest()[:12]}"
+
+
+def test_prepare_refuses_v1_plans(planned, tmp_path):
+    """The plan table's promise: prepare/open-mr refuse v1 with a
+    'regenerate' message (review 2026-12-06, Minor 5)."""
+    import hashlib
+    import json
+
+    from release.prepare import prepare
+    from release.promote import PromotionError
+
+    repo, baseline, head, plan = planned
+    payload = plan.canonical()
+    payload["schema_version"] = 1
+    for key in ("dependencies", "coupling_groups", "readiness", "satisfied_prerequisites"):
+        payload.pop(key)
+    for unit in payload["units"]:
+        for key in ("flags", "attribution_reason", "attribution_flags", "bump", "bump_evidence"):
+            unit.pop(key)
+    payload["digest"] = hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    ).hexdigest()
+    path = tmp_path / "plan-v1.json"
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    loaded = load_plan(path)
+    with pytest.raises(PromotionError, match="regenerate"):
+        prepare(loaded, repo, tmp_path / "worktree")

@@ -153,9 +153,11 @@ def resume(client, version, retry=False):
     """Recovery state for a stable publication (Phase 6, brief 10).
 
     Reports what exists (manifest, registry files, GitLab release,
-    stable pipeline state); with retry=True a failed stable pipeline is
-    retried via the API. The uploads themselves are idempotent by
-    version, so a retried pipeline completes the missing pieces.
+    stable pipeline state); with retry=True the newest FAILED stable
+    pipeline is retried via the API (review 2026-12-06: retrying the
+    newest pipeline of any state would skip the failed one when a newer
+    run exists). The uploads themselves are idempotent by version, so a
+    retried pipeline completes the missing pieces.
     """
     state = {"version": version, "retried": False}
     manifests = publication_manifests(client)
@@ -168,8 +170,8 @@ def resume(client, version, retry=False):
     state["release_exists"] = release is not None
     pipelines = client.get("pipelines", {"ref": "stable", "per_page": 5}) or []
     state["pipeline"] = pipelines[0] if pipelines else None
-    pipeline = state["pipeline"]
-    if pipeline and pipeline.get("status") == "failed" and retry:
-        state["retried_pipeline"] = client.post(f"pipelines/{pipeline['id']}/retry")
+    failed = [p for p in pipelines if p.get("status") == "failed"]
+    if retry and failed:
+        state["retried_pipeline"] = client.post(f"pipelines/{failed[0]['id']}/retry")
         state["retried"] = True
     return state

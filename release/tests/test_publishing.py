@@ -297,6 +297,7 @@ class TestCIPublishVerify:
         assert evidence["version"] == "6.0.2404"  # POM base 6.0.0-SNAPSHOT
         assert evidence["plan_ids"] == ["plan-1"]
         assert evidence["mr_iid"] == 77
+        assert evidence["newest_published_stable_iid"] is None  # no manifests yet
 
     def test_verify_refuses_non_merge_head(self, merged_stable, monkeypatch):
         staged = merged_stable
@@ -341,11 +342,17 @@ class TestCIPublishVerify:
 
     def test_verify_baseline_bypass_for_the_bootstrap(self, repo_factory, monkeypatch):
         """The one-time bootstrap publishes exactly the baseline version from
-        the recorded baseline commit (not an IID composition)."""
+        the recorded baseline commit (not an IID composition), and carries no
+        promotion-MR evidence: the baseline predates the promotion flow
+        (review 2026-12-06, Important 3)."""
         repo = repo_factory()
-        baseline = commit_file(repo, "pom.xml", "<project/>", "baseline")
+        baseline = commit_file(repo, "pom.xml", POM_STUB, "baseline")
         monkeypatch.setenv("CI_PIPELINE_IID", "2907")
-        client = self.client_for({"source_sha": baseline}, baseline)
+        from release.tests.test_promote import RoutingTransport, make_client
+
+        # deliberately NO merge-request or pipeline routes exist: the
+        # bootstrap must not demand them
+        client = make_client(RoutingTransport([("GET", "packages", 200, [])]))
         evidence = verify(
             repo,
             client,
@@ -354,6 +361,8 @@ class TestCIPublishVerify:
         )
         assert evidence["bootstrap"] is True
         assert evidence["version"] == "6.0.0"
+        assert evidence["mr_iid"] is None
+        assert evidence["plan_ids"] == []
 
     def test_verify_baseline_without_version_fails_closed(self, repo_factory, monkeypatch):
         repo = repo_factory()
