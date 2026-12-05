@@ -41,6 +41,23 @@ def make_client(transport):
     )
 
 
+def test_base_url_with_api_v4_suffix_is_normalized():
+    # Regression pin (2026-12-05): passing CI_API_V4_URL (which already
+    # ends in /api/v4) as base_url produced /api/v4/api/v4/... and 404s.
+    # The client expects the server root and appends /api/v4 itself.
+    transport = FakeTransport([(200, {}, {"id": 1})])
+    client = GitLabClient(
+        base_url="https://gitlab.example/api/v4",
+        project_id="131",
+        token="test-token",
+        transport=transport,
+    )
+    client.get("merge_requests/1")
+    assert transport.calls[0]["url"] == (
+        "https://gitlab.example/api/v4/projects/131/merge_requests/1"
+    )
+
+
 def test_pagination_follows_all_pages():
     pages = [
         (200, {"x-next-page": ["2"]}, [{"id": 1}]),

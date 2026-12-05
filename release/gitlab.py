@@ -91,14 +91,21 @@ class GitLabClient:
         max_attempts=3,
         timeout=30,
         backoff_seconds=0.5,
+        auth_header="PRIVATE-TOKEN",
     ):
         self.base_url = base_url.rstrip("/")
+        # Callers naturally pass CI_API_V4_URL, which already ends in
+        # /api/v4; the client appends /api/v4 itself (regression fixed
+        # 2026-12-05: the doubled prefix 404s on a live instance).
+        if self.base_url.endswith("/api/v4"):
+            self.base_url = self.base_url[: -len("/api/v4")]
         self.project_id = str(project_id)
         self.token = token
         self.transport = transport or urllib_transport
         self.max_attempts = max_attempts
         self.timeout = timeout
         self.backoff_seconds = backoff_seconds
+        self.auth_header = auth_header
         self._last_next_page = None
         self._last_total_pages = None
 
@@ -108,7 +115,7 @@ class GitLabClient:
     def _headers(self):
         headers = {"Accept": "application/json"}
         if self.token:
-            headers["PRIVATE-TOKEN"] = self.token
+            headers[self.auth_header] = self.token
         return headers
 
     def request(self, method, path, params=None):

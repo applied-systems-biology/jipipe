@@ -95,7 +95,7 @@ distribution_package:
     # The Maven build is the gate: mvn clean package compiles and runs the
     # whole test suite before any packaging happens. The display version is
     # derived from the project version inside the script.
-    - dist/build-distribution.sh --iid "${CI_PIPELINE_IID}" --flavor snapshot --platform all --output dist/output
+    - dist/build-distribution.sh --iid "${CI_PIPELINE_IID}" --flavor rolling --platform all --output dist/output
   rules:
     - if: $CI_COMMIT_BRANCH == "master"
   artifacts:
@@ -106,6 +106,7 @@ distribution_package:
       - dist/output/*/*.tar.gz
       - dist/output/*/*.exe
       - dist/output/*/build-manifest.json
+      - dist/output/*/build-version.txt
       - dist/output/*/JIPipe-Package/
 
 upload_to_package_registry:
@@ -118,33 +119,38 @@ upload_to_package_registry:
     - set -euo pipefail
 
     - |
-      OUTDIR="$(ls -d dist/output/*-snapshot${CI_PIPELINE_IID} | head -n 1)"
-      test -n "$OUTDIR" || {
-        echo "Snapshot outdir not found"
+      # The final version comes from the build (x.y.IID for rolling, work
+      # item #1348); no file-name parsing.
+      VERSION_FILE="$(ls dist/output/*/build-version.txt | head -n 1)"
+      test -n "$VERSION_FILE" || {
+        echo "build-version.txt not found"
         ls -lah dist/output || true
         exit 1
       }
+      OUTDIR="$(dirname "$VERSION_FILE")"
+      VERSION="$(cat "$VERSION_FILE")"
+      echo "Publishing version: $VERSION (from $VERSION_FILE)"
 
     - |
-      ONE="$(
-        ls "$OUTDIR"/JIPipe-*-snapshot${CI_PIPELINE_IID}.zip 2>/dev/null \
-          | grep -v Prepackaged \
-          | head -n 1 \
-          || true
+      # Ordering guard: an older master pipeline must never overwrite a
+      # newer rolling publication of the same x.y line.
+      XY="${VERSION%.*}"
+      MY_IID="${VERSION##*.}"
+      NEWEST_PUBLISHED_IID="$(
+        curl --silent --fail --show-error \
+          --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+          "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages?package_name=jipipe&per_page=100" \
+          | grep -o "\"version\":\"${XY}\.[0-9]*\"" \
+          | grep -o "[0-9]*$" \
+          | sort -n | tail -n 1 || true
       )"
-
-      if [ -z "$ONE" ]; then
-        echo "Could not find the plugins zip JIPipe-*-snapshot${CI_PIPELINE_IID}.zip to infer version"
-        ls -lah "$OUTDIR"
+      if [ -n "$NEWEST_PUBLISHED_IID" ] && [ "$NEWEST_PUBLISHED_IID" -gt "$MY_IID" ]; then
+        echo "A newer rolling publication ($XY.$NEWEST_PUBLISHED_IID) already exists;"
+        echo "this older pipeline (IID $MY_IID) must not overwrite it."
         exit 1
       fi
 
     - |
-      BASE="$(basename "$ONE")"
-      BASE="${BASE#JIPipe-}"
-      VERSION_BASE="${BASE%-snapshot${CI_PIPELINE_IID}.zip}"
-      VERSION="${VERSION_BASE}-snapshot${CI_PIPELINE_IID}"
-
       PKG="jipipe"
       BASE_API="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/$PKG/$VERSION"
 
@@ -305,6 +311,7 @@ upload_to_package_registry:
 
     - echo "Done. URLs written to urls-${VERSION}.txt"
 
+  resource_group: jipipe-rolling-publication
   rules:
     - if: $CI_COMMIT_BRANCH == "master"
   artifacts:
@@ -368,31 +375,34 @@ upload_to_github_prerelease:
   script:
     - set -euo pipefail
     - |
-      OUTDIR="$(ls -d dist/output/*-snapshot${CI_PIPELINE_IID} | head -n 1)"
-      test -n "$OUTDIR" || {
-        echo "Snapshot outdir not found"
+      # The final version comes from the build (x.y.IID for rolling, work
+      # item #1348); no file-name parsing.
+      VERSION_FILE="$(ls dist/output/*/build-version.txt | head -n 1)"
+      test -n "$VERSION_FILE" || {
+        echo "build-version.txt not found"
         ls -lah dist/output || true
         exit 1
       }
+      OUTDIR="$(dirname "$VERSION_FILE")"
+      VERSION="$(cat "$VERSION_FILE")"
+      echo "Publishing GitHub prerelease for $VERSION"
     - |
-      ONE="$(
-        ls "$OUTDIR"/JIPipe-*-snapshot${CI_PIPELINE_IID}.zip 2>/dev/null \
-          | grep -v Prepackaged \
-          | head -n 1 \
-          || true
+      # Ordering guard: an older master pipeline must never overwrite a
+      # newer rolling prerelease of the same x.y line.
+      XY="${VERSION%.*}"
+      MY_IID="${VERSION##*.}"
+      NEWEST_PUBLISHED_IID="$(
+        gh release list --repo applied-systems-biology/jipipe --limit 100 \
+          --json tagName --jq '.[].tagName' 2>/dev/null \
+          | grep "^${XY}\.[0-9]*$" \
+          | grep -o "[0-9]*$" \
+          | sort -n | tail -n 1 || true
       )"
-      if [ -z "$ONE" ]; then
-        echo "Could not find the plugins zip JIPipe-*-snapshot${CI_PIPELINE_IID}.zip to infer version"
-        ls -lah "$OUTDIR"
+      if [ -n "$NEWEST_PUBLISHED_IID" ] && [ "$NEWEST_PUBLISHED_IID" -gt "$MY_IID" ]; then
+        echo "A newer rolling prerelease ($XY.$NEWEST_PUBLISHED_IID) already exists;"
+        echo "this older pipeline (IID $MY_IID) must not overwrite it."
         exit 1
       fi
-    - |
-      BASE="$(basename "$ONE")"
-      BASE="${BASE#JIPipe-}"
-      VERSION_BASE="${BASE%-snapshot${CI_PIPELINE_IID}.zip}"
-      VERSION="${VERSION_BASE}-snapshot${CI_PIPELINE_IID}"
-      SNAPSHOT_SUFFIX="${VERSION#${VERSION_BASE}-}"
-      echo "Publishing GitHub prerelease for $VERSION"
     - |
       test -n "${GH_TOKEN:-}" || {
         echo "GH_TOKEN is not set. Create a masked CI/CD variable containing a GitHub fine-grained PAT with 'Contents: Read and write' on applied-systems-biology/jipipe."
@@ -401,10 +411,10 @@ upload_to_github_prerelease:
     - |
       FILES="$(
         find "$OUTDIR" -maxdepth 1 -type f -size +0c \( \
-          -name "JIPipe-*-${SNAPSHOT_SUFFIX}-Installer-Win64.exe" -o \
-          -name "JIPipe-*-${SNAPSHOT_SUFFIX}-Prepackaged-Win64.zip" -o \
-          -name "JIPipe-*-${SNAPSHOT_SUFFIX}-Prepackaged-macOS.zip" -o \
-          -name "JIPipe-*-${SNAPSHOT_SUFFIX}-Prepackaged-Linux64.tar.gz" -o \
+          -name "JIPipe-${VERSION}-Installer-Win64.exe" -o \
+          -name "JIPipe-${VERSION}-Prepackaged-Win64.zip" -o \
+          -name "JIPipe-${VERSION}-Prepackaged-macOS.zip" -o \
+          -name "JIPipe-${VERSION}-Prepackaged-Linux64.tar.gz" -o \
           -name "JIPipe-${VERSION}.zip" \
         \) | sort
       )"
@@ -428,7 +438,7 @@ upload_to_github_prerelease:
       # because this job runs in parallel with upload_to_package_registry and
       # that file may not exist yet.
       GENERIC_BASE="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/jipipe/$VERSION"
-      NOTES="JIPipe $VERSION snapshot build.
+      NOTES="JIPipe $VERSION rolling build.
 
       GitLab package registry mirror (may be throttled to ~2 MB/s):
       "
@@ -476,6 +486,8 @@ upload_to_github_prerelease:
       fi
       echo "All $count expected assets verified on the GitHub prerelease."
     - 'echo "Done. GitHub prerelease created: https://github.com/applied-systems-biology/jipipe/releases/tag/$VERSION"'
+
+  resource_group: jipipe-rolling-publication
   rules:
     - if: $CI_COMMIT_BRANCH == "master"
 
@@ -498,30 +510,61 @@ docker_build_push:
   script:
     - set -euo pipefail
     - |
-      OUTDIR="$(ls -d dist/output/*-snapshot${CI_PIPELINE_IID} | head -n 1)"
-      test -n "$OUTDIR" || { echo "Snapshot outdir not found"; exit 1; }
+      # The final version comes from the build (x.y.IID for rolling, work
+      # item #1348); no file-name parsing.
+      VERSION_FILE="$(ls dist/output/*/build-version.txt | head -n 1)"
+      test -n "$VERSION_FILE" || { echo "build-version.txt not found"; exit 1; }
+      OUTDIR="$(dirname "$VERSION_FILE")"
+      VERSION="$(cat "$VERSION_FILE")"
+      echo "JIPipe version: ${VERSION}"
     - |
       TAR_GZ="$(ls "$OUTDIR"/JIPipe-*-Prepackaged-Linux64.tar.gz | head -n 1)"
       test -n "$TAR_GZ" || { echo "Linux64 tar.gz not found"; ls -lah "$OUTDIR"; exit 1; }
     - |
-      BASE="$(basename "$TAR_GZ")"
-      BASE="${BASE#JIPipe-}"
-      VERSION_BASE="${BASE%-Prepackaged-Linux64.tar.gz}"
-      VERSION="${VERSION_BASE%-snapshot*}"
-      echo "JIPipe version: ${VERSION}"
-    - |
+      # Channel tags (work item #1348): the rolling channel is :volvox;
+      # :latest moves to the stable channel's publication job.
       docker build \
         --build-arg PACKAGE_PATH="$TAR_GZ" \
         -t appsysbiohkijena/jipipe:${VERSION} \
-        -t appsysbiohkijena/jipipe:latest \
+        -t appsysbiohkijena/jipipe:volvox \
         -f dist/docker/Dockerfile \
         .
     - |
       echo "$DOCKER_HUB_TOKEN" | docker login -u "$DOCKER_HUB_USERNAME" --password-stdin
       docker push appsysbiohkijena/jipipe:${VERSION}
-      docker push appsysbiohkijena/jipipe:latest
+      docker push appsysbiohkijena/jipipe:volvox
+  resource_group: jipipe-rolling-publication
   rules:
     - if: $CI_COMMIT_BRANCH == "master"
+
+# MR gate (work item #1373): fails an MR whose own milestone and the
+# milestones of all linked work items are absent or closed, and warns on a
+# missing semver::* marker. Enforced from the start: nothing is in flight
+# without a milestone path (verified 2026-12-05).
+mr_gate:
+  stage: build
+  image: python:3.12-slim
+  interruptible: true
+  retry: 1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - python3 -m release.mrgate
+
+# Promotion MR validation (work item #1373, brief 6.1): runs on MR pipelines
+# targeting stable. Secret-free by construction (MR pipelines receive no
+# protected variables); validates the integration ledger the promotion MR
+# must carry. allow_failure stays false once stable exists.
+validate_promotion:
+  stage: build
+  image: python:3.12-slim
+  interruptible: true
+  retry: 1
+  allow_failure: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "stable"'
+  script:
+    - python3 -m release validate-mr --ledger-dir .releases/promotions
 
 # One job for feature branches. It replaces the former pair
 # (build_feature_branch + the former feature_branch_package), which ran the

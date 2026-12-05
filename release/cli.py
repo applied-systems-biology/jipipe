@@ -48,6 +48,12 @@ def build_parser():
     plan.add_argument("--ledger-dir", default=None)
     plan.add_argument("--output", default=None, help="write the plan JSON to this path")
 
+    validate = subparsers.add_parser(
+        "validate-mr",
+        help="validate the integration ledger a promotion MR carries (plan task 5.4)",
+    )
+    validate.add_argument("--ledger-dir", default=".releases/promotions")
+
     return parser
 
 
@@ -112,8 +118,38 @@ def _default_planner_factory(args, repo):
     )
 
 
+def _validate_mr(ledger_dir):
+    """Validate the integration ledger a promotion MR carries (task 5.4).
+
+    Fail-closed: a missing, malformed or double-accounted ledger refuses
+    the promotion. Returns the process exit code.
+    """
+    from release.ledger import IntegrationLedger, LedgerError
+
+    path = Path(ledger_dir)
+    try:
+        state = IntegrationLedger.load(path)
+    except LedgerError as error:
+        print(f"validate-mr: REFUSED: {error}", file=sys.stderr)
+        return 1
+    if not state.plan_ids:
+        print(
+            "validate-mr: REFUSED: no promotion ledger found; a promotion MR "
+            "must carry the integration ledger in .releases/promotions/",
+            file=sys.stderr,
+        )
+        return 1
+    for plan_id in state.plan_ids:
+        units = sum(1 for entry in state.entries if entry["promotion_commit_sha"])
+        print(f"validate-mr: plan {plan_id}: {units} integrated unit(s)")
+    print("validate-mr: PASS")
+    return 0
+
+
 def main(argv=None, planner_factory=None):
     args = build_parser().parse_args(argv)
+    if args.command == "validate-mr":
+        return _validate_mr(args.ledger_dir)
     repo = Path(args.repo).resolve()
     try:
         planner = (planner_factory or _default_planner_factory)(args, repo)
