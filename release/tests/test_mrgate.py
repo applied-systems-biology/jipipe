@@ -6,7 +6,7 @@ missing semver::* marker. Pure decision logic - the API glue lives in
 main().
 """
 
-from release.mrgate import gate_decision, linked_issue_iids
+from release.mrgate import gate_decision, linked_issue_iids, main
 
 
 def mr(milestone=None, labels=(), description=""):
@@ -73,6 +73,29 @@ def test_semver_marker_suppresses_the_warning():
 
 def test_linked_issue_references_are_parsed():
     assert linked_issue_iids("Closes #429, relates to !240 and fixes #7") == [429, 7]
+
+
+def test_main_without_the_api_token_fails_with_instructions(monkeypatch, capsys):
+    # The gate authenticates with a PAT (project access token) in a masked,
+    # non-protected CI/CD variable - NOT the job token (maintainer ruling
+    # 2026-12-05: historic job-token issues on this instance since the new
+    # permission system).
+    for key in ("CI_PROJECT_ID", "CI_API_V4_URL", "CI_MERGE_REQUEST_IID"):
+        monkeypatch.setenv(key, {"CI_PROJECT_ID": "131", "CI_API_V4_URL": "https://gitlab.example/api/v4", "CI_MERGE_REQUEST_IID": "257"}[key])
+    monkeypatch.delenv("GITLAB_API_TOKEN", raising=False)
+    code = main([])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "GITLAB_API_TOKEN" in err
+    assert "read_api" in err
+
+
+def test_main_outside_an_mr_pipeline_fails_cleanly(monkeypatch, capsys):
+    monkeypatch.delenv("CI_MERGE_REQUEST_IID", raising=False)
+    monkeypatch.setenv("GITLAB_API_TOKEN", "pat")
+    code = main([])
+    assert code == 2
+    assert "merge request pipeline" in capsys.readouterr().err
 
 
 def test_merged_linked_issue_with_open_milestone_still_satisfies():

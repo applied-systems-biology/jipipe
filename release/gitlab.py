@@ -94,6 +94,11 @@ class GitLabClient:
         auth_header="PRIVATE-TOKEN",
     ):
         self.base_url = base_url.rstrip("/")
+        # Callers naturally pass CI_API_V4_URL, which already ends in
+        # /api/v4; the client appends /api/v4 itself (regression fixed
+        # 2026-12-05: the doubled prefix 404s on a live instance).
+        if self.base_url.endswith("/api/v4"):
+            self.base_url = self.base_url[: -len("/api/v4")]
         self.project_id = str(project_id)
         self.token = token
         self.transport = transport or urllib_transport
