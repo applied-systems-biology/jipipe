@@ -67,12 +67,19 @@ training workflows, and troubleshooting.
 
 ## Environment Setup
 
-Each Cellpose version requires its own Python environment. JIPipe manages these via **artifact environments**:
+Each Cellpose version uses its own Python environment, managed by JIPipe as an
+**artifact environment**. Artifacts install automatically on demand - never as a
+required manual install step: the first run that needs the artifact checks the
+local cache and, at most, shows one download-consent dialog ("JIPipe will need
+to download the artifact package ... Do you want to continue?"), then downloads
+and configures the environment by itself. Already-cached artifacts run silently.
 
-1. Go to **Project → Environments** (or **Manage environments** in the node settings)
-2. Add a new environment of type `Cellpose 3.x` (or the version you need)
-3. JIPipe will automatically install the correct Python package from the configured artifact repository
-4. In the inference/training node, select this environment in the "Environment" parameter
+No setup is needed in the normal flow. To customize an environment (for example
+a fixed version or a custom override), open **Project → Connected services**;
+the same place is the troubleshooting location when an environment override is
+misconfigured. For bulk pre-deployment (offline machines, CI images), the
+launcher's `install-artifacts` command downloads and deploys artifacts without
+a GUI.
 
 **GPU settings** are configured per-node:
 - Enable/disable GPU
@@ -214,5 +221,5 @@ Import images → Split channels → [Cellpose 4.x segmentation]
 | Cell count much lower than expected | Using v2/v3 base model on hard data | Try Cellpose 4 (cpsam) or train a custom model |
 | Very slow | CPU only | Enable GPU; reduce image size |
 | Out of memory | Image too large for GPU | Split into tiles, reduce Z-depth, use 2D mode |
-| Error: environment not found | Cellpose not installed | Set up the environment in Project → Environments |
+| Error: environment not found | The artifact is not cached yet, or an override is misconfigured | Run the node once: JIPipe offers the download and deploys the environment automatically; check overrides under Project → Connected services |
 | ROI output is empty but labels look fine | Output not enabled | Enable "ROI" output in the Outputs section |
