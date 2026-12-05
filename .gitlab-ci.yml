@@ -642,6 +642,14 @@ publish_stable:
   retry: 1
   timeout: 2h
   needs: []
+  services:
+    - docker:24-dind
+  variables:
+    # The docker step builds and pushes the stable image: the docker CLI of
+    # the CI base image must reach the dind service over TCP (the same
+    # setup as docker_build_push; TLS is disabled by the global
+    # DOCKER_TLS_CERTDIR variable).
+    DOCKER_HOST: tcp://docker:2375
   script:
     - set -euo pipefail
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
