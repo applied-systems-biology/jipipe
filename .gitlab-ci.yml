@@ -74,6 +74,56 @@ jipipe_ci_base_image:
       when: manual
       allow_failure: true
 
+# Base image for the JIPipe application container (dist/docker/Dockerfile.base):
+# the OS + native library layer, built and pushed only when the package list
+# changes, so docker_build_push assembles just the payload on top of it
+# (the apt step cost ~3.7 minutes of every publication before the split).
+jipipe_base_image:
+  stage: ".pre"
+  image: docker:24
+  services:
+    - docker:24-dind
+  variables:
+    # The docker CLI must reach the dind service over TCP: the default
+    # unix:///var/run/docker.sock does not exist in the job container
+    # because the daemon runs in the separate service container. TLS is
+    # disabled by the global DOCKER_TLS_CERTDIR variable.
+    DOCKER_HOST: tcp://docker:2375
+  before_script: []
+  resource_group: jipipe-docker-base
+  script:
+    - set -euo pipefail
+    - |
+      # Content-hashed tag: an unchanged package list reuses the same base
+      # image; a changed list builds a new one without overwriting the old.
+      BASE_TAG="base-$(sha256sum dist/docker/Dockerfile.base | cut -c1-12)"
+      echo "Base image tag: appsysbiohkijena/jipipe-base:${BASE_TAG}"
+    - docker login -u "$DOCKER_HUB_USERNAME" -p "$DOCKER_HUB_TOKEN"
+    - |
+      if docker manifest inspect "appsysbiohkijena/jipipe-base:${BASE_TAG}" >/dev/null 2>&1; then
+        echo "Base image ${BASE_TAG} already exists; nothing to do"
+        exit 0
+      fi
+    - |
+      docker build \
+        -t "appsysbiohkijena/jipipe-base:${BASE_TAG}" \
+        -t "appsysbiohkijena/jipipe-base:24.04" \
+        -f dist/docker/Dockerfile.base .
+    - docker push "appsysbiohkijena/jipipe-base:${BASE_TAG}"
+    - docker push "appsysbiohkijena/jipipe-base:24.04"
+  rules:
+    # Rebuild the base image automatically on master; on feature branches the
+    # job is available manually (pushing from a branch requires
+    # DOCKER_HUB_TOKEN, which is protected and only available on master).
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        - dist/docker/Dockerfile.base
+    - if: $CI_COMMIT_BRANCH
+      changes:
+        - dist/docker/Dockerfile.base
+      when: manual
+      allow_failure: true
+
 # Release controller (release/) unit and scenario tests: Python stdlib plus
 # pytest with real git fixtures (work item #1348, phase 3). Runs on every
 # pipeline; no LFS or Maven involvement.
@@ -542,16 +592,35 @@ docker_build_push:
       TAR_GZ="$(ls "$OUTDIR"/JIPipe-*-Prepackaged-Linux64.tar.gz | head -n 1)"
       test -n "$TAR_GZ" || { echo "Linux64 tar.gz not found"; ls -lah "$OUTDIR"; exit 1; }
     - |
+      echo "$DOCKER_HUB_TOKEN" | docker login -u "$DOCKER_HUB_USERNAME" --password-stdin
+    - |
+      # The payload builds on the prebuilt base image (OS + native library
+      # layer, dist/docker/Dockerfile.base). If the content-hashed base is
+      # missing (first run after the split, or a changed package list whose
+      # base job has not pushed yet), build and push it inline so the
+      # publication self-heals instead of failing.
+      BASE_TAG="base-$(sha256sum dist/docker/Dockerfile.base | cut -c1-12)"
+      BASE_IMAGE="appsysbiohkijena/jipipe-base:${BASE_TAG}"
+      if ! docker pull "$BASE_IMAGE"; then
+        echo "Base image ${BASE_IMAGE} not found; building it inline"
+        docker build \
+          -t "$BASE_IMAGE" \
+          -t "appsysbiohkijena/jipipe-base:24.04" \
+          -f dist/docker/Dockerfile.base .
+        docker push "$BASE_IMAGE"
+        docker push "appsysbiohkijena/jipipe-base:24.04"
+      fi
+    - |
       # Channel tags (work item #1348): the rolling channel is :volvox;
       # :latest moves to the stable channel's publication job.
       docker build \
+        --build-arg BASE_IMAGE="$BASE_IMAGE" \
         --build-arg PACKAGE_PATH="$TAR_GZ" \
         -t appsysbiohkijena/jipipe:${VERSION} \
         -t appsysbiohkijena/jipipe:volvox \
         -f dist/docker/Dockerfile \
         .
     - |
-      echo "$DOCKER_HUB_TOKEN" | docker login -u "$DOCKER_HUB_USERNAME" --password-stdin
       docker push appsysbiohkijena/jipipe:${VERSION}
       docker push appsysbiohkijena/jipipe:volvox
   resource_group: jipipe-rolling-publication
