@@ -5,6 +5,18 @@ stages:
   - publish
   - ".post"
 
+# Pipeline selection: a branch with an open merge request is built once (as
+# the MR pipeline on the merge result); the duplicate branch pipeline is
+# skipped. Two concurrent package builds doubled the disk load on the
+# NFS-backed runners until the 1h timeout killed one (job 12616, 2026-12-05).
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
+      when: never
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH'
+
 variables:
   GIT_STRATEGY: fetch
   GIT_DEPTH: "1"
@@ -70,6 +82,12 @@ release_controller_test:
   image: python:3.12-slim
   interruptible: true
   retry: 1
+  # Explicit rules: run in MR pipelines (the branch pipeline is skipped when
+  # an MR covers the branch) as well as branch, master and tag pipelines.
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
   before_script:
     - apt-get update -qq
     - apt-get install -y -qq git
@@ -90,6 +108,9 @@ distribution_package:
   extends: .jipipe_ci
   interruptible: true
   retry: 1
+  # The Maven build + packaging must survive a queued hour on busy runners
+  # (job 12616 was killed exactly at the 1h default while under I/O load).
+  timeout: 2h
   script:
     - dist/fetch-inputs.sh --inputs-dir dist/.build-inputs
     # The Maven build is the gate: mvn clean package compiles and runs the
@@ -578,6 +599,8 @@ feature_branch_package:
   extends: .jipipe_ci
   interruptible: true
   retry: 1
+  # Same headroom as distribution_package (job 12616 hit the 1h default).
+  timeout: 2h
   script:
     - dist/fetch-inputs.sh --inputs-dir dist/.build-inputs
     - dist/build-distribution.sh --iid "${CI_PIPELINE_IID}" --flavor snapshot --platform linux --no-embedding-db --output dist/output
