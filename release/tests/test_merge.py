@@ -18,7 +18,7 @@ import pytest
 from release.planfile import load_plan
 from release.prepare import prepare
 from release.promote import PromotionError, merge_mr
-from release.tests.conftest import commit_file, nobump_mr_provider
+from release.tests.conftest import commit_file, nobump_mr_provider, git_clone
 from release.tests.conftest import run_git
 from release.tests.test_promote import RoutingTransport, make_client, make_planner
 
@@ -99,9 +99,7 @@ def simulate_gitlab_merge(staged):
     def action(call):
         clone = staged["origin"].with_name("gitlab-sim")
         if not clone.exists():
-            subprocess.run(
-                ["git", "clone", "-q", str(staged["origin"]), str(clone)], check=True
-            )
+            git_clone(staged["origin"], clone)
         run_git(clone, "switch", "stable")
         run_git(
             clone,
@@ -149,8 +147,7 @@ def test_merge_mr_performs_the_controlled_merge(staged):
 def test_merge_mr_refuses_stale_stable_base(staged):
     """Stable moved since the plan was pinned: regenerate, never merge."""
     # advance stable on the remote
-    clone = staged["origin"].with_name("mover")
-    subprocess.run(["git", "clone", "-q", str(staged["origin"]), str(clone)], check=True)
+    clone = git_clone(staged["origin"], staged["origin"].with_name("mover"))
     run_git(clone, "switch", "stable")
     commit_file(clone, "other.txt", "x", "unrelated stable work")
     run_git(clone, "push", "-q", "origin", "stable")
@@ -212,8 +209,7 @@ def test_merge_mr_refuses_unfinished_publication(staged):
     """Brief 5.1.1: stable's ledger holds a plan that no publication
     manifest covers - recover that release first."""
     # a ledger file on stable (a previous promotion was merged)
-    clone = staged["origin"].with_name("publisher")
-    subprocess.run(["git", "clone", "-q", str(staged["origin"]), str(clone)], check=True)
+    clone = git_clone(staged["origin"], staged["origin"].with_name("publisher"))
     run_git(clone, "switch", "stable")
     ledger_dir = clone / ".releases" / "promotions"
     ledger_dir.mkdir(parents=True)
@@ -281,8 +277,7 @@ def test_merge_mr_reports_post_merge_tree_mismatch(staged):
     mr = mr_payload(staged)
 
     def bad_merge(call):
-        clone = staged["origin"].with_name("gitlab-sim-bad")
-        subprocess.run(["git", "clone", "-q", str(staged["origin"]), str(clone)], check=True)
+        clone = git_clone(staged["origin"], staged["origin"].with_name("gitlab-sim-bad"))
         run_git(clone, "switch", "stable")
         # the unauthorized change rides INSIDE the merge commit: two parents,
         # correct shape, wrong tree - exactly what the tree check exists for

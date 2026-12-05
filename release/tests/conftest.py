@@ -87,6 +87,19 @@ def nobump_mr_provider(iid=240):
     return provider
 
 
+def git_clone(origin, path):
+    """Clone with a local commit identity: CI runners run as root without a
+    global git config, and the merge simulations commit in the clone
+    (review-rehearsal finding 2026-12-06: 'unable to auto-detect email
+    address' failed four tests on the runner but not locally)."""
+    import subprocess
+
+    subprocess.run(["git", "clone", "-q", str(origin), str(path)], check=True)
+    run_git(path, "config", "user.email", "release-test@example.com")
+    run_git(path, "config", "user.name", "Release Test")
+    return path
+
+
 @pytest.fixture
 def repo_factory(tmp_path):
     def factory(name="repo"):
