@@ -61,6 +61,7 @@ DIST_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(dirname "$DIST_DIR")"
 
 VERSION=""
+VERSION_EXPLICIT=0
 IID=""
 FLAVOR="snapshot"
 PLATFORM="all"
@@ -76,7 +77,7 @@ KEEP_WORKDIR=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --version) VERSION="$2"; shift 2 ;;
+        --version) VERSION="$2"; VERSION_EXPLICIT=1; shift 2 ;;
         --iid) IID="$2"; shift 2 ;;
         --flavor) FLAVOR="$2"; shift 2 ;;
         --platform) PLATFORM="$2"; shift 2 ;;
@@ -226,9 +227,12 @@ if [ -z "$VERSION" ]; then
     echo "ERROR: could not determine the JIPipe version" >&2
     exit 1
 fi
-if [ "$FLAVOR" = "rolling" ]; then
-    # Rolling version = MAJOR.MINOR.CI_PIPELINE_IID (work item #1348): x.y
-    # from the POM base version, z is this publication pipeline's IID.
+if [ "$FLAVOR" = "rolling" ] || { [ "$FLAVOR" = "release" ] && [ -n "$IID" ] && [ "$VERSION_EXPLICIT" -eq 0 ]; }; then
+    # Publication version = MAJOR.MINOR.CI_PIPELINE_IID (work item #1348):
+    # x.y from the POM base version, z is this publication pipeline's IID.
+    # Both publication tracks compose the IID (design 3.1); an explicitly
+    # given --version (the 6.0.0 bootstrap exception, work item #1373's
+    # stable job) is never rewritten.
     XY="$(printf '%s' "$VERSION" | grep -Po '^[0-9]+\.[0-9]+' || true)"
     if [ -z "$XY" ]; then
         echo "ERROR: could not derive the x.y base from version '$VERSION'" >&2

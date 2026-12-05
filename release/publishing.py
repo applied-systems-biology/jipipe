@@ -23,7 +23,7 @@ _REQUIRED_MANIFEST_FIELDS = (
     "version",
     "source_sha",
     "tree_sha",
-    "plan_id",
+    "plan_ids",
     "mr_iid",
 )
 
@@ -83,7 +83,9 @@ def unfinished_publications(client, repo, stable_ref):
     state = IntegrationLedger.load_from_git(repo, stable_ref)
     if not state.plan_ids:
         return []
-    published = {manifest["plan_id"] for manifest in publication_manifests(client).values()}
+    published = set()
+    for manifest in publication_manifests(client).values():
+        published.update(manifest["plan_ids"])
     return [plan_id for plan_id in state.plan_ids if plan_id not in published]
 
 
@@ -95,3 +97,79 @@ def published_stable_versions(client):
             int(part) for part in str(manifest["version"]).split(".")
         ],
     )
+
+
+def publish(client, version):
+    """Post-publication verification and milestone closure (Phase 6, brief 8).
+
+    Verifies the durable manifest and the GitLab Release for a published
+    stable version, then closes the manifest's milestones idempotently
+    (already-closed milestones are left alone). Returns the verification
+    state.
+    """
+    manifests = publication_manifests(client)
+    if version not in manifests:
+        raise PublicationError(
+            f"no publication manifest for {version}; the stable publication "
+            "pipeline writes it - verify the pipeline before publishing metadata"
+        )
+    manifest = manifests[version]
+    release = _get_release(client, version)
+    if release is None:
+        raise PublicationError(
+            f"no GitLab Release for {version}; the stable publication pipeline "
+            "creates it - verify the pipeline before publishing metadata"
+        )
+    state = {
+        "version": version,
+        "manifest": manifest,
+        "release": {"tag_name": release.get("tag_name")},
+        "milestones_closed": [],
+        "milestones_already_closed": [],
+    }
+    for milestone in manifest.get("milestone_ids", []):
+        record = client.get(f"milestones/{milestone}")
+        if record.get("state") == "closed":
+            state["milestones_already_closed"].append(milestone)
+            continue
+        client.put(f"milestones/{milestone}", json_body={"state_event": "close"})
+        state["milestones_closed"].append(milestone)
+    return state
+
+
+def _get_release(client, tag):
+    """GET a project release; None when it does not exist."""
+    from release.gitlab import GitLabError
+
+    try:
+        return client.get(f"releases/{tag}")
+    except GitLabError as error:
+        if "404" in str(error):
+            return None
+        raise
+
+
+def resume(client, version, retry=False):
+    """Recovery state for a stable publication (Phase 6, brief 10).
+
+    Reports what exists (manifest, registry files, GitLab release,
+    stable pipeline state); with retry=True a failed stable pipeline is
+    retried via the API. The uploads themselves are idempotent by
+    version, so a retried pipeline completes the missing pieces.
+    """
+    state = {"version": version, "retried": False}
+    manifests = publication_manifests(client)
+    state["manifest_exists"] = version in manifests
+    registry = client.get(
+        "packages", {"package_name": "jipipe", "package_version": version}
+    )
+    state["registry_packages"] = registry or []
+    release = _get_release(client, version)
+    state["release_exists"] = release is not None
+    pipelines = client.get("pipelines", {"ref": "stable", "per_page": 5}) or []
+    state["pipeline"] = pipelines[0] if pipelines else None
+    pipeline = state["pipeline"]
+    if pipeline and pipeline.get("status") == "failed" and retry:
+        state["retried_pipeline"] = client.post(f"pipelines/{pipeline['id']}/retry")
+        state["retried"] = True
+    return state

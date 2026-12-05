@@ -627,6 +627,186 @@ docker_build_push:
   rules:
     - if: $CI_COMMIT_BRANCH == "master"
 
+# Stable publication (Phase 6, work item #1373, brief 8): runs on the
+# stable branch, which only controller-mediated promotion merges reach.
+# The job re-verifies the authorized integration on its own checkout
+# (merge shape, integration ledger, the promotion MR's validation-pipeline
+# evidence, ordering guard) BEFORE assigning the version, then builds the
+# FINAL stable binaries with their own publication version and publishes
+# them: registry, GitHub release, docker :latest + :<version>, GitLab
+# Release plus the durable publication manifest. Idempotent under retry:
+# the same version republishes only identical content.
+publish_stable:
+  stage: publish
+  extends: .jipipe_ci
+  retry: 1
+  timeout: 2h
+  needs: []
+  script:
+    - set -euo pipefail
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    # The gate needs the merge commit's parents (the candidate source tree).
+    - git fetch -q --deepen=2 origin stable
+    - |
+      python3 -m release.cipublish verify \
+        ${JIPIPE_RELEASE_BASELINE_SHA:+--baseline-sha "$JIPIPE_RELEASE_BASELINE_SHA"} \
+        ${JIPIPE_RELEASE_BASELINE_SHA:+--baseline-version "$JIPIPE_RELEASE_BASELINE_VERSION"} \
+        | tee stable-verify.json
+    - dist/fetch-inputs.sh --inputs-dir dist/.build-inputs
+    - |
+      # The final stable binaries build with the FINAL publication version
+      # (x.y from the POM base, z = this pipeline's IID; design 3.1). The
+      # recorded baseline publishes exactly the baseline version instead
+      # (the one-time 6.0.0 bootstrap exception).
+      if grep -q '"bootstrap": true' stable-verify.json; then
+        dist/build-distribution.sh --flavor release --version "$JIPIPE_RELEASE_BASELINE_VERSION" --platform all --output dist/output
+      else
+        dist/build-distribution.sh --flavor release --iid "${CI_PIPELINE_IID}" --platform all --output dist/output
+      fi
+    - |
+      VERSION_FILE="$(ls dist/output/*/build-version.txt | head -n 1)"
+      test -n "$VERSION_FILE" || { echo "build-version.txt not found"; exit 1; }
+      OUTDIR="$(dirname "$VERSION_FILE")"
+      VERSION="$(cat "$VERSION_FILE")"
+      echo "Publishing stable $VERSION (pipeline IID ${CI_PIPELINE_IID})"
+    - python3 -m release.cipublish manifest --repo . --version "$VERSION" --out "publication-manifest-${VERSION}.json" --artifacts-dir "$OUTDIR" --evidence-file stable-verify.json
+    - |
+      test -n "${PACKAGE_UPLOAD_TOKEN:-}" || {
+        echo "PACKAGE_UPLOAD_TOKEN is not set (a masked protected CI/CD variable with api scope)."
+        exit 1
+      }
+      test -n "${GITLAB_API_TOKEN:-}" || {
+        echo "GITLAB_API_TOKEN is not set (a masked non-protected CI/CD variable with read_api)."
+        exit 1
+      }
+    - |
+      # Ordering guard against the registry's published stable versions.
+      XY="${VERSION%.*}"
+      MY_IID="${VERSION##*.}"
+      NEWEST_PUBLISHED_IID="$(
+        curl --silent --fail --show-error \
+          --header "PRIVATE-TOKEN: $PACKAGE_UPLOAD_TOKEN" \
+          "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages?package_name=jipipe&per_page=100" \
+          | grep -o "\"version\":\"${XY}\.[0-9]*\"" \
+          | grep -o "[0-9]*$" \
+          | sort -n | tail -n 1 || true
+      )"
+      if [ -n "$NEWEST_PUBLISHED_IID" ] && [ "$NEWEST_PUBLISHED_IID" -gt "$MY_IID" ]; then
+        echo "A newer stable publication ($XY.$NEWEST_PUBLISHED_IID) already exists;"
+        echo "this older pipeline (IID $MY_IID) must not overwrite it."
+        exit 1
+      fi
+    - |
+      PKG="jipipe"
+      BASE_API="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/$PKG/$VERSION"
+      FILES="$(
+        find "$OUTDIR" -maxdepth 1 -type f -size +0c \( \
+          -name "JIPipe-${VERSION}-Installer-Win64.exe" -o \
+          -name "JIPipe-${VERSION}-Prepackaged-Win64.zip" -o \
+          -name "JIPipe-${VERSION}-Prepackaged-macOS.zip" -o \
+          -name "JIPipe-${VERSION}-Prepackaged-Linux64.tar.gz" -o \
+          -name "JIPipe-${VERSION}.zip" \
+        \) | sort
+      )"
+      test -n "$FILES" || { echo "No package files found for $VERSION"; ls -lah "$OUTDIR"; exit 1; }
+      echo "$FILES" | sed 's/^/  - /'
+      upload_one() {
+        f="$1"
+        name="$(basename "$f")"
+        http_code="$(
+          curl --retry 3 --retry-delay 5 --retry-all-errors \
+            --silent --show-error --fail-with-body \
+            --upload-file "$f" --output /dev/null --write-out "%{http_code}" \
+            --header "PRIVATE-TOKEN: $PACKAGE_UPLOAD_TOKEN" \
+            --header "Expect:" \
+            "$BASE_API/$name"
+        )"
+        test "$http_code" = "201" || { echo "Upload failed for $name (HTTP $http_code)"; exit 1; }
+        echo "Uploaded $name"
+      }
+      echo "$FILES" | while IFS= read -r f; do upload_one "$f"; done
+    - |
+      # The durable publication manifest rides the generic package registry.
+      MANIFEST="publication-manifest-${VERSION}.json"
+      MANIFEST_URL="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/jipipe-stable-publications/${VERSION}/manifest.json"
+      http_code="$(
+        curl --silent --show-error --fail-with-body \
+          --upload-file "$MANIFEST" --output /dev/null --write-out "%{http_code}" \
+          --header "PRIVATE-TOKEN: $PACKAGE_UPLOAD_TOKEN" \
+          --header "Expect:" \
+          "$MANIFEST_URL"
+      )"
+      test "$http_code" = "201" || { echo "Manifest upload failed (HTTP $http_code)"; exit 1; }
+      echo "Manifest uploaded: $MANIFEST_URL"
+    - |
+      # Stable GitHub release: a full release (the rolling channel uses
+      # prereleases), idempotent delete-and-recreate.
+      test -n "${GH_TOKEN:-}" || { echo "GH_TOKEN is not set."; exit 1; }
+      if gh release view "$VERSION" --repo applied-systems-biology/jipipe >/dev/null 2>&1; then
+        gh release delete "$VERSION" --repo applied-systems-biology/jipipe --yes
+      fi
+      gh release create "$VERSION" \
+        --repo applied-systems-biology/jipipe \
+        --title "JIPipe $VERSION (stable)" \
+        --notes "JIPipe $VERSION stable release." \
+        $FILES
+    - |
+      # Docker: the stable channel owns :latest (the rolling channel is :volvox).
+      TAR_GZ="$(ls "$OUTDIR"/JIPipe-*-Prepackaged-Linux64.tar.gz | head -n 1)"
+      BASE_TAG="base-$(sha256sum dist/docker/Dockerfile.base | cut -c1-12)"
+      BASE_IMAGE="appsysbiohkijena/jipipe-base:${BASE_TAG}"
+      echo "$DOCKER_HUB_TOKEN" | docker login -u "$DOCKER_HUB_USERNAME" --password-stdin
+      if ! docker pull "$BASE_IMAGE"; then
+        docker build -t "$BASE_IMAGE" -t "appsysbiohkijena/jipipe-base:24.04" -f dist/docker/Dockerfile.base .
+        docker push "$BASE_IMAGE"
+        docker push "appsysbiohkijena/jipipe-base:24.04"
+      fi
+      docker build \
+        --build-arg BASE_IMAGE="$BASE_IMAGE" \
+        --build-arg PACKAGE_PATH="$TAR_GZ" \
+        -t appsysbiohkijena/jipipe:${VERSION} \
+        -t appsysbiohkijena/jipipe:latest \
+        -f dist/docker/Dockerfile \
+        .
+      docker push appsysbiohkijena/jipipe:${VERSION}
+      docker push appsysbiohkijena/jipipe:latest
+    - |
+      # GitLab Release for the stable version, linking the manifest.
+      MANIFEST_URL="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/jipipe-stable-publications/${VERSION}/manifest.json"
+      GENERIC_BASE="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/jipipe/$VERSION"
+      LINKS="[{\"name\":\"publication manifest\",\"url\":\"${MANIFEST_URL}\"}"
+      while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        name="$(basename "$f")"
+        LINKS="$LINKS,{\"name\":\"$name\",\"url\":\"${GENERIC_BASE}/$name\"}"
+      done < <(echo "$FILES")
+      LINKS="$LINKS]"
+      PAYLOAD="$(jq -n --arg tag "$VERSION" --arg ref "$(git rev-parse HEAD)" \
+        --arg desc "JIPipe $VERSION stable release. Plan: $(jq -r '.plan_ids | join(", ")' "publication-manifest-${VERSION}.json")" \
+        --argjson links "$LINKS" \
+        '{tag_name: $tag, ref: $ref, name: ("JIPipe " + $tag), description: $desc, assets: {links: $links}}')"
+      http_code="$(
+        curl --silent --show-error --output /dev/null --write-out "%{http_code}" \
+          --header "PRIVATE-TOKEN: $PACKAGE_UPLOAD_TOKEN" \
+          --header "Content-Type: application/json" \
+          -d "$PAYLOAD" \
+          "$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases"
+      )"
+      case "$http_code" in
+        201) echo "GitLab Release $VERSION created" ;;
+        409|400) echo "GitLab Release $VERSION already exists; leaving it untouched" ;;
+        *) echo "GitLab Release creation failed (HTTP $http_code)"; exit 1 ;;
+      esac
+    - echo "Done. Stable publication $VERSION complete."
+  resource_group: jipipe-stable-publication
+  rules:
+    - if: $CI_COMMIT_BRANCH == "stable"
+  artifacts:
+    when: always
+    expire_in: 1 year
+    paths:
+      - stable-verify.json
+      - publication-manifest-*.json
 # MR gate (work item #1373): fails an MR whose own milestone and the
 # milestones of all linked work items are absent or closed, and warns on a
 # missing semver::* marker. Enforced from the start: nothing is in flight
@@ -675,7 +855,7 @@ feature_branch_package:
     - dist/build-distribution.sh --iid "${CI_PIPELINE_IID}" --flavor snapshot --platform linux --no-embedding-db --output dist/output
     - ls -lah dist/output/*/
   rules:
-    - if: $CI_COMMIT_BRANCH != "master"
+    - if: $CI_COMMIT_BRANCH != "master" && $CI_COMMIT_BRANCH != "stable"
   artifacts:
     when: always
     expire_in: 1 week

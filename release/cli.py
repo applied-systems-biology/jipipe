@@ -106,6 +106,25 @@ def build_parser():
     merge.add_argument("--remote", default="origin")
     merge.add_argument("--target", default="stable")
 
+    publish = subparsers.add_parser(
+        "publish",
+        help="verify a completed stable publication and close its milestones",
+        parents=[common],
+    )
+    publish.add_argument("--version", required=True, help="the published stable version")
+
+    resume = subparsers.add_parser(
+        "resume",
+        help="report (and optionally retry) an incomplete stable publication",
+        parents=[common],
+    )
+    resume.add_argument("--version", required=True)
+    resume.add_argument(
+        "--retry",
+        action="store_true",
+        help="retry a failed stable publication pipeline via the API",
+    )
+
     return parser
 
 
@@ -384,6 +403,58 @@ def _merge(args, repo):
     return 0
 
 
+def _write_client():
+    from release.gitlab import GitLabClient
+
+    token = os.environ.get("JIPIPE_RELEASE_GITLAB_TOKEN")
+    if not token:
+        raise ReleaseError(
+            "JIPIPE_RELEASE_GITLAB_TOKEN is not set; this command requires write "
+            "authorization"
+        )
+    url = os.environ.get("JIPIPE_RELEASE_GITLAB_URL", DEFAULT_GITLAB_URL)
+    project_id = os.environ.get("JIPIPE_RELEASE_PROJECT_ID", DEFAULT_PROJECT_ID)
+    return GitLabClient(base_url=url, project_id=project_id, token=token)
+
+
+def _publish(args, repo):
+    """Verify a completed stable publication, close its milestones (6.3)."""
+    import json as _json
+
+    from release.publishing import publish
+
+    client = _write_client()
+    state = publish(client, args.version)
+    print(f"publication {state['version']}: manifest + release verified")
+    print(f"  milestones closed: {state['milestones_closed'] or 'none'}")
+    print(f"  already closed: {state['milestones_already_closed'] or 'none'}")
+    print(_json.dumps(state["manifest"], indent=2, sort_keys=True))
+    return 0
+
+
+def _resume(args, repo):
+    """Recovery state for an incomplete stable publication (6.3)."""
+    import json as _json
+
+    from release.publishing import resume
+
+    client = _write_client()
+    state = resume(client, args.version, retry=args.retry)
+    print(f"publication {args.version}:")
+    print(f"  manifest exists:    {state['manifest_exists']}")
+    print(f"  registry packages:  {len(state['registry_packages'])}")
+    print(f"  GitLab release:     {state['release_exists']}")
+    pipeline = state.get("pipeline") or {}
+    print(f"  stable pipeline:    {pipeline.get('status', 'none')} (id {pipeline.get('id', '-')})")
+    if state["retried"]:
+        retried = state.get("retried_pipeline") or {}
+        print(f"  retry issued: pipeline {retried.get('id')} ({retried.get('status')})")
+    elif pipeline.get("status") == "failed":
+        print("  use --retry to retrigger the failed pipeline (uploads are idempotent)")
+    print(_json.dumps({k: v for k, v in state.items() if k != "manifest"}, indent=2, sort_keys=True, default=str))
+    return 0
+
+
 def main(argv=None, planner_factory=None):
     args = build_parser().parse_args(argv)
     if args.command == "validate-mr":
@@ -398,6 +469,10 @@ def main(argv=None, planner_factory=None):
             return _merge(args, repo)
         if args.command == "classify":
             return _classify(args, repo)
+        if args.command == "publish":
+            return _publish(args, repo)
+        if args.command == "resume":
+            return _resume(args, repo)
         planner = (planner_factory or _default_planner_factory)(args, repo)
         if args.command == "status":
             report = planner.status(args.baseline, args.head)
