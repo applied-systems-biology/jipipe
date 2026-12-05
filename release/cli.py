@@ -304,6 +304,14 @@ def _classify(args, repo):
     decision_dir = (
         Path(args.decision_dir) if args.decision_dir else _default_decision_dir(repo)
     )
+    if len(args.source_sha) != 40 or any(
+        c not in "0123456789abcdef" for c in args.source_sha.lower()
+    ):
+        raise ReleaseError(
+            f"--source-sha must be a full 40-character commit SHA, got "
+            f"{args.source_sha!r}; records are keyed by the exact SHA and a "
+            "short sha would never match the planner's lookup"
+        )
     if args.override_bump:
         path = save_override_record(
             decision_dir,

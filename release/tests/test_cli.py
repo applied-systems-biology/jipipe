@@ -286,3 +286,31 @@ def test_validate_mr_runs_without_pyyaml(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert "PASS" in result.stdout
+
+
+def test_classify_rejects_short_source_shas(repo_factory, tmp_path):
+    """Rehearsal finding 2026-12-06: a record keyed by a short SHA can never
+    match the planner's full-SHA lookup; classify refuses instead of
+    writing a dead record."""
+    from release.cli import main
+
+    exit_code = main(
+        [
+            "classify",
+            "--repo",
+            str(repo_factory()),
+            "--source-sha",
+            "9d7d94016db7",
+            "--override-bump",
+            "none",
+            "--override-reason",
+            "x",
+            "--recorded-by",
+            "t",
+            "--decision-dir",
+            str(tmp_path),
+        ]
+    )
+    assert exit_code == 2
+    assert list(tmp_path.glob("*.json")) == []
+    assert list(tmp_path.glob("*.override.json")) == []
