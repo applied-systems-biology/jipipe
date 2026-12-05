@@ -55,7 +55,10 @@ class VersionUtilsTest {
 
     @Test
     void noStampAtAllFallsBackToManifestResolution() {
-        JIPipeBuildInfo.setForTests(null);
+        // An empty build info is the "no stamp anywhere" condition; the
+        // ambient filtered resource carries a real stamp in release CI
+        // builds, so the condition must be established explicitly.
+        JIPipeBuildInfo.setForTests(new JIPipeBuildInfo(new Properties()));
         assertEquals(VersionUtils.FALLBACK_VERSION, VersionUtils.getJIPipeVersion());
     }
 
