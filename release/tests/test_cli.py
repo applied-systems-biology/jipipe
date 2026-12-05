@@ -7,6 +7,7 @@ the read-only guarantee.
 
 import hashlib
 import json
+from pathlib import Path
 import subprocess
 import sys
 
@@ -276,11 +277,12 @@ def test_validate_mr_runs_without_pyyaml(tmp_path):
         "from release.cli import main; "
         f"sys.exit(main(['validate-mr', '--ledger-dir', {str(ledger_dir)!r}]))"
     )
+    repo_root = Path(__file__).resolve().parents[2]
     result = subprocess.run(
         [sys.executable, "-c", script],
         capture_output=True,
         text=True,
-        cwd="/fastdata/src/jipipe-3",
+        cwd=str(repo_root),
     )
     assert result.returncode == 0, result.stderr
     assert "PASS" in result.stdout
