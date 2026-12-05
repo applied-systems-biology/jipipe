@@ -22,6 +22,8 @@ from release.coupling import (
     prerequisite_closure,
 )
 from release.ledger import IntegrationLedger, LedgerState
+from release.pi import PiError, resolve_classified_bump
+from release.semver import MARKER_TO_BUMP
 from release.units import (
     ReleaseError,
     UnitEnumerator,
@@ -38,6 +40,7 @@ _BLOCKING_ATTRIBUTION_FLAGS = (
     "unattributed",
     "master-only-requires-reason",
     "independent-fix-requires-issue",
+    "conflicting-semver-markers",
 )
 
 
@@ -74,6 +77,10 @@ class Plan:
     coupling_groups: list = field(default_factory=list)
     readiness: dict = field(default_factory=dict)
     satisfied_prerequisites: list = field(default_factory=list)
+    # per-unit semver bumps (sha -> "none"|"minor"|"major"|None) and their
+    # evidence; None means the unit is unclassified (the plan is blocked)
+    bumps: dict = field(default_factory=dict)
+    bump_evidence: dict = field(default_factory=dict)
 
     def canonical(self):
         return {
@@ -98,6 +105,8 @@ class Plan:
                     "flags": sorted(unit.flags),
                     "attribution_reason": self.attributions[unit.sha].reason,
                     "attribution_flags": sorted(self.attributions[unit.sha].flags),
+                    "bump": self.bumps.get(unit.sha),
+                    "bump_evidence": self.bump_evidence.get(unit.sha),
                 }
                 for unit in self.units
             ],
@@ -142,6 +151,7 @@ class ReleasePlanner:
         ledger_dir=None,
         published_milestones=None,
         mainline_branch="master",
+        decision_dir=None,
     ):
         self.repo = str(repo)
         self.enumerator = UnitEnumerator(
@@ -154,6 +164,7 @@ class ReleasePlanner:
         self.readiness = readiness or (lambda milestone_id: (False, "no readiness source"))
         self.ledger_dir = ledger_dir
         self.published_milestones = set(published_milestones or ())
+        self.decision_dir = decision_dir
 
     def status(self, baseline, head):
         units = self.enumerator.enumerate(baseline, head)
@@ -369,6 +380,35 @@ class ReleasePlanner:
             else:
                 excluded[unit.sha] = f"blocked out of scope: {', '.join(unit_reasons)}"
 
+        # Phase 6 (design 3.2.6): resolve each included unit's semver bump -
+        # marker first, then a recorded Pi decision or override; with
+        # neither, the plan blocks instead of guessing (brief 7).
+        bumps = {}
+        bump_evidence = {}
+        for unit in selected_units:
+            attribution = report.attributions[unit.sha]
+            if attribution.semver_marker:
+                bumps[unit.sha] = MARKER_TO_BUMP[attribution.semver_marker]
+                bump_evidence[unit.sha] = f"marker {attribution.semver_marker}"
+                continue
+            if self.decision_dir:
+                try:
+                    bump, evidence = resolve_classified_bump(self.decision_dir, unit.sha)
+                except PiError as error:
+                    raise ReleaseError(
+                        f"classification for unit {unit.sha[:12]} failed closed: {error}"
+                    )
+                if bump is not None:
+                    bumps[unit.sha] = bump
+                    bump_evidence[unit.sha] = evidence
+                    continue
+            bumps[unit.sha] = None
+            reasons.append(
+                f"unit {unit.sha[:12]} classification required: no semver marker "
+                "on its MRs and no recorded Pi decision or override "
+                f"({unit.subject})"
+            )
+
         for milestone in sorted(include):
             ready, evidence = self.readiness(milestone)
             plan_readiness[milestone] = {"ready": ready, "evidence": evidence}
@@ -392,6 +432,8 @@ class ReleasePlanner:
             coupling_groups=plan_groups,
             readiness=plan_readiness,
             satisfied_prerequisites=sorted(satisfied),
+            bumps=bumps,
+            bump_evidence=bump_evidence,
         )
 
 

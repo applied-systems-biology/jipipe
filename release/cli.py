@@ -46,7 +46,30 @@ def build_parser():
     plan.add_argument("--fix-issues", default="", help="comma separated issue iids of selected independent fixes")
     plan.add_argument("--stable-base", default=None)
     plan.add_argument("--ledger-dir", default=None)
+    plan.add_argument(
+        "--decision-dir",
+        default=None,
+        help="directory with recorded Pi decisions and overrides "
+        "(default: <repo>/.releases/classifications)",
+    )
     plan.add_argument("--output", default=None, help="write the plan JSON to this path")
+
+    classify = subparsers.add_parser(
+        "classify",
+        help="classify a unit's semver bump with Pi, or record an override (#1375)",
+        parents=[common],
+    )
+    classify.add_argument("--source-sha", required=True)
+    classify.add_argument("--base", default=None, help="diff base (default: first parent)")
+    classify.add_argument(
+        "--pi-command", default=None, help="Pi command (JSON on stdin, decision JSON on stdout)"
+    )
+    classify.add_argument("--decision-dir", default=None)
+    classify.add_argument(
+        "--override-bump", default=None, choices=("none", "minor", "major")
+    )
+    classify.add_argument("--override-reason", default=None)
+    classify.add_argument("--recorded-by", default=None)
 
     validate = subparsers.add_parser(
         "validate-mr",
@@ -110,11 +133,20 @@ def _print_plan(plan):
     print(f"digest: {plan.digest()}")
 
 
+def _default_decision_dir(repo):
+    return Path(repo) / ".releases" / "classifications"
+
+
 def _default_planner_factory(args, repo):
     token = os.environ.get("JIPIPE_RELEASE_GITLAB_TOKEN")
     url = os.environ.get("JIPIPE_RELEASE_GITLAB_URL", DEFAULT_GITLAB_URL)
     project_id = os.environ.get("JIPIPE_RELEASE_PROJECT_ID", DEFAULT_PROJECT_ID)
     ledger_dir = Path(args.ledger_dir) if getattr(args, "ledger_dir", None) else Path(repo) / ".releases" / "promotions"
+    decision_dir = (
+        Path(args.decision_dir)
+        if getattr(args, "decision_dir", None)
+        else _default_decision_dir(repo)
+    )
     if not token:
         if args.command == "plan":
             raise ReleaseError(
@@ -125,7 +157,7 @@ def _default_planner_factory(args, repo):
             "warning: JIPIPE_RELEASE_GITLAB_TOKEN not set; MR provenance is unavailable",
             file=sys.stderr,
         )
-        return ReleasePlanner(repo, ledger_dir=ledger_dir)
+        return ReleasePlanner(repo, ledger_dir=ledger_dir, decision_dir=decision_dir)
     client = GitLabClient(base_url=url, project_id=project_id, token=token)
     return ReleasePlanner(
         repo,
@@ -133,6 +165,7 @@ def _default_planner_factory(args, repo):
         milestone_descriptions=gitlab_milestone_descriptions(client),
         readiness=gitlab_readiness(client),
         ledger_dir=ledger_dir,
+        decision_dir=decision_dir,
     )
 
 
@@ -209,6 +242,105 @@ def _open_mr(args, repo):
     return 0
 
 
+def _classify(args, repo):
+    """Classify a unit's semver bump with Pi or record an override (6.4)."""
+    import shlex
+    import subprocess
+
+    from release.pi import (
+        COMPATIBILITY_POLICY,
+        invoke_pi,
+        save_decision_record,
+        save_override_record,
+    )
+
+    decision_dir = (
+        Path(args.decision_dir) if args.decision_dir else _default_decision_dir(repo)
+    )
+    if args.override_bump:
+        path = save_override_record(
+            decision_dir,
+            args.source_sha,
+            bump=args.override_bump,
+            reason=args.override_reason,
+            recorded_by=args.recorded_by,
+        )
+        print(f"override recorded: {path}")
+        return 0
+    if not args.pi_command:
+        raise ReleaseError("classify needs --pi-command or --override-bump")
+    base = args.base
+    if not base:
+        result = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", f"{args.source_sha}^"],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            raise ReleaseError(
+                f"cannot determine the diff base of {args.source_sha}: {result.stderr.strip()}"
+            )
+        base = result.stdout.strip()
+    subject = subprocess.run(
+        ["git", "-C", str(repo), "show", "-s", "--format=%s", args.source_sha],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    files = (
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "diff-tree",
+                "-r",
+                "--name-only",
+                "--no-commit-id",
+                base,
+                args.source_sha,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        .stdout.strip()
+        .splitlines()
+    )
+    shortstat = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "diff-tree",
+            "-r",
+            "--shortstat",
+            "--no-commit-id",
+            base,
+            args.source_sha,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    input_payload = {
+        "source_sha": args.source_sha,
+        "base_sha": base,
+        "subject": subject,
+        "files": files,
+        "diff_stat": shortstat,
+        "compatibility_policy": COMPATIBILITY_POLICY,
+    }
+    command = shlex.split(args.pi_command)
+    decision = invoke_pi(command, input_payload)
+    path = save_decision_record(
+        decision_dir, args.source_sha, decision, input_payload, command
+    )
+    print(json.dumps(decision, indent=2, sort_keys=True))
+    print(f"decision recorded: {path}")
+    return 0
+
+
 def main(argv=None, planner_factory=None):
     args = build_parser().parse_args(argv)
     if args.command == "validate-mr":
@@ -219,6 +351,8 @@ def main(argv=None, planner_factory=None):
             return _prepare(args, repo)
         if args.command == "open-mr":
             return _open_mr(args, repo)
+        if args.command == "classify":
+            return _classify(args, repo)
         planner = (planner_factory or _default_planner_factory)(args, repo)
         if args.command == "status":
             report = planner.status(args.baseline, args.head)

@@ -19,13 +19,13 @@ from release.planfile import load_plan
 from release.planner import ReleasePlanner
 from release.prepare import prepare
 from release.promote import PromotionError, open_mr
-from release.tests.conftest import commit_file
+from release.tests.conftest import commit_file, nobump_mr_provider
 
 
 def make_planner(repo):
     return ReleasePlanner(
         repo,
-        mr_provider=lambda sha: [],
+        mr_provider=nobump_mr_provider(),
         milestone_descriptions={42: "test milestone"},
         readiness=lambda milestone_id: (True, "test: ready"),
     )
@@ -218,3 +218,38 @@ def test_open_mr_refuses_unprepared_worktree(prepared):
             prepared["plan"], prepared["repo"], prepared["worktree"].with_name("missing"), client
         )
     assert transport.calls_to("POST", "merge_requests") == []
+
+
+POM_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>org.hkijena</groupId>
+    <artifactId>pom-jipipe</artifactId>
+    <version>6.0.0-SNAPSHOT</version>
+</project>
+"""
+
+
+def test_description_carries_the_classification_section(repo_factory):
+    """Design 3.2.6: the promotion MR states the stable-side classification
+    (old base -> new base, replayed in first-parent order) with evidence."""
+    from release.promote import render_description
+
+    repo = repo_factory()
+    baseline = commit_file(repo, "pom.xml", POM_TEMPLATE, "baseline")
+    head = commit_file(repo, "one.txt", "1", "work\n\nMilestone-ID: 42")
+    plan = make_planner(repo).plan([42], baseline, head, stable_base=baseline)
+    plan.bumps = {head: "minor"}
+    plan.bump_evidence = {head: "marker semver::minor"}
+    description = render_description(plan, {42: "Wave A"}, "head123", "stable", worktree=repo)
+    assert "Classification (stable-side x.y)" in description
+    assert "stable POM base: 6.0 -> 6.1" in description
+    assert f"unit `{head[:12]}`: minor (marker semver::minor)" in description
+
+
+def test_description_without_bumps_has_no_classification_section(prepared):
+    from release.promote import render_description
+
+    plan = prepared["plan"]
+    description = render_description(plan, {42: "Wave A"}, "head123", "stable", worktree=prepared["repo"])
+    assert "Classification" not in description

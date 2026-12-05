@@ -8,7 +8,7 @@ only pom.xml files and only -SNAPSHOT project version lines.
 """
 
 from release.planner import ReleasePlanner
-from release.tests.conftest import commit_file
+from release.tests.conftest import commit_file, nobump_mr_provider
 
 POM = """<?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -23,7 +23,7 @@ POM = """<?xml version="1.0" encoding="UTF-8"?>
 def make_planner(repo):
     return ReleasePlanner(
         repo,
-        mr_provider=lambda sha: [],
+        mr_provider=nobump_mr_provider(),
         milestone_descriptions={42: "test milestone"},
         readiness=lambda milestone_id: (True, "test: ready"),
     )

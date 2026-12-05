@@ -90,7 +90,9 @@ def open_mr(plan, repo, worktree, client, remote="origin", target_branch="stable
         branch.split("/", 1)[1],
         ", ".join(str(titles[m]) for m in plan.include_milestones),
     )
-    description = render_description(plan, titles, head, target_branch)
+    description = render_description(
+        plan, titles, head, target_branch, worktree=worktree
+    )
     mr = client.post(
         "merge_requests",
         json_body={
@@ -105,10 +107,41 @@ def open_mr(plan, repo, worktree, client, remote="origin", target_branch="stable
     return mr, True
 
 
-def render_description(plan, titles, prepared_head_sha, target_branch):
+def render_classification(plan, worktree=None):
+    """The stable-side classification lines: the resulting POM base (read
+    from the pinned stable_base's POM and replayed forward by the plan's
+    bumps in first-parent order) plus each unit's bump evidence."""
+    bumps = getattr(plan, "bumps", None) or {}
+    if not any(bumps.get(unit.sha) in ("minor", "major") for unit in plan.units):
+        return []
+    lines = []
+    if worktree is not None:
+        from release.poms import base_xy, project_version_from_pom_text
+        from release.semver import advance_xy
+
+        old_text = _git(worktree, "show", f"{plan.stable_base}:pom.xml")
+        xy = base_xy(project_version_from_pom_text(old_text))
+        start_xy = xy
+        for unit in plan.units:
+            bump = bumps.get(unit.sha)
+            if bump in ("minor", "major"):
+                xy = advance_xy(xy, bump)
+        lines.append(
+            f"- stable POM base: {start_xy} -> {xy}"
+        )
+    for unit in plan.units:
+        bump = bumps.get(unit.sha)
+        if bump is None:
+            continue
+        evidence = (getattr(plan, "bump_evidence", None) or {}).get(unit.sha, "")
+        lines.append(f"- unit `{unit.sha[:12]}`: {bump}" + (f" ({evidence})" if evidence else ""))
+    return lines
+
+
+def render_description(plan, titles, prepared_head_sha, target_branch, worktree=None):
     """The promotion MR description: digest, pinned SHAs, units, milestone
-    links, dependency/coupling/readiness evidence and the validation
-    summary (brief 5.3)."""
+    links, dependency/coupling/readiness evidence, the stable-side
+    classification and the validation summary (brief 5.3)."""
     digest = plan.digest()
     lines = []
     lines.append(f"## Promotion plan `{digest[:12]}`")
@@ -185,6 +218,12 @@ def render_description(plan, titles, prepared_head_sha, target_branch):
             lines.append(
                 f"- milestone {milestone}: {state} - {record.get('evidence', '')}"
             )
+        lines.append("")
+    classification = render_classification(plan, worktree)
+    if classification:
+        lines.append("### Classification (stable-side x.y)")
+        lines.append("")
+        lines.extend(classification)
         lines.append("")
     lines.append("### Validation summary")
     lines.append("")

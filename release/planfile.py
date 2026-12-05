@@ -78,6 +78,8 @@ def load_plan(path):
         )
     units = []
     attributions = {}
+    bumps = {}
+    bump_evidence = {}
     for position, entry in enumerate(payload["units"]):
         if not isinstance(entry, dict):
             raise PlanError(f"plan file {path.name}: unit entries must be objects")
@@ -100,6 +102,8 @@ def load_plan(path):
             flags=list(entry.get("flags", [])),
         )
         units.append(unit)
+        bumps[unit.sha] = entry.get("bump")
+        bump_evidence[unit.sha] = entry.get("bump_evidence")
         attributions[unit.sha] = Attribution(
             sha=unit.sha,
             milestone_ids=list(entry.get("milestone_ids", [])),
@@ -132,4 +136,6 @@ def load_plan(path):
             for milestone, record in (payload.get("readiness") or {}).items()
         },
         satisfied_prerequisites=list(payload.get("satisfied_prerequisites") or []),
+        bumps=bumps,
+        bump_evidence=bump_evidence,
     )

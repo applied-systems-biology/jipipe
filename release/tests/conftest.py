@@ -69,6 +69,24 @@ class FakeMrProvider:
         return self.mapping.get(sha, [])
 
 
+def nobump_mr_provider(iid=240):
+    """An MR provenance provider whose MRs all carry the semver::nobump
+    marker: fixtures that exercise preparation/promotion mechanics, not
+    classification, get a classified plan without per-test noise."""
+
+    def provider(sha):
+        return [
+            {
+                "iid": iid,
+                "target_ref": "master",
+                "state": "merged",
+                "labels": ["semver::nobump"],
+            }
+        ]
+
+    return provider
+
+
 @pytest.fixture
 def repo_factory(tmp_path):
     def factory(name="repo"):

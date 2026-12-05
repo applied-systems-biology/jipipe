@@ -15,13 +15,13 @@ import pytest
 from release.planfile import PlanError, load_plan
 from release.planner import ReleasePlanner
 from release.prepare import prepare
-from release.tests.conftest import commit_file
+from release.tests.conftest import commit_file, nobump_mr_provider
 
 
 def make_planner(repo, milestone_description="test milestone", published=()):
     return ReleasePlanner(
         repo,
-        mr_provider=lambda sha: [],
+        mr_provider=nobump_mr_provider(),
         milestone_descriptions={42: milestone_description},
         readiness=lambda milestone_id: (True, "acceptance issue is labeled release::ready"),
         published_milestones=published,
@@ -72,7 +72,7 @@ def test_canonical_form_records_dependency_evidence(repo_factory):
     )
     planner = ReleasePlanner(
         repo,
-        mr_provider=lambda sha: [],
+        mr_provider=nobump_mr_provider(),
         milestone_descriptions={42: description, 41: "earlier milestone"},
         readiness=lambda milestone_id: (True, "acceptance issue is labeled release::ready"),
         published_milestones={41},

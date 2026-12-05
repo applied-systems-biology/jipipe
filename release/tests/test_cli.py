@@ -14,13 +14,13 @@ import pytest
 
 from release.cli import main
 from release.planner import ReleasePlanner
-from release.tests.conftest import commit_file
+from release.tests.conftest import commit_file, nobump_mr_provider
 
 
 def make_planner(repo, readiness=None, ledger_dir=None):
     return ReleasePlanner(
         repo,
-        mr_provider=lambda sha: [],
+        mr_provider=nobump_mr_provider(),
         milestone_descriptions={},
         readiness=readiness or (lambda milestone_id: (True, "test: ready")),
         ledger_dir=ledger_dir,

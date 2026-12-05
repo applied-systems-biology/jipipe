@@ -13,7 +13,7 @@ import pytest
 
 from release.planner import ReleasePlanner
 from release.prepare import prepare
-from release.tests.conftest import commit_file, run_git
+from release.tests.conftest import commit_file, run_git, nobump_mr_provider
 
 
 class Scenario:
@@ -46,7 +46,7 @@ class Scenario:
     def planner(self, ready=frozenset({42, 45, 99}), descriptions=None, ledger_dir=None):
         return ReleasePlanner(
             self.repo,
-            mr_provider=lambda sha: [],
+            mr_provider=nobump_mr_provider(),
             milestone_descriptions=descriptions or {},
             readiness=lambda milestone_id: (
                 (True, "ready") if milestone_id in ready else (False, "not ready")
