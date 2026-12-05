@@ -43,7 +43,7 @@ class Scenario:
         self.head = self.f1
         run_git(self.repo, "push", "-q", "origin", "master")
 
-    def planner(self, ready=frozenset({42, 45, 99}), descriptions=None, ledger_dir=None):
+    def planner(self, ready=frozenset({42, 45, 99}), descriptions=None, ledger_dir=None, preloaded_ledger=None):
         return ReleasePlanner(
             self.repo,
             mr_provider=nobump_mr_provider(),
@@ -52,6 +52,7 @@ class Scenario:
                 (True, "ready") if milestone_id in ready else (False, "not ready")
             ),
             ledger_dir=ledger_dir,
+            preloaded_ledger=preloaded_ledger,
         )
 
 
@@ -295,3 +296,60 @@ def test_status_plan_prepare_never_mutate_the_remote(scenario, tmp_path):
     plan = planner.plan([42], scenario.baseline, scenario.head)
     prepare(plan, scenario.repo, tmp_path / "wt")
     assert remote_refs() == before
+
+
+def test_plan_reads_the_promotion_ledger_from_the_stable_ref(scenario, tmp_path):
+    """Rehearsal finding 2026-12-06: the promotion ledger lives on stable;
+    `release plan --stable-base <ref>` excludes the units that ledger
+    already promotes, so the SECOND promotion replays only new work."""
+    import json as _json
+
+    from release.ledger import IntegrationLedger
+    from release.tests.conftest import run_git
+
+    # round 1 promoted A1 through a plan whose ledger landed on stable
+    plan1 = scenario.planner().plan([42], scenario.baseline, scenario.a1)
+    assert [u.sha for u in plan1.units] == [scenario.a1]
+    run_git(scenario.repo, "push", "-q", "origin", f"{scenario.a1}:refs/heads/stable")
+    # stable carries the ledger (as a promotion merge would): commit it on
+    # the stable branch, not on master
+    run_git(scenario.repo, "checkout", "-q", "stable")
+    scenario.repo.joinpath(".releases", "promotions").mkdir(parents=True, exist_ok=True)
+    ledger = {
+        "schema_version": 1,
+        "plan_id": "plan-1",
+        "baseline_sha": scenario.baseline,
+        "master_sha": scenario.a1,
+        "stable_base_sha": scenario.baseline,
+        "milestone_ids": [42],
+        "changes": [
+            {
+                "source_sha": scenario.a1,
+                "kind": "direct",
+                "mainline": 0,
+                "mr_iid": None,
+                "milestone_ids": [42],
+                "promotion_commit_sha": "f" * 40,
+            }
+        ],
+    }
+    (
+        scenario.repo.joinpath(".releases", "promotions", "plan-1.json")
+    ).write_text(_json.dumps(ledger))
+    run_git(scenario.repo, "add", "-A")
+    run_git(
+        scenario.repo, "commit", "-q", "--allow-empty", "-m", "promotion: ledger"
+    )
+    run_git(scenario.repo, "checkout", "-q", "master")
+    # master moved on with a second unit
+    head = commit_file(scenario.repo, "a3.txt", "a3", "A three\n\nMilestone-ID: 42")
+    # the planner reads the ledger from the stable REF, not the tree
+    preloaded = IntegrationLedger.load_from_git(scenario.repo, "stable")
+    plan2 = scenario.planner(preloaded_ledger=preloaded).plan(
+        [42], scenario.baseline, head, stable_base="stable"
+    )
+    # only the NEW milestone-42 units (A2, F1, A3) replay; A1 is excluded
+    # by the ledger that stable carries
+    assert [u.sha for u in plan2.units] == [scenario.a2, scenario.f1, head]
+    assert scenario.a1 not in [u.sha for u in plan2.units]
+    assert "already promoted (ledger)" in plan2.excluded[scenario.a1]

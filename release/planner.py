@@ -152,6 +152,7 @@ class ReleasePlanner:
         published_milestones=None,
         mainline_branch="master",
         decision_dir=None,
+        preloaded_ledger=None,
     ):
         self.repo = str(repo)
         self.enumerator = UnitEnumerator(
@@ -165,6 +166,10 @@ class ReleasePlanner:
         self.ledger_dir = ledger_dir
         self.published_milestones = set(published_milestones or ())
         self.decision_dir = decision_dir
+        # the promotion ledger lives on STABLE; the CLI loads it from the
+        # pinned stable ref and hands it in preloaded (rehearsal finding
+        # 2026-12-06: the working-tree copy does not exist for promotions)
+        self.preloaded_ledger = preloaded_ledger
 
     def status(self, baseline, head):
         units = self.enumerator.enumerate(baseline, head)
@@ -192,9 +197,13 @@ class ReleasePlanner:
             attribution.flags.remove("unattributed")
             attribution.flags.append("attribution-inherited-from-revert")
         ledger = (
-            IntegrationLedger.load(self.ledger_dir)
-            if self.ledger_dir
-            else LedgerState()
+            self.preloaded_ledger
+            if self.preloaded_ledger is not None
+            else (
+                IntegrationLedger.load(self.ledger_dir)
+                if self.ledger_dir
+                else LedgerState()
+            )
         )
         report = StatusReport(
             baseline=baseline,

@@ -523,6 +523,21 @@ def main(argv=None, planner_factory=None):
         ledger_dir = Path(args.ledger_dir) if args.ledger_dir else None
         if ledger_dir is not None:
             planner.ledger_dir = ledger_dir
+        if args.command == "plan" and getattr(planner, "preloaded_ledger", None) is None:
+            # the promotion ledger lives on stable: load it from the pinned
+            # stable ref so promoted units are excluded (rehearsal finding
+            # 2026-12-06)
+            from release.ledger import IntegrationLedger, LedgerError
+
+            try:
+                planner.preloaded_ledger = IntegrationLedger.load_from_git(
+                    repo, args.stable_base
+                )
+            except (LedgerError, ReleaseError) as error:
+                raise ReleaseError(
+                    f"cannot read the promotion ledger from the stable base "
+                    f"{args.stable_base}: {error}"
+                )
         plan = planner.plan(
             milestones,
             args.baseline,
