@@ -14,6 +14,7 @@
 package org.hkijena.jipipe;
 
 import net.imagej.ImageJ;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
 import org.hkijena.jipipe.api.notifications.JIPipeNotification;
 import org.hkijena.jipipe.api.notifications.JIPipeNotificationInbox;
 import org.hkijena.jipipe.api.service.JIPipeService;
@@ -54,6 +55,14 @@ public class JIPipeGUICommand implements Command {
     private Context context;
 
     /**
+     * The display mode (work item #1372): stable, volvox or explicit.
+     * Jaunch passes {@code --display-mode=...}. When missing, a stamped
+     * build defaults to stable and an unstamped build to dev.
+     */
+    @Parameter(label = "Display mode", choices = {"stable", "volvox", "explicit"}, required = false)
+    private String displayMode;
+
+    /**
      * @param args ignored
      */
     public static void main(final String... args) {
@@ -64,6 +73,13 @@ public class JIPipeGUICommand implements Command {
 
     @Override
     public void run() {
+        // The display mode must be applied before anything accesses the
+        // profile directory (work item #1372).
+        if (!org.hkijena.jipipe.utils.StringUtils.isNullOrEmpty(displayMode)) {
+            JIPipeApplicationIdentity.apply(
+                    JIPipeApplicationIdentity.parseMode(displayMode));
+        }
+
         // Update look & feel
         ThemeUtils.applyThemeFromSettings();
         if (!JIPipe.isInstantiated()) {
@@ -143,7 +159,7 @@ public class JIPipeGUICommand implements Command {
                         }
 
                         JFrame frame = new JFrame();
-                        frame.setTitle("JIPipe - Notifications");
+                        frame.setTitle(UIUtils.getWindowTitle("Notifications"));
                         frame.setIconImage(UIUtils.getJIPipeIcon128());
 
 

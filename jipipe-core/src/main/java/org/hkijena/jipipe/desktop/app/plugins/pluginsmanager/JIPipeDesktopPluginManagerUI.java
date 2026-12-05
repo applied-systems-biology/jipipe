@@ -15,6 +15,7 @@ package org.hkijena.jipipe.desktop.app.plugins.pluginsmanager;
 
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.JIPipeDependency;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.JIPipeImageJUpdateSiteDependency;
 import org.hkijena.jipipe.JIPipePlugin;
 import org.hkijena.jipipe.api.metadata.JIPipeAuthorMetadata;
@@ -85,7 +86,7 @@ public class JIPipeDesktopPluginManagerUI extends JIPipeDesktopWorkbenchPanel im
         if (CURRENT_WINDOW != null) {
             CURRENT_WINDOW.toFront();
         } else {
-            JFrame frame = new JFrame("JIPipe - Plugins");
+            JFrame frame = new JFrame(UIUtils.getWindowTitle("Plugins"));
             frame.setIconImage(UIUtils.getJIPipeIcon128());
             frame.addWindowListener(new WindowAdapter() {
                 @Override

@@ -459,6 +459,13 @@ See the LICENSE file provided with this code for the full license.
         <!-- Versions -->
         <jipipe.version>${project.version}</jipipe.version>
         <vtk.version>9.2.6</vtk.version>
+
+        <!-- Build stamp (work item #1372): overridden by the release CI with
+             -Djipipe.build.version=<x.y> (plus the pipeline IID stamp is part
+             of the version) and -Djipipe.build.channel=<stable|volvox>.
+             Plain builds keep the dev defaults. -->
+        <jipipe.build.version>dev</jipipe.build.version>
+        <jipipe.build.channel>dev</jipipe.build.channel>
     </properties>
 
     <profiles>

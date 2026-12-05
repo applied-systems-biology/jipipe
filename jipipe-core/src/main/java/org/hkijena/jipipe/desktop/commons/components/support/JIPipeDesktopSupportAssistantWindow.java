@@ -42,7 +42,7 @@ public class JIPipeDesktopSupportAssistantWindow extends JFrame {
     }
 
     private void initialize() {
-        setTitle("JIPipe - Support");
+        setTitle(UIUtils.getWindowTitle("Support"));
         setIconImage(UIUtils.getJIPipeIcon128());
         setContentPane(tabPane);
         tabPane.setTabPanelBorder(BorderFactory.createEmptyBorder(12, 4, 12, 4));

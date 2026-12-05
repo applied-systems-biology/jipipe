@@ -17,6 +17,8 @@ import ij.IJ;
 import ij.Prefs;
 import org.apache.commons.lang3.SystemUtils;
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.api.JIPipeBuildInfo;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.desktop.commons.dialogs.Button;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
@@ -477,15 +479,24 @@ public class PathUtils {
      */
     public static Path getJIPipeUserDir(boolean allowOldProfile) {
         final Path profileBasePath = PathUtils.getJIPipeUserDirBase();
-        final String currentVersion = VersionUtils.getJIPipeVersion();
+        // Profile keying by display mode (work item #1372): the launcher
+        // modes key on x.y so consecutive builds share one profile, explicit
+        // installs key on the full version, dev builds key on 'dev'.
+        final String currentVersion = JIPipeApplicationIdentity.current().getProfileKey();
         Path result = profileBasePath.resolve(currentVersion);
 
         if (allowOldProfile && !Files.isDirectory(result) && Files.isDirectory(profileBasePath)) {
-            // Collect all profile directories
+            // Collect all profile directories; names that are not plain
+            // numeric versions (e.g. 'dev') are skipped - they neither
+            // compare nor carry over.
             Map<String, Path> allProfileDirectories = new HashMap<>();
             for (Path path : PathUtils.listSubDirectories(profileBasePath)) {
-                if (!Objects.equals(currentVersion, path.getFileName().toString()) && StringUtils.compareVersions(currentVersion, path.getFileName().toString()) > 0) {
-                    allProfileDirectories.put(path.getFileName().toString(), path);
+                String name = path.getFileName().toString();
+                if (!isNumericVersion(name)) {
+                    continue;
+                }
+                if (!Objects.equals(currentVersion, name) && StringUtils.compareVersions(currentVersion, name) > 0) {
+                    allProfileDirectories.put(name, path);
                 }
             }
 
@@ -503,6 +514,25 @@ public class PathUtils {
             IJ.handleException(e);
         }
         return result;
+    }
+
+    /**
+     * Returns true if the name is a plain numeric version like {@code 6.1}
+     * or {@code 6.1.2404} (digits and dots only).
+     *
+     * @param name the directory name
+     * @return if the name is a numeric version
+     */
+    private static boolean isNumericVersion(String name) {
+        if (StringUtils.isNullOrEmpty(name)) {
+            return false;
+        }
+        for (char c : name.toCharArray()) {
+            if (!Character.isDigit(c) && c != '.') {
+                return false;
+            }
+        }
+        return !name.startsWith(".") && !name.endsWith(".");
     }
 
     /**

@@ -20,22 +20,56 @@ import org.hkijena.jipipe.api.data.storage.JIPipeZIPWriteDataStorage;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
 import org.hkijena.jipipe.api.run.JIPipeRunnable;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.JIPipeDesktop;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchAccess;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.commandbar.JIPipeDesktopCommandBar;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.datatable.JIPipeDesktopDataTableRowJumper;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.datatable.JIPipeDesktopDataTableToolBarGroups;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.datatracer.JIPipeDesktopDataTracerUI;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRun;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRunSettings;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.running.JIPipeDesktopRunExecuteUI;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.running.queue.JIPipeDesktopCompactRunnableQueueButton;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarDesign;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.components.window.JIPipeDesktopAlwaysOnTopToggle;
 import org.hkijena.jipipe.plugins.cef.JIPipeCefClientService;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
@@ -348,26 +382,30 @@ public class JIPipeDesktopDataViewerWindow extends JFrame implements JIPipeDeskt
     }
 
     private void updateWindowTitle() {
-        // Update the title
+        // Update the title; the product name follows the application identity
+        // (work item #1372)
+        String product = JIPipeApplicationIdentity.current().getWindowTitle();
         if (dataBrowser != null) {
             if (dataTableBrowser != null) {
                 if (currentDataAnnotationColumn >= 0) {
-                    setTitle(String.format("%d/%d %s/$%s - JIPipe",
+                    setTitle(String.format("%d/%d %s/$%s - %s",
                             currentDataRow + 1,
                             dataTableInfo.getRowCount(),
                             displayName,
-                            dataTableInfo.getDataAnnotationColumns().get(currentDataAnnotationColumn)));
+                            dataTableInfo.getDataAnnotationColumns().get(currentDataAnnotationColumn),
+                            product));
                 } else {
-                    setTitle(String.format("%d/%d %s - JIPipe",
+                    setTitle(String.format("%d/%d %s - %s",
                             currentDataRow + 1,
                             dataTableInfo.getRowCount(),
-                            displayName));
+                            displayName,
+                            product));
                 }
             } else {
-                setTitle(String.format("%s - JIPipe", displayName));
+                setTitle(String.format("%s - %s", displayName, product));
             }
         } else {
-            setTitle("No data - JIPipe");
+            setTitle(String.format("No data - %s", product));
         }
     }
 

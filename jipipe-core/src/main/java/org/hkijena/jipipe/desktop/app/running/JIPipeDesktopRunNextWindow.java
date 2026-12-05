@@ -28,17 +28,29 @@ import org.hkijena.jipipe.api.run.JIPipeRunnable;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReport;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReportSettings;
 import org.hkijena.jipipe.api.validation.contexts.UnspecifiedValidationReportContext;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbenchAccess;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRun;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.quickrun.JIPipeDesktopQuickRunSettings;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.resultanalysis.JIPipeDesktopResultUI;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.components.icons.SolidColorIcon;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.components.markup.JIPipeDesktopHTMLEditorKit;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopToggleButtonPanel;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.components.textfield.JIPipeDesktopPathEditorComponent;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.components.validation.JIPipeDesktopMessagePanel;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeRuntimeApplicationSettings;
 import org.hkijena.jipipe.utils.*;
@@ -124,9 +136,9 @@ public class JIPipeDesktopRunNextWindow extends JFrame implements JIPipeDesktopP
         setIconImage(UIUtils.getJIPipeIcon128());
         Path projectSavePath = getDesktopProjectWorkbench().getProjectWindow().getProjectSavePath();
         if (projectSavePath == null) {
-            setTitle("JIPipe - New project - Run");
+            setTitle(UIUtils.getWindowTitle("New project - Run"));
         } else {
-            setTitle("JIPipe - " + projectSavePath + " - Run");
+            setTitle(UIUtils.getWindowTitle(projectSavePath + " - Run"));
         }
         UIUtils.setToAskOnClose(this, "Do you really want to close this window?", "Close run setup", () -> shouldAskOnClose);
     }

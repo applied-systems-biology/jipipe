@@ -157,7 +157,7 @@ public class JIPipeDesktopCapabilityInstallDialog extends JDialog {
     }
 
     private void initialize(JIPipeCapabilityRequirementPlan plan) {
-        setTitle("JIPipe - Install capabilities");
+        setTitle(UIUtils.getWindowTitle("Install capabilities"));
         setIconImage(UIUtils.getJIPipeIcon128());
 
         JPanel content = new JPanel(new BorderLayout(8, 8));

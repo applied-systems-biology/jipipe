@@ -412,6 +412,20 @@
     </properties>
 
     <build>
+        <resources>
+            <!-- The build stamp is the only filtered resource; everything
+                 else stays unfiltered so ${} placeholders in data files are
+                 never substituted (work item #1372). -->
+            <resource>
+                <directory>src/main/filtered-resources</directory>
+                <filtering>true</filtering>
+                <targetPath>org/hkijena/jipipe</targetPath>
+            </resource>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>false</filtering>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

@@ -27,7 +27,7 @@ public class JIPipeDesktopScriptParameterEditorUIWindowExternalEditor extends JI
         JIPipeDesktopCodeEditorUI editorUI = new JIPipeDesktopCodeEditorUI(getDesktopWorkbench(), new JIPipeDesktopParameterCodeEditorDocument(getParameterAccess()));
         JIPipeScriptParameter code = getParameter(JIPipeScriptParameter.class);
         frame = new JFrame();
-        frame.setTitle("JIPipe - " + getParameterAccess().getKey() + " (" + code.getLanguageName() + ")");
+        frame.setTitle(UIUtils.getWindowTitle(getParameterAccess().getKey() + " (" + code.getLanguageName() + ")"));
         frame.setContentPane(editorUI);
         frame.setIconImage(UIUtils.getJIPipeIcon128());
         frame.pack();

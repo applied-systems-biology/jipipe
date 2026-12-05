@@ -14,11 +14,17 @@
 package org.hkijena.jipipe.desktop.app.customizer;
 
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.JIPipeDesktop;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.app.settings.ThemePreviewPanel;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.theme.JIPipeDesktopModernThemeStyle;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.desktop.commons.theme.JIPipeDesktopUITheme;
 import org.hkijena.jipipe.plugins.parameters.library.jipipe.JIPipeModernThemeStyleParameter;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
@@ -58,7 +64,7 @@ public class JIPipeDesktopThemeManager extends JFrame implements ThemeUtils.Avai
     }
 
     private void initialize() {
-        setTitle("JIPipe - Theme manager");
+        setTitle(UIUtils.getWindowTitle("Theme manager"));
         setIconImage(UIUtils.getJIPipeIcon128());
         setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
         getContentPane().setLayout(new BorderLayout(8, 8));
