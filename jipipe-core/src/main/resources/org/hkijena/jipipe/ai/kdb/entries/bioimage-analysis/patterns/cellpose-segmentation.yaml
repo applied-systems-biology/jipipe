@@ -43,8 +43,13 @@ body: |
 
   The diameter parameter is critical: too small over-splits one cell into fragments,
   too large merges neighboring cells. Enable the ROI output before measuring. A
-  missing Python environment surfaces as error:cellpose-segmentation-inference-3.x
-  and is fixed by adding the environment under Project settings, Environments.
+  missing Python environment needs no manual setup: just run the node. The first
+  run that needs the artifact shows at most one download-consent dialog and then
+  downloads and configures the environment automatically; already-cached
+  artifacts run silently. The error error:cellpose-segmentation-inference-3.x
+  appears only when an environment override is misconfigured: check it under
+  Project settings, Connected services. Artifacts install automatically on
+  demand - never as a required manual install step.
   Custom models are covered by the dedicated training pattern.
 sourceRefs:
   - "docs/knowledge/sources/bioimage-analysis/patterns/cellpose-segmentation.md"
