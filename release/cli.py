@@ -54,6 +54,24 @@ def build_parser():
     )
     validate.add_argument("--ledger-dir", default=".releases/promotions")
 
+    prepare = subparsers.add_parser(
+        "prepare",
+        help="replay a plan file locally into a worktree (the dry run, brief 5.2)",
+        parents=[common],
+    )
+    prepare.add_argument("--plan", required=True, help="path to the plan JSON")
+    prepare.add_argument("--worktree", required=True, help="worktree path to create")
+
+    openmr = subparsers.add_parser(
+        "open-mr",
+        help="push the prepared branch and open the promotion MR (brief 5.3)",
+        parents=[common],
+    )
+    openmr.add_argument("--plan", required=True, help="path to the plan JSON")
+    openmr.add_argument("--worktree", required=True, help="the prepared worktree")
+    openmr.add_argument("--remote", default="origin", help="git remote to push to")
+    openmr.add_argument("--target", default="stable", help="target branch of the MR")
+
     return parser
 
 
@@ -146,12 +164,61 @@ def _validate_mr(ledger_dir):
     return 0
 
 
+def _load_plan_or_none(args):
+    from release.planfile import load_plan
+
+    return load_plan(args.plan)
+
+
+def _prepare(args, repo):
+    """Local preparation from a plan file (Phase 6, brief 5.2)."""
+    from release.prepare import prepare as run_prepare
+
+    plan = _load_plan_or_none(args)
+    result = run_prepare(plan, repo, Path(args.worktree))
+    print(f"plan:        {plan.digest()}")
+    print(f"branch:      {result.branch}")
+    print(f"stable base: {result.stable_base}")
+    for mapping in result.mappings:
+        print(f"  {mapping.source_sha[:12]} -> {mapping.promotion_commit_sha[:12]}")
+    print(f"ledger commit: {result.ledger_commit_sha}")
+    print(f"next: release open-mr --plan {args.plan} --worktree {args.worktree}")
+    return 0
+
+
+def _open_mr(args, repo):
+    """Push the prepared branch and open the promotion MR (Phase 6, brief 5.3)."""
+    from release.gitlab import GitLabClient
+    from release.promote import open_mr
+
+    token = os.environ.get("JIPIPE_RELEASE_GITLAB_TOKEN")
+    if not token:
+        raise ReleaseError(
+            "JIPIPE_RELEASE_GITLAB_TOKEN is not set; open-mr requires write "
+            "authorization (a project access token with api scope)"
+        )
+    url = os.environ.get("JIPIPE_RELEASE_GITLAB_URL", DEFAULT_GITLAB_URL)
+    project_id = os.environ.get("JIPIPE_RELEASE_PROJECT_ID", DEFAULT_PROJECT_ID)
+    client = GitLabClient(base_url=url, project_id=project_id, token=token)
+    plan = _load_plan_or_none(args)
+    mr, created = open_mr(
+        plan, repo, args.worktree, client, remote=args.remote, target_branch=args.target
+    )
+    state = "opened" if created else "already open"
+    print(f"promotion MR !{mr['iid']} {state}: {mr.get('web_url', '')}")
+    return 0
+
+
 def main(argv=None, planner_factory=None):
     args = build_parser().parse_args(argv)
     if args.command == "validate-mr":
         return _validate_mr(args.ledger_dir)
     repo = Path(args.repo).resolve()
     try:
+        if args.command == "prepare":
+            return _prepare(args, repo)
+        if args.command == "open-mr":
+            return _open_mr(args, repo)
         planner = (planner_factory or _default_planner_factory)(args, repo)
         if args.command == "status":
             report = planner.status(args.baseline, args.head)

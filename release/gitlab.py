@@ -20,11 +20,16 @@ class GitLabError(ReleaseError):
     """Raised when a GitLab API call fails or a listing is incomplete."""
 
 
-def urllib_transport(method, url, headers, params, timeout):
+def urllib_transport(method, url, headers, params, timeout, json_body=None):
     """Default transport built on urllib. Returns (status, headers, payload)."""
     if params:
         url = url + "?" + urlencode(params)
-    request = Request(url, method=method, headers=headers)
+    request_headers = dict(headers)
+    data = None
+    if json_body is not None:
+        data = json.dumps(json_body).encode("utf-8")
+        request_headers["Content-Type"] = "application/json"
+    request = Request(url, method=method, headers=request_headers, data=data)
     try:
         response = urlopen(request, timeout=timeout)
     except HTTPError as error:
@@ -118,7 +123,7 @@ class GitLabClient:
             headers[self.auth_header] = self.token
         return headers
 
-    def request(self, method, path, params=None):
+    def request(self, method, path, params=None, json_body=None):
         """Perform one API call with bounded retries on server errors."""
         url = self._url(path)
         last_status = None
@@ -128,7 +133,7 @@ class GitLabClient:
             attempts_used = attempt
             try:
                 status, headers, payload = self.transport(
-                    method, url, self._headers(), params, self.timeout
+                    method, url, self._headers(), params, self.timeout, json_body=json_body
                 )
             except ConnectionError:
                 if attempt == self.max_attempts:
@@ -165,6 +170,14 @@ class GitLabClient:
     def get(self, path, params=None):
         """Single GET returning the decoded payload."""
         return self.request("GET", path, params)
+
+    def post(self, path, json_body=None, params=None):
+        """Single POST with a JSON body (write path, Phase 6)."""
+        return self.request("POST", path, params, json_body=json_body)
+
+    def put(self, path, json_body=None, params=None):
+        """Single PUT with a JSON body (write path, Phase 6)."""
+        return self.request("PUT", path, params, json_body=json_body)
 
     def paged(self, path, params=None):
         """GET all pages of a listing; fails closed on incomplete retrieval."""

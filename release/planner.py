@@ -22,7 +22,11 @@ from release.coupling import (
     prerequisite_closure,
 )
 from release.ledger import IntegrationLedger, LedgerState
-from release.units import ReleaseError, UnitEnumerator
+from release.units import (
+    ReleaseError,
+    UnitEnumerator,
+    is_version_only_commit,
+)
 
 _BLOCKING_UNIT_FLAGS = (
     "octopus",
@@ -61,10 +65,19 @@ class Plan:
     excluded: dict
     blocked: bool
     reasons: list
+    # Phase 6 (review M8): schema 2 carries the evidence v1 discarded.
+    # digest_stored is set only by planfile.load_plan; a planner-built plan
+    # is current by construction.
+    schema_version: int = 2
+    digest_stored: str = None
+    dependencies: dict = field(default_factory=dict)
+    coupling_groups: list = field(default_factory=list)
+    readiness: dict = field(default_factory=dict)
+    satisfied_prerequisites: list = field(default_factory=list)
 
     def canonical(self):
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "baseline_sha": self.baseline,
             "head_sha": self.head,
             "stable_base_sha": self.stable_base,
@@ -82,9 +95,26 @@ class Plan:
                     "issue_iids": sorted(self.attributions[unit.sha].issue_iids),
                     "release_class": self.attributions[unit.sha].release_class,
                     "revert_of": unit.revert_of,
+                    "flags": sorted(unit.flags),
+                    "attribution_reason": self.attributions[unit.sha].reason,
+                    "attribution_flags": sorted(self.attributions[unit.sha].flags),
                 }
                 for unit in self.units
             ],
+            "dependencies": {
+                str(milestone): sorted(deps)
+                for milestone, deps in sorted(
+                    self.dependencies.items(), key=lambda item: str(item[0])
+                )
+            },
+            "coupling_groups": sorted(
+                sorted(group) for group in self.coupling_groups
+            ),
+            "readiness": {
+                str(milestone): dict(self.readiness[milestone])
+                for milestone in sorted(self.readiness, key=str)
+            },
+            "satisfied_prerequisites": sorted(self.satisfied_prerequisites),
             "excluded": {sha: reason for sha, reason in sorted(self.excluded.items())},
             "reasons": sorted(self.reasons),
             "blocked": self.blocked,
@@ -170,6 +200,11 @@ class ReleasePlanner:
         for unit in units:
             if unit.sha in report.promoted_source_shas:
                 report.excluded[unit.sha] = "already promoted (ledger)"
+                continue
+            if is_version_only_commit(self.repo, unit):
+                # design 3.2: master's version reconciler bot commits never
+                # enter a promotion; stable normalizes its own POM.
+                report.excluded[unit.sha] = "version-only (reconciler bot commit)"
                 continue
             attribution = report.attributions[unit.sha]
             if attribution.release_class == "master-only":
@@ -276,7 +311,7 @@ class ReleasePlanner:
         group_milestones = set()
         for group in groups:
             group_milestones.update(group)
-        include, _satisfied = prerequisite_closure(
+        include, satisfied = prerequisite_closure(
             selected=[
                 milestone for milestone in selected_milestones if milestone in group_milestones
             ],
@@ -284,6 +319,17 @@ class ReleasePlanner:
             groups=groups,
             published=self.published_milestones,
         )
+        # Phase 6 (M8): the plan carries its dependency, coupling, readiness
+        # and satisfied-prerequisite evidence instead of discarding it.
+        plan_dependencies = {
+            milestone: list(depends.get(milestone, ()))
+            for milestone in sorted(include)
+            if milestone in depends
+        }
+        plan_groups = sorted(
+            (group for group in groups if group & include), key=sorted
+        )
+        plan_readiness = {}
 
         selected_units = []
         excluded = dict(report.excluded)
@@ -325,6 +371,7 @@ class ReleasePlanner:
 
         for milestone in sorted(include):
             ready, evidence = self.readiness(milestone)
+            plan_readiness[milestone] = {"ready": ready, "evidence": evidence}
             if not ready:
                 reasons.append(f"milestone {milestone} not ready: {evidence}")
         reasons.extend(review_reasons)
@@ -341,6 +388,10 @@ class ReleasePlanner:
             excluded=excluded,
             blocked=blocked,
             reasons=reasons,
+            dependencies=plan_dependencies,
+            coupling_groups=plan_groups,
+            readiness=plan_readiness,
+            satisfied_prerequisites=sorted(satisfied),
         )
 
 
