@@ -254,7 +254,7 @@ def build_manifest(
     return json.dumps(payload, indent=2, sort_keys=True) + "\n"
 
 
-def main(argv=None):
+def _build_parser():
     parser = argparse.ArgumentParser(prog="release.cipublish")
     parser.add_argument("--repo", default=".")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -272,8 +272,11 @@ def main(argv=None):
         default=None,
         help="the verify output (JSON) this manifest publishes",
     )
+    return parser
 
-    args = parser.parse_args(argv)
+
+def main(argv=None):
+    args = _build_parser().parse_args(argv)
     try:
         client = _client()
         if args.command == "verify":
