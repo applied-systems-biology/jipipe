@@ -31,9 +31,10 @@ COMMIT_BASE = "https://asb-git.hki-jena.de/RGerst/jipipe/-/commit"
 class FakeCms:
     """In-memory stand-in with the client surface the engine uses."""
 
-    def __init__(self, releases=None, items=None):
+    def __init__(self, releases=None, items=None, snapshot=None):
         self.releases = releases or []
         self.items = dict(items or {})  # slug -> {"id", "status", "data"}
+        self.snapshot = snapshot
         self.next_id = 1
         self.created = []
         self.updated = []
@@ -90,7 +91,7 @@ class FakeCms:
         return None
 
     def get_snapshot_item(self):
-        return None
+        return self.snapshot
 
 
 class FakeLlm:
@@ -680,3 +681,53 @@ def test_list_by_slug_prefix_surfaces_slug_at_top_level():
                                           "pending-1-c"]
     assert client._transport.calls[0]["$orderby"] == "id desc"
     assert client._transport.calls[1]["$skip"] == "2"
+
+
+def test_pending_curated_imports_from_snapshot_singleton(repo_factory):
+    """Task 9 gap: pending (version=None) curated highlights come from the
+    snapshot singleton - the volvox blob IS the in-progress next-release
+    changelog. The slug keeps the pending- prefix, the version field stays
+    omitted (it is stamped later), and first-volvox-version rides along
+    like on every other pending item."""
+    from release.changelog import import_range
+
+    def image(src):
+        return {"type": "image", "attrs": {"src": src, "alt": "",
+                                           "title": None}}
+
+    blob_doc = {"type": "doc", "content": [
+        {"type": "paragraph", "content": [
+            {"type": "text",
+             "text": "The next JIPipe release brings the volvox workflow."}]},
+        {"type": "heading", "attrs": {"level": 3}, "content": [
+            {"type": "text", "text": "New algorithms"}]},
+        image("https://asb.hki-jena.de/cms/api/assets/jipipe-website/"
+              "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/volvox.png"),
+    ]}
+    cms = FakeCms(
+        releases=[{"id": "r1", "data": {
+            "version": "5.3.0",
+            "content": {"type": "doc", "content": []}}}],
+        snapshot={"id": "snap", "data": {"version": "6.0.0",
+                                         "content": blob_doc}},
+    )
+    repo = repo_factory()
+    baseline = commit_file(repo, "base.txt", "base", "baseline")
+    head = commit_file(repo, "w.txt", "w", "work\n\nIssue: #701")
+
+    result = import_range(
+        repo, cms, FakeLlm(items=[VALID_DRAFT]), version=None,
+        baseline=baseline, head=head, mr_provider=lambda sha: [],
+        curated="highlights", first_volvox_version="6.0.0", apply=True)
+
+    curated = [c for c in cms.created if c["slug"] == "pending-highlights"]
+    assert len(curated) == 1, f"expected the pending curated item: {result}"
+    item = curated[0]
+    assert item["class"] == "highlights"
+    assert item["title"] == "Highlights of JIPipe 6.0.0"
+    assert "version" not in item, "pending items omit version"
+    assert item["first-volvox-version"] == "6.0.0"
+    images = [n for n in item["content"]["content"] if n["type"] == "image"]
+    assert len(images) == 1, "snapshot blob screenshots survive"
+    assert item["featured-image"] == ["aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"]
+    assert item["summary"].startswith("The next JIPipe release")

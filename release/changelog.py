@@ -335,10 +335,11 @@ def import_range(repo, cms, llm, *, version, baseline, head,
     order_counter = [0]
     created = updated = skipped_items = 0
     skipped = []
-    if version is not None and curated == "highlights":
+    if curated == "highlights":
         curated_created, curated_updated = _import_curated(
             cms=cms, version=version, used_slugs=used_slugs,
             order_counter=order_counter, apply=apply,
+            first_volvox_version=first_volvox_version,
         )
         created += curated_created
         updated += curated_updated
@@ -399,18 +400,27 @@ def _skip_log_path():
         "JIPIPE_CHANGELOG_SKIP_LOG", ".releases/import-skips.jsonl"))
 
 
-def _import_curated(*, cms, version, used_slugs, order_counter, apply):
+def _import_curated(*, cms, version, used_slugs, order_counter, apply,
+                    first_volvox_version=None):
     """One curated highlights item per release, copied verbatim from the
     blob: the leading intro section plus every embedded screenshot, and
-    the first screenshot as the card cover."""
-    release = cms.get_release_item(version)
+    the first screenshot as the card cover. For pending (version=None)
+    the blob source is the snapshot singleton - the volvox blob is the
+    in-progress next-release changelog."""
+    if version is None:
+        release = cms.get_snapshot_item()
+        label = first_volvox_version
+    else:
+        release = cms.get_release_item(version)
+        label = version
     blob_doc = (release or {}).get("data", {}).get("content")
     intro = _curated_nodes(blob_doc)
     images = _blob_images(blob_doc)
     if not intro and not images:
-        print(f"[curated] nothing to preserve for {version}; skipping")
+        print(f"[curated] nothing to preserve for {label or 'pending'}; "
+              "skipping")
         return 0, 0
-    slug = f"{kebab(version)}-highlights"
+    slug = f"{_version_prefix(version)}highlights"
     summary = _truncate_words(_node_text({"content": intro}), 280)
     # the intro's own screenshots also appear in the whole-blob scan:
     # deduplicate by src, keeping the first (intro) position
@@ -425,13 +435,19 @@ def _import_curated(*, cms, version, used_slugs, order_counter, apply):
             seen_srcs.add(src)
         content_nodes.append(node)
     data = {
-        "title": f"Highlights of JIPipe {version}",
+        "title": (f"Highlights of JIPipe {label}" if label
+                  else "Highlights of the next release"),
         "slug": slug,
         "class": "highlights",
         "content": {"type": "doc", "content": content_nodes},
         "order": order_counter[0],
-        "version": version,
     }
+    if version is not None:
+        data["version"] = version
+    elif first_volvox_version:
+        # pending items omit version but carry the volvox stamp like
+        # every other pending item
+        data["first-volvox-version"] = first_volvox_version
     if summary:
         data["summary"] = summary
     for image in images:
