@@ -222,6 +222,16 @@ class SquidexCmsClient:
         items = self._list("snapshot", top=1)
         return items[0] if items else None
 
+    def list_by_slug_prefix(self, schema, prefix):
+        """All items (any status, drafts included) whose slug starts with
+        the prefix - the engine's view of its own output."""
+        return self._list(
+            schema,
+            odata_filter=f"startswith(data/slug/iv, {odata_string(prefix)})",
+            top=200,
+            unpublished=True,
+        )
+
     def upload_asset(self, file_path, file_name):
         """Upload an asset (multipart); returns the asset id."""
         boundary = "jipipe-changelog-housekeeping-boundary"

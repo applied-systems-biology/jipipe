@@ -1,0 +1,611 @@
+"""Changelog housekeeping engine and CLI (work item #1440, plan task 4).
+
+Fills the CMS changelog system with real data, draft-first:
+
+- import-range derives proper changelog items from git history: it
+  enumerates the first-parent range of one release, attributes the units
+  (issues/MRs), groups them per work item and asks the LLM to draft one
+  validated item per group with real provenance.
+- import-blob restructures an existing hand-written rich-text changelog
+  (fallback for versions whose baseline is not recoverable).
+- A curated highlights item copies the blob's showcase TipTap nodes
+  verbatim, preserving prose and screenshots.
+- publish flips the tool's own Draft items only after explicit approval.
+
+Every mutating subcommand runs dry-run unless --apply is given. Nothing
+here deletes CMS content, and publishing never touches foreign slugs.
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from release.attribution import AttributionResolver
+from release.changelog_cms import create_or_update
+from release.changelog_llm import LlmError
+from release.units import ReleaseError
+
+GITLAB_URL = "https://asb-git.hki-jena.de/RGerst/jipipe"
+WORK_ITEM_URL = GITLAB_URL + "/-/work_items"
+COMMIT_URL = GITLAB_URL + "/-/commit"
+TAG_PREFIX = "pom-jipipe-"
+
+
+def _git(repo, *args):
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True
+    )
+    if result.returncode != 0:
+        raise ReleaseError(
+            f"git {' '.join(args)} failed: {result.stderr.strip()}"
+        )
+    return result.stdout.strip()
+
+
+def _is_ancestor(repo, baseline, head):
+    result = subprocess.run(
+        ["git", "-C", str(repo), "merge-base", "--is-ancestor", baseline, head],
+        capture_output=True, text=True,
+    )
+    return result.returncode == 0
+
+
+def kebab(text):
+    """Slug-pattern-safe kebab case (schema pattern ^[a-z0-9]+(-[a-z0-9]+)*$)."""
+    cleaned = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
+    return cleaned[:60] or "item"
+
+
+def slug_for(version, group_key, title):
+    """Versioned slugs key on the version; pending slugs keep their
+    pending-<group> prefix forever (spec: slugs are immutable)."""
+    if version is None:
+        return f"{group_key}-{kebab(title)}"
+    return f"{version}-{kebab(title)}"
+
+
+def wrap_tiptap(paragraphs, bullets=None):
+    """Plain strings -> TipTap doc. Strings travel as JSON values, never
+    as assembled HTML."""
+    content = [
+        {"type": "paragraph", "content": [{"type": "text", "text": p}]}
+        for p in paragraphs
+    ]
+    if bullets:
+        content.append({
+            "type": "bulletList",
+            "content": [
+                {"type": "listItem", "content": [
+                    {"type": "paragraph", "content": [{"type": "text", "text": b}]}
+                ]}
+                for b in bullets
+            ],
+        })
+    return {"type": "doc", "content": content}
+
+
+def _node_text(node):
+    """Concatenated plain text of a TipTap subtree (best effort)."""
+    parts = []
+    if isinstance(node, dict):
+        if node.get("text"):
+            parts.append(node["text"])
+        for child in node.get("content") or []:
+            parts.append(_node_text(child))
+    return " ".join(p for p in parts if p)
+
+
+def _curated_nodes(blob_doc, max_nodes=20):
+    """The blob's leading showcase nodes, verbatim (deep copy): everything
+    before the first heading. This is what preserves prose and screenshots."""
+    nodes = (blob_doc or {}).get("content") or []
+    taken = []
+    for node in nodes:
+        if node.get("type") == "heading":
+            break
+        taken.append(json.loads(json.dumps(node)))
+        if len(taken) >= max_nodes:
+            break
+    return taken
+
+
+def group_units(units, attributions):
+    """Group attributed units per work item: units sharing an issue merge
+    (one item per issue); MR-only units group per MR; the rest per commit.
+    Order is stable by first appearance (first-parent order)."""
+    groups = {}
+    for unit in units:
+        attribution = attributions.get(unit.sha)
+        issues = sorted(attribution.issue_iids) if attribution else []
+        mrs = sorted(attribution.mr_iids) if attribution else []
+        if issues:
+            key = f"pending-{issues[0]}"
+        elif mrs:
+            key = f"pending-mr{mrs[0]}"
+        else:
+            key = f"pending-{unit.sha[:12]}"
+        group = groups.setdefault(key, {
+            "key": key,
+            "issue_iids": list(issues),
+            "mr_iids": list(mrs),
+            "units": [],
+        })
+        group["units"].append(unit)
+        if issues:
+            merged = set(group["issue_iids"]) | set(issues)
+            group["issue_iids"] = sorted(merged)
+        if mrs:
+            merged = set(group["mr_iids"]) | set(mrs)
+            group["mr_iids"] = sorted(merged)
+    return list(groups.values())
+
+
+def _item_data(*, item, version, group, used_slugs, order_counter,
+               first_volvox_version=None):
+    """CMS payload for one drafted item; enforces the payload contract."""
+    base_slug = slug_for(version, group["key"], item["title"])
+    slug = base_slug
+    suffix = 2
+    while slug in used_slugs:
+        slug = f"{base_slug}-{suffix}"
+        suffix += 1
+    used_slugs.add(slug)
+    units = group["units"]
+    data = {
+        "title": item["title"],
+        "slug": slug,
+        "class": item["item_class"],
+        "summary": item["summary"],
+        "content": wrap_tiptap(item["content_paragraphs"],
+                               item.get("content_bullets")),
+        "source-shas": " ".join(unit.sha for unit in units),
+        "order": order_counter[0],
+    }
+    order_counter[0] += 1
+    if version is not None:
+        # pending items OMIT version entirely (never an empty string:
+        # 'eq null' does not match '')
+        data["version"] = version
+    if first_volvox_version:
+        data["first-volvox-version"] = first_volvox_version
+    if group["issue_iids"]:
+        data["work-item-url"] = f"{WORK_ITEM_URL}/{group['issue_iids'][0]}"
+    data["commit-url"] = f"{COMMIT_URL}/{units[0].sha}"
+    return data
+
+
+def _upsert_group_items(*, cms, items, version, group, used_slugs,
+                        order_counter, apply, first_volvox_version=None):
+    created = updated = 0
+    for item in items:
+        data = _item_data(
+            item=item, version=version, group=group, used_slugs=used_slugs,
+            order_counter=order_counter,
+            first_volvox_version=first_volvox_version,
+        )
+        if not apply:
+            print(f"[dry-run] would upsert changelog-item slug={data['slug']}"
+                  f" class={data['class']} title={data['title']!r}")
+            continue
+        _, action = create_or_update(cms, "changelog-item", data)
+        if action == "created":
+            created += 1
+        else:
+            updated += 1
+    return created, updated
+
+
+def import_range(repo, cms, llm, *, version, baseline, head,
+                 mr_provider=None, curated=None, first_volvox_version=None,
+                 apply=False):
+    """Draft changelog items from the git range baseline..head of one
+    release. version=None drafts pending items (version omitted). Returns
+    a summary dict including skipped groups (fail-closed per group)."""
+    if version is not None and baseline is None:
+        raise ReleaseError("import-range needs a baseline for versioned runs")
+    if baseline is not None and not _is_ancestor(repo, baseline, head):
+        raise ReleaseError(
+            f"baseline {baseline[:12]} is not an ancestor of {head[:12]}: "
+            "refusing to draft from a broken range"
+        )
+    resolver = AttributionResolver(repo, mr_provider=mr_provider)
+    attributions = resolver.resolve_all(baseline, head)
+    units = list(attributions.values()) and [
+        unit for unit in resolver.enumerator.enumerate(baseline, head)
+    ]
+    groups = group_units(units, attributions)
+
+    used_slugs = set()
+    order_counter = [0]
+    created = updated = 0
+    skipped = []
+    if version is not None and curated == "highlights":
+        curated_created = _import_curated(
+            cms=cms, version=version, used_slugs=used_slugs,
+            order_counter=order_counter, apply=apply,
+        )
+        created += curated_created
+
+    for group in groups:
+        try:
+            items = llm.draft_group(version=version, group=group)
+        except LlmError as error:
+            skipped.append((group["key"], str(error)))
+            print(f"[skip] group {group['key']}: {error}", file=sys.stderr)
+            continue
+        group_created, group_updated = _upsert_group_items(
+            cms=cms, items=items, version=version, group=group,
+            used_slugs=used_slugs, order_counter=order_counter, apply=apply,
+            first_volvox_version=first_volvox_version,
+        )
+        created += group_created
+        updated += group_updated
+    return {
+        "version": version,
+        "groups": len(groups),
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+    }
+
+
+def _import_curated(*, cms, version, used_slugs, order_counter, apply):
+    """One curated highlights item per release, copied verbatim from the
+    blob's showcase section (prose + screenshots survive)."""
+    release = cms.get_release_item(version)
+    blob_doc = (release or {}).get("data", {}).get("content")
+    nodes = _curated_nodes(blob_doc)
+    if not nodes:
+        print(f"[curated] no showcase section found for {version}; skipping")
+        return 0
+    slug = f"{version}-highlights"
+    data = {
+        "title": f"Highlights of JIPipe {version}",
+        "slug": slug,
+        "class": "highlights",
+        "summary": _node_text({"content": nodes})[:280] or None,
+        "content": {"type": "doc", "content": nodes},
+        "order": order_counter[0],
+        "version": version,
+    }
+    order_counter[0] += 1
+    if data["summary"] is None:
+        del data["summary"]
+    used_slugs.add(slug)
+    if not apply:
+        print(f"[dry-run] would upsert curated highlights slug={slug}")
+        return 0
+    _, action = create_or_update(cms, "changelog-item", data)
+    return 1 if action == "created" else 0
+
+
+def import_blob(cms, llm, *, version, apply=False):
+    """Fallback: restructure the whole blob into items via the LLM."""
+    release = cms.get_release_item(version)
+    blob_doc = (release or {}).get("data", {}).get("content")
+    if not blob_doc:
+        raise ReleaseError(f"release {version} has no content blob to parse")
+    try:
+        items = llm.draft_blob(version=version, blob_doc=blob_doc)
+    except LlmError as error:
+        print(f"[skip] blob {version}: {error}", file=sys.stderr)
+        return {"version": version, "created": 0, "updated": 0,
+                "skipped": [(f"blob-{version}", str(error))]}
+    used_slugs = set()
+    order_counter = [0]
+    created = updated = 0
+    for item in items:
+        group = {"key": f"blob-{version}", "issue_iids": [], "mr_iids": [],
+                 "units": []}
+        data = _item_data(
+            item=item, version=version, group=group, used_slugs=used_slugs,
+            order_counter=order_counter,
+        )
+        data.pop("work-item-url", None)
+        data.pop("commit-url", None)
+        data.pop("source-shas", None)
+        if not apply:
+            print(f"[dry-run] would upsert changelog-item slug={data['slug']}")
+            continue
+        _, action = create_or_update(cms, "changelog-item", data)
+        created += action == "created"
+        updated += action == "updated"
+    return {"version": version, "created": created, "updated": updated,
+            "skipped": []}
+
+
+def publish_version(cms, *, version, apply=False):
+    """Publish this tool's own Draft items: versioned slugs for a release,
+    pending- prefixed items for version=None. Foreign slugs are refused
+    by construction; already-published items are left alone."""
+    prefix = "pending-" if version is None else f"{version}-"
+    targets = [
+        item for item in cms.list_by_slug_prefix("changelog-item", prefix)
+        if item.get("status") == "Draft"
+    ]
+    if not apply:
+        for item in targets:
+            print(f"[dry-run] would publish slug={item['slug']}")
+        return {"published": 0, "candidates": len(targets)}
+    for item in targets:
+        cms.publish("changelog-item", item["id"])
+        print(f"[publish] {item['slug']}")
+    return {"published": len(targets), "candidates": len(targets)}
+
+
+def plan_source(repo, cms, mr_provider=None, head="HEAD"):
+    """Per CMS release version: is the tag recoverable, is the baseline an
+    ancestor, how many units would be enumerated. Read-only; plus the
+    recovery row (last release tag .. head)."""
+    releases = cms.get_release_items()
+    versions = sorted(
+        (release["data"].get("version") for release in releases
+         if release["data"].get("version")),
+        key=lambda v: [int(p) for p in re.findall(r"\d+", v)][:4] or [0],
+    )
+    rows = []
+    for index, version in enumerate(versions):
+        tag = TAG_PREFIX + version
+        tag_found = _ref_exists(repo, tag)
+        baseline_tag = TAG_PREFIX + versions[index - 1] if index else None
+        row = {
+            "version": version,
+            "tag": tag,
+            "tag_found": tag_found,
+            "baseline": baseline_tag if index else None,
+            "baseline_ok": None,
+            "unit_count": None,
+            "issue_count": None,
+        }
+        if index and baseline_tag:
+            row["baseline_ok"] = (
+                _ref_exists(repo, baseline_tag)
+                and _is_ancestor(repo, baseline_tag, tag if tag_found else head)
+            )
+        if tag_found and (row["baseline_ok"] or not index):
+            start = baseline_tag if index else None
+            if start is None or row["baseline_ok"]:
+                row["unit_count"] = _count_units(repo, start, tag)
+        rows.append(row)
+    if versions:
+        # recovery baseline = the newest version whose tag is recoverable
+        recovery_baseline = next(
+            (version for version in reversed(versions)
+             if _ref_exists(repo, TAG_PREFIX + version)),
+            None,
+        )
+        if recovery_baseline:
+            baseline_tag = TAG_PREFIX + recovery_baseline
+            rows.append({
+                "version": None,
+                "tag": None,
+                "tag_found": None,
+                "baseline": baseline_tag,
+                "baseline_ok": _is_ancestor(repo, baseline_tag, head),
+                "unit_count": _count_units(repo, baseline_tag, head),
+                "issue_count": None,
+            })
+    return rows
+
+
+def _ref_exists(repo, ref):
+    result = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet",
+         ref + "^{commit}"],
+        capture_output=True, text=True,
+    )
+    return result.returncode == 0
+
+
+def _count_units(repo, baseline, head):
+    if baseline is None:
+        result = subprocess.run(
+            ["git", "-C", str(repo), "rev-list", "--count", "--first-parent", head],
+            capture_output=True, text=True,
+        )
+    else:
+        result = subprocess.run(
+            ["git", "-C", str(repo), "rev-list", "--count", "--first-parent",
+             f"{baseline}..{head}"],
+            capture_output=True, text=True,
+        )
+    if result.returncode != 0:
+        return None
+    return int(result.stdout.strip() or 0)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="python3 -m release.changelog",
+        description="Changelog housekeeping: draft-first CMS imports.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def add_common(sub_parser, needs_version=True):
+        sub_parser.add_argument("--repo", default=os.environ.get(
+            "JIPIPE_CHANGELOG_REPO",
+            os.environ.get("JIPIPE_CHANGELOG_MIRROR", "")),
+            help="git repository (bare mirror) to enumerate")
+        if needs_version:
+            target = sub_parser.add_mutually_exclusive_group()
+            target.add_argument("--version", help="stable version to stamp")
+            target.add_argument("--pending", action="store_true",
+                                help="draft pending items (version omitted)")
+        sub_parser.add_argument("--apply", action="store_true",
+                                help="actually write (default: dry-run)")
+
+    p_source = sub.add_parser("plan-source", help="tag recoverability map")
+    add_common(p_source, needs_version=False)
+
+    p_range = sub.add_parser("import-range", help="git-derived items")
+    add_common(p_range)
+    p_range.add_argument("--baseline", required=True)
+    p_range.add_argument("--head", default="HEAD")
+    p_range.add_argument("--first-volvox-version", default=None)
+    p_range.add_argument("--curated", choices=["none", "highlights"],
+                         default="highlights")
+
+    p_blob = sub.add_parser("import-blob", help="blob-parsing fallback")
+    add_common(p_blob)
+
+    p_covers = sub.add_parser("attach-covers", help="generic class covers")
+    add_common(p_covers)
+    p_covers.add_argument("--cover-dir", default=None)
+    p_covers.add_argument("--state", default=None)
+
+    p_publish = sub.add_parser("publish", help="publish own drafts")
+    add_common(p_publish)
+
+    p_report = sub.add_parser("report", help="verification report")
+    p_report.add_argument("--out", required=True)
+
+    args = parser.parse_args(argv)
+    from release.changelog_cms import SquidexCmsClient
+    cms = SquidexCmsClient()
+
+    if args.command == "plan-source":
+        rows = plan_source(args.repo, cms)
+        print(json.dumps(rows, indent=1))
+        return 0
+    if args.command == "import-range":
+        version = None if args.pending else args.version
+        if version is None and not args.pending:
+            parser.error("either --version or --pending is required")
+        result = import_range(
+            args.repo, cms, _llm_client(), version=version,
+            baseline=args.baseline, head=args.head,
+            mr_provider=_mr_provider(),
+            curated=None if args.curated == "none" else args.curated,
+            first_volvox_version=args.first_volvox_version,
+            apply=args.apply,
+        )
+        print(json.dumps(result, indent=1, default=str))
+        return 1 if result["skipped"] else 0
+    if args.command == "import-blob":
+        result = import_blob(cms, _llm_client(), version=args.version,
+                             apply=args.apply)
+        print(json.dumps(result, indent=1, default=str))
+        return 1 if result["skipped"] else 0
+    if args.command == "publish":
+        version = None if args.pending else args.version
+        if version is None and not args.pending:
+            parser.error("either --version or --pending is required")
+        result = publish_version(cms, version=version, apply=args.apply)
+        print(json.dumps(result))
+        return 0
+    if args.command == "attach-covers":
+        result = attach_covers(cms, version=args.version, apply=args.apply,
+                               cover_dir=args.cover_dir, state_path=args.state)
+        print(json.dumps(result, indent=1, default=str))
+        return 0
+    if args.command == "report":
+        write_report(cms, Path(args.out))
+        return 0
+    parser.error(f"unknown command {args.command}")
+
+
+def _llm_client():
+    from release.changelog_llm import ChangelogLlmClient
+    return ChangelogLlmClient()
+
+
+def _mr_provider():
+    """Production MR provenance (historical MRs resolve the same way)."""
+    from release.gitlab import GitLabClient, gitlab_mr_provider
+    token = os.environ.get("JIPIPE_RELEASE_GITLAB_TOKEN")
+    if not token:
+        raise ReleaseError(
+            "JIPIPE_RELEASE_GITLAB_TOKEN missing: cannot attribute MRs"
+        )
+    return gitlab_mr_provider(GitLabClient(token))
+
+
+def attach_covers(cms, *, version=None, apply=False, cover_dir=None,
+                  state_path=None):
+    """Upload the five generic class covers once (ids cached in the state
+    file) and set featured-image on the target items lacking one."""
+    covers_dir = Path(cover_dir or Path(__file__).parent / "changelog-covers")
+    state_path = Path(state_path or ".releases/changelog-covers.json")
+    classes = ["highlights", "features", "improvements", "minors", "bugfixes"]
+    asset_ids = {}
+    if state_path.is_file():
+        asset_ids = json.loads(state_path.read_text())
+    changed = False
+    for item_class in classes:
+        if item_class not in asset_ids:
+            if not apply:
+                print(f"[dry-run] would upload cover for {item_class}")
+                continue
+            path = covers_dir / f"{item_class}.svg"
+            asset_ids[item_class] = cms.upload_asset(path, f"{item_class}.svg")
+            changed = True
+    if changed and apply:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps(asset_ids, indent=1, sort_keys=True))
+    if version is None:
+        return {"asset_ids": asset_ids}
+    prefix = "pending-" if version is None else f"{version}-"
+    updated = 0
+    for item in cms.list_by_slug_prefix("changelog-item", prefix):
+        data = item.get("data") or {}
+        if data.get("featured-image"):
+            continue
+        asset_id = asset_ids.get(data.get("class"))
+        if not asset_id:
+            continue
+        if not apply:
+            print(f"[dry-run] would attach cover to {item['slug']}")
+            continue
+        data["featured-image"] = [asset_id]
+        cms.update("changelog-item", item["id"], data)
+        updated += 1
+    return {"asset_ids": asset_ids, "updated": updated}
+
+
+def write_report(cms, out_dir):
+    """Per-version verification markdown: counts by class, titles, image
+    preservation in curated items."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    versions = sorted(
+        (release["data"].get("version")
+         for release in cms.get_release_items()
+         if release["data"].get("version")),
+        key=lambda v: [int(p) for p in re.findall(r"\d+", v)][:4] or [0],
+        reverse=True,
+    )
+    summary = ["# Changelog housekeeping verification report", ""]
+    for version in versions + [None]:
+        prefix = "pending-" if version is None else f"{version}-"
+        items = cms.list_by_slug_prefix("changelog-item", prefix)
+        counts = {}
+        lines = [f"## {version or 'pending (volvox)'}", ""]
+        for item in items:
+            data = item.get("data") or {}
+            counts[data.get("class")] = counts.get(data.get("class"), 0) + 1
+            lines.append(f"- [{data.get('class')}] {data.get('title')} "
+                         f"(slug: {item['slug']}, status: {item['status']})")
+        images = sum(
+            1 for item in items
+            for node in (item.get("data", {}).get("content", {})
+                         .get("content") or [])
+            if isinstance(node, dict) and node.get("type") == "image"
+        )
+        lines.insert(1, f"items: {len(items)}, images: {images}, "
+                        f"by class: {counts or '{}'}")
+        lines.append("")
+        name = "pending.md" if version is None else f"{version}.md"
+        (out_dir / name).write_text("\n".join(lines))
+        summary.append(f"- {version or 'pending'}: {len(items)} items, "
+                       f"{images} images")
+    (out_dir / "summary.md").write_text("\n".join(summary) + "\n")
+    print(f"report written to {out_dir}")
+    return out_dir
+
+
+if __name__ == "__main__":
+    sys.exit(main())

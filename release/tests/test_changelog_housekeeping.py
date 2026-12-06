@@ -1,0 +1,360 @@
+"""Tests for the changelog housekeeping engine (work item #1440, task 4).
+
+Real git fixtures (repo_factory idiom), fake CMS and fake LLM - the API
+layers are mocked, git is real, per the test policy.
+"""
+
+import json
+
+import pytest
+
+from release.changelog import (
+    import_range,
+    kebab,
+    plan_source,
+    publish_version,
+    slug_for,
+    wrap_tiptap,
+)
+from release.changelog_llm import LlmError
+from release.tests.conftest import FakeMrProvider, commit_file, run_git
+from release.units import ReleaseError
+
+WORK_ITEM_BASE = "https://asb-git.hki-jena.de/RGerst/jipipe/-/work_items"
+COMMIT_BASE = "https://asb-git.hki-jena.de/RGerst/jipipe/-/commit"
+
+
+# ----------------------------------------------------------------- fakes
+
+
+class FakeCms:
+    """In-memory stand-in with the client surface the engine uses."""
+
+    def __init__(self, releases=None, items=None):
+        self.releases = releases or []
+        self.items = dict(items or {})  # slug -> {"id", "status", "data"}
+        self.next_id = 1
+        self.created = []
+        self.updated = []
+        self.published = []
+
+    def _store(self, slug):
+        return self.items.setdefault(
+            slug, {"id": f"id-{self.next_id}", "status": "Draft", "data": {}}
+        )
+
+    def find_by_slug(self, schema, slug):
+        item = self.items.get(slug)
+        return {"id": item["id"], "status": item["status"]} if item else None
+
+    def create_draft(self, schema, data):
+        slug = data["slug"]
+        assert slug not in self.items, "client would have caught duplicates"
+        item = self._store(slug)
+        self.next_id += 1
+        item["data"] = dict(data)
+        self.created.append(dict(data))
+        return {"id": item["id"], "status": "Draft"}
+
+    def update(self, schema, item_id, data):
+        for item in self.items.values():
+            if item["id"] == item_id:
+                item["data"] = dict(data)
+                self.updated.append(dict(data))
+                return {"id": item_id}
+        raise AssertionError(f"update of unknown id {item_id}")
+
+    def publish(self, schema, item_id):
+        for item in self.items.values():
+            if item["id"] == item_id:
+                item["status"] = "Published"
+                self.published.append(item_id)
+                return
+        raise AssertionError(f"publish of unknown id {item_id}")
+
+    def list_by_slug_prefix(self, schema, prefix):
+        return [
+            {"id": item["id"], "status": item["status"], "data": item["data"],
+             "slug": slug}
+            for slug, item in self.items.items() if slug.startswith(prefix)
+        ]
+
+    def get_release_items(self):
+        return self.releases
+
+    def get_release_item(self, version):
+        for release in self.releases:
+            if release["data"].get("version") == version:
+                return release
+        return None
+
+    def get_snapshot_item(self):
+        return None
+
+
+class FakeLlm:
+    def __init__(self, items=None, garbage_keys=()):
+        self.items = items or []
+        self.garbage_keys = set(garbage_keys)
+        self.group_calls = []
+        self.blob_calls = []
+
+    def draft_group(self, *, version, group):
+        self.group_calls.append(group["key"])
+        if group["key"] in self.garbage_keys:
+            raise LlmError("simulated garbage")
+        return [dict(item) for item in self.items]
+
+    def draft_blob(self, *, version, blob_doc):
+        self.blob_calls.append(version)
+        return [dict(item) for item in self.items]
+
+
+VALID_DRAFT = {
+    "item_class": "features",
+    "title": "Add the threshold node",
+    "summary": "A new threshold node is available.",
+    "content_paragraphs": ["Users can now threshold images."],
+    "content_bullets": [],
+}
+
+
+# ------------------------------------------------------------- unit bits
+
+
+def test_kebab_is_slug_pattern_safe():
+    assert kebab("Add ROI table export (CSV)!") == "add-roi-table-export-csv"
+    assert kebab("  Mehrere   Worte  ") == "mehrere-worte"
+    assert kebab("!!!") == "item"
+
+
+def test_wrap_tiptap_round_trips_and_shapes():
+    doc = wrap_tiptap(["First paragraph."], ["bullet one", "bullet two"])
+    assert json.loads(json.dumps(doc)) == doc
+    assert doc["type"] == "doc"
+    assert doc["content"][0]["type"] == "paragraph"
+    assert doc["content"][0]["content"][0]["text"] == "First paragraph."
+    bullet_list = doc["content"][1]
+    assert bullet_list["type"] == "bulletList"
+    assert [i["content"][0]["content"][0]["text"]
+            for i in bullet_list["content"]] == ["bullet one", "bullet two"]
+
+
+def test_slug_for_pending_and_versioned():
+    assert slug_for(None, "pending-101", "Add the threshold node") == (
+        "pending-101-add-the-threshold-node")
+    assert slug_for("5.3.0", "pending-101", "Add the threshold node") == (
+        "5.3.0-add-the-threshold-node")
+
+
+# --------------------------------------------------------------- fixtures
+
+
+def build_issue_history(repo):
+    """baseline; two units for issue 101; one MR-only unit. Returns SHAs."""
+    baseline = commit_file(repo, "base.txt", "base", "baseline")
+    first = commit_file(repo, "a1.txt", "a1", "work one\n\nIssue: #101")
+    second = commit_file(repo, "a2.txt", "a2", "work two\n\nIssue: #101")
+    run_git(repo, "checkout", "-q", "-b", "side")
+    side = commit_file(repo, "s1.txt", "s1", "side work")
+    run_git(repo, "checkout", "-q", "master")
+    run_git(repo, "merge", "--no-ff", "-q", "-m", "Merge branch 'side'", "side")
+    merge = run_git(repo, "rev-parse", "HEAD")
+    return baseline, [first, second, merge]
+
+
+# ------------------------------------------------------------ import_range
+
+
+def make_attributed_engine(repo, shas):
+    provider = FakeMrProvider({shas[2]: [
+        {"iid": 55, "target_branch": "master", "state": "merged",
+         "description": "see #102"}],
+    })
+    return provider
+
+
+def test_import_range_creates_items_with_provenance(repo_factory):
+    repo = repo_factory()
+    baseline, shas = build_issue_history(repo)
+    cms = FakeCms()
+    llm = FakeLlm(items=[VALID_DRAFT])
+
+    result = import_range(
+        repo, cms, llm, version="1.72.0", baseline=baseline,
+        head=shas[-1], mr_provider=make_attributed_engine(repo, shas),
+        apply=True,
+    )
+
+    # three groups: issue 101 (two units), MR 55 (issue 102 via description),
+    # and none left over - the merge carries the issue from its description
+    assert sorted(llm.group_calls) == ["pending-101", "pending-mr55"]
+    assert len(cms.created) == 2
+    by_slug = {item["slug"]: item for item in cms.created}
+    issue_item = by_slug["1.72.0-add-the-threshold-node"]
+    assert issue_item["version"] == "1.72.0"
+    assert issue_item["class"] == "features"
+    assert issue_item["source-shas"] == f"{shas[0]} {shas[1]}"
+    assert issue_item["work-item-url"] == f"{WORK_ITEM_BASE}/101"
+    assert issue_item["commit-url"] == f"{COMMIT_BASE}/{shas[0]}"
+    assert issue_item["content"]["type"] == "doc"
+    assert "order" in issue_item
+
+
+def test_import_range_rerun_updates_not_duplicates(repo_factory):
+    repo = repo_factory()
+    baseline, shas = build_issue_history(repo)
+    cms = FakeCms()
+    llm = FakeLlm(items=[VALID_DRAFT])
+    kwargs = dict(
+        version="1.72.0", baseline=baseline, head=shas[-1],
+        mr_provider=make_attributed_engine(repo, shas),
+    )
+    import_range(repo, cms, llm, apply=True, **kwargs)
+    assert len(cms.created) == 2
+    import_range(repo, cms, llm, apply=True, **kwargs)
+    assert len(cms.created) == 2, "re-run must never duplicate"
+    assert len(cms.updated) == 2
+
+
+def test_import_range_pending_omits_version_field(repo_factory):
+    repo = repo_factory()
+    baseline, shas = build_issue_history(repo)
+    cms = FakeCms()
+    llm = FakeLlm(items=[VALID_DRAFT])
+    import_range(
+        repo, cms, llm, version=None, baseline=baseline, head=shas[-1],
+        mr_provider=make_attributed_engine(repo, shas), apply=True,
+    )
+    for item in cms.created:
+        assert "version" not in item, "pending items must omit version, never ''"
+        assert item["slug"].startswith("pending-")
+
+
+def test_import_range_llm_failure_skips_group_continues(repo_factory):
+    repo = repo_factory()
+    baseline, shas = build_issue_history(repo)
+    cms = FakeCms()
+    llm = FakeLlm(items=[VALID_DRAFT], garbage_keys={"pending-101"})
+    result = import_range(
+        repo, cms, llm, version="1.72.0", baseline=baseline, head=shas[-1],
+        mr_provider=make_attributed_engine(repo, shas), apply=True,
+    )
+    assert [item["slug"] for item in cms.created] == [
+        "1.72.0-add-the-threshold-node"]
+    assert result["skipped"] and "pending-101" in result["skipped"][0][0]
+
+
+def test_import_range_refuses_non_ancestor_baseline(repo_factory):
+    repo = repo_factory()
+    baseline, shas = build_issue_history(repo)
+    # a genuinely unrelated commit: its own orphan branch
+    run_git(repo, "checkout", "-q", "--orphan", "unrelated")
+    run_git(repo, "rm", "-rq", "--force", ".")
+    unrelated = commit_file(repo, "u.txt", "u", "unrelated root")
+    run_git(repo, "checkout", "-q", "master")
+    cms = FakeCms()
+    with pytest.raises(ReleaseError):
+        import_range(
+            repo, cms, FakeLlm(), version="1.72.0",
+            baseline=unrelated, head=shas[-1],
+            mr_provider=make_attributed_engine(repo, shas), apply=True,
+        )
+
+
+def test_slug_collision_within_run_disambiguates(repo_factory):
+    repo = repo_factory()
+    baseline, shas = build_issue_history(repo)
+    cms = FakeCms()
+    # both groups draft the same title -> same kebab; slugs must not collide
+    llm = FakeLlm(items=[VALID_DRAFT])
+    result = import_range(
+        repo, cms, llm, version="1.72.0", baseline=baseline, head=shas[-1],
+        mr_provider=make_attributed_engine(repo, shas), apply=True,
+    )
+    slugs = [item["slug"] for item in cms.created]
+    assert len(slugs) == len(set(slugs)), "duplicate slugs within a run"
+
+
+# ------------------------------------------------------------- curated
+
+
+def test_import_range_curated_preserves_image_nodes(repo_factory):
+    repo = repo_factory()
+    baseline, shas = build_issue_history(repo)
+    image_node = {
+        "type": "image", "attrs": {
+            "src": "https://asb.hki-jena.de/cms/api/assets/jipipe-website/x/screenshot.png",
+            "alt": "", "title": None,
+        },
+    }
+    blob_doc = {"type": "doc", "content": [
+        {"type": "paragraph", "content": [
+            {"type": "text", "text": "JIPipe 1.72.0 is out!"}]},
+        image_node,
+        {"type": "heading", "attrs": {"level": 3}, "content": [
+            {"type": "text", "text": "New nodes"}]},
+    ]}
+    cms = FakeCms(releases=[
+        {"id": "r1", "data": {"version": "1.72.0", "content": blob_doc}},
+    ])
+    llm = FakeLlm(items=[VALID_DRAFT])
+    import_range(
+        repo, cms, llm, version="1.72.0", baseline=baseline, head=shas[-1],
+        mr_provider=make_attributed_engine(repo, shas), curated="highlights",
+        apply=True,
+    )
+    curated = [item for item in cms.created if item["slug"] == "1.72.0-highlights"]
+    assert len(curated) == 1
+    content = curated[0]["content"]
+    images = [node for node in content["content"] if node["type"] == "image"]
+    assert len(images) == 1 and images[0] == image_node, "verbatim copy"
+    assert curated[0]["class"] == "highlights"
+    assert curated[0]["version"] == "1.72.0"
+
+
+# --------------------------------------------------------------- publish
+
+
+def test_publish_version_guard_only_touches_own_drafts():
+    cms = FakeCms()
+    for slug in ("1.72.0-one", "1.72.0-two", "unrelated-slug", "1.73.0-x"):
+        cms._store(slug)
+    cms.items["1.72.0-two"]["status"] = "Published"
+    result = publish_version(cms, version="1.72.0", apply=True)
+    assert cms.published == [cms.items["1.72.0-one"]["id"]]
+    assert result["published"] == 1
+
+
+def test_publish_pending_uses_pending_prefix():
+    cms = FakeCms()
+    for slug in ("pending-101-x", "5.3.0-y"):
+        cms._store(slug)
+    publish_version(cms, version=None, apply=True)
+    assert len(cms.published) == 1
+
+
+# ------------------------------------------------------------ plan_source
+
+
+def test_plan_source_maps_tags_and_flags_missing(repo_factory):
+    repo = repo_factory()
+    baseline, shas = build_issue_history(repo)
+    run_git(repo, "tag", "pom-jipipe-1.72.0", baseline)
+    run_git(repo, "tag", "pom-jipipe-1.73.0", shas[-1])
+    cms = FakeCms(releases=[
+        {"id": "r2", "data": {"version": "1.73.0"}},
+        {"id": "r1", "data": {"version": "1.72.0"}},
+        {"id": "r9", "data": {"version": "9.9.9"}},
+    ])
+    rows = plan_source(repo, cms, head=shas[-1])
+    by_version = {row["version"]: row for row in rows if row["version"]}
+    assert by_version["1.72.0"]["tag"] == "pom-jipipe-1.72.0"
+    assert by_version["1.72.0"]["baseline"] is None
+    assert by_version["1.72.0"]["baseline_ok"] is None  # nothing before it
+    assert by_version["1.73.0"]["baseline"] == "pom-jipipe-1.72.0"
+    assert by_version["1.73.0"]["baseline_ok"] is True
+    assert by_version["1.73.0"]["unit_count"] == 3
+    assert by_version["9.9.9"]["tag_found"] is False
+    recovery = [row for row in rows if row["version"] is None]
+    assert recovery and recovery[0]["baseline"] == "pom-jipipe-1.73.0"
