@@ -47,7 +47,12 @@ class FakeCms:
 
     def find_by_slug(self, schema, slug):
         item = self.items.get(slug)
-        return {"id": item["id"], "status": item["status"]} if item else None
+        if not item:
+            return None
+        # full item shape, like the real client (the upsert reads the
+        # stored featured-image from data)
+        return {"id": item["id"], "status": item["status"],
+                "data": dict(item["data"])}
 
     def create_draft(self, schema, data):
         slug = data["slug"]
@@ -731,3 +736,31 @@ def test_pending_curated_imports_from_snapshot_singleton(repo_factory):
     assert len(images) == 1, "snapshot blob screenshots survive"
     assert item["featured-image"] == ["aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"]
     assert item["summary"].startswith("The next JIPipe release")
+
+
+def test_reimport_preserves_featured_image_on_update():
+    """Regression (curated sweep): --apply updates replaced item data
+    wholesale, wiping the generic covers attach-covers had set. The
+    update path must preserve an existing featured-image unless the new
+    payload carries an explicit one (a curated screenshot cover wins)."""
+    from release.changelog import _upsert
+
+    cms = FakeCms()
+    first = {
+        "title": "Add the threshold node", "slug": "5-3-0-threshold",
+        "class": "features", "content": wrap_tiptap(["Users can threshold."]),
+        "order": 0, "version": "5.3.0",
+    }
+    _upsert(cms, first)
+    # attach-covers effect: the cover lands on the stored item afterwards
+    cms.items["5-3-0-threshold"]["data"]["featured-image"] = ["cover-id"]
+
+    _, action = _upsert(cms, dict(first, summary="re-drafted"))
+    assert action == "updated"
+    assert cms.items["5-3-0-threshold"]["data"]["featured-image"] == \
+        ["cover-id"], "cover must survive the re-import"
+
+    # an explicit new featured-image wins (curated screenshot covers)
+    _upsert(cms, dict(first, **{"featured-image": ["screenshot-id"]}))
+    assert cms.items["5-3-0-threshold"]["data"]["featured-image"] == \
+        ["screenshot-id"]

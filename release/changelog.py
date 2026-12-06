@@ -279,6 +279,14 @@ def _upsert(cms, data, *, alias_prefix=None):
     if existing is None:
         item = cms.create_draft("changelog-item", data)
         return item, "created"
+    # covers are tool-attached state (attach-covers or the curated
+    # screenshot cover): a re-import payload does not carry one, and the
+    # wholesale data update would wipe it (curated-sweep regression).
+    # An explicit featured-image in the new payload wins.
+    if "featured-image" not in data:
+        existing_image = (existing.get("data") or {}).get("featured-image")
+        if existing_image:
+            data = dict(data, **{"featured-image": existing_image})
     create_or_update(cms, "changelog-item", data, existing=existing)
     return existing, "updated"
 
