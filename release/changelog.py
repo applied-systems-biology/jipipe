@@ -511,7 +511,8 @@ def import_blob(cms, llm, *, version, apply=False):
                   file=sys.stderr)
             continue
         if not apply:
-            print(f"[dry-run] would upsert changelog-item slug={data['slug']}")
+            print(f"[dry-run] would upsert changelog-item slug={data['slug']}"
+                  f" class={data['class']} title={data['title']!r}")
             continue
         _, action = _upsert(cms, data)
         created += action == "created"
