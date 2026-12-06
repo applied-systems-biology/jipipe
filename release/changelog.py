@@ -412,11 +412,23 @@ def _import_curated(*, cms, version, used_slugs, order_counter, apply):
         return 0, 0
     slug = f"{kebab(version)}-highlights"
     summary = _truncate_words(_node_text({"content": intro}), 280)
+    # the intro's own screenshots also appear in the whole-blob scan:
+    # deduplicate by src, keeping the first (intro) position
+    content_nodes = []
+    seen_srcs = set()
+    for node in intro + images:
+        src = ((node.get("attrs") or {}).get("src")
+               if node.get("type") == "image" else None)
+        if src:
+            if src in seen_srcs:
+                continue
+            seen_srcs.add(src)
+        content_nodes.append(node)
     data = {
         "title": f"Highlights of JIPipe {version}",
         "slug": slug,
         "class": "highlights",
-        "content": {"type": "doc", "content": intro + images},
+        "content": {"type": "doc", "content": content_nodes},
         "order": order_counter[0],
         "version": version,
     }
