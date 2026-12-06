@@ -11,6 +11,7 @@ failures fail closed with the response excerpt.
 
 import json
 import os
+import sys
 import time
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -150,7 +151,8 @@ class SquidexCmsClient:
             )
         return payload
 
-    def _query(self, schema, odata_filter=None, order_by=None, top=None):
+    def _query(self, schema, odata_filter=None, order_by=None, top=None,
+               skip=None):
         query = {}
         if order_by:
             query["$orderby"] = order_by
@@ -158,13 +160,15 @@ class SquidexCmsClient:
             query["$filter"] = odata_filter
         if top:
             query["$top"] = str(top)
+        if skip:
+            query["$skip"] = str(skip)
         return query
 
     def _list(self, schema, odata_filter=None, order_by=None, top=None,
-              unpublished=False):
+              skip=None, unpublished=False):
         payload = self._request(
             "GET", f"/api/content/{self.app}/{schema}",
-            query=self._query(schema, odata_filter, order_by, top),
+            query=self._query(schema, odata_filter, order_by, top, skip),
             headers=self.FLATTEN_HEADERS,
             unpublished=unpublished,
         )
@@ -222,15 +226,22 @@ class SquidexCmsClient:
         items = self._list("snapshot", top=1)
         return items[0] if items else None
 
-    def list_by_slug_prefix(self, schema, prefix):
+    def list_by_slug_prefix(self, schema, prefix, page_size=200):
         """All items (any status, drafts included) whose slug starts with
-        the prefix - the engine's view of its own output."""
-        return self._list(
-            schema,
-            odata_filter=f"startswith(data/slug/iv, {odata_string(prefix)})",
-            top=200,
-            unpublished=True,
-        )
+        the prefix - the engine's view of its own output. Paginated: a
+        silent 200-item cap would hide exactly the large recovery runs."""
+        items = []
+        skip = 0
+        while True:
+            batch = self._list(
+                schema,
+                odata_filter=f"startswith(data/slug/iv, {odata_string(prefix)})",
+                top=page_size, skip=skip or None, unpublished=True,
+            )
+            items.extend(batch)
+            if len(batch) < page_size:
+                return items
+            skip += page_size
 
     def upload_asset(self, file_path, file_name):
         """Upload an asset (multipart); returns the asset id."""
@@ -251,9 +262,10 @@ class SquidexCmsClient:
             "Authorization": "Bearer " + self._bearer(),
             "Content-Type": f"multipart/form-data; boundary={boundary}",
         }
-        # urllib needs the raw body; build the request directly here
-        from urllib.request import Request as _Request
-        request = _Request(
+        # the transport signature has no raw-body channel, so the multipart
+        # POST is the one direct-urllib call (still consolidated here, with
+        # the same fail-closed error contract as every other call)
+        request = Request(
             f"{self.base_url}/api/assets/{self.app}",
             data=body, method="POST", headers=request_headers,
         )
@@ -282,15 +294,25 @@ class SquidexCmsClient:
         return payload["id"]
 
 
-def create_or_update(client, schema, data, slug_field="slug"):
+def create_or_update(client, schema, data, slug_field="slug", existing=None):
     """Upsert-by-slug: the slug is the idempotency key (unique index).
 
+    existing (optional) is a pre-resolved lookup result, letting callers
+    implement stable-key aliases. Warns loudly when the upsert targets a
+    PUBLISHED item: that rewrite stays invisible until republished.
     Returns (item, action) with action "created" or "updated".
     """
     slug = data[slug_field]
-    existing = client.find_by_slug(schema, slug)
+    if existing is None:
+        existing = client.find_by_slug(schema, slug)
     if existing is None:
         item = client.create_draft(schema, data)
         return item, "created"
+    if existing.get("status") == "Published":
+        print(
+            f"[warn] upsert rewrites the PUBLISHED item with slug "
+            f"{slug!r}; the change stays invisible until it is republished",
+            file=sys.stderr,
+        )
     client.update(schema, existing["id"], data)
     return existing, "updated"

@@ -144,7 +144,7 @@ def test_slug_for_pending_and_versioned():
     assert slug_for(None, "pending-101", "Add the threshold node") == (
         "pending-101-add-the-threshold-node")
     assert slug_for("5.3.0", "pending-101", "Add the threshold node") == (
-        "5.3.0-add-the-threshold-node")
+        "5-3-0-add-the-threshold-node")
 
 
 # --------------------------------------------------------------- fixtures
@@ -191,7 +191,7 @@ def test_import_range_creates_items_with_provenance(repo_factory):
     assert sorted(llm.group_calls) == ["pending-101", "pending-mr55"]
     assert len(cms.created) == 2
     by_slug = {item["slug"]: item for item in cms.created}
-    issue_item = by_slug["1.72.0-add-the-threshold-node"]
+    issue_item = by_slug["1-72-0-add-the-threshold-node"]
     assert issue_item["version"] == "1.72.0"
     assert issue_item["class"] == "features"
     assert issue_item["source-shas"] == f"{shas[0]} {shas[1]}"
@@ -241,7 +241,7 @@ def test_import_range_llm_failure_skips_group_continues(repo_factory):
         mr_provider=make_attributed_engine(repo, shas), apply=True,
     )
     assert [item["slug"] for item in cms.created] == [
-        "1.72.0-add-the-threshold-node"]
+        "1-72-0-add-the-threshold-node"]
     assert result["skipped"] and "pending-101" in result["skipped"][0][0]
 
 
@@ -304,7 +304,7 @@ def test_import_range_curated_preserves_image_nodes(repo_factory):
         mr_provider=make_attributed_engine(repo, shas), curated="highlights",
         apply=True,
     )
-    curated = [item for item in cms.created if item["slug"] == "1.72.0-highlights"]
+    curated = [item for item in cms.created if item["slug"] == "1-72-0-highlights"]
     assert len(curated) == 1
     content = curated[0]["content"]
     images = [node for node in content["content"] if node["type"] == "image"]
@@ -318,17 +318,17 @@ def test_import_range_curated_preserves_image_nodes(repo_factory):
 
 def test_publish_version_guard_only_touches_own_drafts():
     cms = FakeCms()
-    for slug in ("1.72.0-one", "1.72.0-two", "unrelated-slug", "1.73.0-x"):
+    for slug in ("1-72-0-one", "1-72-0-two", "unrelated-slug", "1-73-0-x"):
         cms._store(slug)
-    cms.items["1.72.0-two"]["status"] = "Published"
+    cms.items["1-72-0-two"]["status"] = "Published"
     result = publish_version(cms, version="1.72.0", apply=True)
-    assert cms.published == [cms.items["1.72.0-one"]["id"]]
+    assert cms.published == [cms.items["1-72-0-one"]["id"]]
     assert result["published"] == 1
 
 
 def test_publish_pending_uses_pending_prefix():
     cms = FakeCms()
-    for slug in ("pending-101-x", "5.3.0-y"):
+    for slug in ("pending-101-x", "5-3-0-y"):
         cms._store(slug)
     publish_version(cms, version=None, apply=True)
     assert len(cms.published) == 1
@@ -372,3 +372,137 @@ def test_plan_source_maps_tags_and_flags_missing(repo_factory):
     assert recovery and recovery[0]["baseline"] == "pom-jipipe-1.73.0"
     assert recovery[0]["range_base"] == w4
     assert recovery[0]["unit_count"] == 0
+
+
+# ----------------------------------------------- review-finding contracts
+
+
+class RecordingLlm(FakeLlm):
+    """Captures the unit payloads the engine hands to the LLM."""
+
+    def __init__(self, items=None):
+        super().__init__(items=items)
+        self.groups = []
+
+    def draft_group(self, *, version, group):
+        self.groups.append(group)
+        return super().draft_group(version=version, group=group)
+
+
+def test_engine_hands_dict_units_with_commit_body_to_llm(repo_factory):
+    repo = repo_factory()
+    baseline = commit_file(repo, "b.txt", "b", "baseline")
+    head = commit_file(repo, "a.txt", "a",
+                       "Add threshold\n\nLonger rationale line.\nIssue: #101")
+    cms = FakeCms()
+    llm = RecordingLlm(items=[VALID_DRAFT])
+    import_range(repo, cms, llm, version=None, baseline=baseline, head=head,
+                 mr_provider=lambda sha: [], apply=True)
+    units = llm.groups[0]["units"]
+    assert isinstance(units[0], dict), "LLM client needs plain dicts"
+    assert units[0]["sha"] == head
+    assert units[0]["subject"] == "Add threshold"
+    assert "Longer rationale line." in units[0]["body"]
+    assert units[0]["kind"]
+
+
+def test_import_blob_creates_items_without_provenance(repo_factory):
+    from release.changelog import import_blob
+
+    blob = {"type": "doc", "content": [
+        {"type": "heading", "attrs": {"level": 3},
+         "content": [{"type": "text", "text": "New nodes"}]}]}
+    cms = FakeCms(releases=[{"id": "r1", "data": {
+        "version": "1.72.0", "content": blob}}])
+    llm = FakeLlm(items=[VALID_DRAFT])
+    result = import_blob(cms, llm, version="1.72.0", apply=True)
+    assert result["created"] == 1
+    item = cms.created[0]
+    assert item["slug"] == "1-72-0-add-the-threshold-node"
+    assert "commit-url" not in item and "source-shas" not in item
+    import_blob(cms, llm, version="1.72.0", apply=True)
+    assert len(cms.created) == 1, "blob import must be idempotent"
+
+
+def test_invalid_payload_is_skipped_not_sent():
+    from release.changelog import _upsert_group_items
+
+    cms = FakeCms()
+    unit = {"sha": "a" * 40, "kind": "direct", "subject": "s", "body": ""}
+    group = {"key": "pending-1", "issue_iids": [], "mr_iids": [],
+             "units": [unit]}
+    good = dict(VALID_DRAFT, title="Valid title here")
+    bad = dict(VALID_DRAFT, item_class="not-a-class")
+    created, updated, skipped = _upsert_group_items(
+        cms=cms, items=[bad, good], version="5.3.0", group=group,
+        used_slugs=set(), order_counter=[0], apply=True,
+    )
+    assert skipped == 1 and created == 1
+    assert [item["slug"] for item in cms.created] == ["5-3-0-valid-title-here"]
+
+
+def test_validator_rejects_dotted_slugs():
+    from release.changelog import _validate_payload
+
+    problems = _validate_payload({"title": "t", "slug": "5.3.0-x",
+                                  "class": "features"})
+    assert problems and "slug" in problems[0]
+
+
+def test_pending_alias_updates_existing_item_when_title_drifts():
+    from release.changelog import _upsert
+
+    cms = FakeCms()
+    cms._store("pending-101-old-title")  # from an earlier run
+    unit = {"sha": "a" * 40, "kind": "direct", "subject": "s", "body": ""}
+    data = {"title": "New title", "slug": "pending-101-new-title",
+            "class": "features", "source-shas": unit["sha"]}
+    item, action = _upsert(cms, data, alias_prefix="pending-101-")
+    assert action == "updated"
+    assert item["id"] == cms.items["pending-101-old-title"]["id"]
+    assert "pending-101-new-title" not in cms.items
+    assert cms.items["pending-101-old-title"]["data"]["title"] == "New title"
+
+
+def test_cli_versioned_import_defaults_head_to_the_release_tag(repo_factory, monkeypatch, capsys):
+    """Review finding I4: `import-range --version X` without --head must
+    never walk merge-base..HEAD; it anchors at the release tag."""
+    from release import changelog as module
+
+    repo = repo_factory()
+    baseline = commit_file(repo, "b.txt", "b", "baseline")
+    tagged = commit_file(repo, "t.txt", "t", "release work\n\nIssue: #7")
+    run_git(repo, "tag", "pom-jipipe-1.72.0", tagged)
+    later = commit_file(repo, "l.txt", "l", "much later work")
+
+    seen = {}
+
+    class CapturingLlm(FakeLlm):
+        def draft_group(self, *, version, group):
+            seen.setdefault("groups", []).append(group)
+            return []
+
+    monkeypatch.setenv("SQUIDEX_CLIENT_ID", "x")
+    monkeypatch.setenv("SQUIDEX_CLIENT_SECRET", "y")
+    import release.changelog_cms as cms_module
+    monkeypatch.setattr(cms_module, "SquidexCmsClient", lambda: FakeCms())
+    monkeypatch.setattr(module, "_llm_client", lambda: CapturingLlm())
+    monkeypatch.setattr(module, "_mr_provider", lambda: (lambda sha: []))
+
+    exit_code = module.main([
+        "import-range", "--repo", str(repo), "--version", "1.72.0",
+        "--baseline", baseline, "--curated", "none",
+    ])
+    assert exit_code == 0
+    unit_shas = {unit["sha"] for group in seen["groups"]
+                 for unit in group["units"]}
+    assert tagged in unit_shas, "the tagged release commit is in range"
+    assert later not in unit_shas, "later master work must not be drafted"
+
+    # missing tag: refuses instead of walking the wrong range
+    exit_code = module.main([
+        "import-range", "--repo", str(repo), "--version", "9.9.9",
+        "--baseline", baseline,
+    ])
+    assert exit_code == 2
+    assert "not found" in capsys.readouterr().err

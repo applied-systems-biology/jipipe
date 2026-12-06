@@ -12,6 +12,7 @@ model change naturally invalidates old decisions.
 import hashlib
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -149,11 +150,19 @@ class ChangelogLlmClient:
         try:
             record = json.loads(path.read_text())
         except ValueError as error:
-            raise LlmError(f"malformed decision record {path.name}: {error}") from error
+            # a torn record is a cache miss, not a run blocker: re-draft
+            # and overwrite it atomically
+            print(f"[warn] ignoring malformed decision record {path.name}: "
+                  f"{error}", file=sys.stderr)
+            return None
         if record.get("schema_version") != 1:
-            raise LlmError(f"decision record {path.name}: unsupported schema")
+            print(f"[warn] ignoring decision record {path.name}: unsupported "
+                  "schema", file=sys.stderr)
+            return None
         if record.get("input_digest") != digest:
-            raise LlmError(f"decision record {path.name}: digest mismatch")
+            print(f"[warn] ignoring decision record {path.name}: digest "
+                  "mismatch", file=sys.stderr)
+            return None
         return record["decision"]
 
     def _store(self, digest, decision, url):
@@ -168,7 +177,11 @@ class ChangelogLlmClient:
             "recorded_at": _now(),
         }
         path = self._decision_store / f"{digest}.json"
-        path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+        # atomic write: an interrupted background run must never leave a
+        # torn record behind (which _cached would then refuse forever)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+        os.replace(tmp, path)
 
     def _chat(self, user_content):
         url = self.base_url + "/chat/completions"
@@ -183,11 +196,17 @@ class ChangelogLlmClient:
         attempts = 0
         while True:
             attempts += 1
-            status, _, payload = self._transport(
-                "POST", url,
-                {"Authorization": "Bearer " + self.api_key}, None, 180,
-                json_body=body,
-            )
+            try:
+                status, _, payload = self._transport(
+                    "POST", url,
+                    {"Authorization": "Bearer " + self.api_key}, None, 180,
+                    json_body=body,
+                )
+            except ConnectionError as error:
+                # transient transport failure: one retry, then fail closed
+                if attempts < 2:
+                    continue
+                raise LlmError(f"chat completion transport failure: {error}") from error
             if status in TRANSIENT_STATUSES and attempts < 2:
                 continue
             if status != 200:

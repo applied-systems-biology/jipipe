@@ -22,20 +22,26 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from release.attribution import AttributionResolver
 from release.changelog_cms import create_or_update
-from release.changelog_llm import LlmError
+from release.changelog_llm import ALLOWED_CLASSES, LlmError
 from release.units import ReleaseError
 
 GITLAB_URL = "https://asb-git.hki-jena.de/RGerst/jipipe"
 WORK_ITEM_URL = GITLAB_URL + "/-/work_items"
 COMMIT_URL = GITLAB_URL + "/-/commit"
 TAG_PREFIX = "pom-jipipe-"
+SLUG_PATTERN = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
-def _git(repo, *args):
+def _git_message(repo, sha):
+    return _run_git_output(repo, "show", "-s", "--format=%B", sha)
+
+
+def _run_git_output(repo, *args):
     result = subprocess.run(
         ["git", "-C", str(repo), *args], capture_output=True, text=True
     )
@@ -44,6 +50,20 @@ def _git(repo, *args):
             f"git {' '.join(args)} failed: {result.stderr.strip()}"
         )
     return result.stdout.strip()
+
+
+def _unit_payload(repo, unit):
+    """IntegrationUnit -> plain dict for the LLM client, with the commit
+    body (message minus subject) attached."""
+    message = _git_message(repo, unit.sha)
+    lines = message.splitlines()
+    body = "\n".join(lines[1:]).strip() if len(lines) > 1 else ""
+    return {
+        "sha": unit.sha,
+        "kind": unit.kind,
+        "subject": unit.subject,
+        "body": body[:4000],
+    }
 
 
 def _is_ancestor(repo, baseline, head):
@@ -61,11 +81,18 @@ def kebab(text):
 
 
 def slug_for(version, group_key, title):
-    """Versioned slugs key on the version; pending slugs keep their
+    """Versioned slugs key on the kebab-cased version (the deployed slug
+    pattern forbids dots, so '5.3.0' becomes '5-3-0', per the spec's
+    6-0-0-roi-table-export example); pending slugs keep their
     pending-<group> prefix forever (spec: slugs are immutable)."""
     if version is None:
         return f"{group_key}-{kebab(title)}"
-    return f"{version}-{kebab(title)}"
+    return f"{kebab(version)}-{kebab(title)}"
+
+
+def _version_prefix(version):
+    """The slug prefix that identifies this tool's items of one target."""
+    return "pending-" if version is None else f"{kebab(version)}-"
 
 
 def wrap_tiptap(paragraphs, bullets=None):
@@ -146,7 +173,9 @@ def group_units(units, attributions):
 
 def _item_data(*, item, version, group, used_slugs, order_counter,
                first_volvox_version=None):
-    """CMS payload for one drafted item; enforces the payload contract."""
+    """CMS payload for one drafted item; enforces the payload contract.
+    Provenance fields are conditional: blob-parsed items have no units and
+    no issues, so they carry no work-item/commit references."""
     base_slug = slug_for(version, group["key"], item["title"])
     slug = base_slug
     suffix = 2
@@ -162,7 +191,6 @@ def _item_data(*, item, version, group, used_slugs, order_counter,
         "summary": item["summary"],
         "content": wrap_tiptap(item["content_paragraphs"],
                                item.get("content_bullets")),
-        "source-shas": " ".join(unit.sha for unit in units),
         "order": order_counter[0],
     }
     order_counter[0] += 1
@@ -174,29 +202,72 @@ def _item_data(*, item, version, group, used_slugs, order_counter,
         data["first-volvox-version"] = first_volvox_version
     if group["issue_iids"]:
         data["work-item-url"] = f"{WORK_ITEM_URL}/{group['issue_iids'][0]}"
-    data["commit-url"] = f"{COMMIT_URL}/{units[0].sha}"
+    if units:
+        data["commit-url"] = f"{COMMIT_URL}/{units[0]['sha']}"
+        data["source-shas"] = " ".join(unit["sha"] for unit in units)
     return data
+
+
+def _validate_payload(data):
+    """Pre-POST payload validation (spec section 2): title non-empty, slug
+    matching the deployed schema pattern, class among the five values.
+    Returns a list of problems; empty means the payload may be sent."""
+    problems = []
+    if not isinstance(data.get("title"), str) or not data["title"].strip():
+        problems.append("title is empty")
+    if not SLUG_PATTERN.match(data.get("slug") or ""):
+        problems.append(f"slug {data.get('slug')!r} violates the schema "
+                        "pattern ^[a-z0-9]+(-[a-z0-9]+)*$")
+    if data.get("class") not in ALLOWED_CLASSES:
+        problems.append(f"class {data.get('class')!r} is not one of "
+                        f"{', '.join(ALLOWED_CLASSES)}")
+    return problems
+
+
+def _upsert(cms, data, *, alias_prefix=None):
+    """Upsert one item. When the exact slug is unknown and an alias prefix
+    matches exactly one existing item (the stable pending-<iid>- prefix),
+    update that item under its IMMUTABLE slug instead of minting a new
+    one. Returns (item, action)."""
+    existing = cms.find_by_slug("changelog-item", data["slug"])
+    if existing is None and alias_prefix:
+        matches = cms.list_by_slug_prefix("changelog-item", alias_prefix)
+        if len(matches) == 1:
+            existing = matches[0]
+            data = dict(data, slug=matches[0]["slug"])
+    if existing is None:
+        item = cms.create_draft("changelog-item", data)
+        return item, "created"
+    create_or_update(cms, "changelog-item", data, existing=existing)
+    return existing, "updated"
 
 
 def _upsert_group_items(*, cms, items, version, group, used_slugs,
                         order_counter, apply, first_volvox_version=None):
-    created = updated = 0
+    created = updated = skipped = 0
+    alias_prefix = group["key"] + "-" if version is None else None
     for item in items:
         data = _item_data(
             item=item, version=version, group=group, used_slugs=used_slugs,
             order_counter=order_counter,
             first_volvox_version=first_volvox_version,
         )
+        problems = _validate_payload(data)
+        if problems:
+            skipped += 1
+            print(f"[skip] slug={data.get('slug')}: {'; '.join(problems)}",
+                  file=sys.stderr)
+            continue
         if not apply:
             print(f"[dry-run] would upsert changelog-item slug={data['slug']}"
                   f" class={data['class']} title={data['title']!r}")
             continue
-        _, action = create_or_update(cms, "changelog-item", data)
+        _, action = _upsert(cms, data, alias_prefix=alias_prefix)
         if action == "created":
             created += 1
         else:
             updated += 1
-    return created, updated
+    return created, updated, skipped
 
 
 def import_range(repo, cms, llm, *, version, baseline, head,
@@ -213,44 +284,68 @@ def import_range(repo, cms, llm, *, version, baseline, head,
             "refusing to draft from a broken range"
         )
     resolver = AttributionResolver(repo, mr_provider=mr_provider)
-    attributions = resolver.resolve_all(baseline, head)
-    units = list(attributions.values()) and [
-        unit for unit in resolver.enumerator.enumerate(baseline, head)
-    ]
+    units = resolver.enumerator.enumerate(baseline, head)
+    attributions = {unit.sha: resolver.resolve_unit(unit) for unit in units}
     groups = group_units(units, attributions)
+    for group in groups:
+        group["units"] = [_unit_payload(repo, unit) for unit in group["units"]]
 
     used_slugs = set()
     order_counter = [0]
-    created = updated = 0
+    created = updated = skipped_items = 0
     skipped = []
     if version is not None and curated == "highlights":
-        curated_created = _import_curated(
+        curated_created, curated_updated = _import_curated(
             cms=cms, version=version, used_slugs=used_slugs,
             order_counter=order_counter, apply=apply,
         )
         created += curated_created
+        updated += curated_updated
 
     for group in groups:
         try:
             items = llm.draft_group(version=version, group=group)
         except LlmError as error:
             skipped.append((group["key"], str(error)))
+            _log_skip(version, group["key"], str(error))
             print(f"[skip] group {group['key']}: {error}", file=sys.stderr)
             continue
-        group_created, group_updated = _upsert_group_items(
+        group_created, group_updated, group_skipped = _upsert_group_items(
             cms=cms, items=items, version=version, group=group,
             used_slugs=used_slugs, order_counter=order_counter, apply=apply,
             first_volvox_version=first_volvox_version,
         )
         created += group_created
         updated += group_updated
+        skipped_items += group_skipped
+        _log_skip(version, group["key"], None)
     return {
         "version": version,
         "groups": len(groups),
         "created": created,
         "updated": updated,
         "skipped": skipped,
+        "skipped_items": skipped_items,
     }
+
+
+def _log_skip(version, group_key, reason):
+    """Append group outcomes to the sidecar the report picks up, so the
+    approval gate can see coverage and skips even across runs."""
+    try:
+        path = Path(os.environ.get(
+            "JIPIPE_CHANGELOG_SKIP_LOG", ".releases/import-skips.jsonl"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        record = {
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "version": version,
+            "group": group_key,
+            "reason": reason,
+        }
+        with open(path, "a") as handle:
+            handle.write(json.dumps(record) + "\n")
+    except OSError as error:
+        print(f"[warn] could not write skip log: {error}", file=sys.stderr)
 
 
 def _import_curated(*, cms, version, used_slugs, order_counter, apply):
@@ -261,26 +356,34 @@ def _import_curated(*, cms, version, used_slugs, order_counter, apply):
     nodes = _curated_nodes(blob_doc)
     if not nodes:
         print(f"[curated] no showcase section found for {version}; skipping")
-        return 0
-    slug = f"{version}-highlights"
+        return 0, 0
+    slug = f"{kebab(version)}-highlights"
+    summary = _truncate_words(_node_text({"content": nodes}), 280)
     data = {
         "title": f"Highlights of JIPipe {version}",
         "slug": slug,
         "class": "highlights",
-        "summary": _node_text({"content": nodes})[:280] or None,
         "content": {"type": "doc", "content": nodes},
         "order": order_counter[0],
         "version": version,
     }
+    if summary:
+        data["summary"] = summary
     order_counter[0] += 1
-    if data["summary"] is None:
-        del data["summary"]
     used_slugs.add(slug)
     if not apply:
         print(f"[dry-run] would upsert curated highlights slug={slug}")
-        return 0
-    _, action = create_or_update(cms, "changelog-item", data)
-    return 1 if action == "created" else 0
+        return 0, 0
+    _, action = _upsert(cms, data)
+    return (1, 0) if action == "created" else (0, 1)
+
+
+def _truncate_words(text, limit):
+    """Truncate at a word boundary, ellipsis included in the limit."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 3].rsplit(" ", 1)[0].rstrip(",;:. ")
+    return cut + "..."
 
 
 def import_blob(cms, llm, *, version, apply=False):
@@ -297,7 +400,7 @@ def import_blob(cms, llm, *, version, apply=False):
                 "skipped": [(f"blob-{version}", str(error))]}
     used_slugs = set()
     order_counter = [0]
-    created = updated = 0
+    created = updated = skipped_items = 0
     for item in items:
         group = {"key": f"blob-{version}", "issue_iids": [], "mr_iids": [],
                  "units": []}
@@ -305,26 +408,29 @@ def import_blob(cms, llm, *, version, apply=False):
             item=item, version=version, group=group, used_slugs=used_slugs,
             order_counter=order_counter,
         )
-        data.pop("work-item-url", None)
-        data.pop("commit-url", None)
-        data.pop("source-shas", None)
+        problems = _validate_payload(data)
+        if problems:
+            skipped_items += 1
+            print(f"[skip] slug={data.get('slug')}: {'; '.join(problems)}",
+                  file=sys.stderr)
+            continue
         if not apply:
             print(f"[dry-run] would upsert changelog-item slug={data['slug']}")
             continue
-        _, action = create_or_update(cms, "changelog-item", data)
+        _, action = _upsert(cms, data)
         created += action == "created"
         updated += action == "updated"
     return {"version": version, "created": created, "updated": updated,
-            "skipped": []}
+            "skipped": [], "skipped_items": skipped_items}
 
 
 def publish_version(cms, *, version, apply=False):
     """Publish this tool's own Draft items: versioned slugs for a release,
     pending- prefixed items for version=None. Foreign slugs are refused
     by construction; already-published items are left alone."""
-    prefix = "pending-" if version is None else f"{version}-"
     targets = [
-        item for item in cms.list_by_slug_prefix("changelog-item", prefix)
+        item for item in cms.list_by_slug_prefix(
+            "changelog-item", _version_prefix(version))
         if item.get("status") == "Draft"
     ]
     if not apply:
@@ -467,8 +573,12 @@ def main(argv=None):
 
     p_range = sub.add_parser("import-range", help="git-derived items")
     add_common(p_range)
-    p_range.add_argument("--baseline", required=True)
-    p_range.add_argument("--head", default="HEAD")
+    p_range.add_argument("--baseline", required=True,
+                         help="range base (use the range_base from "
+                              "plan-source: the tags hang off-mainline)")
+    p_range.add_argument("--head", default=None,
+                         help="range head; defaults to the release tag for "
+                              "versioned imports, HEAD for --pending")
     p_range.add_argument("--first-volvox-version", default=None)
     p_range.add_argument("--curated", choices=["none", "highlights"],
                          default="highlights")
@@ -499,9 +609,25 @@ def main(argv=None):
         version = None if args.pending else args.version
         if version is None and not args.pending:
             parser.error("either --version or --pending is required")
+        head = args.head
+        if version is not None and head is None:
+            # never draft merge-base..HEAD for a versioned import: anchor
+            # at the release tag (review finding I4)
+            head = TAG_PREFIX + version
+            if not _ref_exists(args.repo, head):
+                print(f"[error] tag {head} not found in {args.repo}; "
+                      "pass --head explicitly", file=sys.stderr)
+                return 2
+        if version is None and head is None:
+            head = "HEAD"
+        if version is None and args.first_volvox_version is None:
+            snapshot = cms.get_snapshot_item()
+            snapshot_version = (snapshot or {}).get("data", {}).get("version")
+            if snapshot_version:
+                args.first_volvox_version = snapshot_version
         result = import_range(
             args.repo, cms, _llm_client(), version=version,
-            baseline=args.baseline, head=args.head,
+            baseline=args.baseline, head=head,
             mr_provider=_mr_provider(),
             curated=None if args.curated == "none" else args.curated,
             first_volvox_version=args.first_volvox_version,
@@ -534,7 +660,9 @@ def main(argv=None):
 
 def _llm_client():
     from release.changelog_llm import ChangelogLlmClient
-    return ChangelogLlmClient()
+    store = os.environ.get(
+        "JIPIPE_CHANGELOG_DECISIONS", ".releases/changelog-decisions")
+    return ChangelogLlmClient(decision_store=store)
 
 
 def _mr_provider():
@@ -551,48 +679,49 @@ def _mr_provider():
 def attach_covers(cms, *, version=None, apply=False, cover_dir=None,
                   state_path=None):
     """Upload the five generic class covers once (ids cached in the state
-    file) and set featured-image on the target items lacking one."""
+    file, written incrementally so a crash never duplicates assets) and
+    set featured-image on the target items lacking one. version=None
+    targets the pending (volvox) items."""
     covers_dir = Path(cover_dir or Path(__file__).parent / "changelog-covers")
     state_path = Path(state_path or ".releases/changelog-covers.json")
     classes = ["highlights", "features", "improvements", "minors", "bugfixes"]
     asset_ids = {}
     if state_path.is_file():
         asset_ids = json.loads(state_path.read_text())
-    changed = False
     for item_class in classes:
-        if item_class not in asset_ids:
-            if not apply:
-                print(f"[dry-run] would upload cover for {item_class}")
-                continue
-            path = covers_dir / f"{item_class}.svg"
-            asset_ids[item_class] = cms.upload_asset(path, f"{item_class}.svg")
-            changed = True
-    if changed and apply:
+        if item_class in asset_ids:
+            continue
+        if not apply:
+            print(f"[dry-run] would upload cover for {item_class}")
+            continue
+        path = covers_dir / f"{item_class}.svg"
+        asset_ids[item_class] = cms.upload_asset(path, f"{item_class}.svg")
         state_path.parent.mkdir(parents=True, exist_ok=True)
         state_path.write_text(json.dumps(asset_ids, indent=1, sort_keys=True))
-    if version is None:
-        return {"asset_ids": asset_ids}
-    prefix = "pending-" if version is None else f"{version}-"
+    prefix = _version_prefix(version)
     updated = 0
     for item in cms.list_by_slug_prefix("changelog-item", prefix):
         data = item.get("data") or {}
         if data.get("featured-image"):
             continue
-        asset_id = asset_ids.get(data.get("class"))
-        if not asset_id:
+        item_class = data.get("class")
+        if item_class not in classes:
             continue
         if not apply:
-            print(f"[dry-run] would attach cover to {item['slug']}")
+            print(f"[dry-run] would attach the {item_class} cover to "
+                  f"{item['slug']}")
             continue
-        data["featured-image"] = [asset_id]
+        data["featured-image"] = [asset_ids[item_class]]
         cms.update("changelog-item", item["id"], data)
         updated += 1
     return {"asset_ids": asset_ids, "updated": updated}
 
 
 def write_report(cms, out_dir):
-    """Per-version verification markdown: counts by class, titles, image
-    preservation in curated items."""
+    """Per-version verification markdown: counts by class, titles, blob
+    coverage (blob list entries vs items), images preserved in curated
+    items, skipped groups from the sidecar log, a sample summary - the
+    publish approval gate reads this."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     versions = sorted(
@@ -602,33 +731,92 @@ def write_report(cms, out_dir):
         key=lambda v: [int(p) for p in re.findall(r"\d+", v)][:4] or [0],
         reverse=True,
     )
+    skips = _read_skips()
     summary = ["# Changelog housekeeping verification report", ""]
     for version in versions + [None]:
-        prefix = "pending-" if version is None else f"{version}-"
+        prefix = _version_prefix(version)
         items = cms.list_by_slug_prefix("changelog-item", prefix)
         counts = {}
         lines = [f"## {version or 'pending (volvox)'}", ""]
+        images = 0
         for item in items:
             data = item.get("data") or {}
             counts[data.get("class")] = counts.get(data.get("class"), 0) + 1
+            images += sum(
+                1 for node in (data.get("content", {}).get("content") or [])
+                if isinstance(node, dict) and node.get("type") == "image"
+            )
             lines.append(f"- [{data.get('class')}] {data.get('title')} "
                          f"(slug: {item['slug']}, status: {item['status']})")
-        images = sum(
-            1 for item in items
-            for node in (item.get("data", {}).get("content", {})
-                         .get("content") or [])
-            if isinstance(node, dict) and node.get("type") == "image"
-        )
         lines.insert(1, f"items: {len(items)}, images: {images}, "
                         f"by class: {counts or '{}'}")
+        if version is not None:
+            blob = (cms.get_release_item(version) or {}).get("data", {}) \
+                .get("content") or {}
+            blob_entries = _count_list_entries(blob)
+            lines.insert(2, f"blob coverage: {blob_entries} list entries in "
+                            f"the legacy blob vs {len(items)} items")
+        version_skips = [
+            s for s in skips
+            if (s.get("version") or None) == (version or None) and s.get("reason")
+        ]
+        if version_skips:
+            lines.append("")
+            lines.append(f"### skipped groups ({len(version_skips)})")
+            for skip in version_skips:
+                lines.append(f"- {skip['group']}: {skip['reason']}")
+        if items:
+            first = items[0].get("data") or {}
+            paragraphs = [
+                node.get("content", [{}])[0].get("text", "")
+                for node in (first.get("content", {}).get("content") or [])
+                if isinstance(node, dict) and node.get("type") == "paragraph"
+            ]
+            if paragraphs:
+                lines.append("")
+                lines.append(f"sample (\"{first.get('title')}\"): "
+                             f"{paragraphs[0]}")
         lines.append("")
-        name = "pending.md" if version is None else f"{version}.md"
+        name = "pending.md" if version is None else f"{kebab(version)}.md"
         (out_dir / name).write_text("\n".join(lines))
         summary.append(f"- {version or 'pending'}: {len(items)} items, "
                        f"{images} images")
     (out_dir / "summary.md").write_text("\n".join(summary) + "\n")
     print(f"report written to {out_dir}")
     return out_dir
+
+
+def _count_list_entries(blob_doc):
+    """List entries (bullet points) in a legacy blob - the coverage baseline."""
+    count = 0
+    stack = [blob_doc]
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, dict):
+            continue
+        if node.get("type") in ("bulletList", "orderedList"):
+            count += sum(
+                1 for child in node.get("content") or []
+                if isinstance(child, dict) and child.get("type") == "listItem"
+            )
+        stack.extend(node.get("content") or [])
+    return count
+
+
+def _read_skips():
+    path = Path(os.environ.get(
+        "JIPIPE_CHANGELOG_SKIP_LOG", ".releases/import-skips.jsonl"))
+    if not path.is_file():
+        return []
+    records = []
+    for line in path.read_text().splitlines():
+        if not line.strip():
+            continue
+        try:
+            records.append(json.loads(line))
+        except ValueError:
+            continue
+    return records
 
 
 if __name__ == "__main__":
