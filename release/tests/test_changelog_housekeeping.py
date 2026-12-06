@@ -126,6 +126,13 @@ def test_kebab_is_slug_pattern_safe():
     assert kebab("Add ROI table export (CSV)!") == "add-roi-table-export-csv"
     assert kebab("  Mehrere   Worte  ") == "mehrere-worte"
     assert kebab("!!!") == "item"
+    # truncation must not leave a trailing dash (review of the smoke run:
+    # two 1.74.0 items were skipped for exactly this)
+    long_title = ("Add dedicated spot detector with expression based "
+                  "filtering options")
+    slug = kebab(long_title)
+    assert len(slug) <= 60 and not slug.endswith("-")
+    assert SLUG_PATTERN.match(slug)
 
 
 def test_wrap_tiptap_round_trips_and_shapes():

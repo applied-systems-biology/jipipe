@@ -76,9 +76,11 @@ def _is_ancestor(repo, baseline, head):
 
 
 def kebab(text):
-    """Slug-pattern-safe kebab case (schema pattern ^[a-z0-9]+(-[a-z0-9]+)*$)."""
+    """Slug-pattern-safe kebab case (schema pattern ^[a-z0-9]+(-[a-z0-9]+)*$).
+    Strip AFTER truncating: cutting at 60 chars can otherwise leave a
+    trailing dash, which the pre-POST validator would (correctly) reject."""
     cleaned = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
-    return cleaned[:60] or "item"
+    return cleaned[:60].strip("-") or "item"
 
 
 def slug_for(version, group_key, title):
