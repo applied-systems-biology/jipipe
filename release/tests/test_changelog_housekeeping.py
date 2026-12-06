@@ -506,3 +506,47 @@ def test_cli_versioned_import_defaults_head_to_the_release_tag(repo_factory, mon
     ])
     assert exit_code == 2
     assert "not found" in capsys.readouterr().err
+
+
+def test_report_sample_survives_empty_paragraph_nodes(repo_factory, tmp_path):
+    """Review N1: the Squidex UI produces "content": [] paragraph nodes on
+    human edits; the approval-gate report must not crash on them."""
+    from release.changelog import write_report
+
+    cms = FakeCms(releases=[{"id": "r1", "data": {"version": "1.72.0"}}])
+    item = cms._store("1-72-0-x")
+    item["data"] = {
+        "title": "Edited in the CMS", "slug": "1-72-0-x",
+        "class": "features", "status": "Draft",
+        "content": {"type": "doc", "content": [
+            {"type": "paragraph", "content": []},
+            {"type": "paragraph", "content": [
+                {"type": "text", "text": "Real text after an empty one."}]},
+        ]},
+    }
+    out = write_report(cms, tmp_path / "report")
+    text = (tmp_path / "report" / "1-72-0.md").read_text()
+    assert "Real text after an empty one." in text
+    assert "items: 1" in text
+
+
+def test_skip_log_latest_record_wins_in_report(tmp_path, monkeypatch):
+    """A dry-run skip that a later apply resolved must not show at the
+    approval gate (review minor 3)."""
+    import json as jsonlib
+    from release.changelog import write_report
+
+    log = tmp_path / "skips.jsonl"
+    monkeypatch.setenv("JIPIPE_CHANGELOG_SKIP_LOG", str(log))
+    records = [
+        {"at": "t1", "mode": "dry-run", "version": "1.72.0",
+         "group": "g1", "reason": "transient garbage"},
+        {"at": "t2", "mode": "apply", "version": "1.72.0",
+         "group": "g1", "reason": None},
+    ]
+    log.write_text("".join(jsonlib.dumps(r) + "\n" for r in records))
+
+    cms = FakeCms(releases=[{"id": "r1", "data": {"version": "1.72.0"}}])
+    out = write_report(cms, tmp_path / "report")
+    text = (tmp_path / "report" / "1-72-0.md").read_text()
+    assert "skipped groups" not in text, "resolved skip must not surface"

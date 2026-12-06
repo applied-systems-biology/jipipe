@@ -235,6 +235,13 @@ def _upsert(cms, data, *, alias_prefix=None):
         if len(matches) == 1:
             existing = matches[0]
             data = dict(data, slug=matches[0]["slug"])
+        elif len(matches) > 1:
+            print(
+                f"[warn] alias prefix {alias_prefix!r} matches "
+                f"{len(matches)} items; falling back to the exact slug - "
+                "this run may create a new item next to them",
+                file=sys.stderr,
+            )
     if existing is None:
         item = cms.create_draft("changelog-item", data)
         return item, "created"
@@ -307,7 +314,7 @@ def import_range(repo, cms, llm, *, version, baseline, head,
             items = llm.draft_group(version=version, group=group)
         except LlmError as error:
             skipped.append((group["key"], str(error)))
-            _log_skip(version, group["key"], str(error))
+            _log_skip(version, group["key"], str(error), apply)
             print(f"[skip] group {group['key']}: {error}", file=sys.stderr)
             continue
         group_created, group_updated, group_skipped = _upsert_group_items(
@@ -318,7 +325,11 @@ def import_range(repo, cms, llm, *, version, baseline, head,
         created += group_created
         updated += group_updated
         skipped_items += group_skipped
-        _log_skip(version, group["key"], None)
+        _log_skip(version, group["key"], None, apply)
+    if skipped_items:
+        _log_skip(version, "_validation",
+                  f"{skipped_items} item(s) rejected by payload validation",
+                  apply)
     return {
         "version": version,
         "groups": len(groups),
@@ -329,15 +340,16 @@ def import_range(repo, cms, llm, *, version, baseline, head,
     }
 
 
-def _log_skip(version, group_key, reason):
+def _log_skip(version, group_key, reason, apply):
     """Append group outcomes to the sidecar the report picks up, so the
-    approval gate can see coverage and skips even across runs."""
+    approval gate can see coverage and skips even across runs. Records
+    are mode-stamped; the report keeps the latest per group."""
     try:
-        path = Path(os.environ.get(
-            "JIPIPE_CHANGELOG_SKIP_LOG", ".releases/import-skips.jsonl"))
+        path = _skip_log_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         record = {
             "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "mode": "apply" if apply else "dry-run",
             "version": version,
             "group": group_key,
             "reason": reason,
@@ -346,6 +358,11 @@ def _log_skip(version, group_key, reason):
             handle.write(json.dumps(record) + "\n")
     except OSError as error:
         print(f"[warn] could not write skip log: {error}", file=sys.stderr)
+
+
+def _skip_log_path():
+    return Path(os.environ.get(
+        "JIPIPE_CHANGELOG_SKIP_LOG", ".releases/import-skips.jsonl"))
 
 
 def _import_curated(*, cms, version, used_slugs, order_counter, apply):
@@ -443,7 +460,7 @@ def publish_version(cms, *, version, apply=False):
     return {"published": len(targets), "candidates": len(targets)}
 
 
-def plan_source(repo, cms, mr_provider=None, head="HEAD"):
+def plan_source(repo, cms, head="HEAD"):
     """Per CMS release version: is the tag recoverable, where does the
     release range anchor, how many units would be enumerated. Read-only;
     plus the recovery row (last tagged release .. head).
@@ -609,6 +626,7 @@ def main(argv=None):
         version = None if args.pending else args.version
         if version is None and not args.pending:
             parser.error("either --version or --pending is required")
+        _echo_config()
         head = args.head
         if version is not None and head is None:
             # never draft merge-base..HEAD for a versioned import: anchor
@@ -634,12 +652,13 @@ def main(argv=None):
             apply=args.apply,
         )
         print(json.dumps(result, indent=1, default=str))
-        return 1 if result["skipped"] else 0
+        return 1 if (result["skipped"] or result.get("skipped_items")) else 0
     if args.command == "import-blob":
+        _echo_config()
         result = import_blob(cms, _llm_client(), version=args.version,
                              apply=args.apply)
         print(json.dumps(result, indent=1, default=str))
-        return 1 if result["skipped"] else 0
+        return 1 if (result["skipped"] or result.get("skipped_items")) else 0
     if args.command == "publish":
         version = None if args.pending else args.version
         if version is None and not args.pending:
@@ -656,6 +675,17 @@ def main(argv=None):
         write_report(cms, Path(args.out))
         return 0
     parser.error(f"unknown command {args.command}")
+
+
+def _echo_config():
+    """Make cwd-relative state visible: a wrong cwd silently degrades to
+    re-drafting (review minor 4)."""
+    decisions = os.environ.get(
+        "JIPIPE_CHANGELOG_DECISIONS", ".releases/changelog-decisions")
+    skips = os.environ.get(
+        "JIPIPE_CHANGELOG_SKIP_LOG", ".releases/import-skips.jsonl")
+    print(f"[config] decision cache: {decisions} | skip log: {skips} "
+          f"| cwd: {os.getcwd()}")
 
 
 def _llm_client():
@@ -687,7 +717,12 @@ def attach_covers(cms, *, version=None, apply=False, cover_dir=None,
     classes = ["highlights", "features", "improvements", "minors", "bugfixes"]
     asset_ids = {}
     if state_path.is_file():
-        asset_ids = json.loads(state_path.read_text())
+        try:
+            asset_ids = json.loads(state_path.read_text())
+        except ValueError as error:
+            print(f"[warn] covers state file {state_path} is malformed "
+                  f"({error}); re-uploading covers", file=sys.stderr)
+            asset_ids = {}
     for item_class in classes:
         if item_class in asset_ids:
             continue
@@ -732,6 +767,9 @@ def write_report(cms, out_dir):
         reverse=True,
     )
     skips = _read_skips()
+    latest = {}
+    for record in skips:
+        latest[(record.get("version") or None, record.get("group"))] = record
     summary = ["# Changelog housekeeping verification report", ""]
     for version in versions + [None]:
         prefix = _version_prefix(version)
@@ -757,8 +795,8 @@ def write_report(cms, out_dir):
             lines.insert(2, f"blob coverage: {blob_entries} list entries in "
                             f"the legacy blob vs {len(items)} items")
         version_skips = [
-            s for s in skips
-            if (s.get("version") or None) == (version or None) and s.get("reason")
+            record for (v, _), record in sorted(latest.items(), key=str)
+            if (v or None) == (version or None) and record.get("reason")
         ]
         if version_skips:
             lines.append("")
@@ -767,15 +805,10 @@ def write_report(cms, out_dir):
                 lines.append(f"- {skip['group']}: {skip['reason']}")
         if items:
             first = items[0].get("data") or {}
-            paragraphs = [
-                node.get("content", [{}])[0].get("text", "")
-                for node in (first.get("content", {}).get("content") or [])
-                if isinstance(node, dict) and node.get("type") == "paragraph"
-            ]
-            if paragraphs:
+            sample = _first_paragraph_text(first)
+            if sample:
                 lines.append("")
-                lines.append(f"sample (\"{first.get('title')}\"): "
-                             f"{paragraphs[0]}")
+                lines.append(f"sample (\"{first.get('title')}\"): {sample}")
         lines.append("")
         name = "pending.md" if version is None else f"{kebab(version)}.md"
         (out_dir / name).write_text("\n".join(lines))
@@ -784,6 +817,23 @@ def write_report(cms, out_dir):
     (out_dir / "summary.md").write_text("\n".join(summary) + "\n")
     print(f"report written to {out_dir}")
     return out_dir
+
+
+def _first_paragraph_text(data):
+    """The first non-empty paragraph's text; safe against the empty
+    content lists the Squidex UI produces on human edits (review N1)."""
+    for node in (data.get("content", {}).get("content") or []):
+        if not isinstance(node, dict) or node.get("type") != "paragraph":
+            continue
+        parts = [
+            child.get("text", "")
+            for child in (node.get("content") or [])
+            if isinstance(child, dict)
+        ]
+        text = "".join(parts).strip()
+        if text:
+            return text
+    return ""
 
 
 def _count_list_entries(blob_doc):

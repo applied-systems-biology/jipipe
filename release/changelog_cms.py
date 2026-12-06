@@ -226,22 +226,31 @@ class SquidexCmsClient:
         items = self._list("snapshot", top=1)
         return items[0] if items else None
 
-    def list_by_slug_prefix(self, schema, prefix, page_size=200):
+    def list_by_slug_prefix(self, schema, prefix, page_size=200,
+                            max_pages=50):
         """All items (any status, drafts included) whose slug starts with
-        the prefix - the engine's view of its own output. Paginated: a
-        silent 200-item cap would hide exactly the large recovery runs."""
+        the prefix - the engine's view of its own output. Paginated with a
+        deterministic order and a page cap: a silent 200-item cap would
+        hide exactly the large recovery runs, and unordered skip
+        pagination could repeat or drop items across pages."""
         items = []
         skip = 0
-        while True:
+        for _ in range(max_pages):
             batch = self._list(
                 schema,
                 odata_filter=f"startswith(data/slug/iv, {odata_string(prefix)})",
+                order_by="id desc",
                 top=page_size, skip=skip or None, unpublished=True,
             )
             items.extend(batch)
             if len(batch) < page_size:
                 return items
             skip += page_size
+        raise SquidexCmsError(
+            f"listing {schema} by prefix {prefix!r} exceeded {max_pages} "
+            f"pages ({len(items)} items): refusing to return a truncated "
+            "listing"
+        )
 
     def upload_asset(self, file_path, file_name):
         """Upload an asset (multipart); returns the asset id."""
