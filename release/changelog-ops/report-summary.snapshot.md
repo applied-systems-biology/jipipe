@@ -1,0 +1,26 @@
+# Changelog housekeeping verification report
+
+- 5.3.0: 9 items, 0 images
+- 5.2.0: 30 items, 1 images
+- 5.1.4: 7 items, 17 images
+- 5.1.3: 3 items, 17 images
+- 5.1.2: 2 items, 17 images
+- 5.1.1: 4 items, 17 images
+- 5.1.0: 4 items, 17 images
+- 5.0.0: 100 items, 16 images
+- 4.1.0: 14 items, 2 images
+- 4.0.0: 210 items, 15 images
+- 3.0.0: 120 items, 17 images
+- 2.0.0: 40 items, 15 images
+- 1.81.0: 69 items, 17 images
+- 1.80.0: 99 items, 13 images
+- 1.79.0: 109 items, 2 images
+- 1.78.0: 70 items, 3 images
+- 1.77.0: 14 items, 0 images
+- 1.76.0: 21 items, 0 images
+- 1.75.2: 7 items, 0 images
+- 1.75.1: 21 items, 0 images
+- 1.74.0: 312 items, 9 images
+- 1.73.0: 57 items, 0 images
+- 1.72.0: 1 items, 0 images
+- pending: 0 items, 0 images
