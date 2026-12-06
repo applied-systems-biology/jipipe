@@ -1,0 +1,145 @@
+"""Tests for the LLM drafting client (work item #1440, plan task 3).
+
+The transport is injected and the decision store points into a tmp
+directory, so these tests exercise validation, fail-closed behavior,
+retries and cache hits against canned responses, never the network.
+"""
+
+import json
+
+import pytest
+
+from release.changelog_llm import ChangelogLlmClient, LlmError
+
+
+class FakeTransport:
+    """Canned (status, payload) responses in order; last one repeats."""
+
+    def __init__(self, responses):
+        self.responses = responses
+        self.calls = []
+
+    def __call__(self, method, url, headers, params, timeout, json_body=None):
+        self.calls.append(
+            {"method": method, "url": url, "json_body": json_body,
+             "headers": dict(headers)}
+        )
+        index = min(self.calls.__len__() - 1, len(self.responses) - 1)
+        item = self.responses[index]
+        if isinstance(item, Exception):
+            raise item
+        return item[0], {}, item[1]
+
+
+def chat_response(content):
+    return (200, {"choices": [{"message": {"content": content}}]})
+
+
+VALID_ITEM = {
+    "item_class": "features",
+    "title": "Export ROI tables as CSV",
+    "summary": "ROI tables can now be exported as CSV files from the table view.",
+    "content_paragraphs": ["The table view gained an export action."],
+    "content_bullets": [],
+}
+VALID_JSON = json.dumps([VALID_ITEM])
+
+
+def make_client(responses, tmp_path):
+    return ChangelogLlmClient(
+        base_url="https://llm.example/v1",
+        api_key="key-value",
+        model="test-model",
+        transport=FakeTransport(responses),
+        decision_store=tmp_path / "decisions",
+    )
+
+
+def test_valid_response_yields_validated_items(tmp_path):
+    client = make_client([chat_response(VALID_JSON)], tmp_path)
+    items = client.draft_group(version="5.3.0", group={"key": "pending-7", "units": []})
+    assert items == [VALID_ITEM]
+    call = client._transport.calls[0]
+    assert call["url"].endswith("/chat/completions")
+    assert call["headers"]["Authorization"] == "Bearer key-value"
+    assert call["json_body"]["model"] == "test-model"
+
+
+def test_code_fences_are_stripped(tmp_path):
+    client = make_client(
+        [chat_response("```json\n" + VALID_JSON + "\n```")], tmp_path)
+    items = client.draft_group(version="5.3.0", group={"key": "k", "units": []})
+    assert items == [VALID_ITEM]
+
+
+def test_malformed_json_fails_closed(tmp_path):
+    client = make_client([chat_response("not json at all")], tmp_path)
+    with pytest.raises(LlmError):
+        client.draft_group(version="5.3.0", group={"key": "k", "units": []})
+
+
+def test_unknown_class_fails_closed_for_whole_call(tmp_path):
+    bad = dict(VALID_ITEM, item_class="weird")
+    client = make_client([chat_response(json.dumps([bad, VALID_ITEM]))], tmp_path)
+    with pytest.raises(LlmError):
+        client.draft_group(version="5.3.0", group={"key": "k", "units": []})
+
+
+def test_missing_summary_fails_closed(tmp_path):
+    bad = {k: v for k, v in VALID_ITEM.items() if k != "summary"}
+    client = make_client([chat_response(json.dumps([bad]))], tmp_path)
+    with pytest.raises(LlmError):
+        client.draft_group(version="5.3.0", group={"key": "k", "units": []})
+
+
+def test_decision_cache_hit_skips_http(tmp_path):
+    client = make_client([chat_response(VALID_JSON)], tmp_path)
+    group = {"key": "pending-7", "units": [{"sha": "a", "subject": "s"}]}
+    first = client.draft_group(version="5.3.0", group=group)
+    assert len(client._transport.calls) == 1
+    second_client = make_client([], tmp_path)
+    second = second_client.draft_group(version="5.3.0", group=group)
+    assert second == first
+    assert len(second_client._transport.calls) == 0
+
+
+def test_transient_error_is_retried_once(tmp_path):
+    client = make_client([
+        (500, {"error": "boom"}),
+        chat_response(VALID_JSON),
+    ], tmp_path)
+    items = client.draft_group(version="5.3.0", group={"key": "k", "units": []})
+    assert items == [VALID_ITEM]
+    assert len(client._transport.calls) == 2
+
+
+def test_persistent_error_fails_closed(tmp_path):
+    client = make_client([
+        (503, {"error": "down"}),
+        (503, {"error": "still down"}),
+    ], tmp_path)
+    with pytest.raises(LlmError):
+        client.draft_group(version="5.3.0", group={"key": "k", "units": []})
+
+
+def test_missing_env_fail_closed(tmp_path):
+    with pytest.raises(LlmError):
+        ChangelogLlmClient(base_url="https://llm.example", api_key=None,
+                           model="m", transport=FakeTransport([]),
+                           decision_store=tmp_path)
+
+
+def test_draft_blob_parses_blob_items(tmp_path):
+    blob = {"type": "doc", "content": [
+        {"type": "heading", "attrs": {"level": 3},
+         "content": [{"type": "text", "text": "New nodes"}]},
+        {"type": "bulletList", "content": [
+            {"type": "listItem", "content": [
+                {"type": "paragraph", "content": [
+                    {"type": "text", "text": "Added the threshold node."}]}]}]},
+    ]}
+    client = make_client([chat_response(VALID_JSON)], tmp_path)
+    items = client.draft_blob(version="1.72.0", blob_doc=blob)
+    assert items == [VALID_ITEM]
+    sent = client._transport.calls[0]["json_body"]["messages"]
+    assert "1.72.0" in sent[-1]["content"]
