@@ -37,6 +37,42 @@ a per-release verification report gates the approved bulk publish.
   re-run the 4.0.0 import: everything else is cache-hit, only that group
   re-drafts.
 
+## Remote takeover (another PC, no access to this workstation)
+
+Everything needed lives in THIS repository on branch
+`1440-changelog-housekeeping`:
+
+```bash
+git clone https://asb-git.hki-jena.de/RGerst/jipipe.git   # GitLab account with Developer+ role
+cd jipipe && git checkout 1440-changelog-housekeeping
+```
+
+- `release/changelog-ops/report/` - the FULL per-release verification
+  report (the publish-gate reading material).
+- `release/changelog-ops/decision-cache.snapshot.tgz` - the LLM decision
+  cache, digests are machine-independent: untar into a work dir's
+  `.releases/changelog-decisions/` and re-runs cost zero LLM calls.
+- `release/changelog-ops/plan-source.snapshot.json` - version ->
+  range_base mapping.
+
+**Credentials do NOT live in the repo** - request these out-of-band
+(from Ruman) and place them as follows:
+
+| Credential | Scope | Runner default location |
+|---|---|---|
+| Squidex client secret (client `jipipe-website:opencode`) | Squidex app `jipipe-website`, content + assets write | `/home/<you>/tmp/squidex-secret.txt` or env `SQUIDEX_CLIENT_SECRET` |
+| GitLab API token | `read_api` + `read_repository` (attribution only; publishing MRs needs your own account) | `/home/<you>/tmp/gitlab-api-token.txt` or env `JIPIPE_RELEASE_GITLAB_TOKEN` |
+| LLM gateway key | `https://asb-llm.hki-jena.de/v1`, OpenAI-compatible, model `aquifer` | none - set `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` |
+
+The runner resolves files relative to the HOME of the invoking user
+(`/home/ruman/...` in the paths below is the original workstation); on
+another PC either create the same paths or export the env overrides.
+CMS: `https://asb-cms.hki-jena.de` (app `jipipe-website`; web UI for
+hand-editing: `/app/jipipe-website`).
+
+The original SDD workspace (full logs, ledger) is NOT required - the
+ledger snapshot and this directory carry everything.
+
 ## Where state lives (workstation `/fastdata/src/jipipe-cms-website`)
 
 - SDD workspace: `.superpowers/sdd/2026-12-06-changelog-housekeeping-port-recovery/`
