@@ -277,7 +277,7 @@ def _upsert(cms, data, *, alias_prefix=None, sha_index=None):
     Known accepted behavior: an update replaces the payload wholesale, so
     hand edits made in the CMS between runs are overwritten by a re-run
     (the report gate runs BEFORE publish; after publish the rewrite warns
-    loudly). Returns (item, action); action is created/updated/conflict."""
+    loudly). Returns (item, action); action is created or updated."""
     existing = cms.find_by_slug("changelog-item", data["slug"])
     if existing is not None and sha_index is not None:
         existing_shas = (existing.get("data") or {}).get("source-shas")
@@ -309,13 +309,13 @@ def _upsert(cms, data, *, alias_prefix=None, sha_index=None):
                 existing = provenance_matches[0]
                 data = dict(data, slug=existing["slug"])
             elif len(provenance_matches) > 1:
-                print(
-                    f"[warn] {len(provenance_matches)} existing items "
-                    f"claim the same source shas as {data['slug']!r} - "
-                    "refusing to add a third duplicate",
-                    file=sys.stderr,
-                )
-                return None, "conflict"
+                # one group drafted into several items (same full sha
+                # set, 4.0.0 has 16 such groups): pair by exact slug,
+                # fall back to order - never mint a duplicate
+                by_slug = [m for m in provenance_matches
+                           if m.get("slug") == data["slug"]]
+                existing = (by_slug or provenance_matches)[0]
+                data = dict(data, slug=existing["slug"])
     if existing is None:
         item = cms.create_draft("changelog-item", data)
         return item, "created"
@@ -598,15 +598,19 @@ def publish_version(cms, *, version, apply=False):
             "changelog-item", _version_prefix(version))
         if item.get("status") == "Draft"
     ]
-    claimed = {}
+    # one group drafted into several items shares ONE full sha set - that
+    # is legitimate (4.0.0 has 16 such groups). A conflict is a sha
+    # claimed by items with DIFFERENT sha sets: two groups claiming one
+    # unit would double-report it on the release page.
+    set_by_sha = {}
     conflicts = []
     for item in targets:
         shas = (item.get("data") or {}).get("source-shas") or ""
         for sha in shas.split():
-            if sha in claimed and claimed[sha] != item["slug"]:
-                conflicts.append(
-                    {"slugs": [claimed[sha], item["slug"]], "sha": sha})
-            claimed.setdefault(sha, item["slug"])
+            if sha in set_by_sha and set_by_sha[sha][0] != shas:
+                conflicts.append({"sha": sha, "slugs": [
+                    set_by_sha[sha][1], item["slug"]]})
+            set_by_sha[sha] = (shas, item["slug"])
     if conflicts:
         print(
             f"[error] {version or 'pending'}: {len(conflicts)} draft pair(s) "

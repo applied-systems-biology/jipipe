@@ -824,21 +824,64 @@ def test_versioned_slug_owned_by_other_group_is_not_stomped(repo_factory):
     assert result["created"] == 1, f"the group landed on a fresh slug: {result}"
 
 
-def test_publish_refuses_drafts_with_overlapping_provenance():
-    """Final review I1 backstop: two drafts claiming the same source sha
-    are duplicates - publish must refuse the version instead of shipping
-    both to the release page."""
+def test_publish_allows_same_group_siblings_but_refuses_cross_groups():
+    """Final review I1 backstop, corrected against real data: one work
+    item may legitimately be drafted into SEVERAL items sharing the same
+    source shas (4.0.0 has 16 such groups) - that is never a conflict.
+    A sha claimed by items with DIFFERENT sha sets is one."""
     from release.changelog import publish_version
 
     cms = FakeCms()
+    # same full sha-set: siblings of one group - publishable
     for slug in ("5-3-0-alpha", "5-3-0-beta"):
         item = cms._store(slug)
         item["data"] = {"title": slug, "slug": slug, "class": "features",
                         "version": "5.3.0", "source-shas": "aaa bbb"}
     result = publish_version(cms, version="5.3.0", apply=True)
+    assert result["conflicts"] == []
+    assert result["published"] == 2
+
+    # one shared sha but different sets: two groups claim one unit
+    cms2 = FakeCms()
+    for slug, shas in (("5-3-0-one", "aaa ccc"), ("5-3-0-two", "aaa ddd")):
+        item = cms2._store(slug)
+        item["data"] = {"title": slug, "slug": slug, "class": "features",
+                        "version": "5.3.0", "source-shas": shas}
+    result = publish_version(cms2, version="5.3.0", apply=True)
     assert result["published"] == 0
-    assert result["conflicts"], "the overlap must be reported"
-    assert cms.published == [], "nothing publishes on conflict"
+    assert result["conflicts"], "the cross-group overlap must be refused"
+    assert cms2.published == []
+
+
+def test_sibling_group_redraft_updates_by_slug_then_order():
+    """A multi-item group re-drafted with drifted titles must update its
+    OWN siblings: exact slug first, then by order; it must not mint
+    duplicates next to them."""
+    from release.changelog import _upsert
+
+    cms = FakeCms()
+    shas = "aaa bbb"
+    for index, slug in enumerate(("5-3-0-first", "5-3-0-second")):
+        item = cms._store(slug)
+        item["data"] = {"title": slug, "slug": slug, "class": "features",
+                        "version": "5.3.0", "source-shas": shas,
+                        "order": index}
+    sha_index = {shas: [
+        {"id": cms.items["5-3-0-first"]["id"], "slug": "5-3-0-first",
+         "status": "Draft", "data": dict(cms.items["5-3-0-first"]["data"])},
+        {"id": cms.items["5-3-0-second"]["id"], "slug": "5-3-0-second",
+         "status": "Draft", "data": dict(cms.items["5-3-0-second"]["data"])},
+    ]}
+
+    # title drift on the first sibling: resolves by order to the first
+    _, action = _upsert(
+        cms, {"title": "First, retitled", "slug": "5-3-0-first-retitled",
+              "class": "features", "content": wrap_tiptap(["x"]),
+              "order": 0, "version": "5.3.0", "source-shas": shas},
+        sha_index=sha_index)
+    assert action == "updated"
+    assert cms.items["5-3-0-first"]["data"]["title"] == "First, retitled"
+    assert len(cms.created) == 0, "no duplicate minted"
 
 
 def test_report_survives_null_content_field(tmp_path_factory):
