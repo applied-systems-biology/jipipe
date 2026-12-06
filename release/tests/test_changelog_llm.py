@@ -189,3 +189,19 @@ def test_429_retry_sleeps_before_retrying(tmp_path, monkeypatch):
     items = client.draft_group(version="5.3.0", group={"key": "k", "units": []})
     assert items == [VALID_ITEM]
     assert sleeps, "the 429 retry must back off"
+
+
+def test_singular_item_class_is_normalized_not_rejected(tmp_path):
+    """Three pending groups lost their items to the singular 'bugfix'
+    (2026-12-07): fold the singular form onto the plural enum value
+    before validating; anything else still fails closed."""
+    singular = dict(VALID_ITEM, item_class="bugfix")
+    client = make_client([chat_response(json.dumps([singular]))], tmp_path)
+    items = client.draft_group(version=None, group={"key": "pending-1241",
+                                                    "units": []})
+    assert items[0]["item_class"] == "bugfixes"
+
+    bogus = dict(VALID_ITEM, item_class="refactor")
+    client = make_client([chat_response(json.dumps([bogus]))], tmp_path)
+    with pytest.raises(LlmError):
+        client.draft_group(version=None, group={"key": "k", "units": []})

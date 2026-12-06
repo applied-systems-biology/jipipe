@@ -62,6 +62,18 @@ def _strip_fences(text):
     return text
 
 
+def _normalize_class(item_class):
+    """The model sometimes answers the SINGULAR form of a class
+    (3 pending groups lost their items to 'bugfix' on 2026-12-07):
+    fold it onto the plural enum value before validating. Anything else
+    passes through and fails closed as before."""
+    if isinstance(item_class, str):
+        return {"bugfix": "bugfixes", "feature": "features",
+                "improvement": "improvements", "minor": "minors",
+                "highlight": "highlights"}.get(item_class, item_class)
+    return item_class
+
+
 def _validate_items(raw):
     """Validate the parsed JSON array; returns normalized items.
 
@@ -78,6 +90,8 @@ def _validate_items(raw):
     for index, entry in enumerate(raw):
         if not isinstance(entry, dict):
             raise LlmError(f"item {index} is not an object")
+        entry = dict(entry)
+        entry["item_class"] = _normalize_class(entry.get("item_class"))
         item_class = entry.get("item_class")
         if item_class not in ALLOWED_CLASSES:
             raise LlmError(f"item {index}: unknown item_class {item_class!r}")
