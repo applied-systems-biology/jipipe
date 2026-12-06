@@ -138,13 +138,15 @@ def test_release_getters_stay_published_only():
 def test_list_by_slug_prefix_uses_startswith_and_sees_drafts():
     client = make_client([
         TOKEN_RESPONSE,
-        (200, {"total": 1, "items": [{"id": "i1"}]}),
+        (200, {"total": 1, "items": [
+            {"id": "i1", "status": "Draft", "data": {"slug": "1-72-0-a"}},
+        ]}),
     ])
-    items = client.list_by_slug_prefix("changelog-item", "1.72.0-")
-    assert items == [{"id": "i1"}]
+    items = client.list_by_slug_prefix("changelog-item", "1-72-0-")
+    assert [i["slug"] for i in items] == ["1-72-0-a"]
     call = api_calls(client)[0]
     decoded = unquote_plus(call["url"])
-    assert "startswith(data/slug/iv, '1.72.0-')" in decoded
+    assert "startswith(data/slug/iv, '1-72-0-')" in decoded
     assert call["headers"].get("X-Unpublished") == "1"
 
 

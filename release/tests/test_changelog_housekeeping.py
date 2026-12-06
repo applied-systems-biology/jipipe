@@ -578,3 +578,69 @@ def test_mr_provider_tolerates_gitlab_unknown_commits():
     assert tolerant_mr_provider(not_found)("abc") == []
     with pytest.raises(GitLabError):
         tolerant_mr_provider(broken)("abc")
+
+
+def test_release_range_base_handles_off_chain_merge_base(repo_factory):
+    """The merge-base of two release tags can sit on a merged side line,
+    off the head chain (1.78.0/1.80.0/5.2.0 batch failures): the range
+    base must be the chain boundary, and importing from it must pass
+    units.py's first-parent invariant."""
+    from release.changelog import release_range_base
+
+    repo = repo_factory()
+    baseline = commit_file(repo, "b.txt", "b", "baseline")
+    w1 = commit_file(repo, "w1.txt", "w1", "shared work one")
+    run_git(repo, "checkout", "-q", "-b", "side", w1)
+    f1 = commit_file(repo, "f1.txt", "f1", "side work")
+    run_git(repo, "tag", "pom-jipipe-1.72.0", f1)  # tagged on the side line
+    run_git(repo, "checkout", "-q", "master")
+    w2 = commit_file(repo, "w2.txt", "w2", "mainline work two")
+    run_git(repo, "merge", "--no-ff", "-q", "-m", "Merge branch 'side'", "side")
+    merge = run_git(repo, "rev-parse", "HEAD")
+    w3 = commit_file(repo, "w3.txt", "w3", "mainline work three")
+
+    # merge-base(f1, w3) = f1, which is NOT on w3's first-parent chain
+    boundary = release_range_base(repo, "pom-jipipe-1.72.0", w3)
+    assert boundary == w1, "the chain boundary, not the off-chain merge-base"
+
+    cms = FakeCms()
+    import_range(repo, cms, FakeLlm(items=[VALID_DRAFT]), version="1.73.0",
+                 baseline=boundary, head=w3,
+                 mr_provider=lambda sha: [], apply=True)
+    assert len(cms.created) >= 1, "the range enumerates without ReleaseError"
+
+
+def test_list_by_slug_prefix_surfaces_slug_at_top_level():
+    from release.changelog_cms import SquidexCmsClient
+
+    class PageTransport:
+        def __init__(self):
+            self.calls = []
+            self.api_calls = 0
+
+        def __call__(self, method, url, headers, params, timeout,
+                     json_body=None, form_body=None):
+            if "connect/token" in url:
+                return 200, {}, {"access_token": "t", "expires_in": 3600}
+            self.calls.append(dict(params or {}))
+            if len(self.calls) == 1:
+                return 200, {}, {"total": 3, "items": [
+                    {"id": "i1", "status": "Draft",
+                     "data": {"slug": "pending-1-a"}},
+                    {"id": "i2", "status": "Draft",
+                     "data": {"slug": "pending-1-b"}},
+                ]}
+            return 200, {}, {"total": 3, "items": [
+                {"id": "i3", "status": "Draft",
+                 "data": {"slug": "pending-1-c"}},
+            ]}
+
+    client = SquidexCmsClient(base_url="https://cms.example",
+                              app="jipipe-website", client_id="c",
+                              client_secret="s", transport=PageTransport())
+    items = client.list_by_slug_prefix("changelog-item", "pending-1-",
+                                       page_size=2)
+    assert [i["slug"] for i in items] == ["pending-1-a", "pending-1-b",
+                                          "pending-1-c"]
+    assert client._transport.calls[0]["$orderby"] == "id desc"
+    assert client._transport.calls[1]["$skip"] == "2"

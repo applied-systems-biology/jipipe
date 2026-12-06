@@ -202,8 +202,10 @@ class ChangelogLlmClient:
                     {"Authorization": "Bearer " + self.api_key}, None, 180,
                     json_body=body,
                 )
-            except ConnectionError as error:
-                # transient transport failure: one retry, then fail closed
+            except (ConnectionError, TimeoutError) as error:
+                # transient transport failure (a gateway read can time out
+                # on long drafts, batch finding 4.0.0): one retry, then
+                # fail closed
                 if attempts < 2:
                     continue
                 raise LlmError(f"chat completion transport failure: {error}") from error

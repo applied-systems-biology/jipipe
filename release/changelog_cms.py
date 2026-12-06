@@ -232,7 +232,8 @@ class SquidexCmsClient:
         the prefix - the engine's view of its own output. Paginated with a
         deterministic order and a page cap: a silent 200-item cap would
         hide exactly the large recovery runs, and unordered skip
-        pagination could repeat or drop items across pages."""
+        pagination could repeat or drop items across pages. The slug is
+        surfaced at the top level so callers need not dig into data."""
         items = []
         skip = 0
         for _ in range(max_pages):
@@ -242,6 +243,9 @@ class SquidexCmsClient:
                 order_by="id desc",
                 top=page_size, skip=skip or None, unpublished=True,
             )
+            for item in batch:
+                item.setdefault("slug",
+                                (item.get("data") or {}).get("slug"))
             items.extend(batch)
             if len(batch) < page_size:
                 return items
@@ -274,8 +278,10 @@ class SquidexCmsClient:
         # the transport signature has no raw-body channel, so the multipart
         # POST is the one direct-urllib call (still consolidated here, with
         # the same fail-closed error contract as every other call)
+        # the upload endpoint is under /api/apps; /api/assets/<app> is the
+        # asset DOWNLOAD route and rejects POST with 405 (batch finding)
         request = Request(
-            f"{self.base_url}/api/assets/{self.app}",
+            f"{self.base_url}/api/apps/{self.app}/assets",
             data=body, method="POST", headers=request_headers,
         )
         try:

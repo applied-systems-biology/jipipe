@@ -463,6 +463,25 @@ def publish_version(cms, *, version, apply=False):
     return {"published": len(targets), "candidates": len(targets)}
 
 
+def release_range_base(repo, prev_ref, head):
+    """The commit where head's first-parent chain enters history already
+    contained in prev_ref: the correct range base for a first-parent
+    enumeration of a release.
+
+    The release tags hang off-mainline (maven-release-plugin bump
+    commits), so the raw merge-base of the two tags can sit on a side
+    line - then it is an ancestor of head but NOT on the walked chain,
+    and units.py refuses the range. The chain boundary is always on the
+    chain, and the walked set is exactly the newest chain segment the
+    previous release does not contain."""
+    chain = _run_git_output(
+        repo, "rev-list", "--first-parent", head).splitlines()
+    for sha in chain:  # newest -> oldest
+        if _is_ancestor(repo, sha, prev_ref):
+            return sha
+    return None
+
+
 def plan_source(repo, cms, head="HEAD"):
     """Per CMS release version: is the tag recoverable, where does the
     release range anchor, how many units would be enumerated. Read-only;
@@ -495,11 +514,14 @@ def plan_source(repo, cms, head="HEAD"):
             "issue_count": None,
         }
         if index and baseline_tag:
-            merge_base = _merge_base(repo, baseline_tag, tag)
-            row["baseline_ok"] = bool(tag_found and merge_base is not None)
-            row["range_base"] = merge_base
-            if merge_base is not None:
-                row["unit_count"] = _count_units(repo, merge_base, tag)
+            boundary = (
+                release_range_base(repo, baseline_tag, tag)
+                if tag_found else None
+            )
+            row["baseline_ok"] = boundary is not None
+            row["range_base"] = boundary
+            if boundary is not None:
+                row["unit_count"] = _count_units(repo, boundary, tag)
         elif tag_found:
             # first version: no previous tag; enumerating the whole chain
             # would be meaningless - the mapping should prefer the blob
@@ -515,31 +537,21 @@ def plan_source(repo, cms, head="HEAD"):
         )
         if recovery_baseline:
             baseline_tag = TAG_PREFIX + recovery_baseline
-            merge_base = _merge_base(repo, baseline_tag, head)
+            boundary = release_range_base(repo, baseline_tag, head)
             rows.append({
                 "version": None,
                 "tag": None,
                 "tag_found": None,
                 "baseline": baseline_tag,
-                "baseline_ok": merge_base is not None,
-                "range_base": merge_base,
+                "baseline_ok": boundary is not None,
+                "range_base": boundary,
                 "unit_count": (
-                    _count_units(repo, merge_base, head)
-                    if merge_base is not None else None
+                    _count_units(repo, boundary, head)
+                    if boundary is not None else None
                 ),
                 "issue_count": None,
             })
     return rows
-
-
-def _merge_base(repo, one, two):
-    result = subprocess.run(
-        ["git", "-C", str(repo), "merge-base", one, two],
-        capture_output=True, text=True,
-    )
-    if result.returncode != 0:
-        return None
-    return result.stdout.strip()
 
 
 def _ref_exists(repo, ref):
