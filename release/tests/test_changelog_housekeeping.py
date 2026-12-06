@@ -321,6 +321,42 @@ def test_import_range_curated_preserves_image_nodes(repo_factory):
     assert curated[0]["version"] == "1.72.0"
 
 
+def test_curated_collects_screenshots_from_all_sections(repo_factory):
+    """First-batch finding: the screenshots live inside the release
+    sections, not the intro - the curated item must collect them from the
+    whole blob and use the first one as the card cover."""
+    from release.changelog import _import_curated
+
+    def image(src):
+        return {"type": "image", "attrs": {"src": src, "alt": "", "title": None}}
+
+    blob_doc = {"type": "doc", "content": [
+        {"type": "paragraph", "content": [
+            {"type": "text", "text": "JIPipe 4.0.0 is out!"}]},
+        {"type": "heading", "attrs": {"level": 3}, "content": [
+            {"type": "text", "text": "New interface"}]},
+        image("https://asb.hki-jena.de/cms/api/assets/jipipe-website/"
+              "11111111-2222-3333-4444-555555555555/dock.png"),
+        image("https://asb.hki-jena.de/cms/api/assets/jipipe-website/"
+              "66666666-7777-8888-9999-aaaaaaaaaaaa/table.png"),
+        image("https://asb.hki-jena.de/cms/api/assets/jipipe-website/"
+              "11111111-2222-3333-4444-555555555555/dock.png"),  # duplicate
+    ]}
+    cms = FakeCms(releases=[
+        {"id": "r1", "data": {"version": "4.0.0", "content": blob_doc}},
+    ])
+    created, updated = _import_curated(
+        cms=cms, version="4.0.0", used_slugs=set(), order_counter=[0],
+        apply=True)
+    assert created == 1
+    item = cms.created[0]
+    content_images = [n for n in item["content"]["content"]
+                      if n["type"] == "image"]
+    assert len(content_images) == 2, "deduplicated by src, verbatim"
+    assert item["featured-image"] == ["11111111-2222-3333-4444-555555555555"]
+    assert item["summary"].startswith("JIPipe 4.0.0 is out!")
+
+
 # --------------------------------------------------------------- publish
 
 

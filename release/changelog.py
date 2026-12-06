@@ -143,6 +143,37 @@ def _curated_nodes(blob_doc, max_nodes=20):
     return taken
 
 
+def _blob_images(blob_doc):
+    """Every image node of the blob, verbatim and de-duplicated by src.
+
+    The screenshots live inside the release sections (the intro is usually
+    image-less), so the curated highlights item collects them from the
+    whole document - first batch finding: 16 of 23 releases carry 13-17
+    embedded screenshots that the leading-section-only cut dropped."""
+    images = []
+    seen = set()
+    stack = [(blob_doc or {}).get("content") or []]
+    while stack:
+        nodes = stack.pop()
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            if node.get("type") == "image":
+                src = (node.get("attrs") or {}).get("src") or ""
+                if src not in seen:
+                    seen.add(src)
+                    images.append(json.loads(json.dumps(node)))
+            stack.append(node.get("content") or [])
+    return images
+
+
+def _asset_id_from_url(src):
+    """Squidex asset URLs embed the asset id:
+    .../api/assets/<app>/<id>/<filename>."""
+    match = re.search(r"/api/assets/[^/]+/([0-9a-f-]{36})/", src or "")
+    return match.group(1) if match else None
+
+
 def group_units(units, attributions):
     """Group attributed units per work item: units sharing an issue merge
     (one item per issue); MR-only units group per MR; the rest per commit.
@@ -370,29 +401,38 @@ def _skip_log_path():
 
 def _import_curated(*, cms, version, used_slugs, order_counter, apply):
     """One curated highlights item per release, copied verbatim from the
-    blob's showcase section (prose + screenshots survive)."""
+    blob: the leading intro section plus every embedded screenshot, and
+    the first screenshot as the card cover."""
     release = cms.get_release_item(version)
     blob_doc = (release or {}).get("data", {}).get("content")
-    nodes = _curated_nodes(blob_doc)
-    if not nodes:
-        print(f"[curated] no showcase section found for {version}; skipping")
+    intro = _curated_nodes(blob_doc)
+    images = _blob_images(blob_doc)
+    if not intro and not images:
+        print(f"[curated] nothing to preserve for {version}; skipping")
         return 0, 0
     slug = f"{kebab(version)}-highlights"
-    summary = _truncate_words(_node_text({"content": nodes}), 280)
+    summary = _truncate_words(_node_text({"content": intro}), 280)
     data = {
         "title": f"Highlights of JIPipe {version}",
         "slug": slug,
         "class": "highlights",
-        "content": {"type": "doc", "content": nodes},
+        "content": {"type": "doc", "content": intro + images},
         "order": order_counter[0],
         "version": version,
     }
     if summary:
         data["summary"] = summary
+    for image in images:
+        asset_id = _asset_id_from_url(
+            (image.get("attrs") or {}).get("src") or "")
+        if asset_id:
+            data["featured-image"] = [asset_id]
+            break
     order_counter[0] += 1
     used_slugs.add(slug)
     if not apply:
-        print(f"[dry-run] would upsert curated highlights slug={slug}")
+        print(f"[dry-run] would upsert curated highlights slug={slug} "
+              f"({len(images)} screenshots)")
         return 0, 0
     _, action = _upsert(cms, data)
     return (1, 0) if action == "created" else (0, 1)
