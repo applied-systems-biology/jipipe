@@ -13,6 +13,7 @@
 #   OPENCODE_CONFIG           defaults to ~/.config/opencode/opencode.jsonc
 #   SQUIDEX_SECRET_FILE       defaults to /home/ruman/tmp/squidex-secret.txt
 #   GITLAB_TOKEN_FILE         defaults to /home/ruman/tmp/gitlab-api-token.txt
+#   LLM_TIMEOUT_SECONDS       optional passthrough (default 180 in the client)
 #
 # Usage: release/changelog-podman.sh <changelog subcommand and args...>
 # Example:
@@ -68,6 +69,9 @@ PYEOF
 echo "SQUIDEX_CLIENT_ID=jipipe-website:opencode" >> "$ENV_FILE"
 echo "SQUIDEX_CLIENT_SECRET=$(cat "$SQUIDEX_SECRET_FILE")" >> "$ENV_FILE"
 echo "JIPIPE_RELEASE_GITLAB_TOKEN=$(cat "$GITLAB_TOKEN_FILE")" >> "$ENV_FILE"
+# operator passthrough for engine knobs (unset vars contribute nothing)
+env | grep -E '^(LLM_TIMEOUT_SECONDS|JIPIPE_CHANGELOG_DECISIONS|JIPIPE_CHANGELOG_SKIP_LOG)=' \
+    >> "$ENV_FILE" || true
 
 mkdir -p "$WORKDIR"
 rc=0

@@ -22,7 +22,7 @@ class FakeTransport:
     def __call__(self, method, url, headers, params, timeout, json_body=None):
         self.calls.append(
             {"method": method, "url": url, "json_body": json_body,
-             "headers": dict(headers)}
+             "headers": dict(headers), "timeout": timeout}
         )
         index = min(self.calls.__len__() - 1, len(self.responses) - 1)
         item = self.responses[index]
@@ -163,5 +163,5 @@ def test_timeout_is_configurable_and_retried(tmp_path, monkeypatch):
     ], tmp_path)
     items = client.draft_group(version="4.0.0", group={"key": "k", "units": []})
     assert items == [VALID_ITEM]
-    # both attempts used the configured timeout
-    assert all(True for _ in client._transport.calls)
+    # both attempts carried the configured timeout
+    assert [c["timeout"] for c in client._transport.calls] == [600.0, 600.0]
