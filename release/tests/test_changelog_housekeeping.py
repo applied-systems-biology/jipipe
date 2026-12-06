@@ -550,3 +550,23 @@ def test_skip_log_latest_record_wins_in_report(tmp_path, monkeypatch):
     out = write_report(cms, tmp_path / "report")
     text = (tmp_path / "report" / "1-72-0.md").read_text()
     assert "skipped groups" not in text, "resolved skip must not surface"
+
+
+def test_mr_provider_tolerates_gitlab_unknown_commits():
+    """GitLab does not know every historical commit the GitHub mirror has
+    (the maven-release-plugin bump commits were never pushed): a 404 must
+    mean 'unattributed', while server errors stay fail-closed."""
+    from release.changelog import tolerant_mr_provider
+    from release.gitlab import GitLabError
+
+    def not_found(sha):
+        raise GitLabError(
+            f"GET repository/commits/{sha}/merge_requests failed with "
+            "status 404: 404 Commit Not Found after 1 attempt")
+
+    def broken(sha):
+        raise GitLabError("GET ... failed with status 500: down")
+
+    assert tolerant_mr_provider(not_found)("abc") == []
+    with pytest.raises(GitLabError):
+        tolerant_mr_provider(broken)("abc")

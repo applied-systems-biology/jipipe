@@ -28,6 +28,7 @@ from pathlib import Path
 from release.attribution import AttributionResolver
 from release.changelog_cms import create_or_update
 from release.changelog_llm import ALLOWED_CLASSES, LlmError
+from release.gitlab import GitLabError
 from release.units import ReleaseError
 
 GITLAB_URL = "https://asb-git.hki-jena.de/RGerst/jipipe"
@@ -695,6 +696,24 @@ def _llm_client():
     return ChangelogLlmClient(decision_store=store)
 
 
+def tolerant_mr_provider(provider):
+    """GitLab does not know every historical commit the GitHub mirror has
+    (verified 2026-12-06: the maven-release-plugin bump commits were never
+    pushed). A 404 for a commit means "no MR provenance here" - the unit
+    stays unattributed and the flow continues. Server-side failures after
+    the client's own retries still fail closed."""
+
+    def wrapper(sha):
+        try:
+            return provider(sha)
+        except GitLabError as error:
+            if "status 404" in str(error):
+                return []
+            raise
+
+    return wrapper
+
+
 def _mr_provider():
     """Production MR provenance (historical MRs resolve the same way)."""
     from release.gitlab import GitLabClient, gitlab_mr_provider
@@ -706,8 +725,8 @@ def _mr_provider():
     base_url = os.environ.get(
         "JIPIPE_RELEASE_GITLAB_URL", "https://asb-git.hki-jena.de")
     project_id = os.environ.get("JIPIPE_RELEASE_PROJECT_ID", "131")
-    return gitlab_mr_provider(
-        GitLabClient(base_url=base_url, project_id=project_id, token=token))
+    return tolerant_mr_provider(gitlab_mr_provider(
+        GitLabClient(base_url=base_url, project_id=project_id, token=token)))
 
 
 def attach_covers(cms, *, version=None, apply=False, cover_dir=None,
