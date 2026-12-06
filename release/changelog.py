@@ -703,7 +703,11 @@ def _mr_provider():
         raise ReleaseError(
             "JIPIPE_RELEASE_GITLAB_TOKEN missing: cannot attribute MRs"
         )
-    return gitlab_mr_provider(GitLabClient(token))
+    base_url = os.environ.get(
+        "JIPIPE_RELEASE_GITLAB_URL", "https://asb-git.hki-jena.de")
+    project_id = os.environ.get("JIPIPE_RELEASE_PROJECT_ID", "131")
+    return gitlab_mr_provider(
+        GitLabClient(base_url=base_url, project_id=project_id, token=token))
 
 
 def attach_covers(cms, *, version=None, apply=False, cover_dir=None,
