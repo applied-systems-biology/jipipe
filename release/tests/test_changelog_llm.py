@@ -92,6 +92,13 @@ def test_missing_summary_fails_closed(tmp_path):
         client.draft_group(version="5.3.0", group={"key": "k", "units": []})
 
 
+def test_empty_array_means_nothing_to_report(tmp_path):
+    """A group of purely internal units legitimately drafts zero items."""
+    client = make_client([chat_response("[]")], tmp_path)
+    items = client.draft_group(version="1.79.0", group={"key": "k", "units": []})
+    assert items == []
+
+
 def test_decision_cache_hit_skips_http(tmp_path):
     client = make_client([chat_response(VALID_JSON)], tmp_path)
     group = {"key": "pending-7", "units": [{"sha": "a", "subject": "s"}]}

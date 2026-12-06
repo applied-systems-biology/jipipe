@@ -339,22 +339,36 @@ def test_publish_pending_uses_pending_prefix():
 
 def test_plan_source_maps_tags_and_flags_missing(repo_factory):
     repo = repo_factory()
-    baseline, shas = build_issue_history(repo)
-    run_git(repo, "tag", "pom-jipipe-1.72.0", baseline)
-    run_git(repo, "tag", "pom-jipipe-1.73.0", shas[-1])
+    baseline = commit_file(repo, "base.txt", "base", "baseline")
+    w1 = commit_file(repo, "w1.txt", "w1", "shared work one")
+    w2 = commit_file(repo, "w2.txt", "w2", "shared work two")
+    # the real topology (verified against the GitHub tags): each release is
+    # tagged one maven-release-plugin bump commit off the mainline, so the
+    # previous tag is NOT an ancestor of the next - the range must anchor
+    # at the merge-base, which excludes exactly the bump commit
+    bump = commit_file(repo, "pom.xml", "1.72.0",
+                       "[maven-release-plugin] prepare release pom-jipipe-1.72.0")
+    run_git(repo, "tag", "pom-jipipe-1.72.0", bump)
+    run_git(repo, "checkout", "-q", "-b", "release-1.73", w2)
+    w3 = commit_file(repo, "w3.txt", "w3", "release work three")
+    w4 = commit_file(repo, "w4.txt", "w4", "release work four")
+    run_git(repo, "tag", "pom-jipipe-1.73.0", w4)
     cms = FakeCms(releases=[
         {"id": "r2", "data": {"version": "1.73.0"}},
         {"id": "r1", "data": {"version": "1.72.0"}},
         {"id": "r9", "data": {"version": "9.9.9"}},
     ])
-    rows = plan_source(repo, cms, head=shas[-1])
+    rows = plan_source(repo, cms, head=w4)
     by_version = {row["version"]: row for row in rows if row["version"]}
     assert by_version["1.72.0"]["tag"] == "pom-jipipe-1.72.0"
     assert by_version["1.72.0"]["baseline"] is None
-    assert by_version["1.72.0"]["baseline_ok"] is None  # nothing before it
     assert by_version["1.73.0"]["baseline"] == "pom-jipipe-1.72.0"
+    # the merge-base anchors the range at the shared state before the bump
     assert by_version["1.73.0"]["baseline_ok"] is True
-    assert by_version["1.73.0"]["unit_count"] == 3
+    assert by_version["1.73.0"]["range_base"] == w2
+    assert by_version["1.73.0"]["unit_count"] == 2
     assert by_version["9.9.9"]["tag_found"] is False
     recovery = [row for row in rows if row["version"] is None]
     assert recovery and recovery[0]["baseline"] == "pom-jipipe-1.73.0"
+    assert recovery[0]["range_base"] == w4
+    assert recovery[0]["unit_count"] == 0

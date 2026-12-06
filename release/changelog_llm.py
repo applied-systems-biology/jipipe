@@ -67,8 +67,12 @@ def _validate_items(raw):
     Fails closed: any violation raises LlmError for the WHOLE call (no
     partial results - a half-drafted group is worse than a skipped one).
     """
-    if not isinstance(raw, list) or not raw:
-        raise LlmError("draft output must be a non-empty JSON array")
+    if not isinstance(raw, list):
+        raise LlmError("draft output must be a JSON array")
+    if not raw:
+        # an empty array is a valid verdict: the group's units are purely
+        # internal and nothing is worth a user-facing entry
+        return []
     items = []
     for index, entry in enumerate(raw):
         if not isinstance(entry, dict):

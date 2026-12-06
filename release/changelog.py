@@ -338,9 +338,15 @@ def publish_version(cms, *, version, apply=False):
 
 
 def plan_source(repo, cms, mr_provider=None, head="HEAD"):
-    """Per CMS release version: is the tag recoverable, is the baseline an
-    ancestor, how many units would be enumerated. Read-only; plus the
-    recovery row (last release tag .. head)."""
+    """Per CMS release version: is the tag recoverable, where does the
+    release range anchor, how many units would be enumerated. Read-only;
+    plus the recovery row (last tagged release .. head).
+
+    Range anchoring: the release tags hang one maven-release-plugin bump
+    commit off the mainline (verified 2026-12-06: no tag is an ancestor
+    of a later tag or of master), so a release's range is
+    merge-base(prev_tag, tag)..tag, which excludes exactly the previous
+    release's bump commit."""
     releases = cms.get_release_items()
     versions = sorted(
         (release["data"].get("version") for release in releases
@@ -358,18 +364,21 @@ def plan_source(repo, cms, mr_provider=None, head="HEAD"):
             "tag_found": tag_found,
             "baseline": baseline_tag if index else None,
             "baseline_ok": None,
+            "range_base": None,
             "unit_count": None,
             "issue_count": None,
         }
         if index and baseline_tag:
-            row["baseline_ok"] = (
-                _ref_exists(repo, baseline_tag)
-                and _is_ancestor(repo, baseline_tag, tag if tag_found else head)
-            )
-        if tag_found and (row["baseline_ok"] or not index):
-            start = baseline_tag if index else None
-            if start is None or row["baseline_ok"]:
-                row["unit_count"] = _count_units(repo, start, tag)
+            merge_base = _merge_base(repo, baseline_tag, tag)
+            row["baseline_ok"] = bool(tag_found and merge_base is not None)
+            row["range_base"] = merge_base
+            if merge_base is not None:
+                row["unit_count"] = _count_units(repo, merge_base, tag)
+        elif tag_found:
+            # first version: no previous tag; enumerating the whole chain
+            # would be meaningless - the mapping should prefer the blob
+            # fallback here, the count is informational only
+            row["unit_count"] = _count_units(repo, None, tag)
         rows.append(row)
     if versions:
         # recovery baseline = the newest version whose tag is recoverable
@@ -380,16 +389,31 @@ def plan_source(repo, cms, mr_provider=None, head="HEAD"):
         )
         if recovery_baseline:
             baseline_tag = TAG_PREFIX + recovery_baseline
+            merge_base = _merge_base(repo, baseline_tag, head)
             rows.append({
                 "version": None,
                 "tag": None,
                 "tag_found": None,
                 "baseline": baseline_tag,
-                "baseline_ok": _is_ancestor(repo, baseline_tag, head),
-                "unit_count": _count_units(repo, baseline_tag, head),
+                "baseline_ok": merge_base is not None,
+                "range_base": merge_base,
+                "unit_count": (
+                    _count_units(repo, merge_base, head)
+                    if merge_base is not None else None
+                ),
                 "issue_count": None,
             })
     return rows
+
+
+def _merge_base(repo, one, two):
+    result = subprocess.run(
+        ["git", "-C", str(repo), "merge-base", one, two],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip()
 
 
 def _ref_exists(repo, ref):
