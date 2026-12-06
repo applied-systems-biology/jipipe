@@ -194,12 +194,13 @@ class ChangelogLlmClient:
             ],
         }
         attempts = 0
+        timeout = float(os.environ.get("LLM_TIMEOUT_SECONDS", "180"))
         while True:
             attempts += 1
             try:
                 status, _, payload = self._transport(
                     "POST", url,
-                    {"Authorization": "Bearer " + self.api_key}, None, 180,
+                    {"Authorization": "Bearer " + self.api_key}, None, timeout,
                     json_body=body,
                 )
             except (ConnectionError, TimeoutError) as error:

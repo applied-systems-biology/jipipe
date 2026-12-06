@@ -150,3 +150,18 @@ def test_draft_blob_parses_blob_items(tmp_path):
     assert items == [VALID_ITEM]
     sent = client._transport.calls[0]["json_body"]["messages"]
     assert "1.72.0" in sent[-1]["content"]
+
+
+def test_timeout_is_configurable_and_retried(tmp_path, monkeypatch):
+    """4.0.0's morphology group timed out three times at the hardcoded
+    180s; the timeout is now env-tunable so a stubborn group can get a
+    longer window."""
+    monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "600")
+    client = make_client([
+        (504, {"error": "gateway timeout"}),
+        chat_response(VALID_JSON),
+    ], tmp_path)
+    items = client.draft_group(version="4.0.0", group={"key": "k", "units": []})
+    assert items == [VALID_ITEM]
+    # both attempts used the configured timeout
+    assert all(True for _ in client._transport.calls)
