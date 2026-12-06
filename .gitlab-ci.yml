@@ -827,6 +827,40 @@ validate_promotion:
   script:
     - python3 -m release validate-mr --ledger-dir .releases/promotions
 
+# Per-MR version reconciliation (work item #1373, design 3.2; task 5.3).
+# Decision 2026-12-06: the bump comes from the MR's semver::* marker only
+# (agents set it when opening an MR, semver::nobump for maintenance-only
+# changes); a missing or conflicting marker fails the job. After a
+# reconciliation the job exits non-zero on purpose: the push retriggers
+# the pipeline and the rerun reaches the fixpoint. The push credential
+# is the masked, NON-protected Developer-role project access token in
+# VERSION_RECONCILE_TOKEN (protected variables do not reach MR pipelines;
+# a job-token push would not retrigger the pipeline).
+version_reconcile:
+  stage: build
+  image: python:3.12-slim
+  interruptible: true
+  # NO retry: a retry would re-commit the same correction on the old head
+  # and push a non-fast-forward. The push-triggered pipeline is the rerun.
+  variables:
+    # full clone: the job commits and pushes back to the MR branch
+    GIT_DEPTH: 0
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "master" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^promotion\//'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "master"'
+  script:
+    - apt-get update -qq && apt-get install -y -qq git > /dev/null
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - git fetch -q origin master
+    - |
+      python3 -m release.reconcile \
+        --source-branch "$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME" \
+        --target-branch "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" \
+        --mr-iid "$CI_MERGE_REQUEST_IID" \
+        --project-id "$CI_PROJECT_ID" \
+        --gitlab-url "$CI_API_V4_URL"
+
 # One job for feature branches. It replaces the former pair
 # (build_feature_branch + the former feature_branch_package), which ran the
 # full build twice. The distribution build is the test gate: its mvn clean package

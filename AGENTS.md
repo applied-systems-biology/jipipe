@@ -544,3 +544,23 @@ The ZIP build scripts (`dist/zip/build.sh`, `dist/zip/build-release.sh`, `dist/z
   JIPipe modules
 - **[`dist/generate-dist-scripts.py`](dist/generate-dist-scripts.py)** - Generator script that produces the build shell
   scripts from `dist-info.json`
+
+## Merge requests and the release machinery (6.0.0 release strategy)
+
+Every merge request into `master` runs the release machinery (`mr_gate`, `version_reconcile`). Agents
+opening MRs MUST follow this contract; a missing piece fails the MR pipeline.
+
+1. **Branch naming**: `<issue-id>-<name-in-kebab-case>` cut from `master` (see Code Style Guidelines).
+2. **Milestone**: the MR itself, or every work item linked in its description, must carry an OPEN project
+   milestone. `mr_gate` fails otherwise.
+3. **Semver marker (MANDATORY)**: the MR must carry exactly one `semver::*` label:
+   - `semver::minor` - feature work (new nodes, new functionality)
+   - `semver::major` - breaking changes
+   - `semver::nobump` (alias `semver::none`) - maintenance-only: CI, docs, the release controller itself,
+     typo fixes, refactorings without API change
+   `version_reconcile` derives master's POM base version from this marker (design 3.2, decision
+   2026-12-06: label-only, no AI classification). A missing marker FAILS the MR pipeline; conflicting
+   markers fail too - keep exactly one. When the marker implies a higher base than the branch carries,
+   the reconciler commits the version correction onto the MR branch as the release bot and the pipeline
+   reruns to a fixpoint - do not edit POM versions by hand (never bump versions manually).
+4. CI changes and controller changes under `release/` carry `semver::nobump` plus the milestone.
