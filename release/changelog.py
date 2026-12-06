@@ -94,7 +94,12 @@ def slug_for(version, group_key, title):
 
 
 def _version_prefix(version):
-    """The slug prefix that identifies this tool's items of one target."""
+    """The slug prefix that identifies this tool's items of one target.
+
+    Note: prefixes are not nesting-safe ('1-72-0-' also matches a
+    hypothetical 1.72.0.1's items); no such versions exist - if one ever
+    does, publish/report scoping needs a boundary check (final review
+    minor 9)."""
     return "pending-" if version is None else f"{kebab(version)}-"
 
 
@@ -144,7 +149,8 @@ def _curated_nodes(blob_doc, max_nodes=20):
 
 
 def _blob_images(blob_doc):
-    """Every image node of the blob, verbatim and de-duplicated by src.
+    """Every image node of the blob, verbatim and de-duplicated by src,
+    in document order (pre-order traversal; final review minor 4).
 
     The screenshots live inside the release sections (the intro is usually
     image-less), so the curated highlights item collects them from the
@@ -152,9 +158,8 @@ def _blob_images(blob_doc):
     embedded screenshots that the leading-section-only cut dropped."""
     images = []
     seen = set()
-    stack = [(blob_doc or {}).get("content") or []]
-    while stack:
-        nodes = stack.pop()
+
+    def walk(nodes):
         for node in nodes:
             if not isinstance(node, dict):
                 continue
@@ -163,7 +168,9 @@ def _blob_images(blob_doc):
                 if src not in seen:
                     seen.add(src)
                     images.append(json.loads(json.dumps(node)))
-            stack.append(node.get("content") or [])
+            walk(node.get("content") or [])
+
+    walk((blob_doc or {}).get("content") or [])
     return images
 
 
@@ -258,12 +265,30 @@ def _validate_payload(data):
     return problems
 
 
-def _upsert(cms, data, *, alias_prefix=None):
+def _upsert(cms, data, *, alias_prefix=None, sha_index=None):
     """Upsert one item. When the exact slug is unknown and an alias prefix
     matches exactly one existing item (the stable pending-<iid>- prefix),
     update that item under its IMMUTABLE slug instead of minting a new
-    one. Returns (item, action)."""
+    one. Versioned runs pass sha_index (source-shas -> items of the
+    version): a re-draft whose title drifted resolves to the existing
+    item via provenance, and a slug owned by an item with DIFFERENT
+    provenance is never stomped.
+
+    Known accepted behavior: an update replaces the payload wholesale, so
+    hand edits made in the CMS between runs are overwritten by a re-run
+    (the report gate runs BEFORE publish; after publish the rewrite warns
+    loudly). Returns (item, action); action is created/updated/conflict."""
     existing = cms.find_by_slug("changelog-item", data["slug"])
+    if existing is not None and sha_index is not None:
+        existing_shas = (existing.get("data") or {}).get("source-shas")
+        if existing_shas and existing_shas != data.get("source-shas"):
+            print(
+                f"[warn] slug {data['slug']!r} belongs to an item with "
+                "different source shas; not stomping it - resolving via "
+                "provenance instead",
+                file=sys.stderr,
+            )
+            existing = None
     if existing is None and alias_prefix:
         matches = cms.list_by_slug_prefix("changelog-item", alias_prefix)
         if len(matches) == 1:
@@ -276,6 +301,21 @@ def _upsert(cms, data, *, alias_prefix=None):
                 "this run may create a new item next to them",
                 file=sys.stderr,
             )
+    if existing is None and sha_index is not None:
+        provenance = data.get("source-shas") or ""
+        if provenance:
+            provenance_matches = sha_index.get(provenance) or []
+            if len(provenance_matches) == 1:
+                existing = provenance_matches[0]
+                data = dict(data, slug=existing["slug"])
+            elif len(provenance_matches) > 1:
+                print(
+                    f"[warn] {len(provenance_matches)} existing items "
+                    f"claim the same source shas as {data['slug']!r} - "
+                    "refusing to add a third duplicate",
+                    file=sys.stderr,
+                )
+                return None, "conflict"
     if existing is None:
         item = cms.create_draft("changelog-item", data)
         return item, "created"
@@ -292,7 +332,8 @@ def _upsert(cms, data, *, alias_prefix=None):
 
 
 def _upsert_group_items(*, cms, items, version, group, used_slugs,
-                        order_counter, apply, first_volvox_version=None):
+                        order_counter, apply, first_volvox_version=None,
+                        sha_index=None):
     created = updated = skipped = 0
     alias_prefix = group["key"] + "-" if version is None else None
     for item in items:
@@ -311,8 +352,13 @@ def _upsert_group_items(*, cms, items, version, group, used_slugs,
             print(f"[dry-run] would upsert changelog-item slug={data['slug']}"
                   f" class={data['class']} title={data['title']!r}")
             continue
-        _, action = _upsert(cms, data, alias_prefix=alias_prefix)
-        if action == "created":
+        _, action = _upsert(cms, data, alias_prefix=alias_prefix,
+                            sha_index=sha_index)
+        if action == "conflict":
+            skipped += 1
+            print(f"[skip] slug={data['slug']}: provenance conflict",
+                  file=sys.stderr)
+        elif action == "created":
             created += 1
         else:
             updated += 1
@@ -343,6 +389,20 @@ def import_range(repo, cms, llm, *, version, baseline, head,
     order_counter = [0]
     created = updated = skipped_items = 0
     skipped = []
+    # versioned runs resolve re-drafts by provenance: seed the slug set
+    # and the source-shas index from the items already in the CMS, so a
+    # title drift updates under the old slug and a slug owned by another
+    # group's item is never stomped (final review I1)
+    sha_index = None
+    if version is not None:
+        existing_items = cms.list_by_slug_prefix(
+            "changelog-item", _version_prefix(version))
+        used_slugs = {item["slug"] for item in existing_items}
+        sha_index = {}
+        for existing_item in existing_items:
+            shas = (existing_item.get("data") or {}).get("source-shas")
+            if shas:
+                sha_index.setdefault(shas, []).append(existing_item)
     if curated == "highlights":
         curated_created, curated_updated = _import_curated(
             cms=cms, version=version, used_slugs=used_slugs,
@@ -363,7 +423,7 @@ def import_range(repo, cms, llm, *, version, baseline, head,
         group_created, group_updated, group_skipped = _upsert_group_items(
             cms=cms, items=items, version=version, group=group,
             used_slugs=used_slugs, order_counter=order_counter, apply=apply,
-            first_volvox_version=first_volvox_version,
+            first_volvox_version=first_volvox_version, sha_index=sha_index,
         )
         created += group_created
         updated += group_updated
@@ -458,6 +518,12 @@ def _import_curated(*, cms, version, used_slugs, order_counter, apply,
         data["first-volvox-version"] = first_volvox_version
     if summary:
         data["summary"] = summary
+    elif images:
+        # a blob that opens with a heading but carries screenshots would
+        # otherwise ship a textless card (final review minor 5)
+        data["summary"] = (
+            f"Highlights of JIPipe {label}."
+            if label else "Highlights of the next release.")
     for image in images:
         asset_id = _asset_id_from_url(
             (image.get("attrs") or {}).get("src") or "")
@@ -524,20 +590,44 @@ def import_blob(cms, llm, *, version, apply=False):
 def publish_version(cms, *, version, apply=False):
     """Publish this tool's own Draft items: versioned slugs for a release,
     pending- prefixed items for version=None. Foreign slugs are refused
-    by construction; already-published items are left alone."""
+    by construction; already-published items are left alone. Drafts with
+    overlapping source-shas are duplicates (final review I1): the whole
+    version is refused until an operator resolves them."""
     targets = [
         item for item in cms.list_by_slug_prefix(
             "changelog-item", _version_prefix(version))
         if item.get("status") == "Draft"
     ]
+    claimed = {}
+    conflicts = []
+    for item in targets:
+        shas = (item.get("data") or {}).get("source-shas") or ""
+        for sha in shas.split():
+            if sha in claimed and claimed[sha] != item["slug"]:
+                conflicts.append(
+                    {"slugs": [claimed[sha], item["slug"]], "sha": sha})
+            claimed.setdefault(sha, item["slug"])
+    if conflicts:
+        print(
+            f"[error] {version or 'pending'}: {len(conflicts)} draft pair(s) "
+            "claim the same source shas - resolve the duplicates before "
+            "publishing:",
+            file=sys.stderr,
+        )
+        for conflict in conflicts:
+            print(f"  {conflict['slugs'][0]} <-> {conflict['slugs'][1]} "
+                  f"(sha {conflict['sha'][:12]})", file=sys.stderr)
+        return {"published": 0, "candidates": len(targets),
+                "conflicts": conflicts}
     if not apply:
         for item in targets:
             print(f"[dry-run] would publish slug={item['slug']}")
-        return {"published": 0, "candidates": len(targets)}
+        return {"published": 0, "candidates": len(targets), "conflicts": []}
     for item in targets:
         cms.publish("changelog-item", item["id"])
         print(f"[publish] {item['slug']}")
-    return {"published": len(targets), "candidates": len(targets)}
+    return {"published": len(targets), "candidates": len(targets),
+            "conflicts": []}
 
 
 def release_range_base(repo, prev_ref, head):
@@ -550,7 +640,13 @@ def release_range_base(repo, prev_ref, head):
     line - then it is an ancestor of head but NOT on the walked chain,
     and units.py refuses the range. The chain boundary is always on the
     chain, and the walked set is exactly the newest chain segment the
-    previous release does not contain."""
+    previous release does not contain.
+
+    A missing prev_ref would make every _is_ancestor call false and walk
+    the whole chain for nothing - refuse it up front (final review
+    minor 2)."""
+    if not _ref_exists(repo, prev_ref):
+        return None
     chain = _run_git_output(
         repo, "rev-list", "--first-parent", head).splitlines()
     for sha in chain:  # newest -> oldest
@@ -757,7 +853,7 @@ def main(argv=None):
             parser.error("either --version or --pending is required")
         result = publish_version(cms, version=version, apply=args.apply)
         print(json.dumps(result))
-        return 0
+        return 1 if result.get("conflicts") else 0
     if args.command == "attach-covers":
         result = attach_covers(cms, version=args.version, apply=args.apply,
                                cover_dir=args.cover_dir, state_path=args.state)
@@ -846,7 +942,12 @@ def attach_covers(cms, *, version=None, apply=False, cover_dir=None,
         path = covers_dir / f"{item_class}.svg"
         asset_ids[item_class] = cms.upload_asset(path, f"{item_class}.svg")
         state_path.parent.mkdir(parents=True, exist_ok=True)
-        state_path.write_text(json.dumps(asset_ids, indent=1, sort_keys=True))
+        # atomic write, like the decision cache: a torn state file would
+        # re-upload and duplicate assets on the next run (final review
+        # minor 3)
+        tmp = state_path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(asset_ids, indent=1, sort_keys=True) + "\n")
+        os.replace(tmp, state_path)
     prefix = _version_prefix(version)
     updated = 0
     for item in cms.list_by_slug_prefix("changelog-item", prefix):
@@ -895,7 +996,7 @@ def write_report(cms, out_dir):
             data = item.get("data") or {}
             counts[data.get("class")] = counts.get(data.get("class"), 0) + 1
             images += sum(
-                1 for node in (data.get("content", {}).get("content") or [])
+                1 for node in ((data.get("content") or {}).get("content") or [])
                 if isinstance(node, dict) and node.get("type") == "image"
             )
             lines.append(f"- [{data.get('class')}] {data.get('title')} "
@@ -936,7 +1037,7 @@ def write_report(cms, out_dir):
 def _first_paragraph_text(data):
     """The first non-empty paragraph's text; safe against the empty
     content lists the Squidex UI produces on human edits (review N1)."""
-    for node in (data.get("content", {}).get("content") or []):
+    for node in ((data.get("content") or {}).get("content") or []):
         if not isinstance(node, dict) or node.get("type") != "paragraph":
             continue
         parts = [

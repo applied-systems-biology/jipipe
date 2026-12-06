@@ -46,7 +46,7 @@ podman build -q -t "$IMAGE_TAG" -f "$SCRIPT_DIR/Containerfile" \
 ENV_FILE="$(mktemp /tmp/opencode/changelog-env.XXXXXX)"
 chmod 600 "$ENV_FILE"
 cleanup() { rm -f "$ENV_FILE"; }
-trap cleanup EXIT
+trap cleanup EXIT INT TERM
 
 # LLM credentials from the opencode provider config (asb-hki); the
 # gateway serves the OpenAI-compatible API under /v1 (probed 2026-12-06)

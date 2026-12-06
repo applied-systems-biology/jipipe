@@ -212,7 +212,21 @@ class SquidexCmsClient:
         )
 
     def get_release_items(self):
-        return self._list("release", top=200)
+        """All release singletons, paginated like list_by_slug_prefix: a
+        silent 200 cap would hide future releases from plan-source and
+        the report (final review minor 8)."""
+        items = []
+        skip = 0
+        for _ in range(10):
+            batch = self._list("release", order_by="id desc", top=200,
+                               skip=skip or None)
+            items.extend(batch)
+            if len(batch) < 200:
+                return items
+            skip += 200
+        raise SquidexCmsError(
+            f"listing release exceeded 10 pages ({len(items)} items): "
+            "refusing to return a truncated listing")
 
     def get_release_item(self, version):
         items = self._list(

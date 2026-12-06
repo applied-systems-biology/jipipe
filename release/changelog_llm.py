@@ -205,12 +205,15 @@ class ChangelogLlmClient:
                 )
             except (ConnectionError, TimeoutError) as error:
                 # transient transport failure (a gateway read can time out
-                # on long drafts, batch finding 4.0.0): one retry, then
-                # fail closed
+                # on long drafts, batch finding 4.0.0): one retry after a
+                # short backoff, then fail closed
                 if attempts < 2:
+                    time.sleep(2)
                     continue
                 raise LlmError(f"chat completion transport failure: {error}") from error
             if status in TRANSIENT_STATUSES and attempts < 2:
+                # an immediate 429 retry usually fails again - back off
+                time.sleep(2)
                 continue
             if status != 200:
                 detail = json.dumps(payload)[:300] if payload is not None else "no body"
@@ -219,6 +222,11 @@ class ChangelogLlmClient:
                 content = payload["choices"][0]["message"]["content"]
             except (KeyError, IndexError, TypeError) as error:
                 raise LlmError(f"unexpected chat response shape: {payload!r}") from error
+            if not isinstance(content, str):
+                # content may legitimately be null (structurally valid):
+                # a shape error skips the group, an AttributeError would
+                # kill the run (final review minor 7)
+                raise LlmError(f"unexpected chat response shape: {payload!r}")
             try:
                 raw = json.loads(_strip_fences(content))
             except ValueError as error:

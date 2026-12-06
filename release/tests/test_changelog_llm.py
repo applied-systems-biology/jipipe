@@ -165,3 +165,27 @@ def test_timeout_is_configurable_and_retried(tmp_path, monkeypatch):
     assert items == [VALID_ITEM]
     # both attempts carried the configured timeout
     assert [c["timeout"] for c in client._transport.calls] == [600.0, 600.0]
+
+
+def test_null_gateway_content_is_a_shape_error_not_a_crash(tmp_path):
+    """Final review minor 7: choices[0].message.content may legitimately
+    be None (structurally valid) - that is a shape error (fail-closed,
+    per-group skip), not an AttributeError that kills the run."""
+    client = make_client([chat_response(None)], tmp_path)
+    with pytest.raises(LlmError) as excinfo:
+        client.draft_group(version="5.3.0", group={"key": "k", "units": []})
+    assert "shape" in str(excinfo.value)
+
+
+def test_429_retry_sleeps_before_retrying(tmp_path, monkeypatch):
+    """Final review minor 6: an immediate 429 retry usually fails again -
+    sleep before the transient retry."""
+    sleeps = []
+    monkeypatch.setattr("release.changelog_llm.time.sleep", sleeps.append)
+    client = make_client([
+        (429, {"error": "slow down"}),
+        chat_response(VALID_JSON),
+    ], tmp_path)
+    items = client.draft_group(version="5.3.0", group={"key": "k", "units": []})
+    assert items == [VALID_ITEM]
+    assert sleeps, "the 429 retry must back off"

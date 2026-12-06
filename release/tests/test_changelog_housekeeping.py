@@ -764,3 +764,108 @@ def test_reimport_preserves_featured_image_on_update():
     _upsert(cms, dict(first, **{"featured-image": ["screenshot-id"]}))
     assert cms.items["5-3-0-threshold"]["data"]["featured-image"] == \
         ["screenshot-id"]
+
+
+def test_versioned_redraft_title_drift_updates_under_old_slug(repo_factory):
+    """Final review I1: a versioned re-draft whose title drifted must
+    update the existing item under its immutable slug (resolved via the
+    group's source-shas), not orphan it next to a duplicate that the
+    guarded publish would then take."""
+    from release.changelog import import_range
+
+    repo = repo_factory()
+    baseline = commit_file(repo, "base.txt", "base", "baseline")
+    sha = commit_file(repo, "a.txt", "a", "work one\n\nIssue: #901")
+
+    cms = FakeCms()
+    old = cms._store(f"5-3-0-old-name")
+    old["data"] = {
+        "title": "Old name", "slug": "5-3-0-old-name", "class": "features",
+        "version": "5.3.0", "source-shas": sha,
+    }
+    drifted = dict(VALID_DRAFT, title="Completely new name")
+    result = import_range(
+        repo, cms, FakeLlm(items=[drifted]), version="5.3.0",
+        baseline=baseline, head=sha, mr_provider=lambda s: [],
+        curated="none", apply=True)
+
+    assert result["created"] == 0, f"must not orphan: {result}"
+    assert result["updated"] == 1
+    assert old["data"]["title"] == "Completely new name"
+    assert old["data"]["slug"] == "5-3-0-old-name", "slug is immutable"
+    assert old["data"]["source-shas"] == sha
+
+
+def test_versioned_slug_owned_by_other_group_is_not_stomped(repo_factory):
+    """Final review I1: when the drafted slug belongs to an item with
+    DIFFERENT provenance, the run must not overwrite that item's data;
+    the group resolves via its own shas or lands on a fresh slug."""
+    from release.changelog import import_range
+
+    repo = repo_factory()
+    baseline = commit_file(repo, "base.txt", "base", "baseline")
+    sha = commit_file(repo, "a.txt", "a", "work one\n\nIssue: #901")
+
+    cms = FakeCms()
+    foreign = cms._store("5-3-0-shared-name")
+    foreign["data"] = {
+        "title": "Shared name", "slug": "5-3-0-shared-name",
+        "class": "bugfixes", "version": "5.3.0",
+        "source-shas": "0000000000000000000000000000000000000000",
+    }
+    result = import_range(
+        repo, cms, FakeLlm(items=[dict(VALID_DRAFT, title="Shared Name")]),
+        version="5.3.0", baseline=baseline, head=sha,
+        mr_provider=lambda s: [], curated="none", apply=True)
+    assert foreign["data"]["class"] == "bugfixes", "foreign item untouched"
+    assert foreign["data"]["title"] == "Shared name"
+    assert foreign["data"]["source-shas"] == \
+        "0000000000000000000000000000000000000000"
+    assert result["created"] == 1, f"the group landed on a fresh slug: {result}"
+
+
+def test_publish_refuses_drafts_with_overlapping_provenance():
+    """Final review I1 backstop: two drafts claiming the same source sha
+    are duplicates - publish must refuse the version instead of shipping
+    both to the release page."""
+    from release.changelog import publish_version
+
+    cms = FakeCms()
+    for slug in ("5-3-0-alpha", "5-3-0-beta"):
+        item = cms._store(slug)
+        item["data"] = {"title": slug, "slug": slug, "class": "features",
+                        "version": "5.3.0", "source-shas": "aaa bbb"}
+    result = publish_version(cms, version="5.3.0", apply=True)
+    assert result["published"] == 0
+    assert result["conflicts"], "the overlap must be reported"
+    assert cms.published == [], "nothing publishes on conflict"
+
+
+def test_report_survives_null_content_field(tmp_path_factory):
+    """Final review minor 1: a raw-API-seeded item can carry
+    content: null; the report must not crash (same class as N1)."""
+    from release.changelog import write_report
+
+    cms = FakeCms(releases=[{"id": "r1", "data": {"version": "1.72.0"}}])
+    item = cms._store("1-72-0-hand-added")
+    item["data"] = {"title": "Hand added", "slug": "1-72-0-hand-added",
+                    "class": "features", "content": None}
+    out = write_report(cms, tmp_path_factory.mktemp("report-null"))
+    text = (out / "1-72-0.md").read_text()
+    assert "Hand added" in text
+
+
+def test_blob_images_keep_document_order():
+    """Final review minor 4: nested images must come out in document
+    order, not last-subtree-first."""
+    from release.changelog import _blob_images
+
+    def image(src):
+        return {"type": "image", "attrs": {"src": src}}
+
+    doc = {"type": "doc", "content": [
+        {"type": "blockquote", "content": [image("first"), image("second")]},
+        {"type": "blockquote", "content": [image("third")]},
+    ]}
+    srcs = [n["attrs"]["src"] for n in _blob_images(doc)]
+    assert srcs == ["first", "second", "third"]
