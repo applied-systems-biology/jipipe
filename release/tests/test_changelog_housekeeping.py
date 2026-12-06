@@ -9,6 +9,7 @@ import json
 import pytest
 
 from release.changelog import (
+    SLUG_PATTERN,
     import_range,
     kebab,
     plan_source,
