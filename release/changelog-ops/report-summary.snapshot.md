@@ -23,4 +23,4 @@
 - 1.74.0: 312 items, 9 images
 - 1.73.0: 57 items, 0 images
 - 1.72.0: 1 items, 0 images
-- pending: 0 items, 0 images
+- pending: 300 items, 17 images

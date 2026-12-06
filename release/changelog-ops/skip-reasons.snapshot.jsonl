@@ -1,4 +1,4 @@
-# one line per group outcome; 5314 total outcomes, 9 with a failure reason (success rows omitted - the full log stays in the SDD workspace)
+# one line per group outcome; 5857 total outcomes, 12 with a failure reason (success rows omitted - the full log stays in the SDD workspace). Unresolved failures are the 4.0.0 pending-f879260a4329 rows only (weser proxy, tracked in RGerst/jipipe#1441); every other skip was resolved by a later re-run in the same session.
 {"at": "2026-12-06T17:39:36Z", "group": "_validation", "mode": "apply", "reason": "2 item(s) rejected by payload validation", "version": "1.74.0"}
 {"at": "2026-12-06T17:54:37Z", "group": "pending-6e5646d1242c", "mode": "apply", "reason": "item 0: unknown item_class 'bugfix'", "version": "1.79.0"}
 {"at": "2026-12-06T19:47:07Z", "group": "pending-b15691b75e11", "mode": "apply", "reason": "draft output is not JSON: ''", "version": "1.80.0"}
@@ -8,3 +8,6 @@
 {"at": "2026-12-06T21:24:32Z", "group": "pending-f879260a4329", "mode": "apply", "reason": "chat completion transport failure: The read operation timed out", "version": "4.0.0"}
 {"at": "2026-12-06T21:47:13Z", "group": "pending-f879260a4329", "mode": "apply", "reason": "chat completion transport failure: The read operation timed out", "version": "4.0.0"}
 {"at": "2026-12-06T22:06:01Z", "group": "pending-f879260a4329", "mode": "apply", "reason": "chat completion failed with HTTP 404: {\"detail\": \"Not Found\"}", "version": "4.0.0"}
+{"at": "2026-12-06T22:59:41Z", "group": "pending-1241", "mode": "apply", "reason": "item 0: unknown item_class 'bugfix'", "version": null}
+{"at": "2026-12-06T22:59:47Z", "group": "pending-1242", "mode": "apply", "reason": "item 0: unknown item_class 'bugfix'", "version": null}
+{"at": "2026-12-06T23:04:50Z", "group": "pending-1328", "mode": "apply", "reason": "item 0: unknown item_class 'bugfix'", "version": null}
