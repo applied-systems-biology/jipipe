@@ -129,7 +129,12 @@ def test_persistent_error_fails_closed(tmp_path):
         client.draft_group(version="5.3.0", group={"key": "k", "units": []})
 
 
-def test_missing_env_fail_closed(tmp_path):
+def test_missing_env_fail_closed(tmp_path, monkeypatch):
+    # hermetic: project CI defines LLM_* variables (for the release jobs),
+    # so the ambient environment must be cleared - otherwise the client
+    # builds fine and this test fails only in CI (branch pipeline 5923).
+    for var in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"):
+        monkeypatch.delenv(var, raising=False)
     with pytest.raises(LlmError):
         ChangelogLlmClient(base_url="https://llm.example", api_key=None,
                            model="m", transport=FakeTransport([]),
