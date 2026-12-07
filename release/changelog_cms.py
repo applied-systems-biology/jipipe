@@ -206,8 +206,14 @@ class SquidexCmsClient:
         )
 
     def publish(self, schema, item_id):
+        # Squidex 7.x removed the dedicated /publish route (live finding,
+        # #1440 smoke publish: PUT .../publish 405s on 7.23.0 even though
+        # the mocked tests passed - the gated publish path had never run
+        # against a live instance before). The generic status endpoint is
+        # the replacement per the instance's own OpenAPI spec.
         self._request(
-            "PUT", f"/api/content/{self.app}/{schema}/{item_id}/publish",
+            "PUT", f"/api/content/{self.app}/{schema}/{item_id}/status",
+            json_body={"status": "Published"},
             ok_statuses=(200, 204),
         )
 

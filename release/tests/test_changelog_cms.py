@@ -161,12 +161,16 @@ def test_http_error_fails_closed_with_excerpt():
     assert "Validation error" in str(excinfo.value)
 
 
-def test_publish_uses_the_publish_route():
+def test_publish_changes_status_via_the_status_endpoint():
+    # Squidex 7.x dropped the dedicated /publish route (live finding,
+    # #1440 smoke publish: PUT .../publish 405s on 7.23.0); the generic
+    # status endpoint with {"status": "Published"} is the replacement.
     client = make_client([TOKEN_RESPONSE, (204, None)])
     client.publish("changelog-item", "id-9")
     call = api_calls(client)[0]
     assert call["method"] == "PUT"
-    assert call["url"].endswith("/api/content/jipipe-website/changelog-item/id-9/publish")
+    assert call["url"].endswith("/api/content/jipipe-website/changelog-item/id-9/status")
+    assert call["json_body"] == {"status": "Published"}
 
 
 def test_token_requested_once_and_reused():
