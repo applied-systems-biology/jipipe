@@ -1,0 +1,242 @@
+[
+ {
+  "version": "1.72.0",
+  "tag": "pom-jipipe-1.72.0",
+  "tag_found": true,
+  "baseline": null,
+  "baseline_ok": null,
+  "range_base": null,
+  "unit_count": 2139,
+  "issue_count": null
+ },
+ {
+  "version": "1.73.0",
+  "tag": "pom-jipipe-1.73.0",
+  "tag_found": true,
+  "baseline": "pom-jipipe-1.72.0",
+  "baseline_ok": true,
+  "range_base": "2394b9209e5d2de3a0cc8a73755cea62a805e3c3",
+  "unit_count": 84,
+  "issue_count": null
+ },
+ {
+  "version": "1.74.0",
+  "tag": "pom-jipipe-1.74.0",
+  "tag_found": true,
+  "baseline": "pom-jipipe-1.73.0",
+  "baseline_ok": true,
+  "range_base": "71bba893945f6782f95869059b8ca53c590359c6",
+  "unit_count": 435,
+  "issue_count": null
+ },
+ {
+  "version": "1.75.1",
+  "tag": "pom-jipipe-1.75.1",
+  "tag_found": true,
+  "baseline": "pom-jipipe-1.74.0",
+  "baseline_ok": true,
+  "range_base": "21c6468d6924d2b823a72f323c165bc7d09cbb70",
+  "unit_count": 32,
+  "issue_count": null
+ },
+ {
+  "version": "1.75.2",
+  "tag": "pom-jipipe-1.75.2",
+  "tag_found": true,
+  "baseline": "pom-jipipe-1.75.1",
+  "baseline_ok": true,
+  "range_base": "4ad2a7ed1c87e18712cbe5a5bcff3d4a079f8740",
+  "unit_count": 13,
+  "issue_count": null
+ },
+ {
+  "version": "1.76.0",
+  "tag": "pom-jipipe-1.76.0",
+  "tag_found": true,
+  "baseline": "pom-jipipe-1.75.2",
+  "baseline_ok": true,
+  "range_base": "02520d2c19f954742194b4e46b3e473a20eb65d2",
+  "unit_count": 43,
+  "issue_count": null
+ },
+ {
+  "version": "1.77.0",
+  "tag": "pom-jipipe-1.77.0",
+  "tag_found": true,
+  "baseline": "pom-jipipe-1.76.0",
+  "baseline_ok": true,
+  "range_base": "6f6a949528d4f4c8a556f4f05dc909416965c666",
+  "unit_count": 23,
+  "issue_count": null
+ },
+ {
+  "version": "1.78.0",
+  "tag": "pom-jipipe-1.78.0",
+  "tag_found": true,
+  "baseline": "pom-jipipe-1.77.0",
+  "baseline_ok": true,
+  "range_base": "efe3cea1738e5a0d882ce7fdad648530400b4621",
+  "unit_count": 92,
+  "issue_count": null
+ },
+ {
+  "version": "1.79.0",
+  "tag": "pom-jipipe-1.79.0",
+  "tag_found": true,
+  "baseline": "pom-jipipe-1.78.0",
+  "baseline_ok": true,
+  "range_base": "97350d2e10e5e218cff77791952204dc47b54e96",
+  "unit_count": 145,
+  "issue_count": null
+ },
+ {
+  "version": "1.80.0",
+  "tag": "pom-jipipe-1.80.0",
+  "tag_found": true,
+  "baseline": "pom-jipipe-1.79.0",
+  "baseline_ok": true,
+  "range_base": "6955f48402a74ffd12c892c55b0103b3ae44005d",
+  "unit_count": 112,
+  "issue_count": null
+ },
+ {
+  "version": "1.81.0",
+  "tag": "pom-jipipe-1.81.0",
+  "tag_found": true,
+  "baseline": "pom-jipipe-1.80.0",
+  "baseline_ok": true,
+  "range_base": "eb408b881b70da119868a92ecd75bcc7931736eb",
+  "unit_count": 82,
+  "issue_count": null
+ },
+ {
+  "version": "2.0.0",
+  "tag": "pom-jipipe-2.0.0",
+  "tag_found": true,
+  "baseline": "pom-jipipe-1.81.0",
+  "baseline_ok": true,
+  "range_base": "6a5de5a1dc4585e34a614add73d050ca89fbc47f",
+  "unit_count": 73,
+  "issue_count": null
+ },
+ {
+  "version": "3.0.0",
+  "tag": "pom-jipipe-3.0.0",
+  "tag_found": true,
+  "baseline": "pom-jipipe-2.0.0",
+  "baseline_ok": true,
+  "range_base": "82c33c56b9183d5ce910d63f30bcf9e25dc733de",
+  "unit_count": 169,
+  "issue_count": null
+ },
+ {
+  "version": "4.0.0",
+  "tag": "pom-jipipe-4.0.0",
+  "tag_found": true,
+  "baseline": "pom-jipipe-3.0.0",
+  "baseline_ok": true,
+  "range_base": "17055d4b8e2a515b1bd04cc4fda1b547b8d6b3f5",
+  "unit_count": 240,
+  "issue_count": null
+ },
+ {
+  "version": "4.1.0",
+  "tag": "pom-jipipe-4.1.0",
+  "tag_found": true,
+  "baseline": "pom-jipipe-4.0.0",
+  "baseline_ok": true,
+  "range_base": "ca1b0789ea692a6454132bed9e3634fc1f570299",
+  "unit_count": 22,
+  "issue_count": null
+ },
+ {
+  "version": "5.0.0",
+  "tag": "pom-jipipe-5.0.0",
+  "tag_found": true,
+  "baseline": "pom-jipipe-4.1.0",
+  "baseline_ok": true,
+  "range_base": "6b3460b915c51eadec48ec6ca42fa8a14cdda996",
+  "unit_count": 122,
+  "issue_count": null
+ },
+ {
+  "version": "5.1.0",
+  "tag": "pom-jipipe-5.1.0",
+  "tag_found": true,
+  "baseline": "pom-jipipe-5.0.0",
+  "baseline_ok": true,
+  "range_base": "d11babd76290e04af54b1461462750e3ad3814bd",
+  "unit_count": 8,
+  "issue_count": null
+ },
+ {
+  "version": "5.1.1",
+  "tag": "pom-jipipe-5.1.1",
+  "tag_found": true,
+  "baseline": "pom-jipipe-5.1.0",
+  "baseline_ok": true,
+  "range_base": "4e1387d6211d611ba270d1eff3bd387e96cd27d7",
+  "unit_count": 7,
+  "issue_count": null
+ },
+ {
+  "version": "5.1.2",
+  "tag": "pom-jipipe-5.1.2",
+  "tag_found": true,
+  "baseline": "pom-jipipe-5.1.1",
+  "baseline_ok": true,
+  "range_base": "6a561272dc889d721f59a9d6d498a945e7f30624",
+  "unit_count": 3,
+  "issue_count": null
+ },
+ {
+  "version": "5.1.3",
+  "tag": "pom-jipipe-5.1.3",
+  "tag_found": true,
+  "baseline": "pom-jipipe-5.1.2",
+  "baseline_ok": true,
+  "range_base": "7214deafcf49350bbfa97fe41804409b61aadc97",
+  "unit_count": 5,
+  "issue_count": null
+ },
+ {
+  "version": "5.1.4",
+  "tag": "pom-jipipe-5.1.4",
+  "tag_found": true,
+  "baseline": "pom-jipipe-5.1.3",
+  "baseline_ok": true,
+  "range_base": "db06cc78b3c4faaa8f4c27ba6ff2037988d78b84",
+  "unit_count": 8,
+  "issue_count": null
+ },
+ {
+  "version": "5.2.0",
+  "tag": "pom-jipipe-5.2.0",
+  "tag_found": true,
+  "baseline": "pom-jipipe-5.1.4",
+  "baseline_ok": true,
+  "range_base": "d11babd76290e04af54b1461462750e3ad3814bd",
+  "unit_count": 36,
+  "issue_count": null
+ },
+ {
+  "version": "5.3.0",
+  "tag": "pom-jipipe-5.3.0",
+  "tag_found": true,
+  "baseline": "pom-jipipe-5.2.0",
+  "baseline_ok": true,
+  "range_base": "b098b5bc9f0aeee9a0ef2c8d9e83c21d9e33f1b9",
+  "unit_count": 15,
+  "issue_count": null
+ },
+ {
+  "version": null,
+  "tag": null,
+  "tag_found": null,
+  "baseline": "pom-jipipe-5.3.0",
+  "baseline_ok": true,
+  "range_base": "62cfbea96742d61f3a7b3c9da986ca84771353ca",
+  "unit_count": 394,
+  "issue_count": null
+ }
+]
