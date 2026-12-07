@@ -3,6 +3,7 @@ package org.hkijena.jipipe.launcher.commands;
 import net.imagej.ImageJ;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.JIPipeGUICommand;
+import org.hkijena.jipipe.api.JIPipeApplicationIdentity;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.automation.endpoint.AutomationInstanceEndpoint;
 import org.hkijena.jipipe.api.automation.endpoint.MCPBrokerClient;
@@ -62,11 +63,55 @@ public class GuiCommand {
         return McpCliOptions.parse(args);
     }
 
+    /**
+     * Extracts the {@code --display-mode} launch argument (work item #1372) and applies
+     * it to the application identity. The Rust launcher starts the packaged app as
+     * {@code JIPipeLauncher --display-mode=...}; this default GUI path runs the GUI
+     * command without SciJava argument parsing, so the argument must be picked up here -
+     * before anything reads the identity (the window title and the profile directory
+     * derive from it). Both the {@code --display-mode=&lt;mode&gt;} and
+     * {@code --display-mode &lt;mode&gt;} forms are accepted; consumed arguments are
+     * removed from the list. Unknown modes fail with a descriptive exception.
+     *
+     * @param argsList the mutable argument list (consumed arguments are removed)
+     * @return the applied mode, or null if the list contains no display mode
+     */
+    static JIPipeApplicationIdentity.DisplayMode applyDisplayModeFromArgs(List<String> argsList) {
+        JIPipeApplicationIdentity.DisplayMode applied = null;
+        for (int i = 0; i < argsList.size(); ) {
+            String arg = argsList.get(i);
+            if (arg.startsWith("--display-mode=")) {
+                applied = applyDisplayMode(arg.substring("--display-mode=".length()));
+                argsList.remove(i);
+            } else if (arg.equals("--display-mode")) {
+                if (i + 1 >= argsList.size()) {
+                    throw new IllegalArgumentException("--display-mode requires a value (stable, volvox, explicit)");
+                }
+                applied = applyDisplayMode(argsList.get(i + 1));
+                argsList.remove(i);
+                argsList.remove(i);
+            } else {
+                ++i;
+            }
+        }
+        return applied;
+    }
+
+    private static JIPipeApplicationIdentity.DisplayMode applyDisplayMode(String value) {
+        JIPipeApplicationIdentity.DisplayMode mode = JIPipeApplicationIdentity.parseMode(value);
+        JIPipeApplicationIdentity.apply(mode);
+        return mode;
+    }
+
+
     public static MCPBrokerClient getMcpBrokerClient() {
         return mcpBrokerClient;
     }
 
     public static void startGui(List<String> argsList) {
+        // The display mode must be applied before anything reads the identity
+        // (window title, profile directory) - work item #1372.
+        applyDisplayModeFromArgs(argsList);
         mcpOptions = McpCliOptions.parse(argsList);
         // The lifecycle hooks route the MCP start/stop requests of the AI monitor and the
         // "Enable MCP" settings toggle through this class's MCP executor (the lifecycle
