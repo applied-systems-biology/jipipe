@@ -178,7 +178,9 @@ def _commit_promotion_metadata(plan, worktree_path, mappings, stable_base):
     ledger_dir.mkdir(parents=True, exist_ok=True)
     ledger_file = ledger_dir / f"{plan.digest()}.json"
     ledger_file.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-    _git(worktree_path, "add", ".releases/promotions")
+    # The repo's .gitignore ignores dot-directories ('.*'); the ledger
+    # becomes a tracked file, so the add must force past the ignore rule.
+    _git(worktree_path, "add", "-f", ".releases/promotions")
     if changed_poms:
         _git(worktree_path, "add", *changed_poms)
     message = f"promotion: record integration ledger for plan {plan.digest()[:12]}"
