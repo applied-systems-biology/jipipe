@@ -121,6 +121,18 @@ class PathUtilsProfileKeyingTest {
     }
 
     @Test
+    void carryOverPicksTheSnapshotProfileOfTheSameLine() throws Exception {
+        // The 6.0.0 snapshots all wrote into the full-version directory
+        // (work item #1443); a stable 6.0.0 build keys on '6.0', and the
+        // equal-version snapshot profile must still be picked
+        Path base = withFreshBase();
+        Files.createDirectories(base.resolve("6.0.0"));
+        setIdentity(JIPipeApplicationIdentity.DisplayMode.STABLE, "6.0.0", "stable");
+        assertEquals("6.0.0",
+                PathUtils.getJIPipeUserDir(true).getFileName().toString());
+    }
+
+    @Test
     void carryOverSkipsNonNumericDirectories() throws Exception {
         Path base = withFreshBase();
         Files.createDirectories(base.resolve("dev"));

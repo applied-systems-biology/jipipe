@@ -22,13 +22,18 @@ import org.hkijena.jipipe.api.JIPipeBuildInfo;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.desktop.commons.dialogs.Button;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
+import org.slf4j.LoggerFactory;
 
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.*;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.List;
 import java.util.function.Predicate;
@@ -39,6 +44,12 @@ import java.util.stream.Stream;
  * Utilities for handling paths
  */
 public class PathUtils {
+
+    /**
+     * The name of the marker file inside a profile directory that records
+     * that the profile carry-over decision was made for it (work item #1443).
+     */
+    public static final String PROFILE_CARRY_OVER_MARKER = "profile-carry-over.done";
 
     public static final FileNameExtensionFilter EXTENSION_FILTER_CSV = new FileNameExtensionFilter("CSV table (*.csv)", "csv");
     public static final FileNameExtensionFilter EXTENSION_FILTER_TSV = new FileNameExtensionFilter("TSV table (*.tsv)", "tsv");
@@ -473,6 +484,181 @@ public class PathUtils {
     }
 
     /**
+     * Initializes the profile of the current build from the profile of a
+     * previous build, if needed (work item #1443).
+     * <p>
+     * The decision is made once per profile and recorded in the
+     * {@link #PROFILE_CARRY_OVER_MARKER} marker file: when the marker is
+     * present, this method returns immediately. Otherwise a source profile
+     * is determined via
+     * {@link #findCarryOverSourceProfile(Path, String, String)} and copied
+     * into the current profile (excluding the source's {@code backups}
+     * directory); when no version-keyed source exists, the legacy profile
+     * directory of the 5.x era is used instead - but only when the current
+     * profile is still empty, because the legacy directory is a static
+     * snapshot of 5.x-era settings that must never overwrite what an
+     * earlier build already migrated. The copy is source-wins: a
+     * file of the source profile replaces the same-named file of the target,
+     * which is what repairs a profile that a broken build already created
+     * with default content. The marker is written after the copy (a failed
+     * copy leaves no marker, so the next start retries) and replaces any
+     * stale marker copied from the source profile.
+     * <p>
+     * Builds whose profile key is not a version ({@code dev}) carry nothing:
+     * their profile is intentionally isolated.
+     *
+     * @param progressInfo the progress info
+     * @return whether a profile was carried over
+     */
+    public static boolean runProfileCarryOver(JIPipeProgressInfo progressInfo) {
+        return runProfileCarryOver(progressInfo, getLegacyJIPipeUserDir());
+    }
+
+    /**
+     * Same as {@link #runProfileCarryOver(JIPipeProgressInfo)}, with the
+     * legacy profile directory injected (testing seam).
+     */
+    static boolean runProfileCarryOver(JIPipeProgressInfo progressInfo, Path legacyProfileDirectory) {
+        Path target = getJIPipeUserDir(false);
+        Path markerFile = target.resolve(PROFILE_CARRY_OVER_MARKER);
+        if (Files.exists(markerFile)) {
+            progressInfo.log("The profile carry-over was already decided for " + target + ". Skipping.");
+            return false;
+        }
+        String profileKey = JIPipeApplicationIdentity.current().getProfileKey();
+        String carriedFrom = null;
+        if (isNumericVersion(profileKey)) {
+            Path source = findCarryOverSourceProfile(getJIPipeUserDirBase(), profileKey, VersionUtils.getJIPipeVersion());
+            if (source != null) {
+                progressInfo.log("Upgrading from profile " + source);
+                Path oldProfileBackupsDirectory = source.resolve("backups");
+                copyDirectory(source, target, dir -> !dir.equals(oldProfileBackupsDirectory) && !dir.startsWith(oldProfileBackupsDirectory), progressInfo.resolve("Copy profile"));
+                progressInfo.log("Profile upgrade successful. Continuing.");
+                carriedFrom = source.getFileName().toString();
+            } else {
+                // The legacy 5.x profile is only migrated into an empty
+                // profile: it is a static snapshot of 5.x-era settings, and
+                // an earlier build may already have migrated it into the
+                // populated current profile
+                boolean targetIsEmpty = !Files.isRegularFile(target.resolve("settings.json"))
+                        && listSubDirectories(target).isEmpty();
+                if (targetIsEmpty && Files.isDirectory(legacyProfileDirectory)) {
+
+                    // Delete old 3rd party software
+                    progressInfo.log("Removing EasyInstaller directories in " + legacyProfileDirectory);
+                    for (Path subDirectory : listSubDirectories(legacyProfileDirectory)) {
+                        if (subDirectory.getFileName().toString().startsWith("easyinstall-")) {
+                            deleteDirectoryRecursively(subDirectory, progressInfo.resolve("Cleanup old 3rd party software"));
+                        }
+                    }
+
+                    // Copy the profile
+                    progressInfo.log("Upgrading from profile " + legacyProfileDirectory);
+                    Path oldProfileBackupsDirectory = legacyProfileDirectory.resolve("backups");
+                    copyDirectory(legacyProfileDirectory, target, dir -> !dir.equals(oldProfileBackupsDirectory) && !dir.startsWith(oldProfileBackupsDirectory), progressInfo.resolve("Copy profile"));
+                    progressInfo.log("Profile upgrade successful. Continuing.");
+                    carriedFrom = "legacy";
+                }
+            }
+        } else {
+            progressInfo.log("The profile '" + profileKey + "' is not version-keyed. No profile carry-over is applied.");
+        }
+        writeCarryOverMarker(markerFile, carriedFrom);
+        return carriedFrom != null;
+    }
+
+    /**
+     * Finds the newest profile directory that the current profile may be
+     * initialized from (work item #1443).
+     * <p>
+     * A directory qualifies when all of the following hold:
+     * <ul>
+     * <li>its name is a plain numeric version,</li>
+     * <li>it is not the current profile directory itself,</li>
+     * <li>its version is older than the current profile key, <em>or</em> it
+     * is a pre-#1372 shared profile: a three-part version with a zero patch
+     * component (e.g. {@code 6.0.0}) whose version is not newer than the
+     * current build. All builds up to #1372 (including the 6.0.0 snapshots)
+     * wrote their settings into that one directory, so it is the
+     * predecessor of every stable/volvox profile of the same version line.
+     * A published build always has a pipeline IID (at least 1) as its patch
+     * component, so zero-patch directories are never a live install of this
+     * keying scheme.</li>
+     * </ul>
+     * Among the qualifying directories the newest version wins; a version
+     * tie prefers the shorter (launcher-keyed) name, which is the directory
+     * the newer keying scheme wrote into.
+     *
+     * @param profileBasePath the directory that contains all profiles
+     * @param profileKey      the profile key of the current build
+     * @param fullVersion     the full version of the current build
+     * @return the source profile directory, or null when there is none
+     */
+    public static Path findCarryOverSourceProfile(Path profileBasePath, String profileKey, String fullVersion) {
+        List<String> candidates = new ArrayList<>();
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(profileBasePath)) {
+            for (Path path : stream) {
+                if (!Files.isDirectory(path)) {
+                    continue;
+                }
+                String name = path.getFileName().toString();
+                if (isCarryOverSourceName(name, profileKey, fullVersion)) {
+                    candidates.add(name);
+                }
+            }
+        } catch (IOException e) {
+            return null;
+        }
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        candidates.sort((first, second) -> {
+            int comparison = StringUtils.compareVersions(first, second);
+            return comparison != 0 ? comparison : second.compareTo(first);
+        });
+        return profileBasePath.resolve(candidates.get(candidates.size() - 1));
+    }
+
+    /**
+     * @param name        the candidate directory name
+     * @param profileKey  the profile key of the current build
+     * @param fullVersion the full version of the current build
+     * @return whether the directory may serve as a carry-over source
+     */
+    private static boolean isCarryOverSourceName(String name, String profileKey, String fullVersion) {
+        if (!isNumericVersion(name) || name.equals(profileKey)) {
+            return false;
+        }
+        if (StringUtils.compareVersions(profileKey, name) > 0) {
+            return true;
+        }
+        // The pre-keying shared profile: a full version whose patch
+        // component is zero
+        String[] parts = name.split("\\.");
+        if (parts.length < 3 || !"0".equals(parts[2])) {
+            return false;
+        }
+        return StringUtils.compareVersions(fullVersion, name) >= 0;
+    }
+
+    /**
+     * Records the carry-over decision in the marker file. Best-effort: a
+     * failed write only means the decision re-runs on the next start (the
+     * source-wins copy makes that harmless).
+     */
+    private static void writeCarryOverMarker(Path markerFile, String carriedFrom) {
+        try {
+            String content = "carried-from=" + (carriedFrom != null ? carriedFrom : "(none)")
+                    + "\nchecked-at=" + DateTimeFormatter.ISO_INSTANT.withZone(ZoneOffset.UTC).format(Instant.now())
+                    + "\n";
+            Files.writeString(markerFile, content, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            LoggerFactory.getLogger(PathUtils.class).warn("Could not write the profile carry-over marker {}: {}",
+                    markerFile, e);
+        }
+    }
+
+    /**
      * Returns the JIPipe user directory
      *
      * @return the JIPipe user directory
@@ -486,25 +672,15 @@ public class PathUtils {
         Path result = profileBasePath.resolve(currentVersion);
 
         if (allowOldProfile && !Files.isDirectory(result) && Files.isDirectory(profileBasePath)) {
-            // Collect all profile directories; names that are not plain
-            // numeric versions (e.g. 'dev') are skipped - they neither
-            // compare nor carry over.
-            Map<String, Path> allProfileDirectories = new HashMap<>();
-            for (Path path : PathUtils.listSubDirectories(profileBasePath)) {
-                String name = path.getFileName().toString();
-                if (!isNumericVersion(name)) {
-                    continue;
-                }
-                if (!Objects.equals(currentVersion, name) && StringUtils.compareVersions(currentVersion, name) > 0) {
-                    allProfileDirectories.put(name, path);
-                }
-            }
-
-            // Find the newest version
-            List<String> sortedAllVersions = allProfileDirectories.keySet().stream().sorted(StringUtils::compareVersions).toList();
-            if (!sortedAllVersions.isEmpty()) {
-                String previousVersion = sortedAllVersions.getLast();
-                result = profileBasePath.resolve(previousVersion);
+            // Fall back to the newest profile that qualifies as a carry-over
+            // source (numeric names only; never a newer-keyed explicit
+            // install of the same line, but yes the pre-#1372 shared
+            // full-version profiles, e.g. '6.0.0' for '6.0')
+            Path previous = findCarryOverSourceProfile(profileBasePath,
+                    currentVersion,
+                    JIPipeApplicationIdentity.current().getVersion());
+            if (previous != null) {
+                result = previous;
             }
         }
 
