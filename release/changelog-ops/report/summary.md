@@ -9,7 +9,7 @@
 - 5.1.0: 4 items, 17 images
 - 5.0.0: 100 items, 16 images
 - 4.1.0: 14 items, 2 images
-- 4.0.0: 210 items, 15 images
+- 4.0.0: 211 items, 15 images
 - 3.0.0: 120 items, 17 images
 - 2.0.0: 40 items, 15 images
 - 1.81.0: 69 items, 17 images

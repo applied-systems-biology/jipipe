@@ -1,5 +1,15 @@
 # Changelog housekeeping - ops handover (work item #1440)
 
+> **UPDATE 2026-12-07 (publish complete):** the gated publish has run from
+> this handover on a second PC. All 23 released versions are PUBLISHED
+> (1324 items incl. the hand-added 4.0.0 morphology item, #1441); the 300
+> pending 6.0.0 items remain Draft for #1442 (CI stamping). Live findings:
+> Squidex 7.x needs the status endpoint for publishing (fixed in
+> 9dbc644fc5 - the mocked tests never caught it because the gated path had
+> never run live), and the site's changelog query does not paginate past
+> Squidex's 200-per-page cap (tracked as a jipipe-cms-website work item).
+> The report snapshots in this directory reflect the final published state.
+
 State snapshot of the 2026-12-06 housekeeping run so another agent (or
 person) can take over at any point. The authoritative decision record is
 the SDD ledger on the workstation that ran the ops (path below); this
