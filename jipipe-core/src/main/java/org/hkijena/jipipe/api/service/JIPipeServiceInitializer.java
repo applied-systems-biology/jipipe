@@ -18,15 +18,12 @@ import org.hkijena.jipipe.plugins.settings.application.JIPipeDefaultCacheDisplay
 import org.hkijena.jipipe.plugins.settings.application.JIPipeDefaultEnvironmentsApplicationSettings;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeDefaultResultImporterApplicationSettings;
 import org.hkijena.jipipe.utils.PathUtils;
-import org.hkijena.jipipe.utils.StringUtils;
-import org.hkijena.jipipe.utils.VersionUtils;
 import org.hkijena.jipipe.utils.json.JsonUtils;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.stream.Collectors;
 
 /**
  * Base class for all initialization tasks related to JIPipe
@@ -71,61 +68,22 @@ public abstract class JIPipeServiceInitializer extends JIPipeServiceComponent {
         }
     }
 
+    /**
+     * Initializes the profile of the current version from the profile of a
+     * previous version, if needed.
+     * <p>
+     * The decision is made once per profile (recorded in the
+     * {@code profile-carry-over.done} marker) and copies the newest
+     * qualifying previous profile into the current profile directory. See
+     * {@link PathUtils#runProfileCarryOver(JIPipeProgressInfo)} for the full
+     * contract, including the repair of a profile that an earlier build
+     * already created (work item #1443).
+     *
+     * @param progressInfo the progress info
+     * @return whether a profile was carried over
+     */
     protected boolean applyProfileUpgrades(JIPipeProgressInfo progressInfo) {
-        boolean settingsExist = Files.isRegularFile(PathUtils.getJIPipeUserDir(false).resolve("settings.json"));
-        boolean childDirsExist = !PathUtils.listSubDirectories(PathUtils.getJIPipeUserDir(false)).isEmpty();
-
-        if (!settingsExist && !childDirsExist) {
-            // Check for a profile from an older version
-            Path profileBasePath = PathUtils.getJIPipeUserDirBase();
-            PathUtils.createDirectories(profileBasePath);
-
-            // Collect all profile directories
-            String currentVersion = VersionUtils.getJIPipeVersion();
-            Map<String, Path> allProfileDirectories = new HashMap<>();
-            for (Path path : PathUtils.listSubDirectories(profileBasePath)) {
-                if (!Objects.equals(currentVersion, path.getFileName().toString()) && StringUtils.compareVersions(currentVersion, path.getFileName().toString()) > 0) {
-                    allProfileDirectories.put(path.getFileName().toString(), path);
-                }
-            }
-
-            // Find the newest version
-            List<String> sortedAllVersions = allProfileDirectories.keySet().stream().sorted(StringUtils::compareVersions).collect(Collectors.toList());
-            if (!sortedAllVersions.isEmpty()) {
-                String previousVersion = sortedAllVersions.get(sortedAllVersions.size() - 1);
-                Path oldProfileDirectory = profileBasePath.resolve(previousVersion);
-                Path newProfileDirectory = profileBasePath.resolve(currentVersion);
-                Path oldProfileBackupsDirectory = oldProfileDirectory.resolve("backups");
-                getProgressInfo().log("Upgrading from profile " + oldProfileDirectory);
-                PathUtils.copyDirectory(oldProfileDirectory, newProfileDirectory, dir -> !dir.equals(oldProfileBackupsDirectory) && !dir.startsWith(oldProfileBackupsDirectory), getProgressInfo().resolve("Copy profile"));
-                getProgressInfo().log("Profile upgrade successful. Continuing.");
-                return true;
-            }
-
-            // Check if we have a legacy profile that can be upgraded
-            Path legacyProfileDirectory = PathUtils.getLegacyJIPipeUserDir();
-            if (Files.isDirectory(legacyProfileDirectory)) {
-
-                // Delete old 3rd party software
-                getProgressInfo().log("Removing EasyInstaller directories in " + legacyProfileDirectory);
-                for (Path subDirectory : PathUtils.listSubDirectories(legacyProfileDirectory)) {
-                    if (subDirectory.getFileName().toString().startsWith("easyinstall-")) {
-                        PathUtils.deleteDirectoryRecursively(subDirectory, getProgressInfo().resolve("Cleanup old 3rd party software"));
-                    }
-                }
-
-                // Copy the profile
-                getProgressInfo().log("Upgrading from profile " + legacyProfileDirectory);
-                Path oldProfileBackupsDirectory = legacyProfileDirectory.resolve("backups");
-                Path newProfileDirectory = profileBasePath.resolve(currentVersion);
-                PathUtils.copyDirectory(legacyProfileDirectory, newProfileDirectory, dir -> !dir.equals(oldProfileBackupsDirectory) && !dir.startsWith(oldProfileBackupsDirectory), getProgressInfo().resolve("Copy profile"));
-                getProgressInfo().log("Profile upgrade successful. Continuing.");
-            }
-            return true;
-        } else {
-            getProgressInfo().log(PathUtils.getJIPipeUserDir() + " already exists. No profile upgrades are needed.");
-            return false;
-        }
+        return PathUtils.runProfileCarryOver(progressInfo);
     }
 
     protected void createDefaultEnvironmentSettings() {
