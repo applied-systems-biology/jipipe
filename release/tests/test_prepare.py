@@ -48,6 +48,27 @@ def test_prepare_replays_units_in_order(repo_factory, tmp_path):
     assert f"(cherry picked from commit {result.mappings[0].source_sha})" in message
 
 
+def test_prepare_commits_the_ledger_past_a_gitignore(repo_factory, tmp_path):
+    # The real repository's .gitignore ignores dot-directories ('.*'), so
+    # the ledger add must force past the ignore rule; a plain add made the
+    # first real promotion fail (work item #1443, 2026-12-07)
+    repo = repo_factory()
+    # The rule ignores the .gitignore itself, so the fixture must force-add it
+    (repo / ".gitignore").write_text(".*\n")
+    run_git(repo, "add", "-f", ".gitignore")
+    run_git(repo, "commit", "-q", "-m", "ignore dot directories")
+    baseline = commit_file(repo, "base.txt", "base", "baseline")
+    commit_file(repo, "one.txt", "1", "change\n\nMilestone-ID: 42")
+    head = commit_file(repo, "two.txt", "2", "second\n\nMilestone-ID: 42")
+    plan = make_plan(repo, baseline, head, stable_base=baseline)
+    result = prepare(plan, repo, tmp_path / "worktree")
+    worktree = tmp_path / "worktree"
+    ledger = worktree / ".releases" / "promotions" / f"{plan.digest()}.json"
+    assert ledger.is_file(), "the integration ledger must exist in the worktree"
+    assert f".releases/promotions/{plan.digest()}.json" in run_git(worktree, "ls-files", ".releases"), \
+        "the ledger must be tracked, not ignored"
+
+
 def test_prepare_merge_unit_uses_mainline_parent_1(repo_factory, tmp_path):
     repo = repo_factory()
     baseline = commit_file(repo, "base.txt", "base", "baseline")
