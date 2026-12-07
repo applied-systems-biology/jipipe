@@ -1,0 +1,14 @@
+# Container for the changelog housekeeping CLI (#1440): the tooling is
+# stdlib-only, so the image needs nothing but python and git (the unit
+# enumerator shells out to git against the read-only mirror).
+FROM python:3.12-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
+# the release package is mounted read-only at /app/release; the operator
+# passes a writable work dir as the container working directory, where
+# .releases/ (decision cache, skip log, cover state) is kept
+ENV PYTHONPATH=/app
+WORKDIR /work
