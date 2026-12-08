@@ -448,8 +448,11 @@ Location: while a job runs, the store is written into the project's temporary ba
 executor pins to the job directory (`<jobDir>/JIPipe.tmp.dir/<random>/logs/<runUuid>.ndjson`;
 JIPipe creates a random per-instance subdirectory and caches it per project). When the job
 settles, the executor moves the store to `<jobDir>/logs/<runUuid>.ndjson` so the finished job
-is self-contained and cleanup can remove the whole directory. Readers (polling and streaming)
-try the settled location first, then the live one.
+is self-contained and cleanup can remove the whole directory. Readers resolve the store by
+trying the settled location first, then any store in the settled directory, then the live
+one by pattern - the run UUID is only attached to the job record when it settles, but there
+is exactly one run per job directory, so pattern resolution is unambiguous and makes live
+reading (polling and streaming) during RUNNING possible.
 
 ### 8.2 Polling
 
@@ -460,7 +463,8 @@ GET /api/v1/runs/<id>/progress?from=<line>
 Returns records with sequence numbers `>= from` plus the current maximum line and the job
 state. The client keeps the last line number and resumes. This is the same contract
 consumers of the store already use; it survives disconnects and server restarts (the file
-persists).
+persists). While a job is RUNNING the store is resolved by pattern (8.1), so polling
+delivers live records, not only the settled ones.
 
 ### 8.3 Streaming
 
@@ -469,11 +473,19 @@ GET /api/v1/runs/<id>/stream          text/event-stream
 Last-Event-ID: <line>
 ```
 
-Server-sent events, one event per progress record, `id:` = line number, so the standard SSE
-reconnect (with `Last-Event-ID`) resumes without gaps. A terminal event carries the final
-job snapshot. SSE is chosen over WebSocket because it is one-way, trivially proxied, and
-resumable by the browser/client without custom framing. The feature is advertised in
-`/api/v1/server` so a client on a proxy that buffers SSE can fall back to polling 8.2.
+Server-sent events: one `record` event per progress record (the raw NDJSON line as data),
+`state` events on job state changes, and one `event: end` carrying the final job snapshot
+when the job is terminal and drained. An event's `id:` is the from value that resumes after
+it (one past the record's zero-based line index), identical to the polling endpoint's `to`,
+so the standard SSE reconnect (`Last-Event-ID`) resumes without gaps and without duplicates,
+and a client can switch between streaming and polling at any line. An explicit
+`?from=<line>` parameter overrides the header (useful for non-SSE clients and curl). The
+stream is written from the request thread, heartbeats (`: hb` comments, every 15 idle
+seconds) keep proxies from closing an idle stream, and a client disconnect ends it. SSE is
+chosen over WebSocket because it is one-way, trivially proxied, and resumable by the
+browser/client without custom framing. The feature is advertised as
+`progress-streaming` in `/api/v1/server` so a client on a proxy that buffers SSE can fall
+back to polling 8.2.
 
 ### 8.4 Server log
 

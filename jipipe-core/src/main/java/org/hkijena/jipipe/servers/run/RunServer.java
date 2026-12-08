@@ -64,9 +64,12 @@ import java.util.EnumSet;
  *     <li>{@code DELETE /api/v1/runs/<id>} - delete a terminal job (204)</li>
  *     <li>{@code GET /api/v1/runs/<id>/artifacts} - list; {@code GET /api/v1/runs/<id>/artifacts/<aid>} - download</li>
  *     <li>{@code GET /api/v1/runs/<id>/progress?from=<line>} - NDJSON progress records</li>
+ *     <li>{@code GET /api/v1/runs/<id>/stream} - SSE progress stream with {@code Last-Event-ID} resume</li>
+ *     <li>{@code GET /api/v1/logs} - the server's own log ring buffer</li>
  * </ul>
- * Progress streaming (SSE) is added by {@code #1447} on the same servlet; polling is the
- * complete fallback and ships first.
+ * Progress streaming is an alternative to polling with the same numbering: a record event's
+ * {@code id} equals the {@code from} value that resumes after it, so a client can switch
+ * between the two without losing events.
  */
 public class RunServer {
 
@@ -167,6 +170,7 @@ public class RunServer {
             ArrayNode features = node.putArray("features");
             features.add("uploads");
             features.add("progress-polling");
+            features.add("progress-streaming");
             respondJson(response, 200, node);
         }
     }
@@ -174,7 +178,8 @@ public class RunServer {
     /**
      * Routes under {@code /api/v1/runs/*}: the collection itself (POST submit, GET list) is
      * matched on {@code getServletPath()}; everything else ({@code /<id>}, {@code /<id>/cancel},
-     * {@code /<id>/artifacts[/<aid>]}, {@code /<id>/progress}) is dispatched here.
+     * {@code /<id>/artifacts[/<aid>]}, {@code /<id>/progress}, {@code /<id>/stream}) is
+     * dispatched here.
      */
     private class RunsServlet extends HttpServlet {
         @Override
@@ -205,6 +210,7 @@ public class RunServer {
                 case "" -> handleGet(id, response);
                 case "artifacts" -> handleArtifacts(id, response);
                 case "progress" -> handleProgress(id, request, response);
+                case "stream" -> handleStream(id, request, response);
                 default -> {
                     if (tail.startsWith("artifacts/")) {
                         handleArtifactDownload(id, tail.substring("artifacts/".length()), response);
@@ -376,61 +382,26 @@ public class RunServer {
         Files.copy(file, response.getOutputStream());
     }
 
-    /**
-     * Locates the NDJSON progress store of a still-running run: the project's temporary base
-     * is {@code <jobDir>/JIPipe.tmp.dir/<random>/}, cached per project instance, so the file is
-     * found by pattern instead of by path.
-     */
-    private static Path findLiveProgressStore(Path jobDir, String runUuid) {
-        Path tmpRoot = jobDir.resolve("JIPipe.tmp.dir");
-        if (!Files.isDirectory(tmpRoot)) {
-            return tmpRoot.resolve("missing").resolve(runUuid + ".ndjson");
-        }
-        try (var dirs = Files.newDirectoryStream(tmpRoot)) {
-            for (Path dir : dirs) {
-                Path candidate = dir.resolve("logs").resolve(runUuid + ".ndjson");
-                if (Files.isRegularFile(candidate)) {
-                    return candidate;
-                }
-            }
-        } catch (IOException ignored) {
-        }
-        return tmpRoot.resolve("missing").resolve(runUuid + ".ndjson");
-    }
-
     private void handleProgress(String id, HttpServletRequest request, HttpServletResponse response) throws IOException {
         var job = jobManager.find(id);
         if (job.isEmpty()) {
             respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown run id '" + id + "'");
             return;
         }
-        JIPipeRunResult result = job.get().getResult();
-        String runUuid = result == null ? null : result.getRunUuid();
-        if (runUuid == null) {
-            // The run has not started (or never wrote a store): report the state only.
-            ObjectNode node = MAPPER.createObjectNode();
-            node.put("state", job.get().getState().name());
-            node.put("available", false);
-            node.put("from", 0);
-            node.put("to", 0);
-            node.set("records", MAPPER.createArrayNode());
-            respondJson(response, 200, node);
-            return;
-        }
-        long from = Long.parseLong(request.getParameter("from") == null ? "0" : request.getParameter("from"));
+        long from = parseFrom(request);
+        String runUuid = job.get().getResult() == null ? null : job.get().getResult().getRunUuid();
         // While the job runs, the store lives under the project's temporary base (a random
         // subdirectory of <jobDir>/JIPipe.tmp.dir, cached per project); once the job settled,
-        // the executor moved it into <jobDir>/logs/. Try the settled location first, then glob.
-        Path settled = jobManager.getJobDirectory(id).resolve("logs").resolve(runUuid + ".ndjson");
-        Path live = findLiveProgressStore(jobManager.getJobDirectory(id), runUuid);
-        Path ndjson = Files.isRegularFile(settled) ? settled : live;
+        // the executor moved it into <jobDir>/logs/. Resolution is shared with the stream
+        // endpoint and finds the live store by pattern (one run per job directory).
+        Path ndjson = RunProgressStreamer.resolveProgressStore(jobManager.getJobDirectory(id), runUuid);
         ObjectNode node = MAPPER.createObjectNode();
         node.put("state", job.get().getState().name());
-        node.put("available", Files.isRegularFile(ndjson));
+        node.put("available", ndjson != null);
         node.put("from", from);
         ArrayNode records = node.putArray("records");
         long[] to = {from};
-        if (Files.isRegularFile(ndjson)) {
+        if (ndjson != null) {
             try (var lines = Files.lines(ndjson)) {
                 // Bounded read: at most 10000 records per call so a client cannot stall the server.
                 lines.skip(from).limit(10000).forEach(line -> {
@@ -447,6 +418,109 @@ public class RunServer {
         }
         node.put("to", to[0]);
         respondJson(response, 200, node);
+    }
+
+    /**
+     * The SSE progress stream (spec 8.3): one event per progress record with
+     * {@code id:} = the from value a reconnecting client resumes with, state events on job
+     * state changes, and a terminal end event carrying the final job snapshot. Reconnects via
+     * the standard {@code Last-Event-ID} header (or an explicit {@code ?from=} parameter).
+     * The stream is written from the request thread; heartbeats keep proxies from closing an
+     * idle stream, and a client disconnect ends it through the failed write.
+     */
+    private void handleStream(String id, HttpServletRequest request, HttpServletResponse response) throws IOException {
+        if (jobManager.find(id).isEmpty()) {
+            respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown run id '" + id + "'");
+            return;
+        }
+        long from;
+        try {
+            from = parseFrom(request);
+        } catch (RunServerApiException e) {
+            respondError(response, e);
+            return;
+        }
+        response.setStatus(200);
+        response.setContentType("text/event-stream");
+        response.setCharacterEncoding("UTF-8");
+        response.setHeader("Cache-Control", "no-cache");
+        response.setHeader("X-Accel-Buffering", "no");
+        var writer = response.getWriter();
+        writer.write("retry: 3000\n\n");
+        writer.flush();
+
+        long[] lastWrite = {System.currentTimeMillis()};
+        RunProgressStreamer streamer = new RunProgressStreamer(
+                () -> jobManager.find(id).orElse(null),
+                jobManager.getJobDirectory(id),
+                from,
+                java.time.Duration.ofMillis(250),
+                () -> false);
+        streamer.stream(new RunProgressStreamer.Listener() {
+            @Override
+            public void record(long recordId, String jsonLine) throws IOException {
+                writer.write("id: " + recordId + "\nevent: record\ndata: " + jsonLine + "\n\n");
+                writer.flush();
+                lastWrite[0] = System.currentTimeMillis();
+            }
+
+            @Override
+            public void state(long eventId, JIPipeRunJob job) throws IOException {
+                writer.write("id: " + eventId + "\nevent: state\ndata: " + stateJson(job) + "\n\n");
+                writer.flush();
+                lastWrite[0] = System.currentTimeMillis();
+            }
+
+            @Override
+            public void end(long eventId, JIPipeRunJob job) throws IOException {
+                writer.write("id: " + eventId + "\nevent: end\ndata: " + MAPPER.writeValueAsString(toJson(job)) + "\n\n");
+                writer.flush();
+            }
+
+            @Override
+            public void idle(long eventId) throws IOException {
+                if (System.currentTimeMillis() - lastWrite[0] > 15_000) {
+                    writer.write(": hb\n\n");
+                    writer.flush();
+                }
+            }
+        });
+    }
+
+    /**
+     * @return the resume offset: an explicit {@code ?from=} parameter, else the standard SSE
+     * {@code Last-Event-ID} header, else 0
+     */
+    private static long parseFrom(HttpServletRequest request) {
+        String fromParam = request.getParameter("from");
+        if (fromParam != null) {
+            return parseOffset(fromParam, "from");
+        }
+        String lastEventId = request.getHeader("Last-Event-ID");
+        if (lastEventId != null) {
+            return parseOffset(lastEventId, "Last-Event-ID");
+        }
+        return 0;
+    }
+
+    private static long parseOffset(String value, String what) {
+        try {
+            long parsed = Long.parseLong(value.trim());
+            if (parsed < 0) {
+                throw new NumberFormatException(value);
+            }
+            return parsed;
+        } catch (NumberFormatException e) {
+            throw new RunServerApiException(RunServerApiException.Code.BAD_REQUEST,
+                    "'" + what + "' must be a non-negative integer: " + value);
+        }
+    }
+
+    private ObjectNode stateJson(JIPipeRunJob job) {
+        ObjectNode node = MAPPER.createObjectNode();
+        node.put("state", job.getState().name());
+        node.put("runUuid", job.getResult() == null ? null : job.getResult().getRunUuid());
+        return node;
     }
 
     // ===== request parsing and serialization =====
