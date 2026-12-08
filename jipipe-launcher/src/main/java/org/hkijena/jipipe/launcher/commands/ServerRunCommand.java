@@ -17,10 +17,10 @@ import org.hkijena.jipipe.servers.run.RunServerProcess;
 
 /**
  * Launcher subcommand that starts the headless run server.
- * All flags are forwarded to {@link RunServerProcess#main(String...)}.
+ * All flags are forwarded to {@link RunServerProcess#runServer(String...)}.
  */
 public class ServerRunCommand {
     public static void doRunServer(java.util.List<String> argsList) {
-        System.exit(RunServerProcess.main(argsList.toArray(new String[0])));
+        System.exit(RunServerProcess.runServer(argsList.toArray(new String[0])));
     }
 }
