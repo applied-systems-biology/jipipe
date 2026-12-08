@@ -31,6 +31,13 @@ public class JIPipeLauncher {
 
             if (argsList.contains("help")) {
                 HelpCommand.showHelp();
+            } else if (argsList.contains("server")) {
+                preprocessArgsListForSubCommand(argsList, "server");
+                // "server run <flags>": strip the "run" token, forward the rest
+                if (!argsList.isEmpty() && argsList.getFirst().equals("run")) {
+                    argsList.removeFirst();
+                }
+                ServerRunCommand.doRunServer(argsList);
             } else if (argsList.contains("run")) {
                 preprocessArgsListForSubCommand(argsList, "run");
                 HeadlessRunCommand.doRunPipeline(argsList);

@@ -1,0 +1,648 @@
+/*
+ * Copyright by Zoltán Cseresnyés, Ruman Gerst
+ *
+ * Research Group Applied Systems Biology - Head: Prof. Dr. Marc Thilo Figge
+ * https://www.leibniz-hki.de/en/applied-systems-biology.html
+ * HKI-Center for Systems Biology of Infection
+ * Leibniz Institute for Natural Product Research and Infection Biology - Hans Knöll Institute (HKI)
+ * Adolf-Reichwein-Straße 23, 07745 Jena, Germany
+ *
+ * The project code is licensed under MIT.
+ * See the LICENSE file provided with the code for the full license.
+ */
+
+package org.hkijena.jipipe.servers.run;
+
+import org.hkijena.jipipe.api.runs.JIPipeRunJob;
+import org.hkijena.jipipe.api.runs.JIPipeRunJobManager;
+import org.hkijena.jipipe.api.runs.JIPipeRunJobNotFoundException;
+import org.hkijena.jipipe.api.runs.JIPipeRunManagerClosedException;
+import org.hkijena.jipipe.api.runs.JIPipeRunProjectSource;
+import org.hkijena.jipipe.api.runs.JIPipeRunProjectSourceKind;
+import org.hkijena.jipipe.api.runs.JIPipeRunRequest;
+import org.hkijena.jipipe.api.runs.JIPipeRunResult;
+import org.hkijena.jipipe.api.runs.JIPipeRunOutputArtifact;
+import org.hkijena.jipipe.api.servers.ServerLogRingBuffer;
+import org.hkijena.jipipe.utils.json.JsonUtils;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.Filter;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletResponse;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.eclipse.jetty.ee10.servlet.FilterHolder;
+import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
+import org.eclipse.jetty.ee10.servlet.ServletHolder;
+import org.eclipse.jetty.server.Server;
+import org.eclipse.jetty.server.ServerConnector;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.EnumSet;
+
+/**
+ * HTTP transport of the run server: thin mapping between the protocol (design 5) and the
+ * {@link JIPipeRunJobManager}. Contains no run logic.
+ * <p>
+ * Routes (all JSON unless noted; every route except {@code /health} requires the bearer token):
+ * <ul>
+ *     <li>{@code GET /health} - liveness, open</li>
+ *     <li>{@code GET /api/v1/server} - readiness and capability report</li>
+ *     <li>{@code POST /api/v1/runs} - submit (201)</li>
+ *     <li>{@code GET /api/v1/runs} - list; {@code GET /api/v1/runs/<id>} - snapshot</li>
+ *     <li>{@code POST /api/v1/runs/<id>/cancel} - cancel</li>
+ *     <li>{@code DELETE /api/v1/runs/<id>} - delete a terminal job (204)</li>
+ *     <li>{@code GET /api/v1/runs/<id>/artifacts} - list; {@code GET /api/v1/runs/<id>/artifacts/<aid>} - download</li>
+ *     <li>{@code GET /api/v1/runs/<id>/progress?from=<line>} - NDJSON progress records</li>
+ * </ul>
+ * Progress streaming (SSE) is added by {@code #1447} on the same servlet; polling is the
+ * complete fallback and ships first.
+ */
+public class RunServer {
+
+    private static final ObjectMapper MAPPER = JsonUtils.getObjectMapper();
+
+    private final RunServerSettings settings;
+    private final JIPipeRunJobManager jobManager;
+    private final ServerLogRingBuffer logs = new ServerLogRingBuffer(2000);
+    private final Server jettyServer = new Server();
+    private final ServerConnector connector;
+    private volatile boolean ready = false;
+
+    public RunServer(RunServerSettings settings, JIPipeRunJobManager jobManager) {
+        this.settings = settings;
+        this.jobManager = jobManager;
+        connector = new ServerConnector(jettyServer);
+        connector.setHost(settings.bindHost());
+        connector.setPort(settings.port());
+        jettyServer.addConnector(connector);
+    }
+
+    /**
+     * Binds the listener and installs the servlets. The manager must be initialized already;
+     * readiness is flipped by {@link #markReady()} once reclaim finished.
+     */
+    public void start() throws Exception {
+        ServletContextHandler handler = new ServletContextHandler();
+        handler.setContextPath("/");
+        handler.addFilter(new FilterHolder(new BearerTokenFilter()), "/*", EnumSet.of(DispatcherType.REQUEST));
+        handler.addServlet(new ServletHolder(new HealthServlet()), "/health");
+        handler.addServlet(new ServletHolder(new ServerServlet()), "/api/v1/server");
+        handler.addServlet(new ServletHolder(new RunsServlet()), "/api/v1/runs");
+        handler.addServlet(new ServletHolder(new RunServlet()), "/api/v1/runs/*");
+        handler.addServlet(new ServletHolder(new LogsServlet()), "/api/v1/logs");
+        jettyServer.setHandler(handler);
+        jettyServer.start();
+        logs.add("info", "Run server listening on " + settings.bindHost() + ":" + getPort()
+                + (settings.token() != null ? " (bearer token required)" : " (open access; loopback only)"));
+    }
+
+    /**
+     * Flips the readiness flag after the job manager finished reclaim. Between
+     * {@link #start()} and this call, {@code /api/v1/server} reports {@code starting}.
+     */
+    public void markReady() {
+        ready = true;
+        logs.add("info", "Run server ready");
+    }
+
+    public void stop() {
+        try {
+            jettyServer.stop();
+        } catch (Exception e) {
+            logs.add("warn", "Run server stop failed: " + describe(e));
+        }
+    }
+
+    /**
+     * @return the actually bound port (differs from the configured one when it was 0)
+     */
+    public int getPort() {
+        return connector.getLocalPort();
+    }
+
+    public ServerLogRingBuffer getLogs() {
+        return logs;
+    }
+
+    // ===== servlets =====
+
+    private class HealthServlet extends HttpServlet {
+        @Override
+        protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            response.setContentType("text/plain; charset=utf-8");
+            response.setStatus(200);
+            response.getWriter().write("ok");
+        }
+    }
+
+    private class LogsServlet extends HttpServlet {
+        @Override
+        protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            respondJson(response, 200, MAPPER.valueToTree(logs.getAll()));
+        }
+    }
+
+    private class ServerServlet extends HttpServlet {
+        @Override
+        protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            ObjectNode node = MAPPER.createObjectNode();
+            node.put("state", ready ? "ready" : "starting");
+            node.put("jipipe-version", org.hkijena.jipipe.JIPipe.getJIPipeVersion());
+            node.put("schema-version", JIPipeRunJob.SCHEMA_VERSION);
+            node.put("worker-limit", settings.workerLimit());
+            node.put("busy-workers", jobManager.getRunningCount());
+            node.put("queued", jobManager.getQueuedCount());
+            node.put("storage-root", settings.storageRoot().toString());
+            ArrayNode features = node.putArray("features");
+            features.add("uploads");
+            features.add("progress-polling");
+            respondJson(response, 200, node);
+        }
+    }
+
+    /**
+     * Routes under {@code /api/v1/runs/*}: the collection itself (POST submit, GET list) is
+     * matched on {@code getServletPath()}; everything else ({@code /<id>}, {@code /<id>/cancel},
+     * {@code /<id>/artifacts[/<aid>]}, {@code /<id>/progress}) is dispatched here.
+     */
+    private class RunsServlet extends HttpServlet {
+        @Override
+        protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            if (!isCollection(request)) {
+                respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown route");
+                return;
+            }
+            handleSubmit(request, response);
+        }
+
+        @Override
+        protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            if (isCollection(request)) {
+                handleList(response);
+                return;
+            }
+            respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown route");
+        }
+    }
+
+    private class RunServlet extends HttpServlet {
+        @Override
+        protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            String id = jobIdOf(request);
+            String tail = tailOf(request, id);
+            switch (tail) {
+                case "" -> handleGet(id, response);
+                case "artifacts" -> handleArtifacts(id, response);
+                case "progress" -> handleProgress(id, request, response);
+                default -> {
+                    if (tail.startsWith("artifacts/")) {
+                        handleArtifactDownload(id, tail.substring("artifacts/".length()), response);
+                        return;
+                    }
+                    respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown route");
+                }
+            }
+        }
+
+        @Override
+        protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            String id = jobIdOf(request);
+            String tail = tailOf(request, id);
+            if (tail.equals("cancel")) {
+                handleCancel(id, response);
+                return;
+            }
+            respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown route");
+        }
+
+        @Override
+        protected void doDelete(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            String id = jobIdOf(request);
+            String tail = tailOf(request, id);
+            if (tail.isEmpty()) {
+                handleDelete(id, response);
+                return;
+            }
+            respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown route");
+        }
+    }
+
+    // ===== handlers =====
+
+    private boolean isCollection(HttpServletRequest request) {
+        return request.getServletPath().equals("/api/v1/runs")
+                && (request.getPathInfo() == null || request.getPathInfo().equals("/"));
+    }
+
+    private void handleSubmit(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        byte[] body = request.getInputStream().readAllBytes();
+        JIPipeRunJob job;
+        try {
+            JIPipeRunRequest runRequest = parseRequest(MAPPER.readTree(body));
+            job = jobManager.submit(runRequest, request.getHeader("Idempotency-Key"));
+        } catch (JIPipeRunManagerClosedException e) {
+            respondError(response, RunServerApiException.Code.UNAVAILABLE, e.getMessage());
+            return;
+        } catch (RunServerApiException e) {
+            respondError(response, e);
+            return;
+        } catch (IOException e) {
+            respondError(response, RunServerApiException.Code.UNPROCESSABLE,
+                    "Could not materialize the job: " + describe(e));
+            return;
+        }
+        response.setStatus(201);
+        response.setHeader("Location", "/api/v1/runs/" + job.getId());
+        respondJson(response, 201, toJson(job));
+    }
+
+    private void handleList(HttpServletResponse response) throws IOException {
+        ArrayNode array = MAPPER.createArrayNode();
+        for (JIPipeRunJob job : jobManager.list()) {
+            array.add(toJson(job));
+        }
+        ObjectNode node = MAPPER.createObjectNode();
+        node.set("jobs", array);
+        respondJson(response, 200, node);
+    }
+
+    private void handleGet(String id, HttpServletResponse response) throws IOException {
+        var job = jobManager.find(id);
+        if (job.isEmpty()) {
+            respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown run id '" + id + "'");
+            return;
+        }
+        respondJson(response, 200, toJson(job.get()));
+    }
+
+    private void handleCancel(String id, HttpServletResponse response) throws IOException {
+        try {
+            JIPipeRunJob job = jobManager.cancel(id);
+            if (job.getState() == org.hkijena.jipipe.api.runs.JIPipeRunJobState.RUNNING
+                    && job.isCancelRequested()) {
+                respondJson(response, 202, toJson(job));
+            } else {
+                respondJson(response, 200, toJson(job));
+            }
+        } catch (JIPipeRunJobNotFoundException e) {
+            respondError(response, RunServerApiException.Code.NOT_FOUND, e.getMessage());
+        } catch (org.hkijena.jipipe.api.runs.JIPipeRunJobConflictException e) {
+            respondError(response, RunServerApiException.Code.CONFLICT, e.getMessage());
+        }
+    }
+
+    private void handleDelete(String id, HttpServletResponse response) throws IOException {
+        try {
+            jobManager.delete(id);
+            response.setStatus(204);
+        } catch (JIPipeRunJobNotFoundException e) {
+            respondError(response, RunServerApiException.Code.NOT_FOUND, e.getMessage());
+        } catch (org.hkijena.jipipe.api.runs.JIPipeRunJobConflictException e) {
+            respondError(response, RunServerApiException.Code.CONFLICT, e.getMessage());
+        } catch (IOException e) {
+            respondError(response, RunServerApiException.Code.INTERNAL, describe(e));
+        }
+    }
+
+    private void handleArtifacts(String id, HttpServletResponse response) throws IOException {
+        var job = jobManager.find(id);
+        if (job.isEmpty()) {
+            respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown run id '" + id + "'");
+            return;
+        }
+        JIPipeRunResult result = job.get().getResult();
+        ArrayNode array = MAPPER.createArrayNode();
+        if (result != null) {
+            for (JIPipeRunOutputArtifact artifact : result.getArtifacts()) {
+                ObjectNode node = MAPPER.createObjectNode();
+                node.put("id", artifact.getId());
+                node.put("name", artifact.getName());
+                node.put("kind", artifact.getKind());
+                node.put("size", artifact.getSize());
+                node.put("sha256", artifact.getSha256());
+                array.add(node);
+            }
+        }
+        ObjectNode node = MAPPER.createObjectNode();
+        node.set("artifacts", array);
+        respondJson(response, 200, node);
+    }
+
+    private void handleArtifactDownload(String id, String artifactId, HttpServletResponse response) throws IOException {
+        var job = jobManager.find(id);
+        if (job.isEmpty() || job.get().getResult() == null) {
+            respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown run id or no result yet");
+            return;
+        }
+        JIPipeRunOutputArtifact target = null;
+        for (JIPipeRunOutputArtifact artifact : job.get().getResult().getArtifacts()) {
+            if (artifact.getId().equals(artifactId)) {
+                target = artifact;
+                break;
+            }
+        }
+        if (target == null) {
+            respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown artifact id");
+            return;
+        }
+        // The id is base64 of the relative name; decode and re-validate against traversal.
+        String name = new String(java.util.Base64.getUrlDecoder().decode(artifactId), StandardCharsets.UTF_8);
+        if (name.contains("..") || name.startsWith("/")) {
+            respondError(response, RunServerApiException.Code.BAD_REQUEST, "Invalid artifact id");
+            return;
+        }
+        Path file = jobManager.getJobDirectory(id).resolve("output").resolve(name).normalize();
+        if (!file.startsWith(jobManager.getJobDirectory(id).resolve("output")) || !Files.isRegularFile(file)) {
+            respondError(response, RunServerApiException.Code.NOT_FOUND, "Artifact not found");
+            return;
+        }
+        response.setContentType("application/octet-stream");
+        response.setHeader("Content-Disposition", "attachment; filename=\"" + fileNameOf(name) + "\"");
+        if (target.getSha256() != null) {
+            response.setHeader("X-Checksum-Sha256", target.getSha256());
+        }
+        response.setContentLengthLong(Files.size(file));
+        Files.copy(file, response.getOutputStream());
+    }
+
+    /**
+     * Locates the NDJSON progress store of a still-running run: the project's temporary base
+     * is {@code <jobDir>/JIPipe.tmp.dir/<random>/}, cached per project instance, so the file is
+     * found by pattern instead of by path.
+     */
+    private static Path findLiveProgressStore(Path jobDir, String runUuid) {
+        Path tmpRoot = jobDir.resolve("JIPipe.tmp.dir");
+        if (!Files.isDirectory(tmpRoot)) {
+            return tmpRoot.resolve("missing").resolve(runUuid + ".ndjson");
+        }
+        try (var dirs = Files.newDirectoryStream(tmpRoot)) {
+            for (Path dir : dirs) {
+                Path candidate = dir.resolve("logs").resolve(runUuid + ".ndjson");
+                if (Files.isRegularFile(candidate)) {
+                    return candidate;
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return tmpRoot.resolve("missing").resolve(runUuid + ".ndjson");
+    }
+
+    private void handleProgress(String id, HttpServletRequest request, HttpServletResponse response) throws IOException {
+        var job = jobManager.find(id);
+        if (job.isEmpty()) {
+            respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown run id '" + id + "'");
+            return;
+        }
+        JIPipeRunResult result = job.get().getResult();
+        String runUuid = result == null ? null : result.getRunUuid();
+        if (runUuid == null) {
+            // The run has not started (or never wrote a store): report the state only.
+            ObjectNode node = MAPPER.createObjectNode();
+            node.put("state", job.get().getState().name());
+            node.put("available", false);
+            node.put("from", 0);
+            node.put("to", 0);
+            node.set("records", MAPPER.createArrayNode());
+            respondJson(response, 200, node);
+            return;
+        }
+        long from = Long.parseLong(request.getParameter("from") == null ? "0" : request.getParameter("from"));
+        // While the job runs, the store lives under the project's temporary base (a random
+        // subdirectory of <jobDir>/JIPipe.tmp.dir, cached per project); once the job settled,
+        // the executor moved it into <jobDir>/logs/. Try the settled location first, then glob.
+        Path settled = jobManager.getJobDirectory(id).resolve("logs").resolve(runUuid + ".ndjson");
+        Path live = findLiveProgressStore(jobManager.getJobDirectory(id), runUuid);
+        Path ndjson = Files.isRegularFile(settled) ? settled : live;
+        ObjectNode node = MAPPER.createObjectNode();
+        node.put("state", job.get().getState().name());
+        node.put("available", Files.isRegularFile(ndjson));
+        node.put("from", from);
+        ArrayNode records = node.putArray("records");
+        long[] to = {from};
+        if (Files.isRegularFile(ndjson)) {
+            try (var lines = Files.lines(ndjson)) {
+                // Bounded read: at most 10000 records per call so a client cannot stall the server.
+                lines.skip(from).limit(10000).forEach(line -> {
+                    try {
+                        records.add(MAPPER.readTree(line));
+                    } catch (IOException e) {
+                        // A torn final line (crash mid-write) is skipped; the store is append-only
+                        // so everything before it is valid.
+                        return;
+                    }
+                    to[0]++;
+                });
+            }
+        }
+        node.put("to", to[0]);
+        respondJson(response, 200, node);
+    }
+
+    // ===== request parsing and serialization =====
+
+    private JIPipeRunRequest parseRequest(JsonNode node) {
+        if (node == null || !node.isObject()) {
+            throw new RunServerApiException(RunServerApiException.Code.BAD_REQUEST, "Body must be a JSON object");
+        }
+        JsonNode project = node.path("project");
+        JIPipeRunProjectSource source;
+        if (project.hasNonNull("path")) {
+            source = JIPipeRunProjectSource.forPath(Path.of(project.path("path").asText()));
+        } else if (project.hasNonNull("uploadId")) {
+            source = JIPipeRunProjectSource.forUpload(project.path("uploadId").asText());
+        } else {
+            throw new RunServerApiException(RunServerApiException.Code.BAD_REQUEST,
+                    "Request requires project.path or project.uploadId");
+        }
+        JIPipeRunRequest.Builder builder = JIPipeRunRequest.builder(source);
+        JsonNode parameters = node.path("parameters");
+        if (parameters.isObject()) {
+            parameters.fields().forEachRemaining(entry -> builder.parameter(entry.getKey(), entry.getValue().asText()));
+        }
+        JsonNode userPaths = node.path("userPaths");
+        if (userPaths.isObject()) {
+            userPaths.fields().forEachRemaining(entry -> builder.userPath(entry.getKey(), entry.getValue().asText()));
+        }
+        JsonNode labels = node.path("labels");
+        if (labels.isObject()) {
+            labels.fields().forEachRemaining(entry -> builder.label(entry.getKey(), entry.getValue().asText()));
+        }
+        if (node.hasNonNull("numThreads")) {
+            int numThreads = node.path("numThreads").asInt();
+            if (numThreads < 1) {
+                throw new RunServerApiException(RunServerApiException.Code.BAD_REQUEST, "numThreads must be >= 1");
+            }
+            builder.numThreads(numThreads);
+        }
+        if (node.hasNonNull("storeToDisk")) {
+            try {
+                builder.storeToDisk(org.hkijena.jipipe.api.runs.JIPipeRunStoreToDisk
+                        .valueOf(node.path("storeToDisk").asText()));
+            } catch (IllegalArgumentException e) {
+                throw new RunServerApiException(RunServerApiException.Code.BAD_REQUEST,
+                        "storeToDisk must be one of ALL, NONE, ONLY_COMPARTMENT_OUTPUTS");
+            }
+        }
+        for (JsonNode input : node.path("inputs")) {
+            String name = input.path("name").asText(null);
+            if (name == null) {
+                throw new RunServerApiException(RunServerApiException.Code.BAD_REQUEST,
+                        "Each input requires a name");
+            }
+            try {
+                if (input.hasNonNull("uploadId")) {
+                    builder.input(org.hkijena.jipipe.api.runs.JIPipeRunInputArtifact.fromUpload(name,
+                            input.path("uploadId").asText()));
+                } else if (input.hasNonNull("path")) {
+                    builder.input(org.hkijena.jipipe.api.runs.JIPipeRunInputArtifact.fromPath(name,
+                            input.path("path").asText()));
+                } else {
+                    throw new RunServerApiException(RunServerApiException.Code.BAD_REQUEST,
+                            "Each input requires a path or uploadId");
+                }
+            } catch (IllegalArgumentException e) {
+                throw new RunServerApiException(RunServerApiException.Code.BAD_REQUEST, e.getMessage());
+            }
+        }
+        return builder.build();
+    }
+
+    private ObjectNode toJson(JIPipeRunJob job) {
+        ObjectNode node = MAPPER.createObjectNode();
+        node.put("id", job.getId());
+        node.put("schemaVersion", job.getSchemaVersion());
+        node.put("state", job.getState().name());
+        node.put("cancelRequested", job.isCancelRequested());
+        node.put("createdAt", job.getCreatedAt().toString());
+        node.put("startedAt", job.getStartedAt() == null ? null : job.getStartedAt().toString());
+        node.put("finishedAt", job.getFinishedAt() == null ? null : job.getFinishedAt().toString());
+        node.put("failure", job.getFailure());
+
+        ObjectNode request = node.putObject("request");
+        ObjectNode project = request.putObject("project");
+        project.put("kind", job.getRequest().getProject().getKind().name());
+        project.put("path", job.getRequest().getProject().getPath() == null
+                ? null : job.getRequest().getProject().getPath().toString());
+        project.put("uploadId", job.getRequest().getProject().getUploadId());
+        ObjectNode parameters = request.putObject("parameters");
+        job.getRequest().getParameters().forEach(parameters::put);
+        ObjectNode userPaths = request.putObject("userPaths");
+        job.getRequest().getUserPaths().forEach(userPaths::put);
+        ObjectNode labels = request.putObject("labels");
+        job.getRequest().getLabels().forEach(labels::put);
+        request.put("numThreads", job.getRequest().getNumThreads());
+        request.put("storeToDisk", job.getRequest().getStoreToDisk().name());
+
+        if (job.getResult() != null) {
+            ObjectNode result = node.putObject("result");
+            result.put("runUuid", job.getResult().getRunUuid());
+            result.put("failure", job.getResult().getFailure());
+            ArrayNode artifacts = result.putArray("artifacts");
+            for (JIPipeRunOutputArtifact artifact : job.getResult().getArtifacts()) {
+                ObjectNode a = artifacts.addObject();
+                a.put("id", artifact.getId());
+                a.put("name", artifact.getName());
+                a.put("kind", artifact.getKind());
+                a.put("size", artifact.getSize());
+                a.put("sha256", artifact.getSha256());
+            }
+        }
+        return node;
+    }
+
+    // ===== routing helpers =====
+
+    private String jobIdOf(HttpServletRequest request) {
+        String pathInfo = request.getPathInfo();
+        if (pathInfo == null || pathInfo.length() < 2) {
+            return "";
+        }
+        return pathInfo.substring(1).split("/", 2)[0];
+    }
+
+    private String tailOf(HttpServletRequest request, String jobId) {
+        String pathInfo = request.getPathInfo();
+        if (pathInfo == null) {
+            return "";
+        }
+        String prefix = "/" + jobId;
+        if (!pathInfo.startsWith(prefix)) {
+            return "";
+        }
+        String tail = pathInfo.substring(prefix.length());
+        // "/cancel", "/artifacts/<aid>", "" -> "cancel", "artifacts/<aid>", ""
+        return tail.startsWith("/") ? tail.substring(1) : tail;
+    }
+
+    private static String fileNameOf(String relativeName) {
+        int slash = relativeName.lastIndexOf('/');
+        return slash >= 0 ? relativeName.substring(slash + 1) : relativeName;
+    }
+
+    // ===== auth and errors =====
+
+    private class BearerTokenFilter implements Filter {
+        @Override
+        public void doFilter(ServletRequest servletRequest, ServletResponse servletResponse, FilterChain chain)
+                throws IOException, ServletException {
+            String token = settings.token();
+            if (token != null) {
+                HttpServletRequest request = (HttpServletRequest) servletRequest;
+                String path = request.getServletPath();
+                if (!path.equals("/health")) {
+                    HttpServletResponse response = (HttpServletResponse) servletResponse;
+                    String header = request.getHeader("Authorization");
+                    if (header == null || !header.startsWith("Bearer ")
+                            || !constantTimeEquals(token, header.substring("Bearer ".length()))) {
+                        logs.add("warn", "Rejected unauthenticated request for " + path);
+                        response.sendError(401);
+                        return;
+                    }
+                }
+            }
+            chain.doFilter(servletRequest, servletResponse);
+        }
+    }
+
+    private void respondError(HttpServletResponse response, RunServerApiException e) throws IOException {
+        respondError(response, e.getCode(), e.getMessage());
+    }
+
+    private void respondError(HttpServletResponse response, RunServerApiException.Code code, String message)
+            throws IOException {
+        int status = new RunServerApiException(code, message).getHttpStatus();
+        ObjectNode error = MAPPER.createObjectNode();
+        error.put("code", code.name());
+        error.put("message", message == null ? "" : message);
+        ObjectNode node = MAPPER.createObjectNode();
+        node.set("error", error);
+        respondJson(response, status, node);
+    }
+
+    private void respondJson(HttpServletResponse response, int status, JsonNode body) throws IOException {
+        byte[] bytes = MAPPER.writeValueAsBytes(body);
+        response.setContentType("application/json");
+        response.setStatus(status);
+        response.setContentLength(bytes.length);
+        response.getOutputStream().write(bytes);
+    }
+
+    private static boolean constantTimeEquals(String expected, String provided) {
+        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), provided.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String describe(Throwable throwable) {
+        return throwable.getMessage() != null ? throwable.getMessage() : throwable.getClass().getName();
+    }
+}
