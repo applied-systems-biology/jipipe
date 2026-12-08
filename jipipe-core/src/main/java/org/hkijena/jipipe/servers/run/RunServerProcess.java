@@ -90,6 +90,7 @@ public final class RunServerProcess {
         int workers = 1;
         String token = null;
         boolean noToken = false;
+        long maxUploadMb = RunServerSettings.DEFAULT_MAX_UPLOAD_BYTES / (1024 * 1024);
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--storage-dir" -> storageRoot = Paths.get(args[++i]);
@@ -98,6 +99,7 @@ public final class RunServerProcess {
                 case "--workers" -> workers = Integer.parseInt(args[++i]);
                 case "--token" -> token = args[++i];
                 case "--no-token" -> noToken = true;
+                case "--max-upload-mb" -> maxUploadMb = Long.parseLong(args[++i]);
                 default -> throw new IllegalArgumentException("Unknown argument: " + args[i]);
             }
         }
@@ -107,7 +109,8 @@ public final class RunServerProcess {
         if (!noToken && token == null) {
             token = readOrCreateToken(storageRoot);
         }
-        return new RunServerSettings(storageRoot, host, port, workers, token, Duration.ZERO);
+        return new RunServerSettings(storageRoot, host, port, workers, token, Duration.ZERO,
+                maxUploadMb * 1024 * 1024);
     }
 
     /**

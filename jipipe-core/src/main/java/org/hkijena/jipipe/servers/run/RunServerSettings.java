@@ -30,7 +30,14 @@ public record RunServerSettings(Path storageRoot,
                                 int port,
                                 int workerLimit,
                                 String token,
-                                java.time.Duration drainTimeout) {
+                                java.time.Duration drainTimeout,
+                                long maxUploadBytes) {
+
+    /**
+     * Default per-request upload limit (2 GiB): large enough for project plus data bundles,
+     * small enough that a runaway client cannot fill the disk unattended.
+     */
+    public static final long DEFAULT_MAX_UPLOAD_BYTES = 2L * 1024 * 1024 * 1024;
 
     public RunServerSettings {
         if (storageRoot == null) {
@@ -48,6 +55,17 @@ public record RunServerSettings(Path storageRoot,
         if (drainTimeout == null) {
             drainTimeout = java.time.Duration.ZERO;
         }
+        if (maxUploadBytes < 1) {
+            throw new IllegalArgumentException("maxUploadBytes must be >= 1");
+        }
+    }
+
+    /**
+     * Convenience constructor with the default upload limit.
+     */
+    public RunServerSettings(Path storageRoot, String bindHost, int port, int workerLimit,
+                             String token, java.time.Duration drainTimeout) {
+        this(storageRoot, bindHost, port, workerLimit, token, drainTimeout, DEFAULT_MAX_UPLOAD_BYTES);
     }
 
     /**

@@ -22,6 +22,7 @@ import org.hkijena.jipipe.api.runs.JIPipeRunProjectSourceKind;
 import org.hkijena.jipipe.api.runs.JIPipeRunRequest;
 import org.hkijena.jipipe.api.runs.JIPipeRunResult;
 import org.hkijena.jipipe.api.runs.JIPipeRunOutputArtifact;
+import org.hkijena.jipipe.api.runs.JIPipeRunUploadSession;
 import org.hkijena.jipipe.api.servers.ServerLogRingBuffer;
 import org.hkijena.jipipe.utils.json.JsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -44,6 +45,7 @@ import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -103,6 +105,7 @@ public class RunServer {
         handler.addServlet(new ServletHolder(new ServerServlet()), "/api/v1/server");
         handler.addServlet(new ServletHolder(new RunsServlet()), "/api/v1/runs");
         handler.addServlet(new ServletHolder(new RunServlet()), "/api/v1/runs/*");
+        handler.addServlet(new ServletHolder(new UploadsServlet()), "/api/v1/uploads/*");
         handler.addServlet(new ServletHolder(new LogsServlet()), "/api/v1/logs");
         jettyServer.setHandler(handler);
         jettyServer.start();
@@ -516,10 +519,208 @@ public class RunServer {
         }
     }
 
+    /**
+     * Upload session endpoints (spec 5.5): {@code POST /api/v1/uploads} creates a session,
+     * {@code PUT /api/v1/uploads/<id>/<name>} stores one file (relative name; {@code *.zip}
+     * is unpacked verbatim), {@code POST /api/v1/uploads/<id>/complete} makes the session
+     * referenceable, {@code GET} reads it, {@code DELETE} removes it (client-driven cleanup;
+     * expiry sweeping is #1448). Per-request size is limited ({@code 413}).
+     */
+    private class UploadsServlet extends HttpServlet {
+
+        @Override
+        protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            String pathInfo = request.getPathInfo();
+            if (pathInfo == null || pathInfo.equals("/")) {
+                respondJson(response, 201, toJson(jobManager.getUploadStore().create()));
+                return;
+            }
+            String uploadId = sessionIdOf(pathInfo);
+            if (uploadId.isEmpty() || !pathInfo.equals("/" + uploadId + "/complete")) {
+                respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown route");
+                return;
+            }
+            try {
+                respondJson(response, 200, toJson(jobManager.getUploadStore().complete(uploadId)));
+            } catch (IOException e) {
+                respondError(response, RunServerApiException.Code.NOT_FOUND, describe(e));
+            }
+        }
+
+        @Override
+        protected void doPut(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            String pathInfo = request.getPathInfo();
+            String uploadId = sessionIdOf(pathInfo == null ? "" : pathInfo);
+            String name = fileNameOf(pathInfo, uploadId);
+            if (uploadId.isEmpty() || name.isEmpty()) {
+                respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown route");
+                return;
+            }
+            if (jobManager.getUploadStore().find(uploadId).isEmpty()) {
+                respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown upload session '" + uploadId + "'");
+                return;
+            }
+            if (request.getContentLengthLong() > settings.maxUploadBytes()) {
+                respondError(response, RunServerApiException.Code.PAYLOAD_TOO_LARGE,
+                        "Upload exceeds the limit of " + settings.maxUploadBytes() + " bytes");
+                return;
+            }
+            try {
+                JIPipeRunUploadSession session = jobManager.getUploadStore()
+                        .addFile(uploadId, name, new BoundedInputStream(request.getInputStream(), settings.maxUploadBytes()));
+                respondJson(response, 200, toJson(session));
+            } catch (UploadTooLargeException e) {
+                respondError(response, RunServerApiException.Code.PAYLOAD_TOO_LARGE, e.getMessage());
+            } catch (IllegalArgumentException e) {
+                respondError(response, RunServerApiException.Code.BAD_REQUEST, e.getMessage());
+            } catch (IllegalStateException e) {
+                respondError(response, RunServerApiException.Code.CONFLICT, e.getMessage());
+            } catch (IOException e) {
+                respondError(response, RunServerApiException.Code.INTERNAL, describe(e));
+            }
+        }
+
+        @Override
+        protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            String uploadId = sessionIdOf(request.getPathInfo() == null ? "" : request.getPathInfo());
+            if (uploadId.isEmpty()) {
+                respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown route");
+                return;
+            }
+            var session = jobManager.getUploadStore().find(uploadId);
+            if (session.isEmpty()) {
+                respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown upload session '" + uploadId + "'");
+                return;
+            }
+            respondJson(response, 200, toJson(session.get()));
+        }
+
+        @Override
+        protected void doDelete(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            String uploadId = sessionIdOf(request.getPathInfo() == null ? "" : request.getPathInfo());
+            if (uploadId.isEmpty()) {
+                respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown route");
+                return;
+            }
+            jobManager.getUploadStore().delete(uploadId);
+            response.setStatus(204);
+        }
+
+        /**
+         * @return the first path segment (the session id), or empty for malformed paths
+         */
+        private String sessionIdOf(String pathInfo) {
+            if (pathInfo == null || pathInfo.length() < 2) {
+                return "";
+            }
+            String rest = pathInfo.substring(1);
+            int slash = rest.indexOf('/');
+            return slash < 0 ? rest : rest.substring(0, slash);
+        }
+
+        /**
+         * @return everything after {@code /<uploadId>/} (the relative file name), or empty
+         */
+        private String fileNameOf(String pathInfo, String uploadId) {
+            if (pathInfo == null || uploadId.isEmpty()) {
+                return "";
+            }
+            String prefix = "/" + uploadId + "/";
+            if (!pathInfo.startsWith(prefix)) {
+                return "";
+            }
+            return pathInfo.substring(prefix.length());
+        }
+    }
+
+    /**
+     * Marks an upload that exceeds the per-request limit ({@code 413}).
+     */
+    private static class UploadTooLargeException extends IOException {
+        UploadTooLargeException(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * Guards the per-request upload limit while streaming (a content-length check alone
+     * cannot cover chunked requests).
+     */
+    private static class BoundedInputStream extends java.io.FilterInputStream {
+        private final long limit;
+        private long read;
+
+        BoundedInputStream(InputStream in, long limit) {
+            super(in);
+            this.limit = limit;
+        }
+
+        private void account(long bytes) throws IOException {
+            read += bytes;
+            if (read > limit) {
+                throw new UploadTooLargeException("Upload exceeds the limit of " + limit + " bytes");
+            }
+        }
+
+        @Override
+        public int read() throws IOException {
+            int result = super.read();
+            if (result >= 0) {
+                account(1);
+            }
+            return result;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            int result = super.read(b, off, len);
+            if (result > 0) {
+                account(result);
+            }
+            return result;
+        }
+    }
+
+    /**
+     * A session referenced from a run request must exist and be completed (spec 4.4: a bad
+     * upload id is rejected at submit time with 400 and produces no job).
+     */
+    private void requireCompletedUpload(String uploadId) {
+        java.util.Optional<JIPipeRunUploadSession> session;
+        try {
+            session = jobManager.getUploadStore().find(uploadId);
+        } catch (IOException e) {
+            throw new RunServerApiException(RunServerApiException.Code.BAD_REQUEST, describe(e));
+        }
+        if (session.isEmpty()) {
+            throw new RunServerApiException(RunServerApiException.Code.BAD_REQUEST,
+                    "Unknown upload session '" + uploadId + "'");
+        }
+        if (session.get().getState() != JIPipeRunUploadSession.State.COMPLETED) {
+            throw new RunServerApiException(RunServerApiException.Code.BAD_REQUEST,
+                    "Upload session '" + uploadId + "' is " + session.get().getState() + ", not completed");
+        }
+    }
+
     private ObjectNode stateJson(JIPipeRunJob job) {
         ObjectNode node = MAPPER.createObjectNode();
         node.put("state", job.getState().name());
         node.put("runUuid", job.getResult() == null ? null : job.getResult().getRunUuid());
+        return node;
+    }
+
+    private ObjectNode toJson(JIPipeRunUploadSession session) {
+        ObjectNode node = MAPPER.createObjectNode();
+        node.put("uploadId", session.getId());
+        node.put("state", session.getState().name());
+        node.put("createdAt", session.getCreatedAt().toString());
+        ArrayNode files = node.putArray("files");
+        for (JIPipeRunUploadSession.StoredFile file : session.getFiles()) {
+            ObjectNode entry = files.addObject();
+            entry.put("name", file.name());
+            entry.put("size", file.size());
+            entry.put("sha256", file.sha256());
+        }
         return node;
     }
 
@@ -534,6 +735,7 @@ public class RunServer {
         if (project.hasNonNull("path")) {
             source = JIPipeRunProjectSource.forPath(Path.of(project.path("path").asText()));
         } else if (project.hasNonNull("uploadId")) {
+            requireCompletedUpload(project.path("uploadId").asText());
             source = JIPipeRunProjectSource.forUpload(project.path("uploadId").asText());
         } else {
             throw new RunServerApiException(RunServerApiException.Code.BAD_REQUEST,
@@ -576,6 +778,7 @@ public class RunServer {
             }
             try {
                 if (input.hasNonNull("uploadId")) {
+                    requireCompletedUpload(input.path("uploadId").asText());
                     builder.input(org.hkijena.jipipe.api.runs.JIPipeRunInputArtifact.fromUpload(name,
                             input.path("uploadId").asText()));
                 } else if (input.hasNonNull("path")) {
