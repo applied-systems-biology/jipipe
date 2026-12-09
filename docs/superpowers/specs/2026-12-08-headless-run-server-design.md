@@ -315,13 +315,26 @@ DELETE /api/v1/runs/<id>
 POST /api/v1/uploads                 start an upload session -> { "uploadId": "..." }
 PUT  /api/v1/uploads/<uploadId>/<name>   upload one file (name is a relative path segment)
 POST /api/v1/uploads/<uploadId>/complete -> the upload becomes a project source or artifact
+GET  /api/v1/uploads/<uploadId>      session state and file list
+DELETE /api/v1/uploads/<uploadId>    remove the session (client-driven cleanup)
 ```
 
 - Uploads are staged under `<storageRoot>/uploads/<uploadId>/` and referenced from a request
   as `{"uploadId": "..."}` (project) or as input artifacts (section 6.2).
-- v1 accepts `*.zip` for project and input bundles, and single files. The client's directory
-  layout inside the zip is preserved verbatim (the server does not interpret it).
-- Upload sessions expire (default 24h) and are swept like jobs.
+- Sessions are created `OPEN` and must be completed before they can be referenced; submit
+  with an unknown or open session id is rejected with 400 (section 4.4). Further uploads to
+  a completed session are rejected with 409.
+- `*.zip` uploads are unpacked into the session verbatim (the internal layout is preserved,
+  the entries become the stored files, the archive itself is not kept; a `*.jip` project
+  archive is a zip by content but is stored verbatim - only the `*.zip` name unpacks).
+  Unpacking is staged, so a rejected archive (e.g. a zip-slip entry) leaves nothing behind.
+- Every stored file's size and sha256 are recorded and reported to the client.
+- Per-request uploads larger than the configured limit are rejected with 413
+  (default 2 GiB, `--max-upload-mb`).
+- When a run request references a session as its project, the whole session content is
+  materialized next to the project copy (section 4.5), so bundle layouts keep working with
+  relative pipeline paths.
+- Upload sessions expire (default 24h) and are swept like jobs (#1448).
 
 Shared-filesystem clients (J-AST deployed next to the server) use `{"path": "..."}` and skip
 uploads entirely. The schema carries both forms from v1 so a later remote deployment is a
@@ -376,7 +389,7 @@ project runs (see the layout in 4.5), so pipelines that address data relatively 
 workshop-project pattern: a file-list or folder datasource next to the `.jip`) work without
 rewriting. Pipelines that address data absolutely are pointed at the materialized locations
 through the normal `userPaths`/`parameters` mechanism. Inputs from an upload are
-`{ "name": ..., "artifact": "a-..." }` from a completed upload session. Input names are
+`{ "name": ..., "uploadId": ... }` referencing a completed upload session. Input names are
 relative and validated (no `..`, no absolute paths, no symlink escape).
 
 ### 6.3 Outputs

@@ -33,7 +33,7 @@ public final class JIPipeRunInputArtifact {
     private final Map<String, String> metadata;
 
     private JIPipeRunInputArtifact(String name, String sourcePath, String sourceUploadId, Map<String, String> metadata) {
-        validateName(name);
+        validateRelativeName(name);
         if ((sourcePath == null) == (sourceUploadId == null)) {
             throw new IllegalArgumentException("Exactly one of sourcePath and sourceUploadId must be set for input '" + name + "'");
         }
@@ -64,10 +64,11 @@ public final class JIPipeRunInputArtifact {
     }
 
     /**
-     * Rejects absolute names and traversal. The name is a relative path inside the input
-     * directory; the server concatenates it onto that directory.
+     * Validates a relative name inside a server-owned directory (input artifacts and upload
+     * files share this contract). Rejects blank names, backslash separators, empty, dot, and
+     * dot-dot segments, and absolute paths. Public: the upload store applies the same rules.
      */
-    private static void validateName(String name) {
+    public static void validateRelativeName(String name) {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("Input artifact name must not be blank");
         }

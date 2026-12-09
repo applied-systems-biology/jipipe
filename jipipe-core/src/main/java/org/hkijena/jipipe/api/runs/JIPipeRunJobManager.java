@@ -52,6 +52,7 @@ public final class JIPipeRunJobManager implements AutoCloseable {
 
     private final Path storageRoot;
     private final JIPipeRunJobStore store;
+    private final JIPipeRunUploadStore uploadStore;
     private final JIPipeRunJobExecutor executor;
     private final int workerLimit;
     private final Object lock = new Object();
@@ -73,11 +74,17 @@ public final class JIPipeRunJobManager implements AutoCloseable {
     }
 
     public JIPipeRunJobManager(Path storageRoot, JIPipeRunJobStore store, JIPipeRunJobExecutor executor, int workerLimit) {
+        this(storageRoot, store, new FileJIPipeRunUploadStore(storageRoot), executor, workerLimit);
+    }
+
+    public JIPipeRunJobManager(Path storageRoot, JIPipeRunJobStore store, JIPipeRunUploadStore uploadStore,
+                               JIPipeRunJobExecutor executor, int workerLimit) {
         if (workerLimit < 1) {
             throw new IllegalArgumentException("workerLimit must be >= 1");
         }
         this.storageRoot = storageRoot;
         this.store = store;
+        this.uploadStore = uploadStore;
         this.executor = executor;
         this.workerLimit = workerLimit;
         AtomicInteger counter = new AtomicInteger();
@@ -460,6 +467,7 @@ public final class JIPipeRunJobManager implements AutoCloseable {
             }
             Files.copy(source, destination, StandardCopyOption.REPLACE_EXISTING);
         } else {
+            requireCompletedUpload(input.getSourceUploadId());
             Path uploaded = storageRoot.resolve("uploads").resolve(input.getSourceUploadId())
                     .resolve(input.getName());
             if (!Files.isRegularFile(uploaded)) {
@@ -478,16 +486,48 @@ public final class JIPipeRunJobManager implements AutoCloseable {
             }
             Files.copy(path, destination, StandardCopyOption.REPLACE_EXISTING);
         } else {
+            requireCompletedUpload(source.getUploadId());
+            JIPipeRunUploadSession session = uploadStore.find(source.getUploadId()).orElseThrow();
             Path uploaded = storageRoot.resolve("uploads").resolve(source.getUploadId());
-            if (!Files.isDirectory(uploaded)) {
-                throw new IOException("Unknown upload session '" + source.getUploadId() + "'");
-            }
-            try (var stream = Files.walk(uploaded)) {
-                Path project = stream.filter(p -> p.toString().endsWith(".jip")).findFirst()
-                        .orElseThrow(() -> new IOException("Upload session '" + source.getUploadId()
-                                + "' contains no .jip project"));
-                Files.copy(project, destination, StandardCopyOption.REPLACE_EXISTING);
+            // The project is the lexicographically smallest .jip in the session. The rest of
+            // the session is materialized next to the project copy so relative pipeline paths
+            // resolve (4.5) - this is what makes zip bundles work without rewriting.
+            String projectName = session.getFiles().stream()
+                    .map(JIPipeRunUploadSession.StoredFile::name)
+                    .filter(name -> name.endsWith(".jip"))
+                    .sorted().findFirst()
+                    .orElseThrow(() -> new IOException("Upload session '" + source.getUploadId()
+                            + "' contains no .jip project"));
+            Files.copy(uploaded.resolve(projectName), destination, StandardCopyOption.REPLACE_EXISTING);
+            Path projectDir = destination.getParent();
+            for (JIPipeRunUploadSession.StoredFile file : session.getFiles()) {
+                if (file.name().equals(projectName)) {
+                    continue;
+                }
+                Path target = projectDir.resolve(file.name());
+                Files.createDirectories(target.getParent());
+                Files.copy(uploaded.resolve(file.name()), target, StandardCopyOption.REPLACE_EXISTING);
             }
         }
+    }
+
+    /**
+     * A session referenced from a run request must exist and be completed; the transport
+     * pre-validates this (HTTP 400) and this is the backstop for races.
+     */
+    private void requireCompletedUpload(String uploadId) throws IOException {
+        JIPipeRunUploadSession session = uploadStore.find(uploadId).orElseThrow(() ->
+                new IOException("Unknown upload session '" + uploadId + "'"));
+        if (session.getState() != JIPipeRunUploadSession.State.COMPLETED) {
+            throw new IOException("Upload session '" + uploadId + "' is "
+                    + session.getState() + ", not completed");
+        }
+    }
+
+    /**
+     * @return the store backing upload sessions (the transport uses the same instance)
+     */
+    public JIPipeRunUploadStore getUploadStore() {
+        return uploadStore;
     }
 }
