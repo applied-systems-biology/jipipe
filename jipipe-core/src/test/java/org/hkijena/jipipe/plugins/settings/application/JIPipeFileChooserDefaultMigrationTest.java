@@ -2,11 +2,13 @@ package org.hkijena.jipipe.plugins.settings.application;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.hkijena.jipipe.utils.json.JsonUtils;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 // Pure/headless: pins the one-time migration of the stale persisted file-chooser
@@ -34,6 +36,15 @@ class JIPipeFileChooserDefaultMigrationTest {
                 "a persisted historical default must be migrated to the new default");
         assertTrue(migrated.path(MARKER_KEY).asBoolean(),
                 "the marker must be set so the migration runs only once");
+        // Deep-copy contract (documented on the method): the returned block is
+        // never the input instance, so mutating the result cannot corrupt the
+        // caller's on-disk block.
+        assertNotSame(block, migrated, "the migration must return a copy, never the input instance");
+        assertTrue(block.path(MARKER_KEY).isMissingNode(),
+                "the input block must not be mutated in place");
+        ((ObjectNode) migrated).put(TYPE_KEY, "Native");
+        assertEquals("Advanced", block.get(TYPE_KEY).asText(),
+                "a change to the returned block must not leak back into the input block");
     }
 
     @Test
@@ -76,6 +87,7 @@ class JIPipeFileChooserDefaultMigrationTest {
                 "{\"file-chooser-type-v2\":\"ModernNative\",\"file-chooser-default-migrated\":true}");
         JsonNode migrated = JIPipeFileChooserApplicationSettings.migrateStaleFileChooserDefault(block);
         assertEquals(block, migrated, "a block that already carries the marker must be returned untouched");
+        assertNotSame(block, migrated, "even a no-op must return a copy, never the input instance");
     }
 
     @Test
