@@ -56,7 +56,8 @@ import java.util.EnumSet;
  * HTTP transport of the run server: thin mapping between the protocol (design 5) and the
  * {@link JIPipeRunJobManager}. Contains no run logic.
  * <p>
- * Routes (all JSON unless noted; every route except {@code /health} requires the bearer token):
+ * Routes (all JSON unless noted; every route except {@code /health} requires the bearer token
+ * as {@code Authorization: Bearer} or as {@code X-JIPipe-Endpoint-Secret}):
  * <ul>
  *     <li>{@code GET /health} - liveness, open</li>
  *     <li>{@code GET /api/v1/server} - readiness and capability report</li>
@@ -83,6 +84,7 @@ public class RunServer {
     private final ServerLogRingBuffer logs = new ServerLogRingBuffer(2000);
     private final Server jettyServer = new Server();
     private final ServerConnector connector;
+    private final org.hkijena.jipipe.api.servers.PortManager portManager = new org.hkijena.jipipe.api.servers.PortManager();
     private volatile boolean ready = false;
     private volatile boolean stopping = false;
     private java.util.concurrent.ScheduledExecutorService sweeper;
@@ -92,7 +94,15 @@ public class RunServer {
         this.jobManager = jobManager;
         connector = new ServerConnector(jettyServer);
         connector.setHost(settings.bindHost());
-        connector.setPort(settings.port());
+        // Port resolution via the PortManager pattern (design 9): an explicit port is bound
+        // as configured (and tracked), port 0 gets a tracked OS-assigned free port. The
+        // actually bound port is in the discovery file either way.
+        if (settings.port() == 0) {
+            connector.setPort(portManager.assignFreePort());
+        } else {
+            portManager.reservePort(settings.port());
+            connector.setPort(settings.port());
+        }
         jettyServer.addConnector(connector);
     }
 
@@ -154,6 +164,7 @@ public class RunServer {
         } catch (Exception e) {
             logs.add("warn", "Run server stop failed: " + describe(e));
         }
+        portManager.releasePort(connector.getLocalPort());
     }
 
     /**
@@ -951,9 +962,19 @@ public class RunServer {
                 String path = request.getServletPath();
                 if (!path.equals("/health")) {
                     HttpServletResponse response = (HttpServletResponse) servletResponse;
-                    String header = request.getHeader("Authorization");
-                    if (header == null || !header.startsWith("Bearer ")
-                            || !constantTimeEquals(token, header.substring("Bearer ".length()))) {
+                    // The bearer token is accepted as Authorization: Bearer or as the MCP
+                    // layer's X-JIPipe-Endpoint-Secret header, so a client can reuse its MCP
+                    // plumbing (design 9).
+                    String secretHeader = request.getHeader("X-JIPipe-Endpoint-Secret");
+                    boolean authenticated;
+                    if (secretHeader != null) {
+                        authenticated = constantTimeEquals(token, secretHeader);
+                    } else {
+                        String header = request.getHeader("Authorization");
+                        authenticated = header != null && header.startsWith("Bearer ")
+                                && constantTimeEquals(token, header.substring("Bearer ".length()));
+                    }
+                    if (!authenticated) {
                         logs.add("warn", "Rejected unauthenticated request for " + path);
                         response.sendError(401);
                         return;
