@@ -205,4 +205,18 @@ public class StandardSettingsPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         return true;
     }
 
+    @Override
+    public void postprocess(JIPipeProgressInfo progressInfo) {
+        super.postprocess(progressInfo);
+        // One-time migration of the stale persisted file dialog default
+        // (#1471): runs after the single settings load of the startup and
+        // before any window opens. No-op on fresh installations and after
+        // the first run (guarded by the persisted marker).
+        JIPipeFileChooserApplicationSettings.getInstance().migrateStaleDefault();
+        // Persist the migration result (the marker, plus the rewritten type
+        // when it applied) through the regular settings save, so the
+        // migration does not depend on the next user-initiated save.
+        JIPipe.autoSaveSettings();
+    }
+
 }
