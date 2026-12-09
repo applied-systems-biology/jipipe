@@ -56,7 +56,11 @@ public class JIPipeProjectUserPaths extends AbstractJIPipeParameterCollection {
     }
 
     /**
-     * Gets a map of user-defined directories
+     * Gets a map of user-defined directories.
+     * Entries whose path is null or empty are omitted: an empty path used to
+     * collapse to the current working directory downstream (issue #1454), so
+     * such entries resolve to nothing and references to their key fail with a
+     * clean "no project user path" error instead.
      *
      * @return the directories
      */
@@ -65,10 +69,11 @@ public class JIPipeProjectUserPaths extends AbstractJIPipeParameterCollection {
         for (UserPathEntry userPathEntry : paths.mapToCollection(UserPathEntry.class)) {
             if (!StringUtils.isNullOrEmpty(userPathEntry.getKey())) {
                 Path path = userPathEntry.path;
-                if (path != null && !StringUtils.isNullOrEmpty(path.toString())) {
-                    if (projectDir != null && projectDir.isAbsolute() && !path.isAbsolute()) {
-                        path = projectDir.resolve(path);
-                    }
+                if (path == null || StringUtils.isNullOrEmpty(path.toString())) {
+                    continue;
+                }
+                if (projectDir != null && projectDir.isAbsolute() && !path.isAbsolute()) {
+                    path = projectDir.resolve(path);
                 }
                 result.put(userPathEntry.key, path);
             }
@@ -77,7 +82,11 @@ public class JIPipeProjectUserPaths extends AbstractJIPipeParameterCollection {
     }
 
     /**
-     * Gets a map of user-defined directories that must exist
+     * Gets a map of user-defined directories that must exist.
+     * Entries whose path is null or empty are omitted: an empty path used to
+     * collapse to the current working directory downstream (issue #1454), so
+     * such entries resolve to nothing and references to their key fail with a
+     * clean "no project user path" error instead.
      *
      * @return the directories
      */
@@ -86,10 +95,11 @@ public class JIPipeProjectUserPaths extends AbstractJIPipeParameterCollection {
         for (UserPathEntry userPathEntry : paths.mapToCollection(UserPathEntry.class)) {
             if (userPathEntry.getRole() == Role.Input && !StringUtils.isNullOrEmpty(userPathEntry.getKey())) {
                 Path path = userPathEntry.path;
-                if (path != null && !StringUtils.isNullOrEmpty(path.toString())) {
-                    if (projectDir != null && projectDir.isAbsolute() && !path.isAbsolute()) {
-                        path = projectDir.resolve(path);
-                    }
+                if (path == null || StringUtils.isNullOrEmpty(path.toString())) {
+                    continue;
+                }
+                if (projectDir != null && projectDir.isAbsolute() && !path.isAbsolute()) {
+                    path = projectDir.resolve(path);
                 }
                 result.put(userPathEntry.key, path);
             }
