@@ -76,9 +76,6 @@ public interface JIPipeDependency extends JIPipeValidatable {
             JIPipeDependency dependency = stack.pop();
             String id = dependency.getDependencyId();
             JIPipeMutableDependency copy = new JIPipeMutableDependency(dependency);
-//            if (minimize) {
-//                copy.getMetadata().setThumbnail(new ImageParameter());
-//            }
             copy.setDependencies(new HashSet<>());
             JIPipeMutableDependency stored = result.get(id);
             if (stored == null || metadataRichness(copy.getMetadata()) > metadataRichness(stored.getMetadata()))
