@@ -529,17 +529,23 @@ precedent. This is operator-facing, distinct from a run's progress.
 
 ## 9. Authentication, binding, and deployment
 
-- **Auth**: a shared secret. `Authorization: Bearer <token>` on every route except `/health`.
-  Constant-time comparison (`MessageDigest.isEqual`), the existing `X-JIPipe-Endpoint-Secret`
-  pattern applied as a bearer token (section 11.4). Token source: a file `<storageRoot>/token`
+- **Auth**: a shared secret. `Authorization: Bearer <token>` or the MCP layer's
+  `X-JIPipe-Endpoint-Secret` header on every route except `/health`. Constant-time
+  comparison (`MessageDigest.isEqual`), the existing `X-JIPipe-Endpoint-Secret` pattern
+  applied as a bearer token (section 11.4). Token source: a file `<storageRoot>/token`
   generated on first start with owner-only permissions (the MCP token-file precedent), or a
   fixed token from configuration; a client is given the file path in the startup contract.
-- Mismatch/missing: `401`, no processing, logged to the ring buffer (without the token value).
+  Mismatch/missing: `401`, no processing, logged to the ring buffer (without the token value).
 - **Binding**: default `127.0.0.1`; `bindHost` configurable to a LAN interface for a
-  remote deployment. TLS is a deployment responsibility (reverse proxy); this is stated in the
-  packaging doc, not implemented in v1.
-- **Ports**: `PortManager` auto-assignment or an explicit port. The chosen port is written to
-  the discovery file (section 10.2) so a client that let the server pick a port can find it.
+  remote deployment. TLS is a deployment responsibility (reverse proxy); this is stated in
+  the packaging doc (`docs/run-server.md`), not implemented in v1.
+- **Ports**: `PortManager` auto-assignment (`assignFreePort`, tracked and released on stop)
+  or an explicit port (tracked via `reservePort`). The chosen port is written to the
+  discovery file (section 10.2) so a client that let the server pick a port can find it.
+- **Packaging**: the run server ships inside the JIPipe distribution - `dist-info.json`
+  already lists `jipipe-launcher`, whose `server run` subcommand forwards to
+  `RunServerProcess`. Deployment steps, the flag reference, and the startup contract for
+  callers live in `docs/run-server.md`.
 - **Startup contract for clients** (J-AST implements exactly this): start the process with
   `--storage-dir` and optional `--port`; poll `/health` until 200 (timeout configurable,
   default 60s; the server starts the JIPipe service like the headless `run` command, so this
