@@ -587,6 +587,22 @@ def import_blob(cms, llm, *, version, apply=False):
             "skipped": [], "skipped_items": skipped_items}
 
 
+def source_sha_conflicts(items):
+    """Draft pair conflicts: a source sha claimed by items with DIFFERENT
+    full sha sets (one group drafted into several items shares ONE set -
+    that is legitimate). Returns [{"sha", "slugs"}]."""
+    set_by_sha = {}
+    conflicts = []
+    for item in items:
+        shas = (item.get("data") or {}).get("source-shas") or ""
+        for sha in shas.split():
+            if sha in set_by_sha and set_by_sha[sha][0] != shas:
+                conflicts.append({"sha": sha, "slugs": [
+                    set_by_sha[sha][1], item["slug"]]})
+            set_by_sha[sha] = (shas, item["slug"])
+    return conflicts
+
+
 def publish_version(cms, *, version, apply=False):
     """Publish this tool's own Draft items: versioned slugs for a release,
     pending- prefixed items for version=None. Foreign slugs are refused
@@ -598,19 +614,7 @@ def publish_version(cms, *, version, apply=False):
             "changelog-item", _version_prefix(version))
         if item.get("status") == "Draft"
     ]
-    # one group drafted into several items shares ONE full sha set - that
-    # is legitimate (4.0.0 has 16 such groups). A conflict is a sha
-    # claimed by items with DIFFERENT sha sets: two groups claiming one
-    # unit would double-report it on the release page.
-    set_by_sha = {}
-    conflicts = []
-    for item in targets:
-        shas = (item.get("data") or {}).get("source-shas") or ""
-        for sha in shas.split():
-            if sha in set_by_sha and set_by_sha[sha][0] != shas:
-                conflicts.append({"sha": sha, "slugs": [
-                    set_by_sha[sha][1], item["slug"]]})
-            set_by_sha[sha] = (shas, item["slug"])
+    conflicts = source_sha_conflicts(targets)
     if conflicts:
         print(
             f"[error] {version or 'pending'}: {len(conflicts)} draft pair(s) "
