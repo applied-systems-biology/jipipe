@@ -91,6 +91,9 @@ public final class RunServerProcess {
         String token = null;
         boolean noToken = false;
         long maxUploadMb = RunServerSettings.DEFAULT_MAX_UPLOAD_BYTES / (1024 * 1024);
+        long drainSeconds = 0;
+        long retentionHours = RunServerSettings.DEFAULT_RETENTION.toHours();
+        boolean allowShutdown = false;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--storage-dir" -> storageRoot = Paths.get(args[++i]);
@@ -100,6 +103,9 @@ public final class RunServerProcess {
                 case "--token" -> token = args[++i];
                 case "--no-token" -> noToken = true;
                 case "--max-upload-mb" -> maxUploadMb = Long.parseLong(args[++i]);
+                case "--drain-seconds" -> drainSeconds = Long.parseLong(args[++i]);
+                case "--retention-hours" -> retentionHours = Long.parseLong(args[++i]);
+                case "--allow-shutdown" -> allowShutdown = true;
                 default -> throw new IllegalArgumentException("Unknown argument: " + args[i]);
             }
         }
@@ -109,8 +115,10 @@ public final class RunServerProcess {
         if (!noToken && token == null) {
             token = readOrCreateToken(storageRoot);
         }
-        return new RunServerSettings(storageRoot, host, port, workers, token, Duration.ZERO,
-                maxUploadMb * 1024 * 1024);
+        return new RunServerSettings(storageRoot, host, port, workers, token,
+                Duration.ofSeconds(drainSeconds), maxUploadMb * 1024 * 1024,
+                Duration.ofHours(retentionHours), RunServerSettings.DEFAULT_SWEEP_INTERVAL,
+                allowShutdown);
     }
 
     /**
@@ -172,8 +180,9 @@ public final class RunServerProcess {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             LOGGER.info("Run server shutting down");
             SharedServerDiscoveryFile.delete(discoveryFile);
+            // stop() drains or cancels the jobs per the configured drain timeout, then closes
+            // the job manager before the listener goes down.
             server.stop();
-            jobManager.close();
         }, "Run-Server-Shutdown-Hook"));
 
         LOGGER.info("Run server ready on {}:{} ({} job(s) restored)", settings.bindHost(), server.getPort(), restored);

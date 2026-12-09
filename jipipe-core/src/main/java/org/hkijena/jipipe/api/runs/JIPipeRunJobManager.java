@@ -239,16 +239,35 @@ public final class JIPipeRunJobManager implements AutoCloseable {
                 LOGGER.info("Canceled queued run job {}", jobId);
                 return canceled;
             }
-            // Running: flip the flag, interrupt the worker, let the worker settle the state.
+            // Running: flip the flag, signal the run's cooperative cancellation (progress
+            // info; also terminates child process trees), interrupt the worker, and let the
+            // worker settle the state.
             JIPipeRunJob requested = job.withCancelRequested(true);
             jobs.put(jobId, requested);
             persistenceSave(requested);
+            signalExecutorCancel(requested);
             Future<?> future = runningFutures.get(jobId);
             if (future != null) {
                 future.cancel(true);
             }
+            // The worker task may never have started (dispatch marks the job RUNNING before
+            // the pool thread picks the task up): settle it here so it cannot leak. The
+            // worker's own settle is a no-op for terminal states.
+            settleIfStillRunning(jobId, "canceled");
             LOGGER.info("Requested cancellation of running run job {}", jobId);
             return requested;
+        }
+    }
+
+    /**
+     * Signals the executor's cancel hook for a running job (best effort; the interrupt is
+     * the backstop).
+     */
+    private void signalExecutorCancel(JIPipeRunJob job) {
+        try {
+            executor.cancel(job);
+        } catch (Exception e) {
+            LOGGER.warn("Run job {}: executor cancel hook failed", job.getId(), e);
         }
     }
 
@@ -293,15 +312,33 @@ public final class JIPipeRunJobManager implements AutoCloseable {
 
     /**
      * Stops accepting submissions, cancels queued jobs, interrupts running jobs, waits for the
-     * workers to settle their states, and shuts the pool down.
+     * workers to settle their states, and shuts the pool down (drain timeout 0: running jobs
+     * are canceled immediately).
      */
     @Override
     public void close() {
+        close(java.time.Duration.ZERO);
+    }
+
+    /**
+     * Draining shutdown (design 10.3): stops accepting submissions, cancels queued jobs
+     * ("canceled by server shutdown"), and then either waits up to {@code drainTimeout} for
+     * the running jobs to finish on their own or - with a timeout of zero - cancels them
+     * immediately. After the timeout the remaining running jobs are canceled. Waits for the
+     * workers to settle their states and shuts the pool down. Calling this more than once is
+     * a no-op.
+     *
+     * @param drainTimeout how long to wait for running jobs before canceling them
+     */
+    public void close(java.time.Duration drainTimeout) {
+        if (drainTimeout == null) {
+            drainTimeout = java.time.Duration.ZERO;
+        }
         closed = true;
         acceptingSubmissions = false;
-        List<String> queued;
+        List<Future<?>> running;
         synchronized (lock) {
-            queued = new ArrayList<>(queue);
+            List<String> queued = new ArrayList<>(queue);
             queue.clear();
             for (String jobId : queued) {
                 JIPipeRunJob job = jobs.get(jobId);
@@ -313,9 +350,31 @@ public final class JIPipeRunJobManager implements AutoCloseable {
                     persistenceSave(canceled);
                 }
             }
-            for (Future<?> future : runningFutures.values()) {
-                future.cancel(true);
+            running = new ArrayList<>(runningFutures.values());
+        }
+        if (drainTimeout.isZero() || drainTimeout.isNegative()) {
+            cancelRunning(running);
+        } else {
+            // Drain: let the running jobs finish; cancel whatever is still running after the
+            // timeout.
+            long deadline = System.nanoTime() + drainTimeout.toNanos();
+            for (Future<?> future : running) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    break;
+                }
+                try {
+                    future.get(remaining, java.util.concurrent.TimeUnit.NANOSECONDS);
+                } catch (java.util.concurrent.TimeoutException e) {
+                    break;
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                } catch (java.util.concurrent.ExecutionException e) {
+                    // The worker settles the job state itself.
+                }
             }
+            cancelRunning(running);
         }
         pool.shutdown();
         try {
@@ -327,6 +386,79 @@ public final class JIPipeRunJobManager implements AutoCloseable {
             pool.shutdownNow();
         }
         LOGGER.info("Run job manager closed");
+    }
+
+    /**
+     * Signals the executor's cancel hook and interrupts the workers of the given futures.
+     * Jobs whose worker task never ran (or did not settle before the interrupt) are settled
+     * here so a cancel or shutdown cannot leave a job stuck in RUNNING.
+     */
+    private void cancelRunning(List<Future<?>> futures) {
+        synchronized (lock) {
+            for (Map.Entry<String, Future<?>> entry : runningFutures.entrySet()) {
+                JIPipeRunJob job = jobs.get(entry.getKey());
+                if (job != null && job.getState() == JIPipeRunJobState.RUNNING) {
+                    signalExecutorCancel(job);
+                }
+            }
+        }
+        for (Future<?> future : futures) {
+            future.cancel(true);
+        }
+        synchronized (lock) {
+            for (String jobId : new ArrayList<>(runningFutures.keySet())) {
+                settleIfStillRunning(jobId, "canceled by server shutdown");
+            }
+        }
+    }
+
+    // ===== retention =====
+
+    /**
+     * Removes jobs whose terminal state is older than {@code maxAge} (record and directory)
+     * and upload sessions created more than {@code maxAge} ago (any state; an open session
+     * that old is abandoned). Non-terminal jobs are never swept. Called on server start and
+     * periodically by the transport (design 4.6).
+     *
+     * @param maxAge maximum age (of the terminal state, resp. of the session's creation)
+     * @return the number of removed jobs and sessions
+     */
+    public int sweepExpired(java.time.Duration maxAge) {
+        java.time.Instant now = java.time.Instant.now();
+        int swept = 0;
+        synchronized (lock) {
+            for (JIPipeRunJob job : new ArrayList<>(jobs.values())) {
+                if (!job.getState().isTerminal() || job.getFinishedAt() == null) {
+                    continue;
+                }
+                if (job.getFinishedAt().plus(maxAge).isAfter(now)) {
+                    continue;
+                }
+                jobs.remove(job.getId());
+                idempotencyKeys.values().removeIf(jobId -> jobId.equals(job.getId()));
+                try {
+                    store.delete(job.getId());
+                    swept++;
+                    LOGGER.info("Swept expired run job {}", job.getId());
+                } catch (IOException e) {
+                    LOGGER.error("Could not sweep run job {}", job.getId(), e);
+                    jobs.put(job.getId(), job);
+                }
+            }
+        }
+        try {
+            for (JIPipeRunUploadSession session : uploadStore.list()) {
+                if (session.getCreatedAt().plus(maxAge).isAfter(now)) {
+                    continue;
+                }
+                uploadStore.delete(session.getId());
+                swept++;
+                LOGGER.info("Swept expired upload session {}", session.getId());
+            }
+        } catch (IOException e) {
+            LOGGER.error("Could not sweep upload sessions", e);
+        }
+        return swept;
     }
 
     // ===== internal =====
@@ -384,7 +516,8 @@ public final class JIPipeRunJobManager implements AutoCloseable {
     private void settleSucceeded(String jobId, String runUuid) {
         synchronized (lock) {
             JIPipeRunJob job = jobs.get(jobId);
-            if (job == null) {
+            if (job == null || job.getState().isTerminal()) {
+                // Already settled (e.g. by a cancel that hit a dropped worker task).
                 return;
             }
             if (job.isCancelRequested()) {
@@ -408,7 +541,7 @@ public final class JIPipeRunJobManager implements AutoCloseable {
     private void settleFailed(String jobId, String failure) {
         synchronized (lock) {
             JIPipeRunJob job = jobs.get(jobId);
-            if (job == null) {
+            if (job == null || job.getState().isTerminal()) {
                 return;
             }
             if (job.isCancelRequested()) {
@@ -434,11 +567,32 @@ public final class JIPipeRunJobManager implements AutoCloseable {
     }
 
     private void settleCanceledLocked(String jobId, JIPipeRunJob job, String runUuid) {
+        if (job.getState().isTerminal()) {
+            return;
+        }
         JIPipeRunJob finished = job.withState(JIPipeRunJobState.CANCELED, Instant.now())
                 .withResult(new JIPipeRunResult(runUuid, List.of(), "canceled"), "canceled");
         jobs.put(jobId, finished);
         persistenceSave(finished);
         LOGGER.info("Run job {} canceled", jobId);
+    }
+
+    /**
+     * Settles a RUNNING job to CANCELED unless a worker already did (or is about to do) it:
+     * a cancel or shutdown that drops a worker task before it runs must still settle the job.
+     */
+    private void settleIfStillRunning(String jobId, String message) {
+        synchronized (lock) {
+            JIPipeRunJob job = jobs.get(jobId);
+            if (job == null || job.getState() != JIPipeRunJobState.RUNNING) {
+                return;
+            }
+            JIPipeRunJob finished = job.withState(JIPipeRunJobState.CANCELED, Instant.now())
+                    .withResult(new JIPipeRunResult(null, List.of(), message), message);
+            jobs.put(jobId, finished);
+            persistenceSave(finished);
+            LOGGER.info("Run job {} canceled without a worker ({}); ", jobId, message);
+        }
     }
 
     private JIPipeRunJob requireJob(String jobId) {

@@ -29,7 +29,9 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 /**
@@ -37,9 +39,12 @@ import java.util.stream.Stream;
  * request through {@link JIPipeRunProjectApplier}, and executes it with
  * {@link JIPipeGraphRun} exactly as the launcher's headless {@code run} command does.
  * <p>
- * Cancellation: the job is interrupted by the manager. The run's progress info observes the
- * interrupt and {@link JIPipeGraphRun} stops; the executor then rethrows
- * {@link InterruptedException} so the manager settles the job as canceled.
+ * Cancellation: the manager calls {@link #cancel}, which cancels the run's progress info.
+ * The graph run observes the cancellation between algorithm batches and stops; child
+ * processes spawned by algorithms (R, python, ImageJ macros) are terminated through the
+ * existing process supervision ({@code RunCancellationWatchdog} kills the process tree when
+ * the progress info is canceled). The worker thread is interrupted as a backstop, and the
+ * executor rethrows {@link InterruptedException} so the manager settles the job as canceled.
  */
 public final class JIPipeGraphRunJobExecutor implements JIPipeRunJobExecutor {
 
@@ -48,6 +53,11 @@ public final class JIPipeGraphRunJobExecutor implements JIPipeRunJobExecutor {
     private static final Set<String> IMAGE_EXTENSIONS = Set.of("png", "tif", "tiff", "jpg", "jpeg", "bmp", "gif", "ome.tif");
     private static final Set<String> TABLE_EXTENSIONS = Set.of("csv", "tsv", "xlsx", "ods", "parquet");
     private static final Set<String> TEXT_EXTENSIONS = Set.of("txt", "log", "json", "xml", "html", "md", "yaml", "yml");
+
+    /**
+     * The progress info of the run currently executing per job, reachable by the cancel hook.
+     */
+    private final Map<String, JIPipeProgressInfo> activeRuns = new ConcurrentHashMap<>();
 
     @Override
     public JIPipeRunJobOutcome execute(JIPipeRunJob job, Path jobDir) throws InterruptedException {
@@ -88,6 +98,7 @@ public final class JIPipeGraphRunJobExecutor implements JIPipeRunJobExecutor {
             JIPipeGraphRun run = new JIPipeGraphRun(applied.project(), applied.configuration());
             runUuid = run.getRunUUID().toString();
             applied.configuration().setOutputPath(outputDir.resolve(runUuid));
+            activeRuns.put(job.getId(), run.getProgressInfo());
 
             if (Thread.currentThread().isInterrupted()) {
                 throw new InterruptedException("Job canceled before execution");
@@ -103,6 +114,7 @@ public final class JIPipeGraphRunJobExecutor implements JIPipeRunJobExecutor {
             LOGGER.warn("Run job {} failed", job.getId(), t);
             return JIPipeRunJobOutcome.failed(null, t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName());
         } finally {
+            activeRuns.remove(job.getId());
             // The run wrote its progress store into the project's temporary base
             // (<jobDir>/JIPipe.tmp.dir/<random>/logs/<runUuid>.ndjson); move it into the job's
             // own logs directory so the finished job stays self-contained. Must happen before
@@ -116,6 +128,15 @@ public final class JIPipeGraphRunJobExecutor implements JIPipeRunJobExecutor {
             } catch (Exception e) {
                 LOGGER.warn("Failed to close project of run job {}", job.getId(), e);
             }
+        }
+    }
+
+    @Override
+    public void cancel(JIPipeRunJob job) {
+        JIPipeProgressInfo progressInfo = activeRuns.get(job.getId());
+        if (progressInfo != null) {
+            LOGGER.info("Canceling the pipeline run of job {}", job.getId());
+            progressInfo.cancel("canceled by the run server");
         }
     }
 

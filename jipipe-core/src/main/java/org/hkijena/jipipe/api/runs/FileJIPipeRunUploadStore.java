@@ -114,6 +114,24 @@ public final class FileJIPipeRunUploadStore implements JIPipeRunUploadStore {
     }
 
     @Override
+    public List<JIPipeRunUploadSession> list() throws IOException {
+        List<JIPipeRunUploadSession> sessions = new ArrayList<>();
+        if (!Files.isDirectory(uploadsDirectory)) {
+            return sessions;
+        }
+        try (var paths = Files.list(uploadsDirectory)) {
+            for (Path directory : paths.filter(Files::isDirectory).toList()) {
+                Path file = directory.resolve("session.json");
+                if (Files.isRegularFile(file)) {
+                    sessions.add(fromJson(MAPPER.readTree(Files.readAllBytes(file))));
+                }
+            }
+        }
+        sessions.sort(java.util.Comparator.comparing(JIPipeRunUploadSession::getCreatedAt));
+        return sessions;
+    }
+
+    @Override
     public synchronized void delete(String uploadId) throws IOException {
         Path directory = directoryOf(uploadId);
         if (!Files.exists(directory)) {

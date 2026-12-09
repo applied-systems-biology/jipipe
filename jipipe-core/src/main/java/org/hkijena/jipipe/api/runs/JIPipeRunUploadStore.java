@@ -15,6 +15,7 @@ package org.hkijena.jipipe.api.runs;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -55,6 +56,11 @@ public interface JIPipeRunUploadStore {
      * @return the session, or empty if unknown
      */
     Optional<JIPipeRunUploadSession> find(String uploadId) throws IOException;
+
+    /**
+     * @return all sessions (any state), oldest first
+     */
+    List<JIPipeRunUploadSession> list() throws IOException;
 
     /**
      * Removes a session and its staged files. Missing sessions are not an error.
