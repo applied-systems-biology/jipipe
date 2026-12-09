@@ -14,7 +14,7 @@
 package org.hkijena.jipipe.plugins.opencv.utils;
 
 
-import org.bytedeco.javacpp.opencv_core;
+import org.bytedeco.opencv.global.opencv_core;
 
 public enum OpenCvDepth {
     CV_8U(opencv_core.CV_8U),
