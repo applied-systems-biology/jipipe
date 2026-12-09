@@ -3,6 +3,7 @@ package org.hkijena.jipipe.plugins.ai;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.JIPipeJavaPlugin;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
+import org.hkijena.jipipe.api.acp.AcpAgentCatalogRefresh;
 import org.hkijena.jipipe.api.ai.EmbeddingModelBundle;
 import org.hkijena.jipipe.api.capabilities.JIPipeArtifactCapabilityProvider;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityProvider;
@@ -23,6 +24,7 @@ import org.hkijena.jipipe.plugins.parameters.library.primitives.list.StringList;
 import org.scijava.Context;
 import org.scijava.plugin.Plugin;
 
+import java.nio.file.Path;
 import java.util.Optional;
 
 @Plugin(type = JIPipeJavaPlugin.class)
@@ -131,6 +133,23 @@ public class AIPlugin extends JIPipePrepackagedDefaultJavaPlugin {
     @Override
     public StringList getDependencyProvides() {
         return new StringList();
+    }
+
+    @Override
+    public void postprocess(JIPipeProgressInfo progressInfo) {
+        super.postprocess(progressInfo);
+        // Populate the ACP agent catalog cache on a fresh install (no cache
+        // file) so the AI settings page lists catalog agents without the user
+        // having to open "New -> Choose agent" first. The user dir is resolved
+        // exactly as the runtime receives it (JIPipeDesktopProjectWorkbench
+        // builds the AcpAgentRuntime with JIPipe.getJIPipeUserDir(false), and
+        // the runtime reads the cache at <userDir>/ai/acp-registry.json), so
+        // the init fetch and the runtime write and read the same file. The
+        // fetch is skipped when AI is disabled, and it runs in the background
+        // (never blocks startup; at most one per JVM).
+        Path cacheFile = JIPipe.getJIPipeUserDir(false).resolve("ai/acp-registry.json");
+        boolean aiEnabled = AIApplicationSettings.getInstance().isEnableAI();
+        AcpAgentCatalogRefresh.scheduleIfNeeded(cacheFile, aiEnabled, progressInfo);
     }
 
     @Override
