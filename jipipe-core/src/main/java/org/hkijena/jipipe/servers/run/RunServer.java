@@ -68,6 +68,7 @@ import java.util.EnumSet;
  *     <li>{@code GET /api/v1/runs/<id>/progress?from=<line>} - NDJSON progress records</li>
  *     <li>{@code GET /api/v1/runs/<id>/stream} - SSE progress stream with {@code Last-Event-ID} resume</li>
  *     <li>{@code GET /api/v1/logs} - the server's own log ring buffer</li>
+ *     <li>{@code POST /api/v1/shutdown} - graceful stop (operator convenience, only when enabled)</li>
  * </ul>
  * Progress streaming is an alternative to polling with the same numbering: a record event's
  * {@code id} equals the {@code from} value that resumes after it, so a client can switch
@@ -83,6 +84,8 @@ public class RunServer {
     private final Server jettyServer = new Server();
     private final ServerConnector connector;
     private volatile boolean ready = false;
+    private volatile boolean stopping = false;
+    private java.util.concurrent.ScheduledExecutorService sweeper;
 
     public RunServer(RunServerSettings settings, JIPipeRunJobManager jobManager) {
         this.settings = settings;
@@ -98,6 +101,12 @@ public class RunServer {
      * readiness is flipped by {@link #markReady()} once reclaim finished.
      */
     public void start() throws Exception {
+        // Retention sweep before the listener opens (design 4.6): expired terminal jobs and
+        // upload sessions from previous runs are removed first.
+        int swept = jobManager.sweepExpired(settings.retention());
+        if (swept > 0) {
+            logs.add("info", "Retention sweep removed " + swept + " expired job(s)/upload session(s)");
+        }
         ServletContextHandler handler = new ServletContextHandler();
         handler.setContextPath("/");
         handler.addFilter(new FilterHolder(new BearerTokenFilter()), "/*", EnumSet.of(DispatcherType.REQUEST));
@@ -107,8 +116,10 @@ public class RunServer {
         handler.addServlet(new ServletHolder(new RunServlet()), "/api/v1/runs/*");
         handler.addServlet(new ServletHolder(new UploadsServlet()), "/api/v1/uploads/*");
         handler.addServlet(new ServletHolder(new LogsServlet()), "/api/v1/logs");
+        handler.addServlet(new ServletHolder(new ShutdownServlet()), "/api/v1/shutdown");
         jettyServer.setHandler(handler);
         jettyServer.start();
+        startSweeper();
         logs.add("info", "Run server listening on " + settings.bindHost() + ":" + getPort()
                 + (settings.token() != null ? " (bearer token required)" : " (open access; loopback only)"));
     }
@@ -123,11 +134,49 @@ public class RunServer {
     }
 
     public void stop() {
+        if (stopping) {
+            return;
+        }
+        stopping = true;
+        logs.add("info", "Run server stopping");
+        if (sweeper != null) {
+            sweeper.shutdownNow();
+        }
+        // Graceful shutdown (design 10.3): drain (or cancel) the jobs while the listener is
+        // still up so concurrent submits see 503, then stop the listener.
+        try {
+            jobManager.close(settings.drainTimeout());
+        } catch (Exception e) {
+            logs.add("warn", "Job manager close failed: " + describe(e));
+        }
         try {
             jettyServer.stop();
         } catch (Exception e) {
             logs.add("warn", "Run server stop failed: " + describe(e));
         }
+    }
+
+    /**
+     * Periodic retention sweep (design 4.6): terminal jobs and upload sessions older than
+     * the retention window are removed.
+     */
+    private void startSweeper() {
+        sweeper = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "jipipe-run-retention-sweep");
+            thread.setDaemon(true);
+            return thread;
+        });
+        long seconds = Math.max(1, settings.sweepInterval().getSeconds());
+        sweeper.scheduleWithFixedDelay(() -> {
+            try {
+                int removed = jobManager.sweepExpired(settings.retention());
+                if (removed > 0) {
+                    logs.add("info", "Retention sweep removed " + removed + " expired job(s)/upload session(s)");
+                }
+            } catch (Exception e) {
+                logs.add("warn", "Retention sweep failed: " + describe(e));
+            }
+        }, seconds, seconds, java.util.concurrent.TimeUnit.SECONDS);
     }
 
     /**
@@ -163,7 +212,7 @@ public class RunServer {
         @Override
         protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
             ObjectNode node = MAPPER.createObjectNode();
-            node.put("state", ready ? "ready" : "starting");
+            node.put("state", stopping ? "stopping" : (ready ? "ready" : "starting"));
             node.put("jipipe-version", org.hkijena.jipipe.JIPipe.getJIPipeVersion());
             node.put("schema-version", JIPipeRunJob.SCHEMA_VERSION);
             node.put("worker-limit", settings.workerLimit());
@@ -174,7 +223,30 @@ public class RunServer {
             features.add("uploads");
             features.add("progress-polling");
             features.add("progress-streaming");
+            if (settings.allowShutdown()) {
+                features.add("shutdown");
+            }
             respondJson(response, 200, node);
+        }
+    }
+
+    /**
+     * Operator convenience (design 10.2): {@code POST /api/v1/shutdown} triggers a graceful
+     * stop (drain per configuration, then the listener goes down). Off by default; when the
+     * flag is not set, the route answers 404.
+     */
+    private class ShutdownServlet extends HttpServlet {
+        @Override
+        protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            if (!settings.allowShutdown()) {
+                respondError(response, RunServerApiException.Code.NOT_FOUND, "Unknown route");
+                return;
+            }
+            respondJson(response, 202, MAPPER.createObjectNode().put("status", "shutting-down"));
+            logs.add("info", "Shutdown requested via POST /api/v1/shutdown");
+            Thread thread = new Thread(RunServer.this::stop, "Run-Server-Shutdown-Request");
+            thread.setDaemon(true);
+            thread.start();
         }
     }
 

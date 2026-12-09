@@ -174,10 +174,13 @@ Responsibilities:
   after it succeeds. The progress store is per run (`<runUuid>.ndjson`, section 8).
 - **Terminal handling**: persist result, artifacts, and timestamps; release the worker.
 - **Cancel**: `QUEUED` jobs are removed from the queue and marked `CANCELED` (no run ever
-  starts). `RUNNING` jobs are interrupted; the run's cancellation path is the existing
-  interrupt handling of `JIPipeRunnable`/`JIPipeGraphRun`; child processes spawned by
-  algorithms are terminated via the existing process supervision (section 10.3). After the
-  worker thread has stopped, the job becomes `CANCELED`.
+  starts). `RUNNING` jobs are canceled through the run's cooperative cancellation path: the
+  executor holds the run's progress info (`JIPipeRunJobExecutor.cancel`), the manager cancels
+  it (`progressInfo.cancel()`; the flag is shared down the progress tree), the graph run
+  stops between algorithm batches, and child processes spawned by algorithms (R, python,
+  ImageJ macros) are terminated by the existing `RunCancellationWatchdog` (10.3). The worker
+  thread interrupt is the backstop. After the worker thread has stopped, the job becomes
+  `CANCELED`.
 - **Reclaim**: on startup, every job loaded from the store in `RUNNING` state is converted to
   `FAILED` ("interrupted by server shutdown") and every `QUEUED` job is re-enqueued (a queued
   job never started, so it is safe to run). This is the restart-safety contract.
@@ -237,9 +240,12 @@ never by path.
   truth for progress.
 - On startup the manager scans `jobs/*/job.json`, applies the reclaim rules (4.3), and
   resumes dispatching queued jobs.
-- Cleanup: clients delete individual terminal jobs via the API (5.4). Automatic retention
-  sweeping (age/size based) is a follow-up in #1448 together with the lifecycle work; it was
-  deliberately left out of the first increment to keep the store semantics small.
+- Cleanup: clients delete individual terminal jobs via the API (5.4), and the server sweeps
+  on its own (#1448): on start (before the listener opens) and then every sweep interval
+  (default 15 min), terminal jobs whose `finishedAt` and upload sessions whose `createdAt`
+  are older than the retention window (default 24h, `--retention-hours` for jobs and
+  sessions alike) are removed from the manager and the disk. Running and queued jobs are
+  never swept; an open upload session older than the window is treated as abandoned.
 
 Rationale for "FAILED on restart" for `RUNNING` jobs rather than "resume": a partially
 executed pipeline cannot be resumed safely in v1 (JIPipe caches to the project's temporary
@@ -334,7 +340,8 @@ DELETE /api/v1/uploads/<uploadId>    remove the session (client-driven cleanup)
 - When a run request references a session as its project, the whole session content is
   materialized next to the project copy (section 4.5), so bundle layouts keep working with
   relative pipeline paths.
-- Upload sessions expire (default 24h) and are swept like jobs (#1448).
+- Upload sessions expire (default 24h, `--retention-hours`) and are swept like jobs (4.6):
+  on start and on a fixed 15-minute cadence.
 
 Shared-filesystem clients (J-AST deployed next to the server) use `{"path": "..."}` and skip
 uploads entirely. The schema carries both forms from v1 so a later remote deployment is a
@@ -351,7 +358,16 @@ GET /api/v1/features      optional: same feature list, for cheap capability prob
 
 `/health` is liveness only (process is up and the job manager is initialized). Readiness for
 *scheduling* is `server.state == "ready"` in `/api/v1/server`; the client's startup contract
-is "poll `/health`, then check `/api/v1/server` reports `ready`".
+is "poll `/health`, then check `/api/v1/server` reports `ready`". The `state` field follows
+the lifecycle (10.1): `starting` until the store was reclaimed and the listener is bound,
+then `ready`, and `stopping` once a shutdown began - during `stopping` the listener still
+answers, and submits get `503`. The feature list contains `shutdown` when
+`POST /api/v1/shutdown` is enabled (10.2); the route answers `404` when it is not.
+
+```
+POST /api/v1/shutdown     graceful stop: 202, then drain per configuration and stop the
+                          listener; only when started with --allow-shutdown (off by default)
+```
 
 ### 5.7 Idempotency (optional, additive)
 
@@ -550,16 +566,21 @@ concern and out of scope.
 that did not fix the port can discover it, registers a shutdown hook, and stops the server on
 SIGTERM. Parent-PID monitoring and instance-count auto-exit are **not** used here: a run
 server is meant to outlive its client connection. It exits on SIGTERM, on an explicit
-`POST /api/v1/shutdown` (operator convenience, off by default), or when killed.
+`POST /api/v1/shutdown` (operator convenience, only with `--allow-shutdown`), or when killed.
 
 ### 10.3 Graceful shutdown and cancellation
 
-- SIGTERM / stop: enter `Stopping` (new submits get `503`), signal `RUNNING` jobs to cancel
-  (or, per config, wait up to a drain timeout, default 0 = cancel immediately), wait for
-  workers to stop, persist `CANCELED`/`FAILED` terminal states, stop the listener, exit.
-- Child processes spawned by algorithms are terminated through the existing process
-  supervision (`ProcessSupervisor` semantics, section 11.2) so no orphaned JVM/python/R
-  process survives a cancel or shutdown. This replaces J-AST's current
+- SIGTERM / stop: enter `Stopping` (new submits get `503`; the listener stays up during the
+  drain), signal `RUNNING` jobs to cancel (or, per config, wait up to a drain timeout,
+  `--drain-seconds`, default 0 = cancel immediately; queued jobs are canceled at once),
+  wait for workers to stop, persist `CANCELED`/`FAILED` terminal states, stop the listener,
+  exit. A cancel or shutdown settles every job even when its worker task was dropped before
+  it could run; worker settles are idempotent for terminal states.
+- Child processes spawned by algorithms are terminated through the run's cooperative
+  cancellation: canceling the run's progress info stops the graph run between algorithm
+  batches, and the `RunCancellationWatchdog` used by the process-running algorithms (R,
+  python, ImageJ macros) kills the child process tree on the same signal. No orphaned
+  JVM/python/R process survives a cancel or shutdown. This replaces J-AST's current
   "delete a lockfile so a watchdog kills the process tree" mechanism; the server must
   guarantee the same non-orphan property.
 

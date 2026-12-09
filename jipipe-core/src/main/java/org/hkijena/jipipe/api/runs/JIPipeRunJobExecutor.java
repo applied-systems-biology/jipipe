@@ -46,4 +46,17 @@ public interface JIPipeRunJobExecutor {
      * @return the artifacts, never null
      */
     List<JIPipeRunOutputArtifact> listArtifacts(JIPipeRunJob job, Path jobDir) throws IOException;
+
+    /**
+     * Cancels a running job. Called when a job is canceled while executing, and on a
+     * shutdown that stops waiting for it. Implementations must trigger their run's
+     * cooperative cancellation path (for a pipeline run: the run's progress-info
+     * cancellation, which also terminates child process trees through the existing
+     * process supervision) and must still honor interruption in {@link #execute}.
+     * The default does nothing, so test executors only implement what they need.
+     *
+     * @param job the running job
+     */
+    default void cancel(JIPipeRunJob job) {
+    }
 }
