@@ -410,8 +410,11 @@ public class JIPipeAINodeDatabaseSearch implements JIPipeNodeDatabaseSearch {
                 .filter(e -> allowNew || e.exists())
                 .collect(Collectors.toList());
 
-        // Type distance filter if a target slot type is specified
-        if (targetSlotType != null && targetDataType != null) {
+        // Type distance filter if a target slot type is specified. A JIPipeData
+        // target is a wildcard (the base type of all data): it matches every
+        // candidate in both directions, so the filter is skipped entirely for
+        // it (#1468), mirroring the enhanced search's gate.
+        if (targetSlotType != null && targetDataType != null && targetDataType != JIPipeData.class) {
             candidates = candidates.stream()
                     .filter(e -> bestTypeDistance(e, targetSlotType, targetDataType) <= MAX_TYPE_DISTANCE_TO_INCLUDE)
                     .collect(Collectors.toList());
