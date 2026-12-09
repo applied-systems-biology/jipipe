@@ -22,6 +22,26 @@ You can find the latest release of JIPipe by visiting https://jipipe.hki-jena.de
 We also provide snapshot builds that are created directly on the master
 branch: https://asb-git.hki-jena.de/RGerst/jipipe/-/packages
 
+## Releases (stable packages vs snapshots)
+
+JIPipe is developed on two branches, and the two build tracks are published
+separately:
+
+- **Stable packages** are published from the `stable` branch. Content only
+  reaches that branch through a promotion of one or more finished milestones,
+  and each promotion publishes a new stable package. Stable versions are
+  `MAJOR.MINOR.<pipeline-iid>`, for example 6.0.2940. The download page
+  https://jipipe.hki-jena.de/download/ points at the current stable release.
+- **Snapshot builds** are rolling builds of `master`, published to the
+  GitLab package registry: https://asb-git.hki-jena.de/RGerst/jipipe/-/packages.
+  They contain the newest changes as soon as they are merged, which makes them
+  bleeding-edge: they may be unstable and are not suitable for production work
+  or citations.
+
+If you want a stable, reproducible installation, use the stable packages; if
+you need a specific fix or feature that is not in a stable release yet, use
+the snapshot builds.
+
 ## Project structure
 
 The project consists of following parts:
