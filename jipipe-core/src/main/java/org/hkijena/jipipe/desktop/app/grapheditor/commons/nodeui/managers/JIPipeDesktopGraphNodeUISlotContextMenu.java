@@ -148,7 +148,7 @@ public class JIPipeDesktopGraphNodeUISlotContextMenu {
         menu.add(findAlgorithmButton);
 
         // Paste connection
-        openSlotMenuAddPasteEdgesMenuItems(slot, menu, slotActiveArea);
+        openSlotMenuAddPasteEdgesMenuItems(slot, menu);
 
         if (!availableTargets.isEmpty()) {
             JMenu connectMenu = new JMenu("Connect to ...");
@@ -375,7 +375,7 @@ public class JIPipeDesktopGraphNodeUISlotContextMenu {
         }
 
         // Paste connection
-        openSlotMenuAddPasteEdgesMenuItems(slot, menu, slotActiveArea);
+        openSlotMenuAddPasteEdgesMenuItems(slot, menu);
 
         // Connect menu
         Set<JIPipeDataSlot> availableSources = getGraphCanvasUI().getGraph().getAvailableSources(slot, true, false);
@@ -413,7 +413,7 @@ public class JIPipeDesktopGraphNodeUISlotContextMenu {
         openSlotMenuAddInputSlotEditItems(slot, sourceSlots, menu);
     }
 
-    private void openSlotMenuAddPasteEdgesMenuItems(JIPipeDataSlot slot, JPopupMenu menu, JIPipeDesktopGraphNodeUISlotActiveArea slotActiveArea) {
+    private void openSlotMenuAddPasteEdgesMenuItems(JIPipeDataSlot slot, JPopupMenu menu) {
         // Only a no-transfer availability check here. Reading and parsing the
         // clipboard transfers its data and can block for seconds with a large
         // payload, so that happens when the user actually clicks the item.
@@ -446,8 +446,10 @@ public class JIPipeDesktopGraphNodeUISlotContextMenu {
                 try {
                     return !connectionIsValid(conn, slot);
                 } catch (Exception e) {
-                    // A connection whose referenced node is no longer in the
-                    // graph is not pasteable to this slot
+                    // Keep the connection on an unexpected evaluation error:
+                    // pasteConnections re-resolves it and surfaces the failure
+                    // as an error notification instead of silently dropping it
+                    // from the list
                     return false;
                 }
             });
@@ -459,7 +461,7 @@ public class JIPipeDesktopGraphNodeUISlotContextMenu {
             }
             pasteConnections(slot, connections);
         } catch (Exception e) {
-            getGraphCanvasUI().getNotificationsManager().addNotification("The clipboard does not contain any edges.",
+            getGraphCanvasUI().getNotificationsManager().addNotification("Could not paste edges from the clipboard.",
                     JIPipe.RESOURCES.getIcon16("actions/edit-paste.png"),
                     JIPipeDesktopGraphCanvasNotificationsManager.NotificationType.Error);
             e.printStackTrace();
