@@ -45,6 +45,8 @@ import org.hkijena.jipipe.utils.ui.ListSelectionMode;
 import org.hkijena.jipipe.utils.ui.RoundedLineBorder;
 import org.jdesktop.swingx.JXTable;
 import org.scijava.Disposable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.swing.*;
 import javax.swing.Timer;
@@ -83,6 +85,7 @@ import java.util.stream.Collectors;
  * Utils for UI
  */
 public class UIUtils {
+    private static final Logger LOG = LoggerFactory.getLogger(UIUtils.class);
 
     public static final Insets UI_PADDING = new Insets(4, 4, 4, 4);
     public static final JMenuItem MENU_ITEM_SEPARATOR = null;
@@ -1964,7 +1967,15 @@ public class UIUtils {
     }
 
     /**
-     * Returns a string from clipboard or an empty string
+     * Returns a string from clipboard or an empty string.
+     * <p>
+     * This transfers the clipboard's string data on the calling thread. With a
+     * large clipboard payload (e.g. a copied image whose owner renders data on
+     * demand), the underlying getContents/getTransferData call can block for
+     * seconds, freezing the UI if called on the event dispatch thread. Call
+     * this only from a real user-triggered paste action. For a cheap
+     * availability check that does not transfer data, prefer
+     * {@link #isClipboardTextAvailable()}.
      *
      * @return clipboard string or empty
      */
@@ -1987,6 +1998,28 @@ public class UIUtils {
         }
 
         return ret;
+    }
+
+    /**
+     * Checks whether the system clipboard currently offers text, without
+     * transferring any clipboard data.
+     * <p>
+     * This is the cheap, event-dispatch-thread-safe way to decide whether a
+     * paste menu item should be offered or a paste action should proceed,
+     * because it only queries flavor availability and never pulls the payload.
+     * Use {@link #getStringFromClipboard()} when you actually need the data.
+     *
+     * @return true if the clipboard's string flavor is available, false
+     * otherwise or if the clipboard could not be queried
+     */
+    public static boolean isClipboardTextAvailable() {
+        try {
+            Clipboard sysClip = Toolkit.getDefaultToolkit().getSystemClipboard();
+            return sysClip.isDataFlavorAvailable(DataFlavor.stringFlavor);
+        } catch (Throwable e) {
+            LOG.debug("Could not query clipboard text availability", e);
+            return false;
+        }
     }
 
     /**
