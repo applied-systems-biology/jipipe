@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from release.attribution import AttributionResolver
@@ -587,6 +588,22 @@ def import_blob(cms, llm, *, version, apply=False):
             "skipped": [], "skipped_items": skipped_items}
 
 
+def source_sha_conflicts(items):
+    """Draft pair conflicts: a source sha claimed by items with DIFFERENT
+    full sha sets (one group drafted into several items shares ONE set -
+    that is legitimate). Returns [{"sha", "slugs"}]."""
+    set_by_sha = {}
+    conflicts = []
+    for item in items:
+        shas = (item.get("data") or {}).get("source-shas") or ""
+        for sha in shas.split():
+            if sha in set_by_sha and set_by_sha[sha][0] != shas:
+                conflicts.append({"sha": sha, "slugs": [
+                    set_by_sha[sha][1], item["slug"]]})
+            set_by_sha[sha] = (shas, item["slug"])
+    return conflicts
+
+
 def publish_version(cms, *, version, apply=False):
     """Publish this tool's own Draft items: versioned slugs for a release,
     pending- prefixed items for version=None. Foreign slugs are refused
@@ -598,19 +615,7 @@ def publish_version(cms, *, version, apply=False):
             "changelog-item", _version_prefix(version))
         if item.get("status") == "Draft"
     ]
-    # one group drafted into several items shares ONE full sha set - that
-    # is legitimate (4.0.0 has 16 such groups). A conflict is a sha
-    # claimed by items with DIFFERENT sha sets: two groups claiming one
-    # unit would double-report it on the release page.
-    set_by_sha = {}
-    conflicts = []
-    for item in targets:
-        shas = (item.get("data") or {}).get("source-shas") or ""
-        for sha in shas.split():
-            if sha in set_by_sha and set_by_sha[sha][0] != shas:
-                conflicts.append({"sha": sha, "slugs": [
-                    set_by_sha[sha][1], item["slug"]]})
-            set_by_sha[sha] = (shas, item["slug"])
+    conflicts = source_sha_conflicts(targets)
     if conflicts:
         print(
             f"[error] {version or 'pending'}: {len(conflicts)} draft pair(s) "
@@ -632,6 +637,221 @@ def publish_version(cms, *, version, apply=False):
         print(f"[publish] {item['slug']}")
     return {"published": len(targets), "candidates": len(targets),
             "conflicts": []}
+
+
+def stamp_pending(cms, *, version, repo=".", ledger_ref="HEAD", apply=False):
+    """Stamp and publish the pending items that fully belong to one stable
+    promotion (work item #1442, spec section 2 of the changelog design).
+
+    Candidates are Draft items with a `pending-` slug and no version yet;
+    an item is stamped iff its ENTIRE source-shas set is contained in the
+    promotion ledger's promoted shas (a feature ships when all of its
+    parts are in; items without source shas can never prove containment
+    and stay pending). Stamping sets `version` and a deterministic
+    `order`, then publishes in the same step: the site queries published
+    content only, and `publish --version` cannot see stamped items
+    because slugs are immutable and keep their `pending-` prefix.
+
+    Idempotent: stamped items carry a version and are skipped on re-runs.
+    Refuses the whole run on source-sha conflicts (same rule as
+    publish_version)."""
+    from release.ledger import IntegrationLedger
+
+    promoted = IntegrationLedger.load_from_git(
+        repo, ledger_ref).promoted_source_shas
+    all_pending = cms.list_by_slug_prefix("changelog-item", "pending-")
+    stampable = []
+    to_publish = []
+    stayed_pending = []
+    for item in all_pending:
+        if item.get("status") != "Draft":
+            continue
+        data = item.get("data") or {}
+        item_version = data.get("version")
+        shas = (data.get("source-shas") or "").split()
+        if item_version == version:
+            # a crash between update and publish left this item stamped
+            # but invisible (published-only site queries, and
+            # `publish --version` cannot see pending- slugs): heal it by
+            # re-publishing with its order kept (review I1)
+            to_publish.append(item)
+        elif item_version:
+            stayed_pending.append(item["slug"])
+        elif shas and set(shas) <= promoted:
+            stampable.append(item)
+        else:
+            stayed_pending.append(item["slug"])
+    # the conflict scan covers everything that carries or will carry a
+    # version - the stampable set, the heal set, and already-stamped items
+    # of earlier promotions (review I2): a draft claiming a sha that any
+    # of those claims with a different sha set would double-report the
+    # unit across versions. Permanently partial drafts never publish, so
+    # they do not block the stamp; the guard fires on the day they would.
+    conflicts = source_sha_conflicts(
+        stampable + to_publish
+        + [item for item in all_pending
+           if (item.get("data") or {}).get("version")])
+    if conflicts:
+        print(
+            f"[error] {version}: {len(conflicts)} pending draft pair(s) "
+            "claim the same source shas - resolve the duplicates before "
+            "stamping:",
+            file=sys.stderr,
+        )
+        for conflict in conflicts:
+            print(f"  {conflict['slugs'][0]} <-> {conflict['slugs'][1]} "
+                  f"(sha {conflict['sha'][:12]})", file=sys.stderr)
+        return {"stamped": [], "stayed_pending": stayed_pending,
+                "conflicts": conflicts}
+
+    def _rank(item):
+        item_class = (item.get("data") or {}).get("class")
+        if item_class not in ALLOWED_CLASSES:
+            raise ReleaseError(
+                f"pending item {item['slug']!r} carries class "
+                f"{item_class!r}, not one of {', '.join(ALLOWED_CLASSES)}")
+        return ALLOWED_CLASSES.index(item_class)
+
+    stampable.sort(key=lambda item: (
+        _rank(item),
+        (item.get("data") or {}).get("order") or 0,
+        item["slug"],
+    ))
+    # numbering continues after what this version already carries: a
+    # partial stamp followed by a retry must not collide orders (review M4)
+    next_order = 1 + max(
+        [((item.get("data") or {}).get("order") or 0)
+         for item in all_pending
+         if (item.get("data") or {}).get("version") == version]
+        or [-1])
+    stamped = []
+    for item in to_publish:
+        stamped.append(item["slug"])
+        if not apply:
+            print(f"[dry-run] would publish half-stamped slug={item['slug']}")
+            continue
+        cms.publish("changelog-item", item["id"])
+        print(f"[stamp] {item['slug']} -> {version} (healed)")
+    for offset, item in enumerate(stampable):
+        order = next_order + offset
+        stamped.append(item["slug"])
+        if not apply:
+            print(f"[dry-run] would stamp+publish slug={item['slug']} "
+                  f"version={version} order={order}")
+            continue
+        data = dict(item.get("data") or {})
+        data["version"] = version
+        data["order"] = order
+        cms.update("changelog-item", item["id"], data)
+        cms.publish("changelog-item", item["id"])
+        print(f"[stamp] {item['slug']} -> {version} (order {order})")
+    return {"stamped": stamped, "stayed_pending": stayed_pending,
+            "conflicts": []}
+
+
+def first_paragraph_text(doc):
+    """Plain text of a TipTap doc's first content node ('' for None or
+    empty), whitespace-normalized: the release entry's summary (#1442)."""
+    nodes = (doc or {}).get("content") or []
+    if not nodes:
+        return ""
+    return " ".join(_node_text(nodes[0]).split())
+
+
+def download_entry(url):
+    """One Squidex release-download entry from a GitHub release asset URL,
+    or None for launcher-named assets (launcher releases are a separate
+    line; their entries stay editorial)."""
+    name = url.rstrip("/").rsplit("/", 1)[-1]
+    lowered = name.lower()
+    if lowered.startswith("jipipe-launcher") or lowered.startswith("launcher"):
+        return None
+    if "Win64" in name:
+        os_name = "windows"
+    elif "macOS" in name:
+        os_name = "macos"
+    elif "Linux64" in name:
+        os_name = "linux"
+    else:
+        os_name = "misc"
+    return {"os": os_name, "name": name, "url": url}
+
+
+def release_entry(cms, *, version, release_date, download_urls, apply=False):
+    """Create or refresh the Squidex `release` item of one stable version
+    (work item #1442, spec section 2 of the changelog design).
+
+    Field ownership keeps hand edits safe: on CREATE the editorial content
+    is copied verbatim from the snapshot singleton (copy, not move - the
+    snapshot keeps serving the rolling channel) and the summary is its
+    first paragraph; a missing snapshot degrades to an empty doc, never a
+    failure. On re-runs against an already-Published entry only the
+    CI-owned fields (release-date, downloads) are refreshed; a Draft
+    left behind by a failed run is replaced wholesale. Idempotent by the
+    version field; the slug is the kebab-cased version."""
+    existing = cms.find_release_item_any_status(version)
+    raw_downloads = [entry for entry in
+                     (download_entry(url) for url in download_urls) if entry]
+    release_date_value = f"{release_date}T00:00:00Z"
+    slug = kebab(version)
+    # hand-added fields on existing download entries (mirrorUrl,
+    # sha256Url) survive a CI-owned refresh: merge per entry by name
+    # (review M7)
+    if existing is not None:
+        by_name = {entry.get("name"): entry
+                   for entry in (existing.get("data") or {}).get("downloads") or []}
+        downloads = []
+        for entry in raw_downloads:
+            prior = by_name.get(entry.get("name")) or {}
+            downloads.append({**prior, **entry})
+    else:
+        downloads = raw_downloads
+    if existing is None or existing.get("status") == "Draft":
+        snapshot = cms.get_snapshot_item()
+        content = ((snapshot or {}).get("data") or {}).get("content")
+        if not content:
+            content = wrap_tiptap([])
+        data = {
+            "version": version,
+            "release-date": release_date_value,
+            "summary": first_paragraph_text(content),
+            "content": content,
+            "downloads": downloads,
+            "launcherVersion": None,
+        }
+        action = "created" if existing is None else "updated"
+        if not apply:
+            print(f"[dry-run] would {action} release slug={slug} "
+                  f"version={version} downloads={len(downloads)}")
+            return {"slug": slug, "action": action}
+        if existing is None:
+            item = cms.create_draft("release", data)
+            cms.publish("release", item["id"])
+        else:
+            cms.update("release", existing["id"], data)
+            cms.publish("release", existing["id"])
+        print(f"[release-entry] {action} {slug} ({version})")
+        return {"slug": slug, "action": action}
+    # Published: refresh CI-owned fields only; content and summary are
+    # editorial after publication and are sent back unchanged.
+    data = dict(existing.get("data") or {})
+    changed = (data.get("release-date") != release_date_value
+               or data.get("downloads") != downloads)
+    action = "updated-ci-fields" if changed else "unchanged"
+    if changed and apply:
+        data["release-date"] = release_date_value
+        data["downloads"] = downloads
+        cms.update("release", existing["id"], data)
+        # a PUT on a Published item stays invisible until it is
+        # republished (live finding of #1440 on this same instance): the
+        # refresh must go live, and it carries content back unchanged
+        # (review I3)
+        cms.publish("release", existing["id"])
+    if changed:
+        print(f"[dry-run] would refresh release slug={slug} ({version})"
+              if not apply else
+              f"[release-entry] refreshed {slug} ({version})")
+    return {"slug": existing.get("slug") or slug, "action": action}
 
 
 def release_range_base(repo, prev_ref, head):
@@ -757,7 +977,16 @@ def _count_units(repo, baseline, head):
     return int(result.stdout.strip() or 0)
 
 
-def main(argv=None):
+def pending_baseline(repo, ref="origin/stable", head="HEAD"):
+    """First-parent range base of head against ref: the baseline of the
+    nightly pending-item draft (the units merged since the ref's state;
+    #1442 spec section 2). None when head's chain is fully contained."""
+    if not _ref_exists(repo, ref):
+        return None
+    return release_range_base(repo, ref, head)
+
+
+def build_parser():
     parser = argparse.ArgumentParser(
         prog="python3 -m release.changelog",
         description="Changelog housekeeping: draft-first CMS imports.",
@@ -806,12 +1035,81 @@ def main(argv=None):
     p_report = sub.add_parser("report", help="verification report")
     p_report.add_argument("--out", required=True)
 
-    args = parser.parse_args(argv)
-    from release.changelog_cms import SquidexCmsClient
-    cms = SquidexCmsClient()
+    p_stamp = sub.add_parser(
+        "stamp", help="stamp + publish the promotion-contained pending items")
+    add_common(p_stamp, needs_version=False)
+    p_stamp.add_argument("--version", required=True,
+                         help="stable version to stamp")
+    p_stamp.add_argument("--ledger-ref", default="HEAD",
+                         help="git ref carrying .releases/promotions "
+                              "(default HEAD)")
 
+    p_entry = sub.add_parser(
+        "release-entry", help="create or refresh the release item")
+    p_entry.add_argument("--version", required=True,
+                         help="stable version of the release")
+    p_entry.add_argument("--date", default=None,
+                         help="release date YYYY-MM-DD (default: today UTC)")
+    p_entry.add_argument("--download-url", action="append", default=[],
+                         dest="download_urls",
+                         help="published GitHub release asset URL (repeatable)")
+    p_entry.add_argument("--apply", action="store_true",
+                         help="actually write (default: dry-run)")
+
+    p_baseline = sub.add_parser(
+        "pending-baseline", help="range base of the units pending since a ref")
+    add_common(p_baseline, needs_version=False)
+    p_baseline.add_argument("--ref", default="origin/stable",
+                            help="ref the pending units are newer than")
+    p_baseline.add_argument("--head", default="HEAD")
+
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    cms = None
+
+    def _cms():
+        # built lazily: pending-baseline runs without CMS credentials
+        nonlocal cms
+        if cms is None:
+            from release.changelog_cms import SquidexCmsClient
+            cms = SquidexCmsClient()
+        return cms
+
+    if args.command == "pending-baseline":
+        baseline = pending_baseline(args.repo, ref=args.ref, head=args.head)
+        if baseline is None:
+            # a contained head always yields baseline == head, so None
+            # means the histories do not connect in the walked chain
+            # (missing fetch depth, unrelated branch): refuse (review M6)
+            if not _ref_exists(args.repo, args.ref):
+                print(f"[error] ref {args.ref} not found in {args.repo}; "
+                      "fetch it first", file=sys.stderr)
+            else:
+                print(f"[error] no shared first-parent chain between "
+                      f"{args.head} and {args.ref}; refusing to guess a "
+                      "pending range", file=sys.stderr)
+            return 2
+        print(baseline)
+        return 0
+    if args.command == "stamp":
+        result = stamp_pending(_cms(), version=args.version, repo=args.repo,
+                               ledger_ref=args.ledger_ref, apply=args.apply)
+        print(json.dumps(result, indent=1, default=str))
+        return 1 if result["conflicts"] else 0
+    if args.command == "release-entry":
+        release_date = args.date or datetime.now(timezone.utc).date().isoformat()
+        result = release_entry(_cms(), version=args.version,
+                               release_date=release_date,
+                               download_urls=args.download_urls,
+                               apply=args.apply)
+        print(json.dumps(result, indent=1, default=str))
+        return 0
     if args.command == "plan-source":
-        rows = plan_source(args.repo, cms)
+        rows = plan_source(args.repo, _cms())
         print(json.dumps(rows, indent=1))
         return 0
     if args.command == "import-range":
@@ -831,12 +1129,12 @@ def main(argv=None):
         if version is None and head is None:
             head = "HEAD"
         if version is None and args.first_volvox_version is None:
-            snapshot = cms.get_snapshot_item()
+            snapshot = _cms().get_snapshot_item()
             snapshot_version = (snapshot or {}).get("data", {}).get("version")
             if snapshot_version:
                 args.first_volvox_version = snapshot_version
         result = import_range(
-            args.repo, cms, _llm_client(), version=version,
+            args.repo, _cms(), _llm_client(), version=version,
             baseline=args.baseline, head=head,
             mr_provider=_mr_provider(),
             curated=None if args.curated == "none" else args.curated,
@@ -847,7 +1145,7 @@ def main(argv=None):
         return 1 if (result["skipped"] or result.get("skipped_items")) else 0
     if args.command == "import-blob":
         _echo_config()
-        result = import_blob(cms, _llm_client(), version=args.version,
+        result = import_blob(_cms(), _llm_client(), version=args.version,
                              apply=args.apply)
         print(json.dumps(result, indent=1, default=str))
         return 1 if (result["skipped"] or result.get("skipped_items")) else 0
@@ -855,16 +1153,16 @@ def main(argv=None):
         version = None if args.pending else args.version
         if version is None and not args.pending:
             parser.error("either --version or --pending is required")
-        result = publish_version(cms, version=version, apply=args.apply)
+        result = publish_version(_cms(), version=version, apply=args.apply)
         print(json.dumps(result))
         return 1 if result.get("conflicts") else 0
     if args.command == "attach-covers":
-        result = attach_covers(cms, version=args.version, apply=args.apply,
+        result = attach_covers(_cms(), version=args.version, apply=args.apply,
                                cover_dir=args.cover_dir, state_path=args.state)
         print(json.dumps(result, indent=1, default=str))
         return 0
     if args.command == "report":
-        write_report(cms, Path(args.out))
+        write_report(_cms(), Path(args.out))
         return 0
     parser.error(f"unknown command {args.command}")
 
@@ -964,6 +1262,13 @@ def attach_covers(cms, *, version=None, apply=False, cover_dir=None,
         if not apply:
             print(f"[dry-run] would attach the {item_class} cover to "
                   f"{item['slug']}")
+            continue
+        # merge onto the item's CURRENT data: a concurrent stamp may have
+        # set the version between the listing and this wholesale PUT,
+        # which would strip it (review M5)
+        fresh = cms.find_by_slug("changelog-item", item["slug"])
+        data = dict((fresh or {}).get("data") or data)
+        if data.get("featured-image"):
             continue
         data["featured-image"] = [asset_ids[item_class]]
         cms.update("changelog-item", item["id"], data)

@@ -39,6 +39,7 @@ class FakeCms:
         self.created = []
         self.updated = []
         self.published = []
+        self.uploads = []
 
     def _store(self, slug):
         return self.items.setdefault(
@@ -55,16 +56,22 @@ class FakeCms:
                 "data": dict(item["data"])}
 
     def create_draft(self, schema, data):
-        slug = data["slug"]
+        # changelog-item payloads always carry a slug (the idempotency
+        # key); release items key on the version field and have none
+        slug = data.get("slug") or f"{schema}-{self.next_id}"
         assert slug not in self.items, "client would have caught duplicates"
         item = self._store(slug)
         self.next_id += 1
         item["data"] = dict(data)
+        if schema == "release":
+            # release-schema content lives in the releases store, like
+            # every release lookup on this fake
+            self.releases.append(item)
         self.created.append(dict(data))
         return {"id": item["id"], "status": "Draft"}
 
     def update(self, schema, item_id, data):
-        for item in self.items.values():
+        for item in list(self.items.values()) + list(self.releases):
             if item["id"] == item_id:
                 item["data"] = dict(data)
                 self.updated.append(dict(data))
@@ -72,7 +79,7 @@ class FakeCms:
         raise AssertionError(f"update of unknown id {item_id}")
 
     def publish(self, schema, item_id):
-        for item in self.items.values():
+        for item in list(self.items.values()) + list(self.releases):
             if item["id"] == item_id:
                 item["status"] = "Published"
                 self.published.append(item_id)
@@ -97,6 +104,16 @@ class FakeCms:
 
     def get_snapshot_item(self):
         return self.snapshot
+
+    def upload_asset(self, file_path, file_name):
+        self.uploads.append(str(file_path))
+        return f"asset-{len(self.uploads)}"
+
+    def find_release_item_any_status(self, version):
+        for release in self.releases:
+            if release["data"].get("version") == version:
+                return release
+        return None
 
 
 class FakeLlm:
