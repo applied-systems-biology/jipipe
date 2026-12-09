@@ -39,6 +39,7 @@ class FakeCms:
         self.created = []
         self.updated = []
         self.published = []
+        self.uploads = []
 
     def _store(self, slug):
         return self.items.setdefault(
@@ -103,6 +104,10 @@ class FakeCms:
 
     def get_snapshot_item(self):
         return self.snapshot
+
+    def upload_asset(self, file_path, file_name):
+        self.uploads.append(str(file_path))
+        return f"asset-{len(self.uploads)}"
 
     def find_release_item_any_status(self, version):
         for release in self.releases:

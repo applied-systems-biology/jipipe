@@ -221,3 +221,15 @@ def test_content_type_for_extension():
     assert content_type_for("page.webp") == "image/webp"
     assert content_type_for("data.bin") == "application/octet-stream"
     assert content_type_for("noext") == "application/octet-stream"
+
+
+def test_find_release_item_any_status_refuses_duplicates():
+    client = make_client([
+        TOKEN_RESPONSE,
+        (200, {"total": 2, "items": [
+            {"id": "r1", "data": {"version": "5.3.0"}},
+            {"id": "r2", "data": {"version": "5.3.0"}},
+        ]}),
+    ])
+    with pytest.raises(SquidexCmsError):
+        client.find_release_item_any_status("5.3.0")

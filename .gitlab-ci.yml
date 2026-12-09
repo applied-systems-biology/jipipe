@@ -25,10 +25,10 @@ variables:
   # item #1374). It is fetched once per runner workspace and survives git
   # clean like .m2/ does; dist/fetch-inputs.sh skips components that are
   # already extracted at their pinned version.
-  # .releases/ holds the changelog tooling's LLM decision cache and skip log
-  # (nightly changelog_pending job, work item #1442); wiping it would
-  # re-draft the whole pending range on every scheduled run
-  GIT_CLEAN_FLAGS: "-ffdx -e .m2/ -e dist/.build-inputs/ -e .releases/"
+  # .releases/ is preserved only for the nightly changelog_pending job
+  # (its own GIT_CLEAN_FLAGS override); the global clean stays strict so
+  # validate_promotion never reads a stale working-tree promotion ledger
+  GIT_CLEAN_FLAGS: "-ffdx -e .m2/ -e dist/.build-inputs/"
   MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
   DOCKER_TLS_CERTDIR: ""
   # CI and test activity must not report usage statistics (work item #1371):
@@ -165,8 +165,12 @@ changelog_pending:
   variables:
     SQUIDEX_CLIENT_ID: "jipipe-website:ci-changelog"
     JIPIPE_CHANGELOG_DECISIONS: "$CI_PROJECT_DIR/.releases/changelog-decisions"
+    # job-local override (review M3): only this job needs the .releases/
+    # decision cache to survive git clean; a global exception would feed
+    # stale promotion ledgers to validate_promotion's working-tree reads
+    GIT_CLEAN_FLAGS: "-ffdx -e .m2/ -e dist/.build-inputs/ -e .releases/"
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "master"'
   script:
     - set -euo pipefail
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
@@ -191,7 +195,7 @@ changelog_pending:
     - |
       # The newest published rolling build (x.y.IID, newest first); empty
       # output falls back to the CLI's snapshot-version source.
-      NEWEST_ROLLING="$(gh release list --repo applied-systems-biology/jipipe --limit 30 --json tagName --jq '[.[].tagName | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))][0]' 2>/dev/null || true)"
+      NEWEST_ROLLING="$(gh release list --repo applied-systems-biology/jipipe --limit 30 --json tagName --jq '[.[].tagName | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))][0] // empty' 2>/dev/null || true)"
       FIRST_VOLVOX=""
       if [ -n "$NEWEST_ROLLING" ]; then FIRST_VOLVOX="--first-volvox-version $NEWEST_ROLLING"; fi
       python3 -m release.changelog import-range --repo "$CI_PROJECT_DIR" --pending --baseline "$BASELINE" $FIRST_VOLVOX --apply

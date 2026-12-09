@@ -73,10 +73,18 @@ The imminent stable rollup promotion is the first beneficiary.
   (default `HEAD`), `--apply` (dry-run default, like every changelog
   subcommand).
 - Promoted set: `IntegrationLedger.load_from_git(repo, ref).promoted_source_shas`.
-- Candidates: `changelog-item` **Draft** items matching the pending filter
-  (`data/version/iv eq null`) - resolved by the version field, never by slug
-  prefix (stamped items keep their `pending-` slugs; the existing
-  `publish --version` slug-prefix resolution cannot see them).
+- Candidates: `changelog-item` **Draft** items among this tool's own
+  output - listed by the `pending-` slug prefix (every drafted pending
+  item carries one; the prefix is the engine's view of its own output,
+  the same listing `publish --pending` uses) and filtered to Draft items
+  with no `version`. The stamping conflict scan covers everything that
+  carries or will carry a version (stampable + heal + already-stamped
+  items of earlier promotions), so a draft claiming a sha that any of
+  those claims with a different sha set refuses the stamp - a
+  permanently partial draft never blocks (review I2 of the 2026-12-09
+  branch review). Items left half-stamped by a crash between update and
+  publish (Draft with the version set) are healed by re-publishing on
+  the retry (review I1).
 - Containment rule: an item is stamped iff its **entire** `source-shas` set
   is contained in the promoted set (conservative: a feature ships when all of
   its parts are in; partially promoted items stay pending).
@@ -94,16 +102,21 @@ The imminent stable rollup promotion is the first beneficiary.
 ### 2. `release-entry` subcommand (`release/changelog.py`)
 
 - Creates or updates the Squidex `release` item for `--version`: resolve by
-  `data/version/iv eq <version>` (the website keys releases by the version
-  field, `version desc`); on create use the deterministic slug
-  `<kebab-version>` (e.g. `6-1-0`).
+  `data/version/iv eq <version>` in any status (the website keys releases by
+  the version field, `version desc`; a duplicate version refuses
+  fail-closed). The release schema carries no slug field - the
+  `slug` in the command's result is a log label only.
 - Fields: `version`; `release-date` = publication date (UTC);
   `content` = verbatim copy of the snapshot singleton's `content`
   (copy, not move: the snapshot keeps serving the rolling channel, matching
   the 6.0.0 transition); `summary` = the plain text of the content's first
   paragraph; `downloads` = the version's published GitHub release assets
   mapped by filename (`Win64` -> windows, `macOS` -> macos, `Linux64` ->
-  linux, other -> misc); `launcherVersion` left empty (editorial).
+  linux, other -> misc), merged per entry by name so hand-added
+  `mirrorUrl`/`sha256Url` fields survive a refresh (review M7);
+  `launcherVersion` left empty (editorial). A PUT on an already-published
+  entry is re-published (Squidex keeps such writes invisible otherwise;
+  live finding of #1440 on this instance, review I3).
 - Idempotent by version.
 
 ### 3. `changelog_cms.py` PNG fix

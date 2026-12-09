@@ -264,12 +264,18 @@ class SquidexCmsClient:
         """The release item for this version in ANY status (drafts
         included): the release-entry upsert target (#1442). Published-only
         lookups would miss the tool's own failed-run drafts and collide
-        with the version field's uniqueness."""
+        with the version field's uniqueness. Two items sharing a version
+        resolve arbitrarily downstream - refuse instead (review M10)."""
         items = self._list(
             "release",
             odata_filter=f"data/version/iv eq {odata_string(version)}",
-            top=1, unpublished=True,
+            top=2, unpublished=True,
         )
+        if len(items) > 1:
+            raise SquidexCmsError(
+                f"release version {version!r} matches {len(items)} items "
+                f"({', '.join(item['id'] for item in items)}); resolve the "
+                "duplicate before running release-entry")
         return items[0] if items else None
 
     def get_snapshot_item(self):

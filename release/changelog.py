@@ -659,20 +659,38 @@ def stamp_pending(cms, *, version, repo=".", ledger_ref="HEAD", apply=False):
 
     promoted = IntegrationLedger.load_from_git(
         repo, ledger_ref).promoted_source_shas
-    candidates = [
-        item for item in cms.list_by_slug_prefix("changelog-item", "pending-")
-        if item.get("status") == "Draft"
-        and not (item.get("data") or {}).get("version")
-    ]
+    all_pending = cms.list_by_slug_prefix("changelog-item", "pending-")
     stampable = []
+    to_publish = []
     stayed_pending = []
-    for item in candidates:
-        shas = ((item.get("data") or {}).get("source-shas") or "").split()
-        if shas and set(shas) <= promoted:
+    for item in all_pending:
+        if item.get("status") != "Draft":
+            continue
+        data = item.get("data") or {}
+        item_version = data.get("version")
+        shas = (data.get("source-shas") or "").split()
+        if item_version == version:
+            # a crash between update and publish left this item stamped
+            # but invisible (published-only site queries, and
+            # `publish --version` cannot see pending- slugs): heal it by
+            # re-publishing with its order kept (review I1)
+            to_publish.append(item)
+        elif item_version:
+            stayed_pending.append(item["slug"])
+        elif shas and set(shas) <= promoted:
             stampable.append(item)
         else:
             stayed_pending.append(item["slug"])
-    conflicts = source_sha_conflicts(stampable)
+    # the conflict scan covers everything that carries or will carry a
+    # version - the stampable set, the heal set, and already-stamped items
+    # of earlier promotions (review I2): a draft claiming a sha that any
+    # of those claims with a different sha set would double-report the
+    # unit across versions. Permanently partial drafts never publish, so
+    # they do not block the stamp; the guard fires on the day they would.
+    conflicts = source_sha_conflicts(
+        stampable + to_publish
+        + [item for item in all_pending
+           if (item.get("data") or {}).get("version")])
     if conflicts:
         print(
             f"[error] {version}: {len(conflicts)} pending draft pair(s) "
@@ -699,19 +717,34 @@ def stamp_pending(cms, *, version, repo=".", ledger_ref="HEAD", apply=False):
         (item.get("data") or {}).get("order") or 0,
         item["slug"],
     ))
+    # numbering continues after what this version already carries: a
+    # partial stamp followed by a retry must not collide orders (review M4)
+    next_order = 1 + max(
+        [((item.get("data") or {}).get("order") or 0)
+         for item in all_pending
+         if (item.get("data") or {}).get("version") == version]
+        or [-1])
     stamped = []
-    for index, item in enumerate(stampable):
+    for item in to_publish:
+        stamped.append(item["slug"])
+        if not apply:
+            print(f"[dry-run] would publish half-stamped slug={item['slug']}")
+            continue
+        cms.publish("changelog-item", item["id"])
+        print(f"[stamp] {item['slug']} -> {version} (healed)")
+    for offset, item in enumerate(stampable):
+        order = next_order + offset
         stamped.append(item["slug"])
         if not apply:
             print(f"[dry-run] would stamp+publish slug={item['slug']} "
-                  f"version={version} order={index}")
+                  f"version={version} order={order}")
             continue
         data = dict(item.get("data") or {})
         data["version"] = version
-        data["order"] = index
+        data["order"] = order
         cms.update("changelog-item", item["id"], data)
         cms.publish("changelog-item", item["id"])
-        print(f"[stamp] {item['slug']} -> {version} (order {index})")
+        print(f"[stamp] {item['slug']} -> {version} (order {order})")
     return {"stamped": stamped, "stayed_pending": stayed_pending,
             "conflicts": []}
 
@@ -757,10 +790,22 @@ def release_entry(cms, *, version, release_date, download_urls, apply=False):
     left behind by a failed run is replaced wholesale. Idempotent by the
     version field; the slug is the kebab-cased version."""
     existing = cms.find_release_item_any_status(version)
-    downloads = [entry for entry in
-                 (download_entry(url) for url in download_urls) if entry]
+    raw_downloads = [entry for entry in
+                     (download_entry(url) for url in download_urls) if entry]
     release_date_value = f"{release_date}T00:00:00Z"
     slug = kebab(version)
+    # hand-added fields on existing download entries (mirrorUrl,
+    # sha256Url) survive a CI-owned refresh: merge per entry by name
+    # (review M7)
+    if existing is not None:
+        by_name = {entry.get("name"): entry
+                   for entry in (existing.get("data") or {}).get("downloads") or []}
+        downloads = []
+        for entry in raw_downloads:
+            prior = by_name.get(entry.get("name")) or {}
+            downloads.append({**prior, **entry})
+    else:
+        downloads = raw_downloads
     if existing is None or existing.get("status") == "Draft":
         snapshot = cms.get_snapshot_item()
         content = ((snapshot or {}).get("data") or {}).get("content")
@@ -797,6 +842,11 @@ def release_entry(cms, *, version, release_date, download_urls, apply=False):
         data["release-date"] = release_date_value
         data["downloads"] = downloads
         cms.update("release", existing["id"], data)
+        # a PUT on a Published item stays invisible until it is
+        # republished (live finding of #1440 on this same instance): the
+        # refresh must go live, and it carries content back unchanged
+        # (review I3)
+        cms.publish("release", existing["id"])
     if changed:
         print(f"[dry-run] would refresh release slug={slug} ({version})"
               if not apply else
@@ -1032,13 +1082,17 @@ def main(argv=None):
     if args.command == "pending-baseline":
         baseline = pending_baseline(args.repo, ref=args.ref, head=args.head)
         if baseline is None:
+            # a contained head always yields baseline == head, so None
+            # means the histories do not connect in the walked chain
+            # (missing fetch depth, unrelated branch): refuse (review M6)
             if not _ref_exists(args.repo, args.ref):
                 print(f"[error] ref {args.ref} not found in {args.repo}; "
                       "fetch it first", file=sys.stderr)
-                return 2
-            print("[info] head is fully contained in the ref; "
-                  "nothing pending", file=sys.stderr)
-            return 0
+            else:
+                print(f"[error] no shared first-parent chain between "
+                      f"{args.head} and {args.ref}; refusing to guess a "
+                      "pending range", file=sys.stderr)
+            return 2
         print(baseline)
         return 0
     if args.command == "stamp":
@@ -1208,6 +1262,13 @@ def attach_covers(cms, *, version=None, apply=False, cover_dir=None,
         if not apply:
             print(f"[dry-run] would attach the {item_class} cover to "
                   f"{item['slug']}")
+            continue
+        # merge onto the item's CURRENT data: a concurrent stamp may have
+        # set the version between the listing and this wholesale PUT,
+        # which would strip it (review M5)
+        fresh = cms.find_by_slug("changelog-item", item["slug"])
+        data = dict((fresh or {}).get("data") or data)
+        if data.get("featured-image"):
             continue
         data["featured-image"] = [asset_ids[item_class]]
         cms.update("changelog-item", item["id"], data)

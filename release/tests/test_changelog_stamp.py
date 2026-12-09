@@ -42,8 +42,8 @@ def _ledger_json(plan_id, shas):
     }
 
 
-def _repo_with_ledger(repo_factory, shas):
-    repo = repo_factory()
+def _repo_with_ledger(repo_factory, shas, name="repo"):
+    repo = repo_factory(name)
     commit_file(repo, "base.txt", "base", "baseline")
     (repo / ".releases" / "promotions").mkdir(parents=True)
     commit_file(repo, ".releases/promotions/plan-1.json",
@@ -198,6 +198,7 @@ def test_release_entry_published_rerun_new_asset_updates_downloads():
     result = release_entry(cms, version="6.1.0", release_date="2026-12-09",
                            download_urls=[URL + "JIPipe-6.1.0-Installer-Win64.exe"], apply=True)
     assert result["action"] == "updated-ci-fields"
+    assert "r1" in cms.published  # a PUT on Published is invisible until republished (I3)
     assert len(cms.releases[0]["data"]["downloads"]) == 1
 
 
@@ -245,3 +246,104 @@ def test_pending_baseline(repo_factory):
     assert pending_baseline(str(repo)) == baseline
     assert pending_baseline(str(repo), head=head) == baseline
     assert pending_baseline(str(repo), ref="stable") == baseline
+
+
+def test_stamp_heals_half_stamped_item(repo_factory):
+    # a crash between update and publish leaves a Draft with the version
+    # set: the site never shows it and a naive retry would skip it (I1)
+    repo = _repo_with_ledger(repo_factory, ["a"])
+    cms = FakeCms(items={
+        "pending-5-crash": {"id": "i5", "status": "Draft", "data": {
+            "title": "Crash", "slug": "pending-5-crash", "class": "improvements",
+            "order": 4, "version": "6.1.0", "source-shas": "a"}},
+    })
+    result = stamp_pending(cms, version="6.1.0", repo=repo, apply=True)
+    assert result["stamped"] == ["pending-5-crash"]
+    assert cms.items["pending-5-crash"]["status"] == "Published"
+    assert cms.items["pending-5-crash"]["data"]["order"] == 4  # kept
+
+
+def test_stamp_continues_order_after_partial_stamp(repo_factory):
+    repo = _repo_with_ledger(repo_factory, ["a", "b"])
+    cms = FakeCms(items={
+        "pending-7-old": {"id": "i7", "status": "Published", "data": {
+            "title": "Old", "slug": "pending-7-old", "class": "features",
+            "order": 0, "version": "6.1.0", "source-shas": "a"}},
+        "pending-8-new": {"id": "i8", "status": "Draft", "data": {
+            "title": "New", "slug": "pending-8-new", "class": "bugfixes",
+            "order": 9, "source-shas": "b"}},
+    })
+    result = stamp_pending(cms, version="6.1.0", repo=repo, apply=True)
+    assert result["stamped"] == ["pending-8-new"]
+    assert cms.items["pending-8-new"]["data"]["order"] == 1  # continues, not 0
+
+
+def test_stamp_overlap_between_pending_drafts_fires_on_the_later_stamp(repo_factory):
+    # temporal duplicate (I2), phase 1: b is containable now and Y {b}
+    # stamps; X {a b} is a permanent partial and must not block it
+    repo = _repo_with_ledger(repo_factory, ["b"])
+    cms = FakeCms(items={
+        "pending-1-x": {"id": "i1", "status": "Draft", "data": {
+            "title": "X", "slug": "pending-1-x", "class": "features",
+            "source-shas": "a b"}},
+        "pending-2-y": {"id": "i2", "status": "Draft", "data": {
+            "title": "Y", "slug": "pending-2-y", "class": "features",
+            "source-shas": "b"}},
+    })
+    result = stamp_pending(cms, version="6.1.0", repo=repo, apply=True)
+    assert result["stamped"] == ["pending-2-y"]
+    assert result["conflicts"] == []
+    after_phase1 = (len(cms.updated), len(cms.published))
+    # phase 2: a later promotion contains a and b; stamping X into 6.2.0
+    # would double-report b (already shipped via Y) - refused now
+    repo2 = _repo_with_ledger(repo_factory, ["a", "b"], name="repo2")
+    result = stamp_pending(cms, version="6.2.0", repo=repo2, apply=True)
+    assert [c["sha"] for c in result["conflicts"]] == ["b"]
+    assert result["stamped"] == []
+    assert (len(cms.updated), len(cms.published)) == after_phase1
+
+
+def test_attach_covers_keeps_a_concurrently_stamped_version(repo_factory, tmp_path, monkeypatch):
+    # attach_covers PUTs wholesale: a concurrent stamp's version field must
+    # survive, so the update merges onto the item's CURRENT data (M5)
+    from release.changelog import attach_covers
+    cms = FakeCms(items={
+        "pending-1-x": {"id": "i1", "status": "Draft", "data": {
+            "title": "X", "slug": "pending-1-x", "class": "features"}},
+    })
+    stale = cms.list_by_slug_prefix("changelog-item", "pending-")
+    cms.items["pending-1-x"]["data"]["version"] = "6.1.0"  # concurrent stamp
+    monkeypatch.setattr(cms, "list_by_slug_prefix", lambda schema, prefix: stale)
+    result = attach_covers(cms, apply=True, state_path=tmp_path / "state.json")
+    assert result["updated"] == 1
+    assert cms.items["pending-1-x"]["data"]["version"] == "6.1.0"
+    assert cms.items["pending-1-x"]["data"]["featured-image"]
+
+
+def test_pending_baseline_divergent_ref_fails_closed(repo_factory):
+    # a ref that shares no chain with head must fail loudly, not report
+    # "nothing pending" (M6)
+    from release.changelog import main
+    repo = repo_factory()
+    commit_file(repo, "base.txt", "base", "baseline")
+    run_git(repo, "checkout", "-q", "--orphan", "unrelated")
+    run_git(repo, "commit", "-q", "--allow-empty", "-m", "orphan work")
+    run_git(repo, "checkout", "-q", "master")
+    assert main(["pending-baseline", "--repo", str(repo), "--ref", "unrelated"]) == 2
+
+
+def test_release_entry_published_rerun_keeps_hand_download_fields():
+    # mirrorUrl/sha256Url are hand-added in the CMS: a CI-owned refresh
+    # must not strip them (M7)
+    cms = FakeCms(releases=[{"id": "r1", "status": "Published", "data": {
+        "version": "6.1.0", "release-date": "2026-12-08T00:00:00Z", "summary": "s",
+        "content": {"type": "doc", "content": []},
+        "downloads": [{"os": "windows", "name": "JIPipe-6.1.0-Installer-Win64.exe",
+                        "url": URL + "JIPipe-6.1.0-Installer-Win64.exe",
+                        "mirrorUrl": "https://mirror.example/x"}]}}],
+        snapshot=SNAPSHOT)
+    result = release_entry(cms, version="6.1.0", release_date="2026-12-09",
+                           download_urls=[URL + "JIPipe-6.1.0-Installer-Win64.exe"], apply=True)
+    assert result["action"] == "updated-ci-fields"
+    entry = cms.releases[0]["data"]["downloads"][0]
+    assert entry["mirrorUrl"] == "https://mirror.example/x"
