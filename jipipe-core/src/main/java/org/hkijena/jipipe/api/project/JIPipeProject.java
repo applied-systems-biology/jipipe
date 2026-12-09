@@ -353,6 +353,22 @@ public class JIPipeProject implements JIPipeValidatable {
      */
     public void validateUserPaths(JIPipeNotificationInbox notifications) {
         if (workDirectory != null) {
+            // Entries whose path is null or empty are not in the mandatory map
+            // (an empty path used to collapse to the working directory, issue
+            // #1454), so report them here to keep the failure loud at load time
+            for (JIPipeProjectUserPaths.UserPathEntry userPathEntry : metadata.getUserPaths().getUserPathsAsInstance()) {
+                if (userPathEntry.getRole() == JIPipeProjectUserPaths.Role.Input
+                        && !StringUtils.isNullOrEmpty(userPathEntry.getKey())) {
+                    Path path = userPathEntry.getPath();
+                    if (path == null || StringUtils.isNullOrEmpty(path.toString())) {
+                        JIPipeNotification notification = new JIPipeNotification("org.hkijena.jipipe.core:invalid-project-user-directory");
+                        notification.setHeading("Invalid project user path!");
+                        notification.setDescription("This project defines a project user path '" + userPathEntry.getKey() + "' with an empty path.\n\nPlease open the project settings (Project > Project settings > User paths // Project > Project overview > User paths) " +
+                                "and ensure that the directory is correctly configured.");
+                        notifications.push(notification);
+                    }
+                }
+            }
             Map<String, Path> directoryMap = metadata.getUserPaths().getMandatoryUserPathsMap(workDirectory);
             for (Map.Entry<String, Path> entry : directoryMap.entrySet()) {
                 if (entry.getValue() == null || !Files.exists(entry.getValue())) {
