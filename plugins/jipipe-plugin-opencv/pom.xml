@@ -82,9 +82,9 @@
     <dependencyManagement>
         <dependencies>
             <dependency>
-                <groupId>org.bytedeco.javacpp-presets</groupId>
+                <groupId>org.bytedeco</groupId>
                 <artifactId>opencv</artifactId>
-                <version>3.4.2-1.4.2</version>
+                <version>4.9.0-1.5.10</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
@@ -98,7 +98,7 @@
             <artifactId>jipipe-plugin-ij</artifactId>
         </dependency>
         <dependency>
-            <groupId>org.bytedeco.javacpp-presets</groupId>
+            <groupId>org.bytedeco</groupId>
             <artifactId>opencv</artifactId>
         </dependency>
         <dependency>
