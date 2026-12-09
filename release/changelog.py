@@ -715,6 +715,34 @@ def stamp_pending(cms, *, version, repo=".", ledger_ref="HEAD", apply=False):
             "conflicts": []}
 
 
+def first_paragraph_text(doc):
+    """Plain text of a TipTap doc's first content node ('' for None or
+    empty), whitespace-normalized: the release entry's summary (#1442)."""
+    nodes = (doc or {}).get("content") or []
+    if not nodes:
+        return ""
+    return " ".join(_node_text(nodes[0]).split())
+
+
+def download_entry(url):
+    """One Squidex release-download entry from a GitHub release asset URL,
+    or None for launcher-named assets (launcher releases are a separate
+    line; their entries stay editorial)."""
+    name = url.rstrip("/").rsplit("/", 1)[-1]
+    lowered = name.lower()
+    if lowered.startswith("jipipe-launcher") or lowered.startswith("launcher"):
+        return None
+    if "Win64" in name:
+        os_name = "windows"
+    elif "macOS" in name:
+        os_name = "macos"
+    elif "Linux64" in name:
+        os_name = "linux"
+    else:
+        os_name = "misc"
+    return {"os": os_name, "name": name, "url": url}
+
+
 def release_range_base(repo, prev_ref, head):
     """The commit where head's first-parent chain enters history already
     contained in prev_ref: the correct range base for a first-parent
