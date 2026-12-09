@@ -419,7 +419,10 @@ public class JIPipeExpressionEvaluator extends ExpressionEvaluator {
         if (operator instanceof ExpressionOperator) {
             return ((ExpressionOperator) operator).evaluate(operands, (JIPipeExpressionVariablesMap) evaluationContext);
         } else if (operator == OPERATOR_NUMERIC_NEGATE || operator == OPERATOR_NUMERIC_NEGATE_HIGH) {
-            return -(double) operands.next();
+            // The operand can be any external variable value (Integer, Long, Float, String, Boolean, ...),
+            // so convert it with the same ladder the binary numeric operators use instead of
+            // blindly casting it to a boxed Double.
+            return -NumericFunctionOperator.toDouble(operands.next());
         }
         throw new UnsupportedOperationException();
     }
