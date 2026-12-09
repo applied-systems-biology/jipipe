@@ -80,7 +80,7 @@ public class JIPipeDesktopArtifactManagerUI extends JIPipeDesktopWorkbenchPanel 
         if (CURRENT_WINDOW != null) {
             CURRENT_WINDOW.toFront();
         } else {
-            JFrame frame = new JFrame("JIPipe - Artifacts");
+            JFrame frame = new JFrame(UIUtils.getWindowTitle("Artifacts"));
             frame.setIconImage(UIUtils.getJIPipeIcon128());
             frame.addWindowListener(new WindowAdapter() {
                 @Override
