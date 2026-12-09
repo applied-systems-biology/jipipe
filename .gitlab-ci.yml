@@ -204,7 +204,7 @@ changelog_pending:
     - |
       # The newest published rolling build (x.y.IID, newest first); empty
       # output falls back to the CLI's snapshot-version source.
-      NEWEST_ROLLING="$(gh release list --repo applied-systems-biology/jipipe --limit 30 --json tagName --jq '[.[].tagName | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))][0] // empty' 2>/dev/null || true)"
+      NEWEST_ROLLING="$(gh release list --repo applied-systems-biology/jipipe --limit 30 --json tagName --jq '[.[].tagName | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))][0] // empty' 2>/dev/null || true)"
       FIRST_VOLVOX=""
       if [ -n "$NEWEST_ROLLING" ]; then FIRST_VOLVOX="--first-volvox-version $NEWEST_ROLLING"; fi
       python3 -m release.changelog import-range --repo "$CI_PROJECT_DIR" --pending --baseline "$BASELINE" $FIRST_VOLVOX --apply
