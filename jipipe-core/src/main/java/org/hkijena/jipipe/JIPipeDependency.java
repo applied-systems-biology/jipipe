@@ -22,6 +22,7 @@ import org.hkijena.jipipe.api.validation.JIPipeValidationReport;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReportContext;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReportSettings;
 import org.hkijena.jipipe.plugins.parameters.library.primitives.list.StringList;
+import org.hkijena.jipipe.utils.StringUtils;
 
 import java.nio.file.Path;
 import java.util.*;
@@ -56,30 +57,61 @@ public interface JIPipeDependency extends JIPipeValidatable {
 
     /**
      * Flattens the hierarchy of dependencies into a list and removes large metadata (e.g. thumbnails)
+     * <p>
+     * Dependencies sharing the same ID are deduplicated to a single deterministic entry:
+     * the copy with the richest metadata (see {@link #metadataRichness(JIPipeStandardMetadata)})
+     * wins, independent of the input iteration order. A tie keeps the copy that was
+     * encountered first.
      *
      * @param dependencies the dependencies
      * @param minimize     whether heavy data (e.g. thumbnails should be removed)
      * @return simplified dependencies
      */
     static Set<JIPipeDependency> simplifyAndMinimize(Set<JIPipeDependency> dependencies, boolean minimize) {
-        Set<JIPipeDependency> result = new HashSet<>();
+        Map<String, JIPipeMutableDependency> result = new HashMap<>();
         Set<String> visited = new HashSet<>();
         Stack<JIPipeDependency> stack = new Stack<>();
         stack.addAll(dependencies);
         while (!stack.isEmpty()) {
             JIPipeDependency dependency = stack.pop();
-            if (visited.contains(dependency.getDependencyId()))
-                continue;
+            String id = dependency.getDependencyId();
             JIPipeMutableDependency copy = new JIPipeMutableDependency(dependency);
 //            if (minimize) {
 //                copy.getMetadata().setThumbnail(new ImageParameter());
 //            }
             copy.setDependencies(new HashSet<>());
-            result.add(copy);
-            stack.addAll(dependency.getDependencies());
-            visited.add(dependency.getDependencyId());
+            JIPipeMutableDependency stored = result.get(id);
+            if (stored == null || metadataRichness(copy.getMetadata()) > metadataRichness(stored.getMetadata()))
+                result.put(id, copy);
+            if (!visited.contains(id)) {
+                visited.add(id);
+                stack.addAll(dependency.getDependencies());
+            }
         }
-        return result;
+        return new HashSet<>(result.values());
+    }
+
+    /**
+     * Counts the filled metadata fields used to pick a deterministic winner for
+     * same-ID dependencies: a non-blank name, a non-blank description, at least one
+     * author, a non-blank website and a non-blank license each add one.
+     *
+     * @param metadata the dependency metadata
+     * @return the number of filled fields
+     */
+    private static int metadataRichness(JIPipeStandardMetadata metadata) {
+        int richness = 0;
+        if (!StringUtils.isNullOrEmpty(metadata.getName()))
+            richness++;
+        if (metadata.getDescription() != null && !metadata.getDescription().getBody().trim().isEmpty())
+            richness++;
+        if (metadata.getAuthors() != null && !metadata.getAuthors().isEmpty())
+            richness++;
+        if (!StringUtils.isNullOrEmpty(metadata.getWebsite()))
+            richness++;
+        if (!StringUtils.isNullOrEmpty(metadata.getLicense()))
+            richness++;
+        return richness;
     }
 
     /**
