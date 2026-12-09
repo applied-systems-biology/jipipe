@@ -36,6 +36,32 @@ def test_git_clean_flags_keep_the_changelog_decision_cache():
     assert "-e .releases/" not in _config()["variables"]["GIT_CLEAN_FLAGS"]
 
 
+# Jobs whose rules match a plain master/branch pipeline. A scheduled
+# pipeline must not run any of them (a nightly full publication would be
+# the result); each carries a first rule that refuses schedule sources.
+SCHEDULE_EXEMPT_JOBS = [
+    "jipipe_ci_base_image",
+    "jipipe_base_image",
+    "release_controller_test",
+    "distribution_package",
+    "upload_to_package_registry",
+    "sync_github_repo",
+    "upload_to_github_prerelease",
+    "docker_build_push",
+]
+
+
+def test_schedule_pipelines_only_run_the_changelog_job():
+    cfg = _config()
+    for name in SCHEDULE_EXEMPT_JOBS:
+        first = (cfg[name].get("rules") or [{}])[0]
+        assert (first.get("if") == '$CI_PIPELINE_SOURCE == "schedule"'
+                and first.get("when") == "never"), name
+    # feature branches are not master: the exclusion is theirs to carry too
+    rule = _config()["feature_branch_package"]["rules"][0]
+    assert rule["if"] == '$CI_COMMIT_BRANCH != "master" && $CI_COMMIT_BRANCH != "stable"'
+
+
 def test_publish_stable_stamps_and_creates_the_release_entry():
     script = "\n".join(_config()["publish_stable"]["script"])
     assert "release.changelog stamp --version" in script

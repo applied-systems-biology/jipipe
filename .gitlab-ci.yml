@@ -65,6 +65,9 @@ jipipe_ci_base_image:
     - docker build -t appsysbiohkijena/jipipe-ci-base:latest -f ci/Dockerfile .
     - docker push appsysbiohkijena/jipipe-ci-base:latest
   rules:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
     # Rebuild the base image automatically on master; on feature branches the
     # job is available manually (pushing from a branch requires
     # DOCKER_HUB_TOKEN, which is protected and only available on master).
@@ -115,6 +118,9 @@ jipipe_base_image:
     - docker push "appsysbiohkijena/jipipe-base:${BASE_TAG}"
     - docker push "appsysbiohkijena/jipipe-base:24.04"
   rules:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
     # Rebuild the base image automatically on master; on feature branches the
     # job is available manually (pushing from a branch requires
     # DOCKER_HUB_TOKEN, which is protected and only available on master).
@@ -138,6 +144,9 @@ release_controller_test:
   # Explicit rules: run in MR pipelines (the branch pipeline is skipped when
   # an MR covers the branch) as well as branch, master and tag pipelines.
   rules:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_BRANCH'
     - if: '$CI_COMMIT_TAG'
@@ -223,6 +232,9 @@ distribution_package:
     # derived from the project version inside the script.
     - dist/build-distribution.sh --iid "${CI_PIPELINE_IID}" --flavor rolling --platform all --output dist/output
   rules:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
     - if: $CI_COMMIT_BRANCH == "master"
   artifacts:
     when: always
@@ -439,6 +451,9 @@ upload_to_package_registry:
 
   resource_group: jipipe-rolling-publication
   rules:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
     - if: $CI_COMMIT_BRANCH == "master"
   artifacts:
     when: always
@@ -488,6 +503,9 @@ sync_github_repo:
       git lfs push github --all
     - echo "Synced master, tags and LFS objects to GitHub"
   rules:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
     - if: $CI_COMMIT_BRANCH == "master"
 
 upload_to_github_prerelease:
@@ -615,6 +633,9 @@ upload_to_github_prerelease:
 
   resource_group: jipipe-rolling-publication
   rules:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
     - if: $CI_COMMIT_BRANCH == "master"
 
 docker_build_push:
@@ -680,6 +701,9 @@ docker_build_push:
       docker push appsysbiohkijena/jipipe:volvox
   resource_group: jipipe-rolling-publication
   rules:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
     - if: $CI_COMMIT_BRANCH == "master"
 
 # Stable publication (Phase 6, work item #1373, brief 8): runs on the
