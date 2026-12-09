@@ -679,9 +679,21 @@ public class JIPipeEnhancedNodeDatabaseSearch implements JIPipeNodeDatabaseSearc
                 .filter(e -> allowNew || e.exists())
                 .collect(Collectors.toList());
 
-        // Type distance pre-computation / filter if a target is specified
+        // Type distance pre-computation / filter if a target is specified.
+        // A JIPipeData target is a wildcard (the base type of all data,
+        // rendered with the "?" badge): the concrete data type is lost
+        // workflow-side whenever data passes through a JIPipeData-typed slot,
+        // so such a slot matches every candidate in BOTH directions - as an
+        // input query any candidate output qualifies, and as an output query
+        // any candidate input qualifies (the user is responsible for making
+        // the connection correct, #1468). The type gate is skipped entirely
+        // for it, which also keeps nodes with no slots of the inspected side
+        // (e.g. import nodes) from being dropped by an undefined best
+        // distance. Concrete (non-wildcard) targets keep the conversion-based
+        // filtering below.
         final Map<JIPipeNodeDatabaseEntry, Integer> typeDistance = new HashMap<>();
-        if (targetSlotType != null && targetDataType != null) {
+        final boolean targetIsWildcard = targetDataType != null && targetDataType == JIPipeData.class;
+        if (targetSlotType != null && targetDataType != null && !targetIsWildcard) {
             for (JIPipeNodeDatabaseEntry e : candidates) {
                 int best = bestTypeDistance(e, targetSlotType, targetDataType);
                 if (best > MAX_TYPE_DISTANCE_TO_INCLUDE) {
