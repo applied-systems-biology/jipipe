@@ -25,7 +25,10 @@ variables:
   # item #1374). It is fetched once per runner workspace and survives git
   # clean like .m2/ does; dist/fetch-inputs.sh skips components that are
   # already extracted at their pinned version.
-  GIT_CLEAN_FLAGS: "-ffdx -e .m2/ -e dist/.build-inputs/"
+  # .releases/ holds the changelog tooling's LLM decision cache and skip log
+  # (nightly changelog_pending job, work item #1442); wiping it would
+  # re-draft the whole pending range on every scheduled run
+  GIT_CLEAN_FLAGS: "-ffdx -e .m2/ -e dist/.build-inputs/ -e .releases/"
   MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
   DOCKER_TLS_CERTDIR: ""
   # CI and test activity must not report usage statistics (work item #1371):
@@ -145,6 +148,54 @@ release_controller_test:
     - pip install --quiet "pytest==9.0.2" "PyYAML==6.0.3"
   script:
     - python3 -m pytest release/tests -q
+
+# Pending changelog items (work item #1442): a nightly draft of the units
+# merged since the last stable promotion (the first-parent boundary against
+# origin/stable). Schedule-only: a failure is a red scheduled pipeline and
+# never blocks publications (the publication jobs never need this one).
+changelog_pending:
+  stage: build
+  extends: .jipipe_ci
+  interruptible: true
+  retry: 1
+  allow_failure: true
+  timeout: 1h
+  needs: []
+  resource_group: jipipe-changelog
+  variables:
+    SQUIDEX_CLIENT_ID: "jipipe-website:ci-changelog"
+    JIPIPE_CHANGELOG_DECISIONS: "$CI_PROJECT_DIR/.releases/changelog-decisions"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+  script:
+    - set -euo pipefail
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - |
+      test -n "${SQUIDEX_CLIENT_SECRET:-}" || {
+        echo "SQUIDEX_CLIENT_SECRET is not set (a masked protected CI/CD variable for the jipipe-website CMS client)."
+        exit 1
+      }
+      test -n "${LLM_BASE_URL:-}" || { echo "LLM_BASE_URL is not set."; exit 1; }
+      test -n "${LLM_API_KEY:-}" || { echo "LLM_API_KEY is not set."; exit 1; }
+      test -n "${LLM_MODEL:-}" || { echo "LLM_MODEL is not set."; exit 1; }
+    # GIT_DEPTH 1 would break the first-parent walk over a release cycle;
+    # blob:none keeps the unshallow fetch cheap (commits and trees only)
+    - git fetch --unshallow --filter=blob:none origin
+    - |
+      BASELINE="$(python3 -m release.changelog pending-baseline --repo "$CI_PROJECT_DIR")"
+      if [ -z "$BASELINE" ]; then
+        echo "No pending range: master is fully contained in stable."
+        exit 0
+      fi
+      echo "Pending range base: $BASELINE"
+    - |
+      # The newest published rolling build (x.y.IID, newest first); empty
+      # output falls back to the CLI's snapshot-version source.
+      NEWEST_ROLLING="$(gh release list --repo applied-systems-biology/jipipe --limit 30 --json tagName --jq '[.[].tagName | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))][0]' 2>/dev/null || true)"
+      FIRST_VOLVOX=""
+      if [ -n "$NEWEST_ROLLING" ]; then FIRST_VOLVOX="--first-volvox-version $NEWEST_ROLLING"; fi
+      python3 -m release.changelog import-range --repo "$CI_PROJECT_DIR" --pending --baseline "$BASELINE" $FIRST_VOLVOX --apply
+      python3 -m release.changelog attach-covers --pending --apply
 
 # Distribution build inputs (templates, Maven repository, JDK, plugin
 # dependencies, embedding model bundle) come from the GitLab generic package
@@ -650,6 +701,7 @@ publish_stable:
     # setup as docker_build_push; TLS is disabled by the global
     # DOCKER_TLS_CERTDIR variable).
     DOCKER_HOST: tcp://docker:2375
+    SQUIDEX_CLIENT_ID: "jipipe-website:ci-changelog"
   script:
     - set -euo pipefail
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
@@ -788,6 +840,22 @@ publish_stable:
         409|400) echo "GitLab Release $VERSION already exists; leaving it untouched" ;;
         *) echo "GitLab Release creation failed (HTTP $http_code)"; exit 1 ;;
       esac
+    - |
+      # Changelog: stamp + publish the pending items fully contained in
+      # this promotion, then create the release item (work item #1442).
+      # Idempotent by slug/version; a failure fails the job and the retry
+      # re-runs everything safely. Runs last: artifact publication must
+      # not depend on the CMS being reachable.
+      test -n "${SQUIDEX_CLIENT_SECRET:-}" || {
+        echo "SQUIDEX_CLIENT_SECRET is not set (a masked protected CI/CD variable for the jipipe-website CMS client)."
+        exit 1
+      }
+      DOWNLOAD_ARGS=""
+      for f in $FILES; do
+        DOWNLOAD_ARGS="$DOWNLOAD_ARGS --download-url https://github.com/applied-systems-biology/jipipe/releases/download/${VERSION}/$(basename "$f")"
+      done
+      python3 -m release.changelog stamp --version "$VERSION" --apply
+      python3 -m release.changelog release-entry --version "$VERSION" --date "$(date -u +%F)" $DOWNLOAD_ARGS --apply
     - echo "Done. Stable publication $VERSION complete."
   resource_group: jipipe-stable-publication
   rules:
