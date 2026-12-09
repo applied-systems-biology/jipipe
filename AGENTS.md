@@ -564,3 +564,45 @@ opening MRs MUST follow this contract; a missing piece fails the MR pipeline.
    the reconciler commits the version correction onto the MR branch as the release bot and the pipeline
    reruns to a fixpoint - do not edit POM versions by hand (never bump versions manually).
 4. CI changes and controller changes under `release/` carry `semver::nobump` plus the milestone.
+
+## Release system (master/stable)
+
+What happens after an MR lands. The branch naming, milestone and semver marker
+rules above are the MR contract; this section is the post-merge release model.
+Users see this system as [Releases](README.md#releases-stable-packages-vs-snapshots) (stable packages vs snapshots).
+
+- **`master` = mainline.** Every merge request into it runs `mr_gate` and
+  `version_reconcile` (see "Merge requests and the release machinery" above).
+  `version_reconcile` keeps the POM base version at x.y; the patch z is always
+  the publication pipeline's IID and is never committed.
+- **`stable` = release branch.** Content reaches it ONLY through generated
+  promotion MRs (the release controller in `release/`, work items
+  #1348/#1373/#1375; design: `docs/superpowers/specs/2026-12-04-release-strategy-design.md`).
+  Never push to `stable` by hand; both tracks publish `MAJOR.MINOR.<iid>`
+  (examples: 6.0.0 bootstrap, 6.0.2940 first promotion).
+- **Units and attribution.** The first-parent merge commits on master are the
+  integration units. Attribution comes from `Milestone-ID:` trailers and/or the
+  MR's milestone field; the semver comes from the MR's `semver::*` label. The
+  promotion ledger lives at `.releases/promotions/` on `stable`. A milestone is
+  a feature line or rollup bundle; it is closed automatically at publish time.
+- **Semver labels, when to use which.** New compatible functionality is minor;
+  ordinary fixes are none; incompatible changes are major. `semver::minor` =
+  feature work, `semver::major` = breaking, `semver::nobump` (alias
+  `semver::none`) = maintenance, docs, CI and ordinary fixes.
+
+Promotion flow (run from the repository root):
+
+1. A milestone is **ready** when it has an open issue labeled `release::ready`
+   in it (checked by `release/gitlab.py:gitlab_readiness`).
+2. `python3 -m release plan --baseline <sha> --milestones <ids> --stable-base <stable-tip-sha> --output plan.json`
+   (requires `JIPIPE_RELEASE_GITLAB_TOKEN`; exits 0 READY, 1 BLOCKED, 2 error)
+3. `python3 -m release prepare --plan plan.json --worktree <dir>` (local dry run in a worktree)
+4. `python3 -m release open-mr --plan plan.json --worktree <dir>` (pushes the prepared branch and opens the promotion MR, which targets `stable` by default; its pipeline's `validate_promotion` job must be green)
+5. `python3 -m release merge --mr <iid> --plan plan.json --worktree <dir>` (controlled merge; re-checks the pipeline SHA)
+6. The stable pipeline builds and publishes the package as `MAJOR.MINOR.<iid>`.
+7. `python3 -m release publish --version <V>` verifies the publication and closes the milestones.
+8. Recovery for a stalled or partial publication: `python3 -m release resume --version <V> [--retry]`.
+
+Every step of the flow, and how to recover from each failure mode (failed picks,
+stale stable base, unauthorized merges, partial uploads), is documented in
+`release/runbook.md`.
