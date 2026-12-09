@@ -569,7 +569,7 @@ opening MRs MUST follow this contract; a missing piece fails the MR pipeline.
 
 What happens after an MR lands. The branch naming, milestone and semver marker
 rules above are the MR contract; this section is the post-merge release model.
-Users see this system as [Releases](README.md) (stable packages vs snapshots).
+Users see this system as [Releases](README.md#releases-stable-packages-vs-snapshots) (stable packages vs snapshots).
 
 - **`master` = mainline.** Every merge request into it runs `mr_gate` and
   `version_reconcile` (see "Merge requests and the release machinery" above).

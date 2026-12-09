@@ -31,8 +31,7 @@ separately:
   reaches that branch through a promotion of one or more finished milestones,
   and each promotion publishes a new stable package. Stable versions are
   `MAJOR.MINOR.<pipeline-iid>`, for example 6.0.2940. The download page
-  https://jipipe.hki-jena.de/download/ always resolves to the latest stable
-  publication.
+  https://jipipe.hki-jena.de/download/ points at the current stable release.
 - **Snapshot builds** are rolling builds of `master`, published to the
   GitLab package registry: https://asb-git.hki-jena.de/RGerst/jipipe/-/packages.
   They contain the newest changes as soon as they are merged, which makes them
