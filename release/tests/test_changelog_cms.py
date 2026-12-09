@@ -9,7 +9,12 @@ import pytest
 
 from urllib.parse import unquote_plus, urlencode
 
-from release.changelog_cms import SquidexCmsClient, SquidexCmsError, create_or_update
+from release.changelog_cms import (
+    SquidexCmsClient,
+    SquidexCmsError,
+    content_type_for,
+    create_or_update,
+)
 
 
 class FakeTransport:
@@ -205,3 +210,14 @@ def test_get_release_item_filters_partitioned_version_path():
     call = api_calls(client)[0]
     assert "/api/content/jipipe-website/release" in call["url"]
     assert "data/version/iv eq '5.3.0'" in unquote_plus(call["url"])
+
+
+def test_content_type_for_extension():
+    assert content_type_for("cover.png") == "image/png"
+    assert content_type_for("shot.PNG") == "image/png"
+    assert content_type_for("photo.jpeg") == "image/jpeg"
+    assert content_type_for("icon.svg") == "image/svg+xml"
+    assert content_type_for("anim.gif") == "image/gif"
+    assert content_type_for("page.webp") == "image/webp"
+    assert content_type_for("data.bin") == "application/octet-stream"
+    assert content_type_for("noext") == "application/octet-stream"

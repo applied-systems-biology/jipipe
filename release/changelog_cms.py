@@ -76,6 +76,24 @@ def odata_string(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
+# Asset upload Content-Types by file extension (#1442: Squidex rejects a
+# PNG multipart part declared as image/svg+xml as a "malicious SVG").
+_CONTENT_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".svg": "image/svg+xml",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
+
+
+def content_type_for(file_name):
+    """The multipart Content-Type for an asset upload, by extension."""
+    suffix = os.path.splitext(str(file_name))[1].lower()
+    return _CONTENT_TYPES.get(suffix, "application/octet-stream")
+
+
 def _excerpt(payload):
     if isinstance(payload, dict):
         return json.dumps(payload)[:300]
@@ -287,7 +305,7 @@ class SquidexCmsClient:
                 f'Content-Disposition: form-data; name="file"; '
                 f'filename="{file_name}"\r\n'
             ).encode("utf-8"),
-            b"Content-Type: image/svg+xml\r\n\r\n",
+            f"Content-Type: {content_type_for(file_name)}\r\n\r\n".encode("utf-8"),
             file_bytes,
             f"\r\n--{boundary}--\r\n".encode("utf-8"),
         ])
