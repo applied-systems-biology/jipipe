@@ -638,6 +638,83 @@ def publish_version(cms, *, version, apply=False):
             "conflicts": []}
 
 
+def stamp_pending(cms, *, version, repo=".", ledger_ref="HEAD", apply=False):
+    """Stamp and publish the pending items that fully belong to one stable
+    promotion (work item #1442, spec section 2 of the changelog design).
+
+    Candidates are Draft items with a `pending-` slug and no version yet;
+    an item is stamped iff its ENTIRE source-shas set is contained in the
+    promotion ledger's promoted shas (a feature ships when all of its
+    parts are in; items without source shas can never prove containment
+    and stay pending). Stamping sets `version` and a deterministic
+    `order`, then publishes in the same step: the site queries published
+    content only, and `publish --version` cannot see stamped items
+    because slugs are immutable and keep their `pending-` prefix.
+
+    Idempotent: stamped items carry a version and are skipped on re-runs.
+    Refuses the whole run on source-sha conflicts (same rule as
+    publish_version)."""
+    from release.ledger import IntegrationLedger
+
+    promoted = IntegrationLedger.load_from_git(
+        repo, ledger_ref).promoted_source_shas
+    candidates = [
+        item for item in cms.list_by_slug_prefix("changelog-item", "pending-")
+        if item.get("status") == "Draft"
+        and not (item.get("data") or {}).get("version")
+    ]
+    stampable = []
+    stayed_pending = []
+    for item in candidates:
+        shas = ((item.get("data") or {}).get("source-shas") or "").split()
+        if shas and set(shas) <= promoted:
+            stampable.append(item)
+        else:
+            stayed_pending.append(item["slug"])
+    conflicts = source_sha_conflicts(stampable)
+    if conflicts:
+        print(
+            f"[error] {version}: {len(conflicts)} pending draft pair(s) "
+            "claim the same source shas - resolve the duplicates before "
+            "stamping:",
+            file=sys.stderr,
+        )
+        for conflict in conflicts:
+            print(f"  {conflict['slugs'][0]} <-> {conflict['slugs'][1]} "
+                  f"(sha {conflict['sha'][:12]})", file=sys.stderr)
+        return {"stamped": [], "stayed_pending": stayed_pending,
+                "conflicts": conflicts}
+
+    def _rank(item):
+        item_class = (item.get("data") or {}).get("class")
+        if item_class not in ALLOWED_CLASSES:
+            raise ReleaseError(
+                f"pending item {item['slug']!r} carries class "
+                f"{item_class!r}, not one of {', '.join(ALLOWED_CLASSES)}")
+        return ALLOWED_CLASSES.index(item_class)
+
+    stampable.sort(key=lambda item: (
+        _rank(item),
+        (item.get("data") or {}).get("order") or 0,
+        item["slug"],
+    ))
+    stamped = []
+    for index, item in enumerate(stampable):
+        stamped.append(item["slug"])
+        if not apply:
+            print(f"[dry-run] would stamp+publish slug={item['slug']} "
+                  f"version={version} order={index}")
+            continue
+        data = dict(item.get("data") or {})
+        data["version"] = version
+        data["order"] = index
+        cms.update("changelog-item", item["id"], data)
+        cms.publish("changelog-item", item["id"])
+        print(f"[stamp] {item['slug']} -> {version} (order {index})")
+    return {"stamped": stamped, "stayed_pending": stayed_pending,
+            "conflicts": []}
+
+
 def release_range_base(repo, prev_ref, head):
     """The commit where head's first-parent chain enters history already
     contained in prev_ref: the correct range base for a first-parent
