@@ -743,6 +743,66 @@ def download_entry(url):
     return {"os": os_name, "name": name, "url": url}
 
 
+def release_entry(cms, *, version, release_date, download_urls, apply=False):
+    """Create or refresh the Squidex `release` item of one stable version
+    (work item #1442, spec section 2 of the changelog design).
+
+    Field ownership keeps hand edits safe: on CREATE the editorial content
+    is copied verbatim from the snapshot singleton (copy, not move - the
+    snapshot keeps serving the rolling channel) and the summary is its
+    first paragraph; a missing snapshot degrades to an empty doc, never a
+    failure. On re-runs against an already-Published entry only the
+    CI-owned fields (release-date, downloads) are refreshed; a Draft
+    left behind by a failed run is replaced wholesale. Idempotent by the
+    version field; the slug is the kebab-cased version."""
+    existing = cms.find_release_item_any_status(version)
+    downloads = [entry for entry in
+                 (download_entry(url) for url in download_urls) if entry]
+    release_date_value = f"{release_date}T00:00:00Z"
+    slug = kebab(version)
+    if existing is None or existing.get("status") == "Draft":
+        snapshot = cms.get_snapshot_item()
+        content = ((snapshot or {}).get("data") or {}).get("content")
+        if not content:
+            content = wrap_tiptap([])
+        data = {
+            "version": version,
+            "release-date": release_date_value,
+            "summary": first_paragraph_text(content),
+            "content": content,
+            "downloads": downloads,
+            "launcherVersion": None,
+        }
+        action = "created" if existing is None else "updated"
+        if not apply:
+            print(f"[dry-run] would {action} release slug={slug} "
+                  f"version={version} downloads={len(downloads)}")
+            return {"slug": slug, "action": action}
+        if existing is None:
+            item = cms.create_draft("release", data)
+            cms.publish("release", item["id"])
+        else:
+            cms.update("release", existing["id"], data)
+            cms.publish("release", existing["id"])
+        print(f"[release-entry] {action} {slug} ({version})")
+        return {"slug": slug, "action": action}
+    # Published: refresh CI-owned fields only; content and summary are
+    # editorial after publication and are sent back unchanged.
+    data = dict(existing.get("data") or {})
+    changed = (data.get("release-date") != release_date_value
+               or data.get("downloads") != downloads)
+    action = "updated-ci-fields" if changed else "unchanged"
+    if changed and apply:
+        data["release-date"] = release_date_value
+        data["downloads"] = downloads
+        cms.update("release", existing["id"], data)
+    if changed:
+        print(f"[dry-run] would refresh release slug={slug} ({version})"
+              if not apply else
+              f"[release-entry] refreshed {slug} ({version})")
+    return {"slug": existing.get("slug") or slug, "action": action}
+
+
 def release_range_base(repo, prev_ref, head):
     """The commit where head's first-parent chain enters history already
     contained in prev_ref: the correct range base for a first-parent

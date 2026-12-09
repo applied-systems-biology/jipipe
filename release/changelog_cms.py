@@ -260,6 +260,18 @@ class SquidexCmsClient:
         )
         return items[0] if items else None
 
+    def find_release_item_any_status(self, version):
+        """The release item for this version in ANY status (drafts
+        included): the release-entry upsert target (#1442). Published-only
+        lookups would miss the tool's own failed-run drafts and collide
+        with the version field's uniqueness."""
+        items = self._list(
+            "release",
+            odata_filter=f"data/version/iv eq {odata_string(version)}",
+            top=1, unpublished=True,
+        )
+        return items[0] if items else None
+
     def get_snapshot_item(self):
         items = self._list("snapshot", top=1)
         return items[0] if items else None
