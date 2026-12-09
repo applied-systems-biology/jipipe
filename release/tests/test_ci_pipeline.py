@@ -27,6 +27,10 @@ def test_changelog_pending_job_is_schedule_only_and_non_blocking():
     assert "attach-covers" in script
     # an empty jq match yields the string "null", not empty output (M1)
     assert "// empty" in script
+    # the version pattern must survive shell quote processing: a "\\." in
+    # the YAML halves to "\." at jq and is an invalid JSON escape there,
+    # which failed the filter silently (first scheduled run, 2026-12-10)
+    assert 'test("^[0-9]+[.][0-9]+[.][0-9]+$")' in script
 
 
 def test_git_clean_flags_keep_the_changelog_decision_cache():
