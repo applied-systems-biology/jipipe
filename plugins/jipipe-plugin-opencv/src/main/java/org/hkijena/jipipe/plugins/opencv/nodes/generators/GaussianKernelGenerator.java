@@ -1,6 +1,5 @@
 package org.hkijena.jipipe.plugins.opencv.nodes.generators;
 
-import org.bytedeco.opencv.global.opencv_core;
 import org.bytedeco.opencv.global.opencv_imgproc;
 import org.bytedeco.opencv.opencv_core.Mat;
 import org.hkijena.jipipe.api.ConfigureJIPipeNode;
