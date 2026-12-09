@@ -262,6 +262,30 @@ public final class JIPipeDatatypesServiceComponent extends JIPipeServiceComponen
     }
 
     /**
+     * Unregisters a data type by ID. The inverse of {@link #register(String, Class, JIPipeDependency)}:
+     * it removes the ID, its source, its hidden flag, and its conversion-graph vertex
+     * (with its edges) so that {@link #isConvertible(Class, Class)} and
+     * {@link #getConversionDistance(Class, Class)} no longer consult it.
+     *
+     * <p>Primarily used by tests to keep the live data type registry clean across
+     * runs: registering a throwaway data type for a single test class and leaving it
+     * in the registry would leak into later tests in the same JVM.
+     *
+     * @param id the data type ID to remove; does nothing if no such ID is registered
+     */
+    public void unregister(String id) {
+        Class<? extends JIPipeData> klass = registeredDataTypes.remove(id);
+        registeredDatatypeSources.remove(id);
+        hiddenDataTypeIds.remove(id);
+        if (klass != null) {
+            JIPipeDataInfo info = JIPipeDataInfo.getInstance(klass);
+            if (conversionGraph.containsVertex(info)) {
+                conversionGraph.removeVertex(info);
+            }
+        }
+    }
+
+    /**
      * Registers an operation that will be available to users in the results view (after runs).
      *
      * @param dataTypeId data type id. if empty, the operation applies to all data types.

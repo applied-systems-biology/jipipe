@@ -64,7 +64,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * with a FileData input) must be found, and must not be clamped to
  * JIPipeData-input nodes;</li>
  * <li>concrete (non-wildcard) query types keep the existing
- * conversion-based filtering (the "does not match" negative case).</li>
+ * conversion-based filtering, pinned in both directions: a compatible
+ * output stays in the results (positive pin) and an incompatible one is
+ * filtered out (negative pin).</li>
  * </ul>
  *
  * <p>This exercises the SAME query path the dialog uses
@@ -77,6 +79,8 @@ class FindMatchingWildcardDataTypeTest {
     private static final String IMPORT_NODE_ID = "find-matching-test:import-image";
     private static final String CONSUMER_NODE_ID = "find-matching-test:table-consumer";
     private static final String WILDCARD_NODE_ID = "find-matching-test:wildcard-node";
+    private static final String STRING_SOURCE_NODE_ID = "find-matching-test:string-source";
+    private static final String TEST_STRING_DATA_TYPE_ID = "find-matching-test:string";
 
     private static final JIPipeMutableDependency TEST_DEPENDENCY =
             new JIPipeMutableDependency("find-matching-test", "1.0.0", "find-matching-test");
@@ -90,16 +94,18 @@ class FindMatchingWildcardDataTypeTest {
         registerNode(ImportImageStub.class, IMPORT_NODE_ID, nodes);
         registerNode(TableConsumerStub.class, CONSUMER_NODE_ID, nodes);
         registerNode(WildcardStub.class, WILDCARD_NODE_ID, nodes);
+        registerNode(StringSourceStub.class, STRING_SOURCE_NODE_ID, nodes);
         // Register a concrete data type for the non-wildcard (negative)
         // cases, so the conversion graph can be consulted. JIPipeDataTable
         // is already registered by the core plugin.
-        JIPipe.getDataTypes().register("find-matching-test:string", StringData.class, TEST_DEPENDENCY);
+        JIPipe.getDataTypes().register(TEST_STRING_DATA_TYPE_ID, StringData.class, TEST_DEPENDENCY);
 
         database = new TestNodeDatabase();
         List<JIPipeNodeDatabaseEntry> entries = new ArrayList<>();
         entries.add(nodeEntry(IMPORT_NODE_ID));
         entries.add(nodeEntry(CONSUMER_NODE_ID));
         entries.add(nodeEntry(WILDCARD_NODE_ID));
+        entries.add(nodeEntry(STRING_SOURCE_NODE_ID));
         database.setEntries(entries);
     }
 
@@ -108,6 +114,8 @@ class FindMatchingWildcardDataTypeTest {
         JIPipe.getNodes().unregister(IMPORT_NODE_ID);
         JIPipe.getNodes().unregister(CONSUMER_NODE_ID);
         JIPipe.getNodes().unregister(WILDCARD_NODE_ID);
+        JIPipe.getNodes().unregister(STRING_SOURCE_NODE_ID);
+        JIPipe.getDataTypes().unregister(TEST_STRING_DATA_TYPE_ID);
     }
 
     private static void registerNode(Class<? extends JIPipeGraphNode> klass, String id, JIPipeNodesServiceComponent nodes) {
@@ -216,12 +224,35 @@ class FindMatchingWildcardDataTypeTest {
     // ------------------------------------------------------------------
 
     /**
-     * The negative case that proves the wildcard rule is applied ONLY to
-     * JIPipeData and does not widen concrete types: querying an
-     * INPUT slot typed StringData must still exclude the Import image node
-     * (its only output is JIPipeDataTable, which is not convertible into
-     * StringData), while the concrete-input consumer node stays in the
-     * results for a matching output type.
+     * Positive pin: a concrete (non-wildcard) INPUT query for "string source"
+     * (the exact name of the String source node) must return it - its
+     * StringData output is exactly convertible into a StringData input, so
+     * the concrete gate must keep compatible outputs. Without a convertible
+     * candidate the result would be empty even if the concrete path were
+     * broken, which is why the negative pin below is paired with this one.
+     */
+    @Test
+    void concreteInputQueryReturnsCompatibleOutput() {
+        List<JIPipeNodeDatabaseEntry> results = database.query("string source",
+                JIPipeNodeDatabasePipelineVisibility.Pipeline, false, true,
+                JIPipeSlotType.Input, StringData.class);
+        assertThat(results)
+                .as("concrete StringData INPUT query with a compatible output must not be empty, results: %s",
+                        names(results))
+                .isNotEmpty();
+        assertThat(results.get(0).getName())
+                .as("the exact-name match with a compatible output ranks first, results: %s", names(results))
+                .isEqualTo("String source");
+    }
+
+    /**
+     * Negative pin: a concrete (non-wildcard) INPUT query for "import" (the
+     * name prefix of the Import image node, which text ranking alone would
+     * rank first) must still exclude Import image - its only output is
+     * JIPipeDataTable, not convertible into StringData. Together with
+     * {@link #concreteInputQueryReturnsCompatibleOutput()} this proves the
+     * wildcard rule is applied ONLY to JIPipeData and does not widen
+     * concrete types.
      */
     @Test
     void concreteQueryTypeStillFilters() {
@@ -359,6 +390,34 @@ class FindMatchingWildcardDataTypeTest {
     @ConfigureJIPipeNode
     public static class WildcardStub extends JIPipeGraphNode {
         public WildcardStub(JIPipeNodeInfo info) {
+            super(info);
+        }
+
+        @Override
+        public void run(JIPipeGraphNodeRunContext runContext, JIPipeProgressInfo progressInfo) {
+        }
+
+        @Override
+        public void reportValidity(JIPipeValidationReportContext reportContext,
+                                   JIPipeValidationReportSettings reportSettings,
+                                   JIPipeValidationReport report,
+                                   JIPipeProgressInfo progressInfo) {
+        }
+    }
+
+    /**
+     * A data source whose single output is the concrete {@link StringData}
+     * type and which has NO input slots. Used as the POSITIVE pin for the
+     * concrete INPUT query: its StringData output is exactly convertible into
+     * a StringData input, so it must be returned where the non-convertible
+     * Import image node is filtered out. The name carries the query token
+     * "source".
+     */
+    @SetJIPipeDocumentation(name = "String source", description = "Produces a string value that can be read downstream.")
+    @AddJIPipeOutputSlot(value = StringData.class, name = "String", description = "The string", create = true)
+    @ConfigureJIPipeNode
+    public static class StringSourceStub extends JIPipeGraphNode {
+        public StringSourceStub(JIPipeNodeInfo info) {
             super(info);
         }
 
