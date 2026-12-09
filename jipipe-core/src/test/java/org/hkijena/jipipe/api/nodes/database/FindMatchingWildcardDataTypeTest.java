@@ -80,12 +80,13 @@ class FindMatchingWildcardDataTypeTest {
     private static final String CONSUMER_NODE_ID = "find-matching-test:table-consumer";
     private static final String WILDCARD_NODE_ID = "find-matching-test:wildcard-node";
     private static final String STRING_SOURCE_NODE_ID = "find-matching-test:string-source";
-    private static final String TEST_STRING_DATA_TYPE_ID = "find-matching-test:string";
+    private static final String TEST_STRING_DATA_TYPE_ID = "string";
 
     private static final JIPipeMutableDependency TEST_DEPENDENCY =
             new JIPipeMutableDependency("find-matching-test", "1.0.0", "find-matching-test");
 
     private static TestNodeDatabase database;
+    private static boolean stringDataTypeRegisteredHere;
 
     @BeforeAll
     static void boot() {
@@ -95,10 +96,23 @@ class FindMatchingWildcardDataTypeTest {
         registerNode(TableConsumerStub.class, CONSUMER_NODE_ID, nodes);
         registerNode(WildcardStub.class, WILDCARD_NODE_ID, nodes);
         registerNode(StringSourceStub.class, STRING_SOURCE_NODE_ID, nodes);
-        // Register a concrete data type for the non-wildcard (negative)
-        // cases, so the conversion graph can be consulted. JIPipeDataTable
-        // is already registered by the core plugin.
-        JIPipe.getDataTypes().register(TEST_STRING_DATA_TYPE_ID, StringData.class, TEST_DEPENDENCY);
+        // The jipipe-core test JVM loads only the core plugins: the
+        // production data type id "string" is registered by the
+        // StringsPlugin of the jipipe-plugin-strings module, which is not on
+        // this module's test classpath. Register the class (it lives in
+        // jipipe-core) under its production id when absent, so the
+        // non-wildcard (negative) cases have a concrete data type and the
+        // conversion graph can be consulted. QueryOperationsTest does the
+        // same registration (kept for the rest of the JVM), so in full-suite
+        // runs it usually owns the id already; the ownership flag below
+        // exists so cleanup only removes registrations made here, never
+        // another class's. JIPipeDataTable is already registered by the
+        // core plugin.
+        stringDataTypeRegisteredHere = false;
+        if (!JIPipe.getDataTypes().hasDatatypeWithId(TEST_STRING_DATA_TYPE_ID)) {
+            JIPipe.getDataTypes().register(TEST_STRING_DATA_TYPE_ID, StringData.class, TEST_DEPENDENCY);
+            stringDataTypeRegisteredHere = true;
+        }
 
         database = new TestNodeDatabase();
         List<JIPipeNodeDatabaseEntry> entries = new ArrayList<>();
@@ -115,7 +129,14 @@ class FindMatchingWildcardDataTypeTest {
         JIPipe.getNodes().unregister(CONSUMER_NODE_ID);
         JIPipe.getNodes().unregister(WILDCARD_NODE_ID);
         JIPipe.getNodes().unregister(STRING_SOURCE_NODE_ID);
-        JIPipe.getDataTypes().unregister(TEST_STRING_DATA_TYPE_ID);
+        // Only remove the "string" data type registration if it was made
+        // here: the id is shared with the production registration and with
+        // QueryOperationsTest, so an ownership-tracked cleanup must never
+        // drop a registration owned by another class.
+        if (stringDataTypeRegisteredHere) {
+            JIPipe.getDataTypes().unregister(TEST_STRING_DATA_TYPE_ID);
+            stringDataTypeRegisteredHere = false;
+        }
     }
 
     private static void registerNode(Class<? extends JIPipeGraphNode> klass, String id, JIPipeNodesServiceComponent nodes) {
