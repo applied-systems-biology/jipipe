@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from release.attribution import AttributionResolver
@@ -926,7 +927,16 @@ def _count_units(repo, baseline, head):
     return int(result.stdout.strip() or 0)
 
 
-def main(argv=None):
+def pending_baseline(repo, ref="origin/stable", head="HEAD"):
+    """First-parent range base of head against ref: the baseline of the
+    nightly pending-item draft (the units merged since the ref's state;
+    #1442 spec section 2). None when head's chain is fully contained."""
+    if not _ref_exists(repo, ref):
+        return None
+    return release_range_base(repo, ref, head)
+
+
+def build_parser():
     parser = argparse.ArgumentParser(
         prog="python3 -m release.changelog",
         description="Changelog housekeeping: draft-first CMS imports.",
@@ -975,12 +985,77 @@ def main(argv=None):
     p_report = sub.add_parser("report", help="verification report")
     p_report.add_argument("--out", required=True)
 
-    args = parser.parse_args(argv)
-    from release.changelog_cms import SquidexCmsClient
-    cms = SquidexCmsClient()
+    p_stamp = sub.add_parser(
+        "stamp", help="stamp + publish the promotion-contained pending items")
+    add_common(p_stamp, needs_version=False)
+    p_stamp.add_argument("--version", required=True,
+                         help="stable version to stamp")
+    p_stamp.add_argument("--ledger-ref", default="HEAD",
+                         help="git ref carrying .releases/promotions "
+                              "(default HEAD)")
 
+    p_entry = sub.add_parser(
+        "release-entry", help="create or refresh the release item")
+    p_entry.add_argument("--version", required=True,
+                         help="stable version of the release")
+    p_entry.add_argument("--date", default=None,
+                         help="release date YYYY-MM-DD (default: today UTC)")
+    p_entry.add_argument("--download-url", action="append", default=[],
+                         dest="download_urls",
+                         help="published GitHub release asset URL (repeatable)")
+    p_entry.add_argument("--apply", action="store_true",
+                         help="actually write (default: dry-run)")
+
+    p_baseline = sub.add_parser(
+        "pending-baseline", help="range base of the units pending since a ref")
+    add_common(p_baseline, needs_version=False)
+    p_baseline.add_argument("--ref", default="origin/stable",
+                            help="ref the pending units are newer than")
+    p_baseline.add_argument("--head", default="HEAD")
+
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    cms = None
+
+    def _cms():
+        # built lazily: pending-baseline runs without CMS credentials
+        nonlocal cms
+        if cms is None:
+            from release.changelog_cms import SquidexCmsClient
+            cms = SquidexCmsClient()
+        return cms
+
+    if args.command == "pending-baseline":
+        baseline = pending_baseline(args.repo, ref=args.ref, head=args.head)
+        if baseline is None:
+            if not _ref_exists(args.repo, args.ref):
+                print(f"[error] ref {args.ref} not found in {args.repo}; "
+                      "fetch it first", file=sys.stderr)
+                return 2
+            print("[info] head is fully contained in the ref; "
+                  "nothing pending", file=sys.stderr)
+            return 0
+        print(baseline)
+        return 0
+    if args.command == "stamp":
+        result = stamp_pending(_cms(), version=args.version, repo=args.repo,
+                               ledger_ref=args.ledger_ref, apply=args.apply)
+        print(json.dumps(result, indent=1, default=str))
+        return 1 if result["conflicts"] else 0
+    if args.command == "release-entry":
+        release_date = args.date or datetime.now(timezone.utc).date().isoformat()
+        result = release_entry(_cms(), version=args.version,
+                               release_date=release_date,
+                               download_urls=args.download_urls,
+                               apply=args.apply)
+        print(json.dumps(result, indent=1, default=str))
+        return 0
     if args.command == "plan-source":
-        rows = plan_source(args.repo, cms)
+        rows = plan_source(args.repo, _cms())
         print(json.dumps(rows, indent=1))
         return 0
     if args.command == "import-range":
@@ -1000,12 +1075,12 @@ def main(argv=None):
         if version is None and head is None:
             head = "HEAD"
         if version is None and args.first_volvox_version is None:
-            snapshot = cms.get_snapshot_item()
+            snapshot = _cms().get_snapshot_item()
             snapshot_version = (snapshot or {}).get("data", {}).get("version")
             if snapshot_version:
                 args.first_volvox_version = snapshot_version
         result = import_range(
-            args.repo, cms, _llm_client(), version=version,
+            args.repo, _cms(), _llm_client(), version=version,
             baseline=args.baseline, head=head,
             mr_provider=_mr_provider(),
             curated=None if args.curated == "none" else args.curated,
@@ -1016,7 +1091,7 @@ def main(argv=None):
         return 1 if (result["skipped"] or result.get("skipped_items")) else 0
     if args.command == "import-blob":
         _echo_config()
-        result = import_blob(cms, _llm_client(), version=args.version,
+        result = import_blob(_cms(), _llm_client(), version=args.version,
                              apply=args.apply)
         print(json.dumps(result, indent=1, default=str))
         return 1 if (result["skipped"] or result.get("skipped_items")) else 0
@@ -1024,16 +1099,16 @@ def main(argv=None):
         version = None if args.pending else args.version
         if version is None and not args.pending:
             parser.error("either --version or --pending is required")
-        result = publish_version(cms, version=version, apply=args.apply)
+        result = publish_version(_cms(), version=version, apply=args.apply)
         print(json.dumps(result))
         return 1 if result.get("conflicts") else 0
     if args.command == "attach-covers":
-        result = attach_covers(cms, version=args.version, apply=args.apply,
+        result = attach_covers(_cms(), version=args.version, apply=args.apply,
                                cover_dir=args.cover_dir, state_path=args.state)
         print(json.dumps(result, indent=1, default=str))
         return 0
     if args.command == "report":
-        write_report(cms, Path(args.out))
+        write_report(_cms(), Path(args.out))
         return 0
     parser.error(f"unknown command {args.command}")
 
