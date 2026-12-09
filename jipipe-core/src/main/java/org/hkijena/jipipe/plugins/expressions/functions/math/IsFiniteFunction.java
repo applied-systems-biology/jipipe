@@ -17,6 +17,7 @@ import org.hkijena.jipipe.api.SetJIPipeDocumentation;
 import org.hkijena.jipipe.plugins.expressions.ExpressionFunction;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionVariablesMap;
 import org.hkijena.jipipe.plugins.expressions.ParameterInfo;
+import org.hkijena.jipipe.plugins.expressions.operators.NumericFunctionOperator;
 
 import java.util.List;
 
@@ -28,13 +29,9 @@ public class IsFiniteFunction extends ExpressionFunction {
 
     @Override
     public Object evaluate(List<Object> parameters, JIPipeExpressionVariablesMap variables) {
-        if (parameters.get(0) instanceof Double) {
-            return Double.isFinite((Double) parameters.get(0));
-        } else if (parameters.get(0) instanceof Float) {
-            return Float.isFinite((Float) parameters.get(0));
-        } else {
-            return true;
-        }
+        // Accepts any Number (including float variables), numeric strings, and booleans,
+        // converted with the same ladder the numeric operators of the expression engine use.
+        return Double.isFinite(NumericFunctionOperator.toDouble(parameters.get(0)));
     }
 
     @Override
