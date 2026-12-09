@@ -82,9 +82,14 @@ public class JIPipeDependencySimplifyTest {
                 1, "https://example.org", "MIT");
         JIPipeMutableDependency bare = dependency("test:same", "", "", 0, "", "");
 
-        Set<LinkedHashSet<JIPipeDependency>> inputs = new LinkedHashSet<>();
-        inputs.add(new LinkedHashSet<>(List.of(rich, bare)));
-        inputs.add(new LinkedHashSet<>(List.of(bare, rich)));
+        // A List, not a Set: Set equality is order-insensitive, so a set of the
+        // two orderings deduplicates to one. The iterator-order pins below make
+        // the two-pass coverage part of the test itself.
+        List<LinkedHashSet<JIPipeDependency>> inputs = List.of(
+                new LinkedHashSet<JIPipeDependency>(List.of(rich, bare)),
+                new LinkedHashSet<JIPipeDependency>(List.of(bare, rich)));
+        assertEquals(rich, inputs.get(0).iterator().next(), "the first input is the rich-first ordering");
+        assertEquals(bare, inputs.get(1).iterator().next(), "the second input is the bare-first ordering");
         int order = 0;
         for (LinkedHashSet<JIPipeDependency> input : inputs) {
             order++;
@@ -101,6 +106,7 @@ public class JIPipeDependencySimplifyTest {
             assertEquals("MIT", metadata.getLicense(),
                     "the richer metadata wins (insertion order " + order + ")");
         }
+        assertEquals(2, order, "both insertion orders were checked");
     }
 
     /**
@@ -115,9 +121,14 @@ public class JIPipeDependencySimplifyTest {
         JIPipeMutableDependency second = dependency("test:same", "Tied", "Equal description",
                 1, "https://example.org", "MIT");
 
-        Set<LinkedHashSet<JIPipeDependency>> inputs = new LinkedHashSet<>();
-        inputs.add(new LinkedHashSet<>(List.of(first, second)));
-        inputs.add(new LinkedHashSet<>(List.of(second, first)));
+        // A List, not a Set: Set equality is order-insensitive, so a set of the
+        // two orderings deduplicates to one. The iterator-order pins below make
+        // the two-pass coverage part of the test itself.
+        List<LinkedHashSet<JIPipeDependency>> inputs = List.of(
+                new LinkedHashSet<JIPipeDependency>(List.of(first, second)),
+                new LinkedHashSet<JIPipeDependency>(List.of(second, first)));
+        assertEquals(first, inputs.get(0).iterator().next(), "the first input is the first-inserted ordering");
+        assertEquals(second, inputs.get(1).iterator().next(), "the second input is the second-inserted ordering");
         int order = 0;
         for (LinkedHashSet<JIPipeDependency> input : inputs) {
             order++;
@@ -134,6 +145,7 @@ public class JIPipeDependencySimplifyTest {
             assertEquals("MIT", metadata.getLicense(),
                     "the tie keeps identical values (insertion order " + order + ")");
         }
+        assertEquals(2, order, "both insertion orders were checked");
     }
 
     /**
