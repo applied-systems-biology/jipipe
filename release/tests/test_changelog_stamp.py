@@ -347,3 +347,31 @@ def test_release_entry_published_rerun_keeps_hand_download_fields():
     assert result["action"] == "updated-ci-fields"
     entry = cms.releases[0]["data"]["downloads"][0]
     assert entry["mirrorUrl"] == "https://mirror.example/x"
+
+
+def test_mr_provider_falls_back_to_the_ci_token(monkeypatch):
+    # the nightly job carries the CI's GITLAB_API_TOKEN, not the release
+    # controller's JIPIPE_RELEASE_GITLAB_TOKEN: attribution must accept
+    # either (first scheduled run, 2026-12-10)
+    import os
+
+    from release.changelog import _mr_provider
+    from release.units import ReleaseError
+
+    monkeypatch.delenv("JIPIPE_RELEASE_GITLAB_TOKEN", raising=False)
+    monkeypatch.setenv("GITLAB_API_TOKEN", "ci-token")
+    assert callable(_mr_provider())
+
+
+def test_mr_provider_fails_closed_without_any_token(monkeypatch):
+    import os
+
+    import pytest
+
+    from release.changelog import _mr_provider
+    from release.units import ReleaseError
+
+    monkeypatch.delenv("JIPIPE_RELEASE_GITLAB_TOKEN", raising=False)
+    monkeypatch.delenv("GITLAB_API_TOKEN", raising=False)
+    with pytest.raises(ReleaseError):
+        _mr_provider()
