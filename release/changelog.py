@@ -320,6 +320,14 @@ def _upsert(cms, data, *, alias_prefix=None, sha_index=None):
     if existing is None:
         item = cms.create_draft("changelog-item", data)
         return item, "created"
+    if existing.get("status") == "Archived":
+        # the Squidex workflow refuses updates at status Archived (live
+        # finding, 2026-12-10): the item is dead by definition - leave it
+        # alone instead of aborting the run with a 400
+        print(f"[skip] slug {existing.get('slug')!r} is Archived; "
+              "the workflow refuses updates - leaving it alone",
+              file=sys.stderr)
+        return existing, "skipped-archived"
     # covers are tool-attached state (attach-covers or the curated
     # screenshot cover): a re-import payload does not carry one, and the
     # wholesale data update would wipe it (curated-sweep regression).
