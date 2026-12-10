@@ -53,19 +53,16 @@ import java.util.stream.Collectors;
  * file, the output is deleted and the failure is thrown: nothing partial
  * survives.
  * <p>
- * Corpus hash note (design decision, needs a follow-up ruling): {@link
- * #generate} populates the header's {@code corpusHash} with a deterministic
- * content hash of the in-memory corpus (the entries plus the curated
- * queries), because the signature carries no file system paths and parsed
- * entries cannot reconstruct the raw yaml bytes the file-based {@link
- * KdbRetrievalArtifact#computeCorpusHash(Path, Path)} digests over. This is
- * the hash {@link #verifyOnDisk} regenerates and compares, so the write and
- * the read-back agree and the file round-trips through {@code load}. The
- * runtime serving check (design spec 5.7, Task 7) validates a bundle file
- * against the packaged corpus; it must validate against this same in-memory
- * content hash (recomputed from the packaged entries plus the curated
- * queries) rather than against the file-based {@code computeCorpusHash}, or
- * the two will disagree by construction and serving will never engage.
+ * Corpus hash (ruling 3, 2026-12-10): the artifact's {@code corpusHash} is
+ * the in-memory content hash of the parsed corpus, not a hash of the raw
+ * files. {@link #corpusContentHash(List, List)} computes SHA-256 over a
+ * canonical serialization of the parsed entries plus the parsed curated
+ * queries; it is the single corpus-identity function. {@link #generate}
+ * populates the header with it and {@link #verifyOnDisk} regenerates and
+ * compares it, so the write and the read-back agree and the file round-trips
+ * through {@code load}. The runtime serving check (design spec 5.7, Task 7)
+ * recomputes it from the packaged entries plus the curated queries and
+ * compares it against the shipped header.
  */
 public final class KdbRetrievalArtifactGenerator {
 
@@ -116,9 +113,9 @@ public final class KdbRetrievalArtifactGenerator {
      * <p>
      * The snapshot runs each curated query through the two-lane service at
      * {@link #SNAPSHOT_LIMIT} and records the results in order: the entry
-     * key, the contributing lanes, and the fused score. The corpus hash is a
-     * deterministic content hash of the in-memory corpus (see the class
-     * note); the packaged file-based hash is a separate concern.
+     * key, the contributing lanes, and the fused score. The header's
+     * {@code corpusHash} is the in-memory content hash of the parsed corpus
+     * ({@link #corpusContentHash}).
      *
      * @param entries        the loaded corpus entries
      * @param curatedQueries the curated queries whose behavior is pinned
@@ -352,24 +349,61 @@ public final class KdbRetrievalArtifactGenerator {
     }
 
     /**
-     * A deterministic content hash of the in-memory corpus: the entries, in
-     * list order (key, title, body, aliases, slot values), then the curated
-     * queries, in list order (id, query, find, expectations). SHA-256,
-     * lowercase hex. This makes {@link #generate} reproducible (the artifact
-     * is equal across calls) and the written file loadable; it is not the
-     * packaged file-based hash (see the class note).
+     * The record marker of an entry in the canonical corpus serialization.
+     * A fixed, non-printable byte that delimits one parsed entry in the hash
+     * stream so records cannot run together.
      */
+    private static final byte ENTRY_RECORD_MARKER = 0x01;
+
     /**
+     * The record marker of a curated query in the canonical corpus
+     * serialization, distinct from the entry marker.
+     */
+    private static final byte QUERY_RECORD_MARKER = 0x02;
+
+    /**
+     * The corpus content hash: the single corpus-identity function of the
+     * retrieval artifact (ruling 3, 2026-12-10).
+     * <p>
+     * This is a SHA-256 over a canonical serialization of the parsed corpus:
+     * every {@link KdbEntry}, in list order, then every curated query, in
+     * list order. Each entry contributes its entry key, kind id, domain id,
+     * title, body, aliases, slot values (slot name then value, in order),
+     * since/until version, source refs, and properties, in that fixed order.
+     * Each query contributes its id, query text, rationale, find key,
+     * mustContain list, mustNotContain list, and expectEmpty flag, in that
+     * fixed order. A distinct marker byte opens each record, and every field
+     * is NUL-terminated; a null field contributes an empty string, keeping
+     * the serialization null-safe.
+     * <p>
+     * The hash detects every parsed-state change: editing any field the
+     * loader narrows into an entry, or any field of a curated query, changes
+     * it. It is intentionally insensitive to yaml comments and whitespace
+     * that the loader discards: the hash is over the parsed state, never the
+     * raw file bytes. The machine-generated {@link KdbEntry#getId()} UUID is
+     * deliberately excluded, so two loads of the same corpus agree.
+     * <p>
      * Package-private so the runtime serving check (Task 7, same package)
-     * validates the shipped artifact's {@code corpusHash} against the exact
-     * same function {@link #generate} populates it with, instead of
-     * reinventing the digest and diverging from it.
+     * validates the shipped artifact's {@code corpusHash} against exactly
+     * this function, instead of reinventing the digest and diverging from it.
+     *
+     * @param entries        the parsed corpus entries
+     * @param curatedQueries the parsed curated queries (null treated as empty)
+     * @return the lowercase hex SHA-256 digest
+     * @throws IllegalStateException if the entry list is null or empty
      */
     static String corpusContentHash(List<KdbEntry> entries,
                                     List<KdbCuratedQueries.KdbCuratedQuery> curatedQueries) {
+        if (entries == null || entries.isEmpty()) {
+            throw new IllegalStateException(
+                    "The corpus is empty; a retrieval artifact cannot be generated from no entries");
+        }
         MessageDigest digest = sha256();
         for (KdbEntry entry : entries) {
+            digest.update(ENTRY_RECORD_MARKER);
             update(digest, entry.getEntryKey());
+            update(digest, entry.getKind().getId());
+            update(digest, entry.getDomain().getId());
             update(digest, entry.getTitle());
             update(digest, entry.getBody());
             for (String alias : entry.getAliases()) {
@@ -381,20 +415,31 @@ public final class KdbRetrievalArtifactGenerator {
                     update(digest, value == null ? null : String.valueOf(value));
                 }
             }
-            update(digest, null); // entry terminator
+            update(digest, entry.getSinceVersion());
+            update(digest, entry.getUntilVersion());
+            for (String sourceRef : entry.getSourceRefs()) {
+                update(digest, sourceRef);
+            }
+            for (Map.Entry<String, Object> property : entry.getProperties().entrySet()) {
+                update(digest, property.getKey());
+                update(digest, property.getValue() == null ? null : String.valueOf(property.getValue()));
+            }
         }
-        for (KdbCuratedQueries.KdbCuratedQuery query : curatedQueries) {
-            update(digest, query.id());
-            update(digest, query.query());
-            update(digest, query.find());
-            for (String key : query.mustContain()) {
-                update(digest, key);
+        if (curatedQueries != null) {
+            for (KdbCuratedQueries.KdbCuratedQuery query : curatedQueries) {
+                digest.update(QUERY_RECORD_MARKER);
+                update(digest, query.id());
+                update(digest, query.query());
+                update(digest, query.rationale());
+                update(digest, query.find());
+                for (String key : query.mustContain()) {
+                    update(digest, key);
+                }
+                for (String key : query.mustNotContain()) {
+                    update(digest, key);
+                }
+                digest.update(query.expectEmpty() ? (byte) 1 : (byte) 0);
             }
-            for (String key : query.mustNotContain()) {
-                update(digest, key);
-            }
-            digest.update((byte) (query.expectEmpty() ? 1 : 0));
-            update(digest, null); // query terminator
         }
         return HexFormat.of().formatHex(digest.digest());
     }

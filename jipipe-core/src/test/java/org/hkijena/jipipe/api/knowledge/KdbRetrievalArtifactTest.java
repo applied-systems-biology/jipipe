@@ -23,56 +23,17 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Tests for the KDB retrieval artifact: the corpus content hash, the
- * write/load JSON round-trip, and the fail-closed load behavior.
+ * Tests for the KDB retrieval artifact: the write/load JSON round-trip and
+ * the fail-closed load behavior. The corpus content hash lives in
+ * {@link KdbRetrievalArtifactGenerator} (ruling 3) and is tested there.
  */
 class KdbRetrievalArtifactTest {
 
     @TempDir
     Path dir;
-
-    @Test
-    void corpusHashCoversOnlyYamlAndCuratedFile() throws Exception {
-        Path corpus = Files.createDirectories(dir.resolve("entries"));
-        Files.writeString(corpus.resolve("a.yaml"), "kind: pattern\n");
-        Files.writeString(corpus.resolve("b.yaml"), "kind: pattern\n");
-        Files.writeString(corpus.resolve("README.txt"), "prose");
-        Files.writeString(corpus.resolve("a.yaml~"), "editor backup");
-        Path curated = Files.writeString(dir.resolve("curated-queries.json"), "[]");
-        String hash = KdbRetrievalArtifact.computeCorpusHash(corpus, curated);
-        assertEquals(hash, KdbRetrievalArtifact.computeCorpusHash(corpus, curated),
-                "hash must be deterministic");
-        Files.writeString(corpus.resolve("c.yaml"), "kind: pattern\n");
-        assertNotEquals(hash, KdbRetrievalArtifact.computeCorpusHash(corpus, curated),
-                "a new yaml must change the hash");
-        Files.writeString(curated, "[{\"id\":\"x\"}]");
-        assertNotEquals(hash, KdbRetrievalArtifact.computeCorpusHash(corpus, curated),
-                "a curated file edit must change the hash");
-        // recreate state: delete c.yaml, restore curated
-        Files.delete(corpus.resolve("c.yaml"));
-        Files.writeString(curated, "[]");
-        assertEquals(hash, KdbRetrievalArtifact.computeCorpusHash(corpus, curated),
-                "recreating the two-yaml state must restore the hash");
-        // README and backup edits must NOT change the hash: recompute after
-        // editing them and compare against the two-yaml hash
-        Files.writeString(corpus.resolve("README.txt"), "edited prose");
-        Files.writeString(corpus.resolve("a.yaml~"), "edited backup");
-        assertEquals(hash, KdbRetrievalArtifact.computeCorpusHash(corpus, curated),
-                "non-yaml edits must not change the hash");
-    }
-
-    @Test
-    void corpusHashFailsClosedOnEmptyCorpus() throws Exception {
-        Path corpus = Files.createDirectories(dir.resolve("empty"));
-        Path curated = Files.writeString(dir.resolve("curated-queries.json"), "[]");
-        assertThrows(IllegalStateException.class,
-                () -> KdbRetrievalArtifact.computeCorpusHash(corpus, curated));
-    }
 
     @Test
     void writeAndLoadRoundTripPreservesEverything() throws Exception {

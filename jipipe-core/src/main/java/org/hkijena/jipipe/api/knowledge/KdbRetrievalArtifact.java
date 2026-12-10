@@ -18,22 +18,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.stream.Stream;
 
 /**
  * The KDB retrieval artifact: the JSON file that a package-time generator
@@ -58,12 +53,6 @@ public final class KdbRetrievalArtifact {
      * files and must stay stable; load refuses any other marker.
      */
     public static final String FORMAT = "jipipe-kdb-index-1";
-
-    /**
-     * The relative path under which the curated queries file participates
-     * in the corpus hash.
-     */
-    private static final String CURATED_HASH_PATH = "curated-queries.json";
 
     private KdbRetrievalArtifact() {
     }
@@ -96,57 +85,6 @@ public final class KdbRetrievalArtifact {
                            Map<String, List<String>> documentTokens,
                            List<KdbEntryGraph.StoredEdge> edges,
                            List<SnapshotRow> snapshot) {
-    }
-
-    /**
-     * Computes the SHA-256 content hash of the corpus.
-     * <p>
-     * The corpus root is walked and every regular file whose name ends with
-     * {@code .yaml} is collected, identified by its relative path with
-     * {@code /} separators, sorted lexicographically. The curated queries
-     * file participates first, under the fixed relative path
-     * {@code curated-queries.json}. For each file in that order, the
-     * relative path, a NUL byte, and the raw file bytes are fed into the
-     * digest.
-     *
-     * @param corpusRoot        the directory containing the entry YAML files
-     * @param curatedQueriesFile the curated queries file
-     * @return the lowercase hex-encoded SHA-256 digest
-     * @throws IllegalArgumentException if the corpus root is not a directory
-     * @throws IllegalStateException    if no {@code *.yaml} file exists under the corpus root
-     * @throws IOException              if reading the corpus fails
-     */
-    public static String computeCorpusHash(Path corpusRoot, Path curatedQueriesFile) throws IOException {
-        if (!Files.isDirectory(corpusRoot)) {
-            throw new IllegalArgumentException("Corpus root is not a directory: " + corpusRoot);
-        }
-        List<String> relativeYamlPaths = new ArrayList<>();
-        try (Stream<Path> walk = Files.walk(corpusRoot)) {
-            walk.filter(Files::isRegularFile)
-                    .map(file -> corpusRoot.relativize(file).normalize())
-                    .map(path -> path.toString().replace(File.separatorChar, '/'))
-                    .filter(name -> name.endsWith(".yaml"))
-                    .sorted()
-                    .forEach(relativeYamlPaths::add);
-        }
-        if (relativeYamlPaths.isEmpty()) {
-            throw new IllegalStateException("Corpus root contains no *.yaml files: " + corpusRoot);
-        }
-        MessageDigest digest;
-        try {
-            digest = MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 is not available", e);
-        }
-        digest.update(CURATED_HASH_PATH.getBytes(StandardCharsets.UTF_8));
-        digest.update((byte) 0);
-        digest.update(Files.readAllBytes(curatedQueriesFile));
-        for (String relativePath : relativeYamlPaths) {
-            digest.update(relativePath.getBytes(StandardCharsets.UTF_8));
-            digest.update((byte) 0);
-            digest.update(Files.readAllBytes(corpusRoot.resolve(relativePath)));
-        }
-        return HexFormat.of().formatHex(digest.digest());
     }
 
     /**

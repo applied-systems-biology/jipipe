@@ -21,8 +21,10 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -144,6 +146,80 @@ class KdbRetrievalArtifactGeneratorTest {
         // Task 8 builds the packaged artifact from it; pin the exact format.
         assertEquals("bm25-k1=1.2, bm25-b=0.75, rrf-k=60.0, limit=10",
                 KdbRetrievalArtifactGenerator.generatorHeaderString());
+    }
+
+    @Test
+    void corpusContentHashIsDeterministicAndSensitiveToParsedState(@TempDir Path tempDir) {
+        List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
+        List<KdbCuratedQueries.KdbCuratedQuery> curated = List.of(
+                new KdbCuratedQueries.KdbCuratedQuery("q1", "alpha", "r",
+                        "tables/decision-trees/a", List.of(), List.of(), false));
+        // Deterministic: two loads of the same parsed state (with different
+        // machine ids) agree.
+        String hash = KdbRetrievalArtifactGenerator.corpusContentHash(entries, curated);
+        String reloaded = KdbRetrievalArtifactGenerator.corpusContentHash(
+                FixtureCorpus.entries(tempDir), curated);
+        assertEquals(hash, reloaded);
+        // A curated-query edit changes the hash.
+        List<KdbCuratedQueries.KdbCuratedQuery> curatedEdited = List.of(
+                new KdbCuratedQueries.KdbCuratedQuery("q1", "alpha", "r",
+                        "tables/decision-trees/a", List.of("tables/mistakes/c"), List.of(), false));
+        assertNotEquals(hash, KdbRetrievalArtifactGenerator.corpusContentHash(entries, curatedEdited));
+        // A parsed entry change changes the hash.
+        KdbEntry edited = new KdbEntry(entries.get(0).getEntryKey(), UUID.randomUUID(),
+                entries.get(0).getKind(), entries.get(0).getDomain(), "Edited title",
+                entries.get(0).getSlotValues(), entries.get(0).getBody(),
+                entries.get(0).getAliases(), entries.get(0).getSinceVersion(),
+                entries.get(0).getUntilVersion(), entries.get(0).getSourceRefs(),
+                entries.get(0).getProperties());
+        List<KdbEntry> editedEntries = new java.util.ArrayList<>(entries);
+        editedEntries.set(0, edited);
+        assertNotEquals(hash, KdbRetrievalArtifactGenerator.corpusContentHash(editedEntries, curated));
+    }
+
+    @Test
+    void corpusContentHashIsInsensitiveToRawYamlFormatting(@TempDir Path tempDir) {
+        // A yaml comment and whitespace edit leave the parsed state
+        // unchanged, so the hash must not change: the hash is over the
+        // parsed state, never the raw file bytes.
+        Path dir1 = tempDir.resolve("one");
+        Path dir2 = tempDir.resolve("two");
+        writeYaml(dir1, "tables/mistakes/c.yaml", """
+                kind: mistake
+                title: "Gamma mistake C"
+                body: |
+                  gamma delta.
+                """);
+        writeYaml(dir2, "tables/mistakes/c.yaml", """
+                # a comment the loader discards
+                kind:   mistake
+                title: "Gamma mistake C"
+                body: |
+                  gamma delta.
+                """);
+        List<KdbEntry> entries1 = new KdbEntryLoader().loadAll(dir1).getEntries();
+        List<KdbEntry> entries2 = new KdbEntryLoader().loadAll(dir2).getEntries();
+        assertEquals(entries1.stream().map(KdbEntry::getEntryKey).toList(),
+                entries2.stream().map(KdbEntry::getEntryKey).toList());
+        assertEquals(KdbRetrievalArtifactGenerator.corpusContentHash(entries1, List.of()),
+                KdbRetrievalArtifactGenerator.corpusContentHash(entries2, List.of()));
+    }
+
+    @Test
+    void corpusContentHashFailsClosedOnEmptyEntryList() {
+        // No entries: no artifact can be generated, so the hash is refused.
+        assertThrows(IllegalStateException.class,
+                () -> KdbRetrievalArtifactGenerator.corpusContentHash(List.of(), List.of()));
+    }
+
+    private static void writeYaml(Path root, String relative, String content) {
+        try {
+            Path file = root.resolve(relative);
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, content);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     @Test
