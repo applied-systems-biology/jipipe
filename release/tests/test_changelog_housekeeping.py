@@ -929,3 +929,21 @@ def test_blob_images_keep_document_order():
     ]}
     srcs = [n["attrs"]["src"] for n in _blob_images(doc)]
     assert srcs == ["first", "second", "third"]
+
+
+def test_upsert_skips_archived_matches():
+    # the Squidex workflow refuses updates at status Archived (live
+    # finding, first pending import 2026-12-10): an archived match must
+    # be left alone instead of aborting the whole run
+    cms = FakeCms(items={
+        "pending-highlights": {"id": "i1", "status": "Archived", "data": {
+            "title": "Old highlights", "slug": "pending-highlights",
+            "class": "highlights"}},
+    })
+    from release.changelog import _upsert
+    item, action = _upsert(cms, {
+        "title": "Highlights of the next release", "slug": "pending-highlights",
+        "class": "highlights", "content": {"type": "doc", "content": []},
+    })
+    assert action == "skipped-archived"
+    assert cms.created == [] and cms.updated == []
