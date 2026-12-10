@@ -39,7 +39,10 @@ import java.util.Set;
  * <p>
  * The records are parsed from a JSON array with Jackson tree nodes; unknown
  * fields are ignored by construction, lists default to empty, and
- * {@code find} is null when absent.
+ * {@code find} is null when absent. A known field that is present with the
+ * wrong type is rejected with an {@link IllegalArgumentException} that names
+ * the record id and the field: nothing is silently erased (a silently
+ * dropped {@code find} would silently drop a binary contract pin).
  */
 public final class KdbCuratedQueries {
 
@@ -149,43 +152,93 @@ public final class KdbCuratedQueries {
     }
 
     private static KdbCuratedQuery parseRecord(JsonNode record) {
+        String id = optionalText(record, "id", "<record without id>");
+        // The id names the record in every argument message below.
+        String recordId = id == null || id.isEmpty() ? "<record without id>" : id;
         return new KdbCuratedQuery(
-                textOrNull(record, "id"),
-                textOrNull(record, "query"),
-                textOrNull(record, "rationale"),
-                textOrNull(record, "find"),
-                stringList(record, "mustContain"),
-                stringList(record, "mustNotContain"),
-                record.path("expectEmpty").asBoolean(false));
+                id,
+                optionalText(record, "query", recordId),
+                optionalText(record, "rationale", recordId),
+                optionalText(record, "find", recordId),
+                strictStringList(record, "mustContain", recordId),
+                strictStringList(record, "mustNotContain", recordId),
+                strictBoolean(record, "expectEmpty", recordId));
     }
 
-    private static String textOrNull(JsonNode record, String field) {
+    /**
+     * An optional string field: absent or null yields null; any other
+     * non-string value is rejected instead of being silently dropped (a
+     * silently null {@code find} would turn the binary findability contract
+     * off for that record, and a silently null query or rationale would
+     * hide a malformed record from the structural check).
+     */
+    private static String optionalText(JsonNode record, String field, String recordId) {
         JsonNode value = record.get(field);
-        return value == null || !value.isTextual() ? null : value.asText();
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (!value.isTextual()) {
+            throw new IllegalArgumentException("Curated query record " + recordId
+                    + ": the field '" + field + "' must be a string, found " + value.getNodeType());
+        }
+        return value.asText();
     }
 
-    private static List<String> stringList(JsonNode record, String field) {
+    /**
+     * A list-of-strings field: absent or null yields an empty list; a
+     * non-array value or a non-string element is rejected instead of being
+     * silently erased (an erased element would weaken the observation the
+     * record pins).
+     */
+    private static List<String> strictStringList(JsonNode record, String field, String recordId) {
         JsonNode value = record.get(field);
-        if (value == null || !value.isArray()) {
+        if (value == null || value.isNull()) {
             return Collections.emptyList();
         }
+        if (!value.isArray()) {
+            throw new IllegalArgumentException("Curated query record " + recordId
+                    + ": the field '" + field + "' must be an array of strings, found " + value.getNodeType());
+        }
         List<String> result = new ArrayList<>();
+        int index = 0;
         for (JsonNode item : value) {
-            if (item.isTextual()) {
-                result.add(item.asText());
+            if (!item.isTextual()) {
+                throw new IllegalArgumentException("Curated query record " + recordId
+                        + ": the field '" + field + "' must contain only strings, but item " + index
+                        + " is " + item.getNodeType());
             }
+            result.add(item.asText());
+            ++index;
         }
         return result;
+    }
+
+    /**
+     * A boolean field: absent or null yields false; a non-boolean value is
+     * rejected (a string "true" silently parsed as false would disable an
+     * expected-empty pin).
+     */
+    private static boolean strictBoolean(JsonNode record, String field, String recordId) {
+        JsonNode value = record.get(field);
+        if (value == null || value.isNull()) {
+            return false;
+        }
+        if (!value.isBoolean()) {
+            throw new IllegalArgumentException("Curated query record " + recordId
+                    + ": the field '" + field + "' must be a boolean, found " + value.getNodeType());
+        }
+        return value.asBoolean();
     }
 
     /**
      * The structural problems of a set of curated queries against the keys
      * of a corpus: an empty list means the queries are structurally valid.
      * <p>
-     * Checked per record: the id must be non-empty and unique, the query and
-     * the rationale must be non-empty, and every {@code find},
-     * {@code mustContain} and {@code mustNotContain} key must exist in the
-     * corpus.
+     * An empty query list is itself a problem: a corpus without curated
+     * queries has no snapshot contract at all. Checked per record: the id
+     * must be non-empty and unique, the query and the rationale must be
+     * non-empty, and every {@code find}, {@code mustContain} and {@code
+     * mustNotContain} key must exist in the corpus.
      *
      * @param queries   the curated queries
      * @param entryKeys the entry keys of the corpus to validate against
@@ -193,6 +246,10 @@ public final class KdbCuratedQueries {
      */
     public static List<String> structuralProblems(List<KdbCuratedQuery> queries, Set<String> entryKeys) {
         List<String> problems = new ArrayList<>();
+        if (queries.isEmpty()) {
+            problems.add("The curated query list is empty: there is no behavior to verify");
+            return problems;
+        }
         Set<String> seenIds = new HashSet<>();
         for (KdbCuratedQuery query : queries) {
             String id = query.id() == null || query.id().isEmpty() ? "<empty id>" : query.id();

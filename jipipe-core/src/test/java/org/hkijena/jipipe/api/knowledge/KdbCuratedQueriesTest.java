@@ -19,7 +19,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
-
 class KdbCuratedQueriesTest {
 
     @Test
@@ -53,6 +52,108 @@ class KdbCuratedQueriesTest {
         assertTrue(problems.stream().anyMatch(p -> p.contains("test/missing")));
     }
 
+    /**
+     * An empty curated list is itself a structural problem: without records
+     * there is no behavior to verify.
+     */
+    @Test
+    void structuralProblemsReportsAnEmptyCuratedList() {
+        List<String> problems = KdbCuratedQueries.structuralProblems(
+                List.of(), Set.of("test/a"));
+        assertFalse(problems.isEmpty());
+        assertTrue(problems.get(0).contains("empty"));
+    }
+
+    /**
+     * A known field present with the wrong type is rejected at load, naming
+     * the record id and the field: a silently null {@code find} would
+     * silently switch the binary findability contract off for the record.
+     */
+    @Test
+    void wronglyTypedFindIsRejectedAtLoad(@TempDir Path dir) throws Exception {
+        Path file = Files.writeString(dir.resolve("q.json"), """
+            [
+              {"id": "exact-lookup", "query": "alpha", "rationale": "r",
+               "find": 42}
+            ]
+            """);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> KdbCuratedQueries.load(file));
+        assertTrue(e.getMessage().contains("exact-lookup"), "the message must name the record id");
+        assertTrue(e.getMessage().contains("find"), "the message must name the field");
+    }
+
+    /**
+     * A list field holding a non-string element is rejected, naming the
+     * record id and the field: a silently dropped element would weaken the
+     * observation the record pins.
+     */
+    @Test
+    void nonStringListItemIsRejectedAtLoad(@TempDir Path dir) throws Exception {
+        Path file = Files.writeString(dir.resolve("q.json"), """
+            [
+              {"id": "concept", "query": "alpha beta", "rationale": "r",
+               "mustContain": ["test/a", 3]}
+            ]
+            """);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> KdbCuratedQueries.load(file));
+        assertTrue(e.getMessage().contains("concept"), "the message must name the record id");
+        assertTrue(e.getMessage().contains("mustContain"), "the message must name the field");
+    }
+
+    /**
+     * A list field that is not an array at all is rejected (a string value
+     * used to be silently read as an empty list).
+     */
+    @Test
+    void wronglyTypedListFieldIsRejectedAtLoad(@TempDir Path dir) throws Exception {
+        Path file = Files.writeString(dir.resolve("q.json"), """
+            [
+              {"id": "concept", "query": "alpha beta", "rationale": "r",
+               "mustNotContain": "test/a"}
+            ]
+            """);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> KdbCuratedQueries.load(file));
+        assertTrue(e.getMessage().contains("concept"));
+        assertTrue(e.getMessage().contains("mustNotContain"));
+    }
+
+    /**
+     * A non-boolean expectEmpty is rejected (a string "true" silently parsed
+     * as false would disable an expected-empty pin).
+     */
+    @Test
+    void wronglyTypedExpectEmptyIsRejectedAtLoad(@TempDir Path dir) throws Exception {
+        Path file = Files.writeString(dir.resolve("q.json"), """
+            [
+              {"id": "empty-case", "query": "xyzzy", "rationale": "r",
+               "expectEmpty": "true"}
+            ]
+            """);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> KdbCuratedQueries.load(file));
+        assertTrue(e.getMessage().contains("empty-case"));
+        assertTrue(e.getMessage().contains("expectEmpty"));
+    }
+
+    /**
+     * A record whose id is itself malformed is still rejected with a usable
+     * message (the fallback names the field, not a null id).
+     */
+    @Test
+    void wronglyTypedIdIsRejectedWithAFallbackName(@TempDir Path dir) throws Exception {
+        Path file = Files.writeString(dir.resolve("q.json"), """
+            [
+              {"id": 7, "query": "alpha", "rationale": "r"}
+            ]
+            """);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> KdbCuratedQueries.load(file));
+        assertTrue(e.getMessage().contains("id"));
+    }
+
     @Test
     void packagedResourceLoadsAndValidatesAgainstPackagedCorpus() {
         List<KdbCuratedQueries.KdbCuratedQuery> queries = KdbCuratedQueries.loadResource(
@@ -63,5 +164,44 @@ class KdbCuratedQueriesTest {
                 .getEntries().forEach(e -> keys.add(e.getEntryKey()));
         assertTrue(KdbCuratedQueries.structuralProblems(queries, keys).isEmpty(),
                 "the committed curated file must be structurally valid against the packaged corpus");
+    }
+
+    /**
+     * The migration keeps the six binary records' former neighbor
+     * expectations as report-only {@code mustContain} observations (ruling
+     * 2026-12-10): the binary {@code find} is the only hard gate, and the
+     * pins the retired exact-set test enforced stay visible in the
+     * observation report and the packaging log.
+     */
+    @Test
+    void binaryRecordsKeepTheirFormerNeighborPinsAsReportOnlyMustContain() {
+        Map<String, List<String>> expected = Map.of(
+                "node-id-iterative-threshold",
+                List.of("bioimage-analysis/patterns/novel-algorithm-patterns",
+                        "bioimage-analysis/patterns/measurement"),
+                "node-id-trackmate-measure",
+                List.of("bioimage-analysis/patterns/trackmate-tracking",
+                        "bioimage-analysis/patterns/cellpose-segmentation"),
+                "alias-trackmate",
+                List.of("bioimage-analysis/patterns/trackmate-tracking",
+                        "bioimage-analysis/patterns/cellpose-segmentation"),
+                "alias-z-stack",
+                List.of("bioimage-analysis/patterns/z-stack-and-3d",
+                        "bioimage-analysis/patterns/segmentation"),
+                "error-rename-annotation",
+                List.of("bioimage-analysis/patterns/import-split-annotate",
+                        "bioimage-analysis/patterns/common-workflow-outline"),
+                "error-trackmate",
+                List.of("bioimage-analysis/patterns/trackmate-tracking",
+                        "bioimage-analysis/patterns/cellpose-segmentation"));
+        Map<String, List<String>> actual = new HashMap<>();
+        for (KdbCuratedQueries.KdbCuratedQuery query : KdbCuratedQueries.loadResource(
+                "/org/hkijena/jipipe/ai/kdb/curated-queries.json")) {
+            if (expected.containsKey(query.id())) {
+                actual.put(query.id(), query.mustContain());
+            }
+        }
+        assertEquals(expected, actual,
+                "the six binary curated records must keep their former neighbor pins as mustContain");
     }
 }
