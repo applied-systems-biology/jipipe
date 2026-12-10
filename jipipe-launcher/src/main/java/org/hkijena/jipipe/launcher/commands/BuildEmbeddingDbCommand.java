@@ -102,7 +102,9 @@ import java.util.stream.Stream;
  * {@code find} key must resolve within the top results) is a hard gate: any
  * violation aborts the run before the file is written. The write is verified
  * by regenerating the expected artifact from the same inputs and comparing
- * it against the file on disk; a mismatch removes the file. Both failure
+ * it against the file on disk; a verification failure removes the file when
+ * this run wrote it, while a file that pre-existed the run is left untouched
+ * (the packaging step removes stale files at the shell level). Both failure
  * kinds exit with status 1 (the JEMB written earlier in the run is left as
  * is: it verified on its own). The KDB destination must differ from the JEMB
  * output: a run whose {@code --output} and {@code --kdb-index-output}
@@ -560,18 +562,12 @@ public class BuildEmbeddingDbCommand {
             try {
                 generateKdbIndex(kdbIndexPath);
             } catch (Exception e) {
-                // Last-resort fail-closed guard: any exception escaping the
-                // KDB branch (not only the handled verification and IO
-                // failures inside generateKdbIndex) must leave no artifact
-                // file behind. The verified JEMB stays as written; the run
-                // still exits 1 so the packaging step fails.
-                try {
-                    if (Files.deleteIfExists(kdbIndexPath)) {
-                        System.err.println("Removed the unverified KDB index file '" + kdbIndexPath + "' (fail-closed).");
-                    }
-                } catch (IOException deleteError) {
-                    System.err.println("Warning: could not remove the unverified KDB index file '" + kdbIndexPath + "': " + deleteError);
-                }
+                // The command deletes nothing: the generator owns the file
+                // lifecycle it started (a file this run wrote is removed by
+                // the verification's ownership rule), and a file that
+                // pre-existed the run is never touched. The command owns
+                // reporting and the exit code. System.exit(1) matches the
+                // command's existing shape (every fatal path exits 1).
                 System.err.println("KDB index generation failed: " + e);
                 System.err.println(ExceptionUtils.getStackTrace(e));
                 System.exit(1);
@@ -671,14 +667,15 @@ public class BuildEmbeddingDbCommand {
      * 1), the observations are printed (the packaging-log review surface),
      * and the artifact is written and verified against disk
      * ({@link KdbRetrievalArtifactGenerator#writeAndVerify}, which deletes
-     * the output on a verification mismatch). No embedding model is
-     * involved: the artifact covers the lexical and relation lanes only.
-     * Fail-closed: every failure path (a missing or empty corpus or curated
-     * queries, a binary findability violation, an artifact build failure, a
-     * write failure, or a disk verification mismatch) exits with status 1
-     * and leaves no partial artifact file behind: a write failure removes
-     * its own temp file, and a verification mismatch removes the written
-     * output.
+     * the output on a verification failure when this run wrote it). No
+     * embedding model is involved: the artifact covers the lexical and
+     * relation lanes only. Fail-closed: every failure path (a missing or
+     * empty corpus or curated queries, a binary findability violation, an
+     * artifact build failure, a write failure, or a disk verification
+     * mismatch) exits with status 1; a write failure removes its own temp
+     * file, a verification failure removes the artifact file this run
+     * wrote, and a file that pre-existed the run is never deleted (the
+     * packaging step removes stale files at the shell level).
      *
      * @param output the artifact file to write
      */
@@ -726,7 +723,9 @@ public class BuildEmbeddingDbCommand {
         try {
             KdbRetrievalArtifactGenerator.writeAndVerify(artifact, output, entries, curated);
         } catch (IllegalStateException e) {
-            // writeAndVerify already removed the unverified output file
+            // verifyOnDisk removed the artifact file if this run wrote it
+            // (the ownership rule); a file that pre-existed the run is left
+            // in place for the packaging step's stale-file cleanup.
             System.err.println("KDB index verification failed. No KDB index was written.");
             System.err.println(e.getMessage());
             System.exit(1);

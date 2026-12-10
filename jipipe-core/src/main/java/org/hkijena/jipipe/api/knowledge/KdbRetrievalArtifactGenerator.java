@@ -49,9 +49,11 @@ import java.util.stream.Collectors;
  * memory from the same inputs and compares it against the file loaded from
  * disk. A write-then-verify-against-self pattern could never fail, so the
  * comparison runs against the regenerated state, never against the artifact
- * that was just handed over. On any mismatch, or a missing or unloadable
- * file, or any unexpected failure of the comparison phase itself, the output
- * is deleted and the failure is thrown: nothing partial survives.
+ * that was just handed over. On any failure (a mismatch, a missing or
+ * unloadable file, or an unexpected comparison failure) the failure is
+ * thrown, and the output is deleted when this run wrote it: a file that
+ * pre-existed the run belongs to a previous run and is never deleted here
+ * (the packaging step removes stale files at the shell level).
  * <p>
  * Corpus hash (ruling 3, 2026-12-10): the artifact's {@code corpusHash} is
  * the in-memory content hash of the parsed corpus, not a hash of the raw
@@ -196,8 +198,12 @@ public final class KdbRetrievalArtifactGenerator {
      * generator, corpus hash), the document token streams, the edge list, and
      * every snapshot row. The corpus is small, so no sampling.
      * <p>
-     * On any mismatch, or a missing or unloadable file, the output file is
-     * deleted and the failure is thrown: nothing partial survives.
+     * The fail-closed guarantee covers this run's product only: if the file
+     * did not exist when the verification started, any failure (a missing or
+     * unloadable file, a mismatch, or any unexpected comparison failure)
+     * deletes it before the failure is thrown. A file that pre-existed the
+     * verification belongs to a previous run and is never deleted here; the
+     * packaging step removes stale files at the shell level.
      *
      * @param output         the artifact file to verify
      * @param entries        the loaded corpus entries the artifact was
@@ -206,55 +212,64 @@ public final class KdbRetrievalArtifactGenerator {
      *                       from
      * @throws IllegalStateException if the file cannot be loaded, any part
      *                               of it disagrees with the regenerated
-     *                               state, or the comparison phase fails
+     *                               state, or the comparison fails
      *                               unexpectedly
      */
     public static void verifyOnDisk(Path output,
                                     List<KdbEntry> entries,
                                     List<KdbCuratedQueries.KdbCuratedQuery> curatedQueries) {
-        Optional<KdbRetrievalArtifact.Artifact> loaded = KdbRetrievalArtifact.load(output);
-        if (loaded.isEmpty()) {
-            removeOutput(output);
-            throw new IllegalStateException("KDB retrieval artifact verification failed: the file "
-                    + output + " is missing or could not be loaded");
-        }
-        String mismatch;
+        verifyOnDisk(output, entries, curatedQueries, Files.exists(output));
+    }
+
+    /**
+     * Verification with an explicit ownership flag: {@code preExisting} must
+     * be true exactly when the file existed before this run started working
+     * with the path ({@link #writeAndVerify} captures it before its write,
+     * the public overload at its own start). On any failure the output is
+     * deleted only when it is not pre-existing, and an {@code
+     * IllegalStateException} with the cause is thrown.
+     */
+    private static void verifyOnDisk(Path output,
+                                     List<KdbEntry> entries,
+                                     List<KdbCuratedQueries.KdbCuratedQuery> curatedQueries,
+                                     boolean preExisting) {
         try {
+            Optional<KdbRetrievalArtifact.Artifact> loaded = KdbRetrievalArtifact.load(output);
+            if (loaded.isEmpty()) {
+                throw new IllegalStateException("the file " + output + " is missing or could not be loaded");
+            }
             KdbRetrievalArtifact.Artifact expected = generate(entries, curatedQueries,
                     generatorHeaderString());
-            mismatch = describeMismatch(expected, loaded.get());
-        } catch (Exception e) {
-            // Defense in depth: an unexpected failure of the post-load
-            // comparison phase (for example while regenerating the expected
-            // state) must also remove the written artifact, so no unverified
-            // file survives. The phase never runs when the output did not
-            // exist, so the removal only ever deletes this verification's own
-            // subject (the pre-existing-file rule). The explicit mismatch
-            // deletion below stays the primary path; if the removal itself
-            // fails, the removal failure is thrown with the original failure
+            String mismatch = describeMismatch(expected, loaded.get());
+            if (mismatch != null) {
+                throw new IllegalStateException(mismatch);
+            }
+        } catch (Throwable t) {
+            // Ownership rule: a failure path may delete a file only if this
+            // run created it. A file that pre-existed the run belongs to a
+            // previous run and survives every failure here; if the removal
+            // itself fails, its failure is thrown with the original failure
             // attached as suppressed.
-            try {
-                removeOutput(output);
-            } catch (RuntimeException removalFailure) {
-                removalFailure.addSuppressed(e);
-                throw removalFailure;
+            if (!preExisting) {
+                try {
+                    removeOutput(output);
+                } catch (RuntimeException removalFailure) {
+                    removalFailure.addSuppressed(t);
+                    throw removalFailure;
+                }
             }
-            if (e instanceof RuntimeException runtimeException) {
-                throw runtimeException;
-            }
+            String detail = t.getMessage() != null ? t.getMessage() : t.toString();
             throw new IllegalStateException("KDB retrieval artifact verification failed for "
-                    + output, e);
-        }
-        if (mismatch != null) {
-            removeOutput(output);
-            throw new IllegalStateException("KDB retrieval artifact verification failed for "
-                    + output + ": " + mismatch);
+                    + output + ": " + detail, t);
         }
     }
 
     /**
      * Writes the artifact and verifies it on disk against the state
-     * regenerated from the same inputs.
+     * regenerated from the same inputs. The ownership flag is captured
+     * before the write: on a verification failure the output is deleted only
+     * when it did not pre-exist the write, so only a file this run wrote is
+     * ever removed.
      *
      * @param artifact       the artifact to write
      * @param output         the destination file
@@ -264,8 +279,9 @@ public final class KdbRetrievalArtifactGenerator {
      *                       from
      * @throws IllegalStateException if the read-back verification fails for
      *                               any reason (mismatch, unloadable file,
-     *                               or an unexpected comparison failure; the
-     *                               output is deleted in every case)
+     *                               or an unexpected comparison failure); a
+     *                               file this run wrote is deleted, a
+     *                               pre-existing file is left in place
      * @throws IOException           if writing fails
      */
     public static void writeAndVerify(KdbRetrievalArtifact.Artifact artifact,
@@ -273,8 +289,12 @@ public final class KdbRetrievalArtifactGenerator {
                                       List<KdbEntry> entries,
                                       List<KdbCuratedQueries.KdbCuratedQuery> curatedQueries)
             throws IOException {
+        // Ownership: whether the file pre-existed this run is decided before
+        // the write replaces it, so a later verification failure removes the
+        // file only when this run created it.
+        boolean preExisting = Files.exists(output);
         KdbRetrievalArtifact.write(artifact, output);
-        verifyOnDisk(output, entries, curatedQueries);
+        verifyOnDisk(output, entries, curatedQueries, preExisting);
     }
 
     /**

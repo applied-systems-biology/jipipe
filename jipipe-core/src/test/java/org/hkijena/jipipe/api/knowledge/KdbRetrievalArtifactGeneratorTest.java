@@ -337,7 +337,7 @@ class KdbRetrievalArtifactGeneratorTest {
     }
 
     @Test
-    void verifyOnDiskRemovesOutputOnTamperedReadBack(@TempDir Path tempDir) throws Exception {
+    void verifyOnDiskOnATamperedPreExistingOutputThrowsAndKeepsTheFile(@TempDir Path tempDir) throws Exception {
         List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
         List<KdbCuratedQueries.KdbCuratedQuery> curated = List.of(
                 new KdbCuratedQueries.KdbCuratedQuery("q1", "alpha", "r",
@@ -351,8 +351,10 @@ class KdbRetrievalArtifactGeneratorTest {
         KdbRetrievalArtifactGenerator.verifyOnDisk(output, entries, curated);
         assertTrue(Files.exists(output));
         // Place a different artifact at the output, then verify: the disk-side
-        // check must detect the mismatch against the regenerated state, delete
-        // the file, and throw.
+        // check must detect the mismatch against the regenerated state and
+        // throw. The file pre-existed this verification, so the ownership rule
+        // keeps it: a file of a previous run is never deleted (the packaging
+        // step removes stale files at the shell level).
         KdbRetrievalArtifact.Artifact tampered = new KdbRetrievalArtifact.Artifact(
                 good.header(), good.documentTokens(), good.edges(),
                 List.of(new KdbRetrievalArtifact.SnapshotRow("q1", "alpha",
@@ -361,7 +363,8 @@ class KdbRetrievalArtifactGeneratorTest {
         KdbRetrievalArtifact.write(tampered, output);
         assertThrows(IllegalStateException.class,
                 () -> KdbRetrievalArtifactGenerator.verifyOnDisk(output, entries, curated));
-        assertTrue(Files.notExists(output), "a failed verification must remove the output");
+        assertTrue(Files.exists(output),
+                "a pre-existing output belongs to a previous run and is never deleted");
     }
 
     @Test
@@ -371,8 +374,8 @@ class KdbRetrievalArtifactGeneratorTest {
         // subclass: handing the verification an empty entry list makes the
         // regeneration throw (the corpus hash refuses an empty corpus) after
         // the artifact was written. Such an unexpected comparison-phase
-        // failure must also remove the written file: no unverified artifact
-        // survives any failure path.
+        // failure must also remove the file this run wrote: no unverified
+        // artifact of this run survives any failure path.
         List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
         List<KdbCuratedQueries.KdbCuratedQuery> curated = List.of(
                 new KdbCuratedQueries.KdbCuratedQuery("q1", "alpha", "r",
@@ -383,7 +386,33 @@ class KdbRetrievalArtifactGeneratorTest {
         assertThrows(IllegalStateException.class,
                 () -> KdbRetrievalArtifactGenerator.writeAndVerify(good, output, List.of(), curated));
         assertTrue(Files.notExists(output),
-                "an unexpected comparison-phase failure after the write must remove the output");
+                "a comparison-phase failure after the write must remove the file this run wrote");
+    }
+
+    @Test
+    void verifyOnDiskKeepsAPreExistingOutputOnComparisonFailure(@TempDir Path tempDir) throws Exception {
+        // The ruled construction: a valid artifact A sits at the path (it
+        // pre-existed the verification), and the in-memory state is
+        // regenerated from DIFFERENT curated queries, so the comparison
+        // fails on the header's corpus hash. The failure must throw, and the
+        // pre-existing file must survive: only a file this run wrote is ever
+        // deleted.
+        List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
+        List<KdbCuratedQueries.KdbCuratedQuery> curatedOne = List.of(
+                new KdbCuratedQueries.KdbCuratedQuery("q1", "alpha", "r",
+                        "tables/decision-trees/a", List.of(), List.of(), false));
+        List<KdbCuratedQueries.KdbCuratedQuery> curatedTwo = List.of(
+                new KdbCuratedQueries.KdbCuratedQuery("q1", "beta", "r",
+                        "tables/patterns/b", List.of(), List.of(), false));
+        Path output = tempDir.resolve("kdb-index.json");
+        KdbRetrievalArtifact.Artifact artifactA = KdbRetrievalArtifactGenerator.generate(
+                entries, curatedOne, KdbRetrievalArtifactGenerator.generatorHeaderString());
+        KdbRetrievalArtifact.write(artifactA, output);
+        assertTrue(Files.exists(output));
+        assertThrows(IllegalStateException.class,
+                () -> KdbRetrievalArtifactGenerator.verifyOnDisk(output, entries, curatedTwo));
+        assertTrue(Files.exists(output),
+                "a pre-existing output belongs to a previous run and survives a failed verification");
     }
 
     @Test
