@@ -101,25 +101,29 @@ import java.util.stream.Stream;
  * corpus and the curated queries are loaded from the classpath, the two-lane
  * retrieval service is built over them, and the artifact's header, token
  * streams, relation edges, and per-query behavior snapshot are written to
- * the given file. The inputs are gated before anything is built or written:
- * a corpus load with error-severity findings, an empty corpus, an empty
- * curated query list, or a curated structural problem aborts the run with
- * exit code 1 and nothing is written (a malformed packaged input must not
- * pass as a verified artifact). The binary findability check (every curated
- * query with a {@code find} key must resolve within the result set at the
- * lanes' own cap) is a hard gate: any violation aborts the run before the
- * file is written. The write uses staged verification: the artifact is
- * written to a unique staging file in the destination's directory, the
- * staging file is verified on disk, and only a fully verified staging file
- * is moved into place; on any failure the staging file is removed and the
- * destination is left unchanged, so a file that pre-existed the run is
- * byte-for-byte untouched. Both failure kinds exit with status 1 (the JEMB
- * written earlier in the run is left as is: it verified on its own). The
- * KDB destination must differ from the JEMB output: a run whose {@code
- * --output} and {@code --kdb-index-output} resolve to the same file (in
- * particular through a symlinked parent directory) is rejected before any
- * work (the KDB write would replace the verified database while the report
- * claims both were built). Without the flag, the command is unchanged.</p>
+ * the given file. The inputs are gated before the KDB index is built or
+ * written: a corpus load with error-severity findings, an empty corpus, an
+ * empty curated query list, or a curated structural problem aborts the run
+ * with exit code 1; no KDB index is written, while the JEMB written earlier
+ * stays in place (it verified on its own; a malformed packaged input must
+ * not pass as a verified artifact). The binary findability check (every
+ * curated query with a {@code find} key must resolve within the result set
+ * at the lanes' own cap) is a hard gate: any violation aborts the run
+ * before the file is written. The write uses staged verification: the
+ * artifact is written to a unique staging file in the destination's
+ * directory, the staging file is verified on disk, and only a fully
+ * verified staging file is moved into place - atomically, and only
+ * atomically (a file system that refuses atomic moves is a hard failure
+ * that names the directory; there is no non-atomic fallback); on any
+ * failure the staging file is removed and the destination is left
+ * unchanged, so a file that pre-existed the run is byte-for-byte untouched.
+ * Both failure kinds exit with status 1 (the JEMB written earlier in the
+ * run is left as is: it verified on its own). The KDB destination must
+ * differ from the JEMB output: a run whose {@code --output} and {@code
+ * --kdb-index-output} resolve to the same file (in particular through a
+ * symlinked parent directory) is rejected before any work (the KDB write
+ * would replace the verified database while the report claims both were
+ * built). Without the flag, the command is unchanged.</p>
  *
  * <p>Failure handling is fail-closed: any entry whose embedding throws or is
  * empty aborts the run with exit code 1 and the database is NOT written (no
@@ -671,23 +675,26 @@ public class BuildEmbeddingDbCommand {
     /**
      * Generates the KDB retrieval artifact into {@code output}: the packaged
      * corpus and the curated queries are loaded from the classpath and gated
-     * before anything is built or written (error-severity corpus load
+     * before the KDB index is built or written (error-severity corpus load
      * findings, an empty corpus, an empty curated list, or a curated
-     * structural problem: exit 1, nothing written), the two-lane retrieval
-     * service is built over them, the binary findability check at the lane
-     * cap gates the write (any violation: printed, nothing written, exit 1),
-     * the observations are printed (the packaging-log review surface), and
-     * the artifact is written through staged verification ({@link
-     * KdbRetrievalArtifactGenerator#writeAndVerify}: the artifact lands on a
-     * unique staging file, the staging file is verified, and only verified
-     * bytes are moved into place). No embedding model is involved: the
-     * artifact covers the lexical and relation lanes only. Fail-closed:
-     * every failure path (a missing or empty corpus, error findings, empty
-     * or structurally broken curated queries, a binary findability
-     * violation, an artifact build failure, a write failure, or a disk
-     * verification mismatch) exits with status 1 and the destination is
-     * left unchanged - a failed run deletes only its own staging file, so a
-     * pre-existing artifact file survives byte-for-byte.
+     * structural problem: exit 1, no KDB index written - the JEMB written
+     * earlier in the run stays in place, it verified on its own), the
+     * two-lane retrieval service is built over them, the binary findability
+     * check at the lane cap gates the write (any violation: printed, nothing
+     * written, exit 1), the observations are printed (the packaging-log
+     * review surface, the full result list at the lane cap with lane
+     * attribution), and the artifact is written through staged verification
+     * ({@link KdbRetrievalArtifactGenerator#writeAndVerify}: the artifact
+     * lands on a unique staging file, the staging file is verified, and only
+     * verified bytes are moved into place, atomically and only atomically).
+     * No embedding model is involved: the artifact covers the lexical and
+     * relation lanes only. Fail-closed: every failure path (a missing or
+     * empty corpus, error findings, empty or structurally broken curated
+     * queries, a binary findability violation, an artifact build failure, a
+     * write failure, or a disk verification mismatch) exits with status 1
+     * and the destination is left unchanged - a failed run deletes only its
+     * own staging file, so a pre-existing artifact file survives
+     * byte-for-byte.
      *
      * @param output the artifact file to write
      */
@@ -751,7 +758,10 @@ public class BuildEmbeddingDbCommand {
             return;
         } catch (IOException e) {
             // The staged write removed its staging file; nothing partial
-            // survives here and the destination is unchanged.
+            // survives here and the destination is unchanged. The claim is
+            // exact under the atomic-only publication: a refused atomic
+            // move fails before anything is replaced, and every other
+            // IOException on this path touches only the staging file.
             System.err.println("Failed to write the KDB index to '" + output + "'. The destination is left unchanged: " + e);
             System.exit(1);
             return;
@@ -801,13 +811,9 @@ public class BuildEmbeddingDbCommand {
      * True when the JEMB output and the KDB index output resolve to the same
      * file: writing the KDB index there would replace the verified embedding
      * database while the success report claims both artifacts were built.
-     * Comparison is by canonical file identity: a destination that exists is
-     * compared through its real path (symbolic links resolved); a
-     * destination that does not exist (yet) is compared as the real path of
-     * its parent directory plus the literal file name, so a symlinked parent
-     * directory cannot alias two spellings onto the same file (ruling of
-     * 2026-12-10: the old normalized-absolute comparison missed exactly that
-     * case).
+     * Comparison is by canonical file identity ({@link #canonicalize}), so
+     * symbolic links alias two spellings onto one file whether or not the
+     * destination's parent directories exist yet.
      *
      * @param outputPath   the JEMB output path (null when the flag is absent)
      * @param kdbIndexPath the KDB index output path (null when the flag is absent)
@@ -817,46 +823,84 @@ public class BuildEmbeddingDbCommand {
         if (outputPath == null || kdbIndexPath == null) {
             return false;
         }
-        return canonicalDestination(outputPath).equals(canonicalDestination(kdbIndexPath));
+        return canonicalize(outputPath).equals(canonicalize(kdbIndexPath));
     }
 
     /**
-     * The canonical identity of a destination file: the real path when the
-     * file exists (resolving every symbolic link on the way), otherwise the
-     * real path of the parent directory plus the literal file name. When the
-     * parent cannot be resolved either (it does not exist yet), the fallback
-     * is the normalized absolute path, which resolves nothing symbolic.
+     * The canonical spelling of a path, independent of whether the path
+     * exists: the longest existing prefix of the parent chain is resolved
+     * with {@code toRealPath()} (symbolic links and {@code ..} resolved by
+     * the kernel), and the remaining non-existing segments are appended
+     * verbatim after a textual cleanup that resolves only {@code .} and
+     * {@code ..} inside that suffix (ruling of 2026-12-10, round 2). A
+     * final component that exists is resolved like any other; a final
+     * component that does not exist stays literal.
      * <p>
-     * The parent is the load-bearing part: the write paths (the JEMB temp
-     * file and move, the KDB staging file and move) all land inside the
-     * parent directory, so two spellings whose parents resolve to the same
-     * directory always write the same file. A destination that is itself a
-     * symbolic link whose target does not exist yet is not collapsed: no
-     * write path of this command opens such a link for writing (the staged
-     * move replaces the link entry itself), so it is not an alias here.
+     * The existence independence is the load-bearing property: the command
+     * creates missing parent directories later in the run, so two
+     * spellings whose parents will resolve to the same directory must be
+     * recognized as one file before any work starts. Pure normalization
+     * ({@code normalize()} alone) would resolve {@code ..} textually and
+     * can therefore misidentify paths that cross a symbolic link with a
+     * {@code ..}; the longest-existing-prefix walk avoids that by letting
+     * the kernel resolve everything that exists.
+     * <p>
+     * Package-private so the destination tests can exercise the walk
+     * directly.
+     *
+     * @param path the path to canonicalize
+     * @return the canonical spelling: real path components for everything
+     *         that exists, literal (dot-cleaned) components for everything
+     *         that does not
      */
-    private static Path canonicalDestination(Path path) {
-        Path absolute = path.toAbsolutePath().normalize();
-        if (Files.exists(absolute)) {
-            try {
-                return absolute.toRealPath();
-            } catch (IOException e) {
-                // Fall through to the parent-based spelling below.
-            }
+    static Path canonicalize(Path path) {
+        Path absolute = path.toAbsolutePath();
+        // The deepest ancestor that exists is the longest existing prefix:
+        // every deeper component is missing (if it existed, it or one of
+        // its ancestors would have been found first). The root always
+        // exists, so the walk terminates with at least the root as prefix.
+        Path probe = absolute;
+        while (probe != null && !Files.exists(probe)) {
+            probe = probe.getParent();
         }
-        Path parent = absolute.getParent();
-        if (parent == null) {
-            // The file system root: there is no parent to canonicalize.
-            return absolute;
+        if (probe == null) {
+            // No component exists, not even the root: unreachable on a
+            // working file system; the normalized spelling is the only
+            // honest answer.
+            return absolute.normalize();
         }
+        Path realPrefix;
         try {
-            return parent.toRealPath().resolve(absolute.getFileName());
+            realPrefix = probe.toRealPath();
         } catch (IOException e) {
-            // The parent does not exist yet (or cannot be resolved): nothing
-            // symbolic can hide behind a directory that is not there, so the
-            // normalized absolute spelling is the best available identity.
-            return absolute;
+            // The prefix exists but cannot be resolved (a permission
+            // problem on an ancestor, say): fall back to its normalized
+            // spelling, which resolves nothing symbolic.
+            realPrefix = probe.normalize();
         }
+        if (probe.getNameCount() >= absolute.getNameCount()) {
+            // The full path exists and was resolved in full.
+            return realPrefix;
+        }
+        // The non-existing suffix, appended after a textual cleanup: `.`
+        // drops out and `..` cancels the previous suffix segment. A `..`
+        // can never climb into the existing prefix: if the segment below
+        // the prefix existed, the walk would have found a deeper prefix.
+        Path cleaned = realPrefix;
+        for (int i = probe.getNameCount(); i < absolute.getNameCount(); ++i) {
+            String name = absolute.getName(i).toString();
+            if (name.equals(".") || name.isEmpty()) {
+                continue;
+            }
+            if (name.equals("..")) {
+                if (cleaned.getNameCount() > realPrefix.getNameCount()) {
+                    cleaned = cleaned.getParent();
+                }
+                continue;
+            }
+            cleaned = cleaned.resolve(name);
+        }
+        return cleaned;
     }
 
     /**
