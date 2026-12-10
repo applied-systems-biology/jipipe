@@ -209,6 +209,43 @@ class BuildEmbeddingDbDestinationTest {
     }
 
     /**
+     * The exact reviewer case of round 4: {@code root/link -> root/missing}
+     * where {@code missing} does not exist yet. Both {@code
+     * root/link/out.db} (through the dangling link) and {@code
+     * root/missing/out.db} are missing files, so an exists() probe appends
+     * both verbatim and calls them distinct; once the command's probe
+     * creates {@code root/missing}, both resolve to the same file and the
+     * KDB publication could replace the verified JEMB. The resolver must
+     * follow the dangling link symbolically.
+     */
+    @Test
+    void aDanglingLinkToAMissingDirectoryIsOneFile(@TempDir Path tempDir) throws IOException {
+        Path root = Files.createDirectories(tempDir.resolve("root"));
+        Path link = root.resolve("link");
+        createLink(link, root.resolve("missing"));
+        assumeTrue(Files.isSymbolicLink(link),
+                "symlink creation is not supported on this platform; the guard case is skipped");
+        assumeTrue(!Files.exists(root.resolve("missing")),
+                "the fixture needs the link target to be missing");
+        Path viaLink = link.resolve("out.db");
+        Path direct = root.resolve("missing").resolve("out.db");
+        // Before creation: the two spellings must already be one destination.
+        assertEquals(BuildEmbeddingDbCommand.canonicalize(direct),
+                BuildEmbeddingDbCommand.canonicalize(viaLink),
+                "a dangling link followed symbolically names the same file as its target");
+        assertTrue(BuildEmbeddingDbCommand.sameDestinationFile(direct, viaLink),
+                "the guard must reject the pair before any work");
+        // The probe sequence: create via one spelling (which creates the
+        // missing directory), then stat via the other.
+        Files.createDirectories(direct.getParent());
+        Files.writeString(direct, "jemb");
+        assertEquals(
+                Files.readAttributes(viaLink, java.nio.file.attribute.BasicFileAttributes.class).fileKey(),
+                Files.readAttributes(direct, java.nio.file.attribute.BasicFileAttributes.class).fileKey(),
+                "after the probe created the target, both spellings must stat the same file");
+    }
+
+    /**
      * Distinct destinations stay distinct: the canonicalization must not
      * over-collapse unrelated paths, including two non-existing files in the
      * same directory.

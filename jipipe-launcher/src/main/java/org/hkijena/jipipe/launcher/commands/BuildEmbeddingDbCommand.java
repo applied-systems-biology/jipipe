@@ -31,10 +31,12 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -827,56 +829,60 @@ public class BuildEmbeddingDbCommand {
     }
 
     /**
-     * The canonical spelling of a path, independent of whether the path
-     * exists, and order-correct: the segments are processed left to right,
-     * maintaining the current path. A segment that exists (and whose
-     * predecessors all resolved) is resolved with {@code toRealPath()},
-     * following symbolic links immediately; a segment that does not exist
-     * is appended to the not-yet-existing suffix verbatim. A {@code ..}
-     * cancels textually only within that not-yet-existing suffix; once
-     * anything real has been resolved, it climbs into the resolved path
-     * (the POSIX semantics: {@code link/..} applies after the link was
-     * dereferenced), and a following segment is again checked against the
-     * real path, so resolution resumes after every cancellation (ruling of
-     * 2026-12-10, round 3).
+     * The canonical spelling of a path: an iterative resolver with realpath
+     * semantics, independent of whether the path exists (ruling of
+     * 2026-12-10, round 4). The absolute path's segments are walked left to
+     * right, maintaining the resolved result: a segment that exists is
+     * resolved with {@code toRealPath()}; a symbolic link is followed by
+     * reading its target and splicing the target's segments at the front of
+     * the remaining walk, whether or not the target exists yet (a dangling
+     * link is followed symbolically, because the command creates the
+     * missing parents later in the run); a segment that does not exist is
+     * appended to the not-yet-existing suffix; a {@code ..} cancels
+     * textually only inside that suffix and otherwise pops the resolved
+     * result (POSIX {@code link/..} semantics, applied after dereferencing);
+     * a {@code .} segment is skipped.
      * <p>
-     * The order-correctness is the load-bearing property: the command
-     * creates missing parent directories later in the run, so two spellings
-     * that a stat after that creation would resolve to the same inode must
-     * already be recognized as one file. A longest-existing-prefix walk
-     * followed by textual cancellation misses exactly that: a {@code ..}
-     * that cancels a missing segment followed by a symlinked segment
-     * re-enters the real tree, and the segments after it must resolve
-     * there.
+     * The dangling-link case is the load-bearing one: with {@code
+     * root/link -> root/missing} and {@code missing} absent, an exists()
+     * probe would append both spellings verbatim and call them distinct,
+     * while a stat after the command's probe created {@code missing}
+     * resolves both to the same inode, letting the KDB publication replace
+     * the verified JEMB. A symlink loop is bounded by a hop budget; an
+     * exhausted budget keeps the remaining segments verbatim.
      * <p>
      * Package-private so the destination tests can exercise the walk
      * directly.
      *
      * @param path the path to canonicalize
      * @return the canonical spelling: real path components for everything
-     *         that exists, literal components for the not-yet-existing
-     *         suffix
+     *         that exists (symlinks dereferenced, including dangling ones),
+     *         literal components for the not-yet-existing suffix
      */
     static Path canonicalize(Path path) {
         Path absolute = path.toAbsolutePath();
-        Path current = absolute.getRoot();
-        if (current == null) {
-            current = absolute;
+        Path resolved = absolute.getRoot();
+        if (resolved == null) {
+            resolved = absolute;
         }
         try {
-            current = current.toRealPath();
+            resolved = resolved.toRealPath();
         } catch (IOException e) {
             // Even the root could not be resolved: the normalized absolute
             // spelling is the only honest answer.
             return absolute.normalize();
         }
         // The not-yet-existing suffix: segments appended verbatim because
-        // nothing below the current real path exists yet. A `..` cancels
-        // inside this list; once it is empty, `..` climbs into the real
-        // path.
+        // nothing below the resolved result exists yet.
         List<String> pending = new ArrayList<>();
-        for (int i = 0; i < absolute.getNameCount(); ++i) {
-            String name = absolute.getName(i).toString();
+        // The remaining walk; spliced link targets are added at the front.
+        ArrayDeque<String> queue = new ArrayDeque<>();
+        for (int i = absolute.getNameCount() - 1; i >= 0; --i) {
+            queue.addFirst(absolute.getName(i).toString());
+        }
+        int linkBudget = 40;
+        while (!queue.isEmpty()) {
+            String name = queue.pollFirst();
             if (name.isEmpty() || name.equals(".")) {
                 continue;
             }
@@ -885,31 +891,84 @@ public class BuildEmbeddingDbCommand {
                     // The canceled segment never existed: textual cancel
                     // within the not-yet-existing suffix.
                     pending.remove(pending.size() - 1);
-                } else if (current.getParent() != null) {
-                    // The current path is real (every component resolved),
-                    // so its parent is the POSIX parent. A `..` at the file
-                    // system root stays at the root.
-                    current = current.getParent();
+                } else if (resolved.getParent() != null) {
+                    // The resolved result is real (every component
+                    // resolved), so its parent is the POSIX parent. A `..`
+                    // at the file system root stays at the root.
+                    resolved = resolved.getParent();
                 }
                 continue;
             }
-            if (pending.isEmpty()) {
-                Path candidate = current.resolve(name);
-                if (Files.exists(candidate)) {
-                    try {
-                        current = candidate.toRealPath();
-                    } catch (IOException e) {
-                        // The candidate exists but cannot be resolved (a
-                        // permission problem on an ancestor, say): keep the
-                        // unresolved prefix + segment spelling.
-                        current = candidate;
-                    }
+            if (!pending.isEmpty()) {
+                // Below a segment that does not exist nothing can exist:
+                // append verbatim.
+                pending.add(name);
+                continue;
+            }
+            Path candidate = resolved.resolve(name);
+            if (Files.isSymbolicLink(candidate)) {
+                // Follow the link symbolically, whether or not its target
+                // exists yet: read the target and splice its segments at
+                // the front of the walk.
+                if (--linkBudget < 0) {
+                    // A symlink loop: keep the segment verbatim instead of
+                    // walking in circles.
+                    pending.add(name);
                     continue;
                 }
+                Path target;
+                try {
+                    target = Files.readSymbolicLink(candidate);
+                } catch (IOException e) {
+                    // The link cannot be read: keep the segment verbatim.
+                    pending.add(name);
+                    continue;
+                }
+                if (target.isAbsolute()) {
+                    // The spliced walk restarts at the target's root.
+                    Path newRoot = target.getRoot();
+                    try {
+                        resolved = newRoot.toRealPath();
+                    } catch (IOException e) {
+                        resolved = newRoot.normalize();
+                    }
+                }
+                // A relative target resolves against the link's parent, the
+                // current resolved result: no reset, just splice.
+                for (int i = target.getNameCount() - 1; i >= 0; --i) {
+                    queue.addFirst(target.getName(i).toString());
+                }
+                continue;
+            }
+            if (Files.exists(candidate)) {
+                try {
+                    resolved = candidate.toRealPath();
+                } catch (NoSuchFileException e) {
+                    // The target vanished or an intermediate link is
+                    // dangling (a race): follow symbolically if it is a
+                    // link, otherwise keep the segment verbatim.
+                    try {
+                        Path target = Files.readSymbolicLink(candidate);
+                        if (target.isAbsolute()) {
+                            resolved = target.getRoot().normalize();
+                        }
+                        for (int i = target.getNameCount() - 1; i >= 0; --i) {
+                            queue.addFirst(target.getName(i).toString());
+                        }
+                    } catch (IOException notALink) {
+                        pending.add(name);
+                    }
+                } catch (IOException e) {
+                    // The candidate exists but cannot be resolved (a
+                    // permission problem on an ancestor, say): keep the
+                    // prefix + segment spelling.
+                    resolved = candidate;
+                }
+                continue;
             }
             pending.add(name);
         }
-        Path result = current;
+        Path result = resolved;
         for (String segment : pending) {
             result = result.resolve(segment);
         }
