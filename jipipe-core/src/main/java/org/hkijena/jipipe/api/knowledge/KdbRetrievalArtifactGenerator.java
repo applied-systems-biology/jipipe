@@ -27,7 +27,6 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
@@ -254,13 +253,17 @@ public final class KdbRetrievalArtifactGenerator {
                                     List<KdbEntry> entries,
                                     List<KdbCuratedQueries.KdbCuratedQuery> curatedQueries) {
         try {
-            Optional<KdbRetrievalArtifact.Artifact> loaded = KdbRetrievalArtifact.load(output);
-            if (loaded.isEmpty()) {
-                throw new IllegalStateException("the file " + output + " is missing or could not be loaded");
+            KdbRetrievalArtifact.LoadOutcome outcome = KdbRetrievalArtifact.load(output);
+            if (!(outcome instanceof KdbRetrievalArtifact.LoadOutcome.Loaded(
+                    KdbRetrievalArtifact.Artifact loaded))) {
+                String detail = outcome instanceof KdbRetrievalArtifact.LoadOutcome.Rejected rejected
+                        ? rejected.reason() + ": " + rejected.detail()
+                        : "the file is absent";
+                throw new IllegalStateException("the file " + output + " could not be loaded (" + detail + ")");
             }
             KdbRetrievalArtifact.Artifact expected = generate(entries, curatedQueries,
                     generatorHeaderString());
-            String mismatch = describeMismatch(expected, loaded.get());
+            String mismatch = describeMismatch(expected, loaded);
             if (mismatch != null) {
                 throw new IllegalStateException(mismatch);
             }

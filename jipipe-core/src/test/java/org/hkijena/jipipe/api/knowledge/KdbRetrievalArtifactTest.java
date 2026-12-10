@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -40,7 +41,7 @@ class KdbRetrievalArtifactTest {
         KdbRetrievalArtifact.Artifact artifact = fixtureArtifact();
         Path out = dir.resolve("kdb-index.json");
         KdbRetrievalArtifact.write(artifact, out);
-        KdbRetrievalArtifact.Artifact loaded = KdbRetrievalArtifact.load(out).orElseThrow();
+        KdbRetrievalArtifact.Artifact loaded = loadedArtifact(KdbRetrievalArtifact.load(out));
         assertEquals(artifact.header(), loaded.header());
         assertEquals(artifact.documentTokens(), loaded.documentTokens());
         assertEquals(artifact.edges(), loaded.edges());
@@ -53,11 +54,90 @@ class KdbRetrievalArtifactTest {
     void loadReturnsEmptyForUnknownFormatAndGarbage() throws Exception {
         Path bad = dir.resolve("bad.json");
         Files.writeString(bad, "{\"format\": \"jipipe-kdb-index-999\", \"corpusHash\": \"x\"}");
-        assertTrue(KdbRetrievalArtifact.load(bad).isEmpty());
+        KdbRetrievalArtifact.LoadOutcome outcome = KdbRetrievalArtifact.load(bad);
+        KdbRetrievalArtifact.LoadOutcome.Rejected rejected = assertInstanceOf(
+                KdbRetrievalArtifact.LoadOutcome.Rejected.class, outcome);
+        assertEquals(KdbRetrievalArtifact.RejectReason.UNSUPPORTED_FORMAT, rejected.reason());
+        assertTrue(rejected.detail().contains("jipipe-kdb-index-999"),
+                "the detail must name the wrong marker: " + rejected.detail());
         Path garbage = dir.resolve("garbage.json");
         Files.writeString(garbage, "{not json");
-        assertTrue(KdbRetrievalArtifact.load(garbage).isEmpty());
-        assertTrue(KdbRetrievalArtifact.load(dir.resolve("missing.json")).isEmpty());
+        assertEquals(KdbRetrievalArtifact.RejectReason.MALFORMED_JSON,
+                rejectedOutcome(KdbRetrievalArtifact.load(garbage)).reason());
+        // A missing file is the absent outcome: the silent case.
+        assertInstanceOf(KdbRetrievalArtifact.LoadOutcome.Absent.class,
+                KdbRetrievalArtifact.load(dir.resolve("missing.json")));
+    }
+
+    /**
+     * A path that exists but is not a regular file (a directory placed at
+     * the artifact name) is a rejected artifact, not an absent one: the
+     * bundle carries something unusable at the artifact name and the
+     * serving warning must say so.
+     */
+    @Test
+    void aNonRegularFileAtTheArtifactPathIsRejected() throws Exception {
+        Path directory = Files.createDirectories(dir.resolve("kdb-index.json"));
+        KdbRetrievalArtifact.LoadOutcome.Rejected rejected = rejectedOutcome(
+                KdbRetrievalArtifact.load(directory));
+        assertEquals(KdbRetrievalArtifact.RejectReason.STRUCTURAL, rejected.reason());
+        assertTrue(rejected.detail().contains("not a regular file"),
+                "the detail must name the cause: " + rejected.detail());
+    }
+
+    /**
+     * Duplicate document keys are their own rejection reason, with the
+     * duplicated key in the detail: a duplicate payload reads differently
+     * from a malformed or wrong-format file in the serving warning.
+     */
+    @Test
+    void duplicateDocumentKeysAreRejectedWithTheirOwnReason() throws Exception {
+        Path file = dir.resolve("duplicate.json");
+        Files.writeString(file, """
+                {
+                  "format" : "jipipe-kdb-index-1",
+                  "generator" : "test",
+                  "corpusHash" : "abc",
+                  "documents" : [ {
+                    "entryKey" : "test/a",
+                    "tokens" : [ "alpha" ]
+                  }, {
+                    "entryKey" : "test/a",
+                    "tokens" : [ "beta" ]
+                  } ],
+                  "edges" : [ ],
+                  "snapshot" : [ ]
+                }
+                """);
+        KdbRetrievalArtifact.LoadOutcome.Rejected rejected = rejectedOutcome(
+                KdbRetrievalArtifact.load(file));
+        assertEquals(KdbRetrievalArtifact.RejectReason.DUPLICATE_DOCUMENT_KEY, rejected.reason());
+        assertTrue(rejected.detail().contains("test/a"),
+                "the detail must name the duplicated key: " + rejected.detail());
+    }
+
+    /**
+     * A structurally broken body section is a rejection with a detail
+     * naming the section, not an empty result.
+     */
+    @Test
+    void aStructurallyBrokenBodyIsRejectedWithADetail() throws Exception {
+        Path file = dir.resolve("structural.json");
+        Files.writeString(file, """
+                {
+                  "format" : "jipipe-kdb-index-1",
+                  "generator" : "test",
+                  "corpusHash" : "abc",
+                  "documents" : "not an array",
+                  "edges" : [ ],
+                  "snapshot" : [ ]
+                }
+                """);
+        KdbRetrievalArtifact.LoadOutcome.Rejected rejected = rejectedOutcome(
+                KdbRetrievalArtifact.load(file));
+        assertEquals(KdbRetrievalArtifact.RejectReason.STRUCTURAL, rejected.reason());
+        assertTrue(rejected.detail().contains("documents"),
+                "the detail must name the broken section: " + rejected.detail());
     }
 
     @Test
@@ -131,5 +211,20 @@ class KdbRetrievalArtifactTest {
                 List.of(new KdbRetrievalArtifact.SnapshotRow("q", "alpha",
                         List.of(new KdbRetrievalArtifact.SnapshotEntry("test/a",
                                 List.of("lexical", "relation"), 0.03200204813108039)))));
+    }
+
+    /**
+     * Asserts the outcome is a loaded artifact and returns it.
+     */
+    private static KdbRetrievalArtifact.Artifact loadedArtifact(KdbRetrievalArtifact.LoadOutcome outcome) {
+        return assertInstanceOf(KdbRetrievalArtifact.LoadOutcome.Loaded.class, outcome).artifact();
+    }
+
+    /**
+     * Asserts the outcome is a rejection and returns it.
+     */
+    private static KdbRetrievalArtifact.LoadOutcome.Rejected rejectedOutcome(
+            KdbRetrievalArtifact.LoadOutcome outcome) {
+        return assertInstanceOf(KdbRetrievalArtifact.LoadOutcome.Rejected.class, outcome);
     }
 }

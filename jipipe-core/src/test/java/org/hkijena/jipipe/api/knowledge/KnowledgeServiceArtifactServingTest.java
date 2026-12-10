@@ -30,7 +30,9 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -56,7 +58,9 @@ class KnowledgeServiceArtifactServingTest {
         KdbRetrievalArtifact.Artifact generated = KdbRetrievalArtifactGenerator.generate(entries, curated, "test");
         Path file = tempDir.resolve("kdb-index.json");
         KdbRetrievalArtifact.write(generated, file);
-        KdbRetrievalArtifact.Artifact artifact = KdbRetrievalArtifact.load(file).orElseThrow();
+        KdbRetrievalArtifact.Artifact artifact =
+                assertInstanceOf(KdbRetrievalArtifact.LoadOutcome.Loaded.class,
+                        KdbRetrievalArtifact.load(file)).artifact();
 
         KnowledgeService liveBuilt = new KnowledgeService(entries);
         KnowledgeService served = new KnowledgeService(entries,
@@ -91,7 +95,9 @@ class KnowledgeServiceArtifactServingTest {
                 tampered, new KdbEntryGraph(entries).edges(), List.of());
         Path file = tempDir.resolve("kdb-index.json");
         KdbRetrievalArtifact.write(artifact, file);
-        KdbRetrievalArtifact.Artifact loaded = KdbRetrievalArtifact.load(file).orElseThrow();
+        KdbRetrievalArtifact.Artifact loaded =
+                assertInstanceOf(KdbRetrievalArtifact.LoadOutcome.Loaded.class,
+                        KdbRetrievalArtifact.load(file)).artifact();
 
         KnowledgeService liveBuilt = new KnowledgeService(entries);
         KnowledgeService served = new KnowledgeService(entries,
@@ -151,6 +157,10 @@ class KnowledgeServiceArtifactServingTest {
         assertEquals(ServingReason.DOCUMENT_KEY_MISMATCH, missingDecision.reason(),
                 "an artifact missing a corpus document must not be served");
         assertNull(missingDecision.documentTokens());
+        // The decision carries the mismatched keys as its cause detail: the
+        // warning must say what differs, not just that it does.
+        assertTrue(missingDecision.detail().contains("tables/decision-trees/a"),
+                "the detail must name the missing document: " + missingDecision.detail());
         // An extra document that names no corpus entry.
         Map<String, List<String>> extra = new LinkedHashMap<>(generated.documentTokens());
         extra.put("tables/decision-trees/ghost", List.of("alpha"));
@@ -175,8 +185,9 @@ class KnowledgeServiceArtifactServingTest {
     @Test
     void duplicateDocumentKeysFailTheLoad(@TempDir Path tempDir) throws IOException {
         // A duplicate document entry would silently overwrite its twin and
-        // break the document set the serving gate compares: the load refuses
-        // the whole artifact instead.
+        // break the document set the serving gate compares: the load
+        // rejects the artifact with its own reason (not the silent absent
+        // path), so the serving warning can name the duplicate payload.
         Path file = tempDir.resolve("duplicate.json");
         Files.writeString(file, """
                 {
@@ -194,8 +205,22 @@ class KnowledgeServiceArtifactServingTest {
                   "snapshot" : [ ]
                 }
                 """);
-        assertTrue(KdbRetrievalArtifact.load(file).isEmpty(),
-                "duplicate document keys are a load failure");
+        KdbRetrievalArtifact.LoadOutcome outcome = KdbRetrievalArtifact.load(file);
+        KdbRetrievalArtifact.LoadOutcome.Rejected rejected = assertInstanceOf(
+                KdbRetrievalArtifact.LoadOutcome.Rejected.class, outcome);
+        assertEquals(KdbRetrievalArtifact.RejectReason.DUPLICATE_DOCUMENT_KEY, rejected.reason());
+        assertTrue(rejected.detail().contains("test/a"));
+        // The decision the composition draws from this outcome names the
+        // same cause, and its warning differs from a malformed file's.
+        KnowledgeService.ServingDecision decision =
+                KnowledgeService.decideServing(List.of(), List.of(), file);
+        assertEquals(ServingReason.DUPLICATE_DOCUMENT_KEY, decision.reason());
+        assertEquals(rejected.detail(), decision.detail());
+        assertTrue(KnowledgeService.servingWarning(decision.reason(), decision.detail())
+                .contains("DUPLICATE_DOCUMENT_KEY"));
+        assertNotEquals(KnowledgeService.servingWarning(ServingReason.DUPLICATE_DOCUMENT_KEY, decision.detail()),
+                KnowledgeService.servingWarning(ServingReason.MALFORMED_JSON, decision.detail()),
+                "a duplicate payload and a malformed file must warn differently");
     }
 
     @Test
@@ -262,38 +287,81 @@ class KnowledgeServiceArtifactServingTest {
                 "a genuinely absent artifact is its own reason, distinct from a rejected one");
         assertNull(decision.documentTokens());
         // The absence stays silent: it is the normal development path.
-        assertNull(KnowledgeService.servingWarning(decision.reason()),
+        assertNull(KnowledgeService.servingWarning(decision.reason(), decision.detail()),
                 "a genuinely absent artifact must not warn");
     }
 
     /**
      * The reason set separates a found-but-rejected artifact from an absent
-     * one, and every rejected reason carries a warning naming why, while
-     * MATCH and ABSENT stay silent. The composition routes its load failure
-     * to UNREADABLE and every decision through this mapping, so asserting
-     * the mapping asserts the emission logic.
+     * one, and every rejected reason carries a warning naming why, including
+     * the specific cause detail, while MATCH and ABSENT stay silent. The
+     * composition routes every decision through this mapping, so asserting
+     * the mapping asserts the emission logic (SLF4J output capture is not
+     * available in this suite).
      */
     @Test
     void everyRejectedServingReasonWarnsAndTheSilentOnesDoNot() {
-        assertNotNull(KnowledgeService.servingWarning(ServingReason.UNREADABLE),
-                "a present artifact that does not load (malformed, unknown format, duplicate"
-                        + " payload) must warn");
-        assertTrue(KnowledgeService.servingWarning(ServingReason.UNREADABLE).contains("cannot be served"));
-        assertNotNull(KnowledgeService.servingWarning(ServingReason.HASH_MISMATCH),
-                "a hash-mismatching artifact must warn");
-        assertTrue(KnowledgeService.servingWarning(ServingReason.HASH_MISMATCH)
-                .contains("does not match the packaged corpus"));
-        assertNotNull(KnowledgeService.servingWarning(ServingReason.DOCUMENT_KEY_MISMATCH),
-                "a document-key mismatching artifact must warn");
-        assertTrue(KnowledgeService.servingWarning(ServingReason.DOCUMENT_KEY_MISMATCH)
-                .contains("does not match the packaged corpus"));
-        assertNotNull(KnowledgeService.servingWarning(ServingReason.EDGE_MISMATCH),
-                "an edge-mismatching artifact must warn");
-        assertTrue(KnowledgeService.servingWarning(ServingReason.EDGE_MISMATCH)
-                .contains("does not match the packaged corpus"));
-        assertNull(KnowledgeService.servingWarning(ServingReason.MATCH));
-        assertNull(KnowledgeService.servingWarning(ServingReason.ABSENT),
+        // The load-level causes (a present file that cannot be served) each
+        // warn with their detail, and different causes read differently.
+        for (ServingReason reason : List.of(ServingReason.UNSUPPORTED_FORMAT,
+                ServingReason.MALFORMED_JSON, ServingReason.IO_ERROR,
+                ServingReason.DUPLICATE_DOCUMENT_KEY, ServingReason.STRUCTURAL)) {
+            String warning = KnowledgeService.servingWarning(reason, "cause detail");
+            assertNotNull(warning, reason + " must warn");
+            assertTrue(warning.contains("cannot be served"),
+                    reason + " is a cannot-be-served warning: " + warning);
+            assertTrue(warning.contains("cause detail"),
+                    reason + " must include the cause detail: " + warning);
+        }
+        assertNotEquals(KnowledgeService.servingWarning(ServingReason.DUPLICATE_DOCUMENT_KEY, "d"),
+                KnowledgeService.servingWarning(ServingReason.MALFORMED_JSON, "d"),
+                "a duplicate payload and a malformed file must warn differently");
+        // The selection-level rejections.
+        for (ServingReason reason : List.of(ServingReason.HASH_MISMATCH,
+                ServingReason.DOCUMENT_KEY_MISMATCH, ServingReason.EDGE_MISMATCH)) {
+            String warning = KnowledgeService.servingWarning(reason, "cause detail");
+            assertNotNull(warning, reason + " must warn");
+            assertTrue(warning.contains("does not match the packaged corpus"),
+                    reason + " is a corpus-mismatch warning: " + warning);
+            assertTrue(warning.contains("cause detail"),
+                    reason + " must include the cause detail: " + warning);
+        }
+        assertNull(KnowledgeService.servingWarning(ServingReason.MATCH, null));
+        assertNull(KnowledgeService.servingWarning(ServingReason.ABSENT, null),
                 "only a genuinely absent artifact stays silent");
+    }
+
+    /**
+     * The composition-level mapping: a missing artifact file is ABSENT and
+     * silent, a present-but-rejected file carries its load-level reason and
+     * detail into the decision, and every rejected reason warns. This pins
+     * decideServing, the seam between the file system and the pure
+     * selection. A load that throws cannot be produced here (load never
+     * throws by contract); the defensive catch is stated in the code and
+     * in the report.
+     */
+    @Test
+    void decideServingClassifiesAbsentAndRejectedFiles(@TempDir Path tempDir) throws IOException {
+        // A missing file: ABSENT, silent.
+        KnowledgeService.ServingDecision absent = KnowledgeService.decideServing(
+                List.of(), List.of(), tempDir.resolve("missing.json"));
+        assertEquals(ServingReason.ABSENT, absent.reason());
+        assertNull(KnowledgeService.servingWarning(absent.reason(), absent.detail()));
+        // A directory at the artifact path: found but rejected.
+        Path directory = Files.createDirectories(tempDir.resolve("kdb-index.json"));
+        KnowledgeService.ServingDecision nonRegular = KnowledgeService.decideServing(
+                List.of(), List.of(), directory);
+        assertEquals(ServingReason.STRUCTURAL, nonRegular.reason());
+        assertTrue(nonRegular.detail().contains("not a regular file"));
+        assertNotNull(KnowledgeService.servingWarning(nonRegular.reason(), nonRegular.detail()));
+        // A wrong-format file: found but rejected with its own reason.
+        Path badFormat = tempDir.resolve("bad-format.json");
+        Files.writeString(badFormat, "{\"format\": \"jipipe-kdb-index-999\", \"corpusHash\": \"x\"}");
+        KnowledgeService.ServingDecision unsupported = KnowledgeService.decideServing(
+                List.of(), List.of(), badFormat);
+        assertEquals(ServingReason.UNSUPPORTED_FORMAT, unsupported.reason());
+        assertTrue(unsupported.detail().contains("jipipe-kdb-index-999"));
+        assertNotNull(KnowledgeService.servingWarning(unsupported.reason(), unsupported.detail()));
     }
 
     /**

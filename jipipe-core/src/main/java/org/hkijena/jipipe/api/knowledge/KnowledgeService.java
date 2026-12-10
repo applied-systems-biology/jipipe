@@ -287,18 +287,17 @@ public final class KnowledgeService {
             try {
                 List<KdbCuratedQueries.KdbCuratedQuery> curated =
                         KdbCuratedQueries.loadResource(CURATED_QUERIES_LOCATION);
-                // A present artifact that fails to load is a found-but-
+                // A present artifact that cannot be served is a found-but-
                 // rejected artifact (a broken package), not an absent one:
-                // it warns, while a genuinely absent artifact stays silent.
-                ServingDecision decision = KdbRetrievalArtifact.load(artifactPath.get())
-                        .map(artifact -> selectServing(entries, curated, artifact))
-                        .orElse(ServingDecision.liveBuild(ServingReason.UNREADABLE));
+                // it warns with its cause, while a genuinely absent artifact
+                // stays silent.
+                ServingDecision decision = decideServing(entries, curated, artifactPath.get());
                 if (decision.servesArtifact()) {
                     return new KnowledgeService(entries,
                             KdbLexicalIndex.fromTokenStreams(decision.documentTokens()),
                             new KdbEntryGraph(entries), vectorLane);
                 }
-                String warning = servingWarning(decision.reason());
+                String warning = servingWarning(decision.reason(), decision.detail());
                 if (warning != null) {
                     LOGGER.warn(warning);
                 }
@@ -312,20 +311,76 @@ public final class KnowledgeService {
     }
 
     /**
+     * The serving decision for one bundle artifact path: the load outcome
+     * (absent, loaded, or rejected with a cause) becomes the decision, and
+     * nothing is silently dropped: a load that throws is a rejection with
+     * the exception message in the detail (ruling of 2026-12-10, round 3).
+     * Package-private so the tests can pin the composition-level mapping.
+     *
+     * @param entries        the loaded corpus entries
+     * @param curated        the parsed curated queries the corpus hash covers
+     * @param artifactPath   the bundle artifact path (the file may be absent
+     *                       or unusable; the outcome classifies it)
+     * @return the serving decision
+     */
+    static ServingDecision decideServing(List<KdbEntry> entries,
+                                         List<KdbCuratedQueries.KdbCuratedQuery> curated,
+                                         Path artifactPath) {
+        KdbRetrievalArtifact.LoadOutcome outcome;
+        try {
+            outcome = KdbRetrievalArtifact.load(artifactPath);
+        } catch (Exception loadFailure) {
+            // Defense in depth: load never throws by contract, so a throw is
+            // an unexpected environment problem; it is a rejection with the
+            // message, never a silent degradation.
+            outcome = new KdbRetrievalArtifact.LoadOutcome.Rejected(
+                    KdbRetrievalArtifact.RejectReason.IO_ERROR,
+                    loadFailure.getMessage() != null ? loadFailure.getMessage() : loadFailure.toString());
+        }
+        return switch (outcome) {
+            case KdbRetrievalArtifact.LoadOutcome.Loaded(KdbRetrievalArtifact.Artifact artifact) ->
+                    selectServing(entries, curated, artifact);
+            case KdbRetrievalArtifact.LoadOutcome.Rejected(
+                    KdbRetrievalArtifact.RejectReason reason, String detail) ->
+                    ServingDecision.liveBuild(servingReasonOf(reason), detail);
+            case KdbRetrievalArtifact.LoadOutcome.Absent absent ->
+                    ServingDecision.liveBuild(ServingReason.ABSENT, null);
+        };
+    }
+
+    /**
+     * The serving reason of a load-level rejection reason: the constants
+     * are deliberately parallel so a broken package's cause survives into
+     * the decision and its warning.
+     */
+    private static ServingReason servingReasonOf(KdbRetrievalArtifact.RejectReason reason) {
+        return switch (reason) {
+            case UNSUPPORTED_FORMAT -> ServingReason.UNSUPPORTED_FORMAT;
+            case MALFORMED_JSON -> ServingReason.MALFORMED_JSON;
+            case IO_ERROR -> ServingReason.IO_ERROR;
+            case DUPLICATE_DOCUMENT_KEY -> ServingReason.DUPLICATE_DOCUMENT_KEY;
+            case STRUCTURAL -> ServingReason.STRUCTURAL;
+        };
+    }
+
+    /**
      * The retrieval artifact file of the embedding model bundle: the bundle
-     * directory's {@link #BUNDLE_ARTIFACT_NAME}, when a bundle is configured
-     * and carries the file. Empty when no bundle is configured, the file is
-     * absent, or the bundle resolution fails; it never throws. Mirrors the
-     * bundle resolution of {@link #packagedVectorLane(List)}.
+     * directory's {@link #BUNDLE_ARTIFACT_NAME}, when a bundle is
+     * configured. The optional carries the candidate path whenever a bundle
+     * directory is configured, whether or not the file exists or is usable:
+     * classifying the file state (absent, regular, present but not a
+     * regular file) is the load's and the decision's job, so a path that
+     * exists but is not a regular file is a found-but-rejected artifact
+     * instead of a silently absent one (ruling of 2026-12-10, round 3).
+     * Empty when no bundle is configured or the bundle resolution fails; it
+     * never throws. Mirrors the bundle resolution of {@link
+     * #packagedVectorLane(List)}.
      */
     static Optional<Path> bundleArtifactPath() {
         try {
             var bundleDir = org.hkijena.jipipe.api.ai.EmbeddingModelBundle.resolveBundleDir();
             if (bundleDir.isPresent()) {
-                Path candidate = bundleDir.get().resolve(BUNDLE_ARTIFACT_NAME);
-                if (Files.isRegularFile(candidate)) {
-                    return Optional.of(candidate);
-                }
+                return Optional.of(bundleDir.get().resolve(BUNDLE_ARTIFACT_NAME));
             }
         } catch (Throwable ignored) {
             // The bundle is optional: the service degrades to the live build.
@@ -337,7 +392,9 @@ public final class KnowledgeService {
      * The possible outcomes of the artifact serving gate. The set
      * distinguishes a genuinely absent artifact (the normal development
      * path, silent) from an artifact that was found but rejected (a broken
-     * package, one warning naming why).
+     * package, one warning naming why). The load-level rejection reasons
+     * mirror {@link KdbRetrievalArtifact.RejectReason} so a broken
+     * package's cause survives into the decision and its warning.
      */
     enum ServingReason {
         /**
@@ -350,11 +407,29 @@ public final class KnowledgeService {
          */
         ABSENT,
         /**
-         * The artifact file is present but cannot be served because it does
-         * not load: malformed JSON, an unknown format marker, or a
-         * duplicate document payload.
+         * The artifact file is present but its format marker differs from
+         * the expected one.
          */
-        UNREADABLE,
+        UNSUPPORTED_FORMAT,
+        /**
+         * The artifact file is present but does not parse as JSON.
+         */
+        MALFORMED_JSON,
+        /**
+         * The artifact file is present but could not be read.
+         */
+        IO_ERROR,
+        /**
+         * The artifact file is present but two document entries carry the
+         * same entry key.
+         */
+        DUPLICATE_DOCUMENT_KEY,
+        /**
+         * The artifact file is present but is structurally unusable (a
+         * missing or wrong-typed header field or body section, or a path
+         * that is not a regular file).
+         */
+        STRUCTURAL,
         /**
          * The artifact was found but its corpus hash differs from the
          * loaded corpus.
@@ -377,21 +452,24 @@ public final class KnowledgeService {
      * The warning text for a serving decision that rejects a found
      * artifact, or null when the outcome stays silent: a genuinely absent
      * artifact is the normal development path and a served artifact needs
-     * no warning. Every rejected artifact (unreadable payload, hash,
-     * document set, or edges) warns that the bundle does not match the
-     * packaged corpus and a live rebuild is served.
+     * no warning. Every rejected artifact warns what is wrong with it, and
+     * the message includes the specific cause detail, so a duplicate
+     * document payload reads differently from a malformed or
+     * wrong-format file.
      *
      * @param reason the serving decision's reason
+     * @param detail the cause detail (may be null)
      * @return the warning text, or null when the outcome is silent
      */
-    static String servingWarning(ServingReason reason) {
+    static String servingWarning(ServingReason reason, String detail) {
+        String cause = detail == null || detail.isEmpty() ? String.valueOf(reason)
+                : reason + ": " + detail;
         return switch (reason) {
             case HASH_MISMATCH, DOCUMENT_KEY_MISMATCH, EDGE_MISMATCH ->
-                    "KDB bundle artifact does not match the packaged corpus (" + reason
+                    "KDB bundle artifact does not match the packaged corpus (" + cause
                             + "); serving a live rebuild";
-            case UNREADABLE ->
-                    "KDB bundle artifact cannot be served (it does not load: malformed JSON, an unknown"
-                            + " format, or a duplicate document payload); serving a live rebuild";
+            case UNSUPPORTED_FORMAT, MALFORMED_JSON, IO_ERROR, DUPLICATE_DOCUMENT_KEY, STRUCTURAL ->
+                    "KDB bundle artifact cannot be served (" + cause + "); serving a live rebuild";
             default -> null;
         };
     }
@@ -400,20 +478,24 @@ public final class KnowledgeService {
      * The serving decision of the retrieval artifact gate: either the
      * artifact state is served (with the token streams the lexical index is
      * rebuilt from) or the service falls back to the live in-memory build.
-     * A live-build decision carries no token streams.
+     * A live-build decision carries no token streams; a rejected decision
+     * carries the human-readable cause detail that the warning includes.
      *
      * @param reason         why the artifact is served or rejected
+     * @param detail         the cause detail for a rejected decision, null
+     *                       otherwise
      * @param documentTokens the artifact's per-document token streams for a
      *                       {@link ServingReason#MATCH}, null otherwise
      */
-    record ServingDecision(ServingReason reason, Map<String, List<String>> documentTokens) {
+    record ServingDecision(ServingReason reason, String detail,
+                           Map<String, List<String>> documentTokens) {
 
         static ServingDecision artifactServed(Map<String, List<String>> documentTokens) {
-            return new ServingDecision(ServingReason.MATCH, documentTokens);
+            return new ServingDecision(ServingReason.MATCH, null, documentTokens);
         }
 
-        static ServingDecision liveBuild(ServingReason reason) {
-            return new ServingDecision(reason, null);
+        static ServingDecision liveBuild(ServingReason reason, String detail) {
+            return new ServingDecision(reason, detail, null);
         }
 
         boolean servesArtifact() {
@@ -430,8 +512,8 @@ public final class KnowledgeService {
      * classpath or the file system.
      * <p>
      * A null artifact (an absent artifact; a load failure is decided at the
-     * composition level, which routes it to {@link
-     * ServingReason#UNREADABLE} with a warning) selects the live build with
+     * composition level, which routes it to a rejected outcome with a
+     * warning) selects the live build with
      * {@link ServingReason#ABSENT}, silently. The corpus hash is checked
      * first, then the document key set: the hash
      * covers the corpus state, never the stored payload, so an artifact
@@ -450,11 +532,13 @@ public final class KnowledgeService {
                                          List<KdbCuratedQueries.KdbCuratedQuery> curatedQueries,
                                          KdbRetrievalArtifact.Artifact artifact) {
         if (artifact == null) {
-            return ServingDecision.liveBuild(ServingReason.ABSENT);
+            return ServingDecision.liveBuild(ServingReason.ABSENT, null);
         }
-        if (!artifact.header().corpusHash()
-                .equals(KdbRetrievalArtifactGenerator.corpusContentHash(entries, curatedQueries))) {
-            return ServingDecision.liveBuild(ServingReason.HASH_MISMATCH);
+        String expectedHash = KdbRetrievalArtifactGenerator.corpusContentHash(entries, curatedQueries);
+        if (!artifact.header().corpusHash().equals(expectedHash)) {
+            return ServingDecision.liveBuild(ServingReason.HASH_MISMATCH,
+                    "the artifact hash " + artifact.header().corpusHash()
+                            + " does not match the corpus hash " + expectedHash);
         }
         // The header hash cannot vouch for the payload's completeness: the
         // hash covers the corpus, never the stored document key set. An
@@ -462,11 +546,21 @@ public final class KnowledgeService {
         // an index with a silently absent entry. The key set must equal the
         // loaded corpus's key set exactly; a difference is a corpus-state
         // mismatch of its own kind and rebuilds live with a warning.
-        if (!artifact.documentTokens().keySet().equals(entryKeySet(entries))) {
-            return ServingDecision.liveBuild(ServingReason.DOCUMENT_KEY_MISMATCH);
+        Set<String> corpusKeys = entryKeySet(entries);
+        Set<String> artifactKeys = artifact.documentTokens().keySet();
+        if (!artifactKeys.equals(corpusKeys)) {
+            Set<String> missing = new LinkedHashSet<>(corpusKeys);
+            missing.removeAll(artifactKeys);
+            Set<String> extra = new LinkedHashSet<>(artifactKeys);
+            extra.removeAll(corpusKeys);
+            return ServingDecision.liveBuild(ServingReason.DOCUMENT_KEY_MISMATCH,
+                    (missing.isEmpty() ? "" : "missing documents " + missing)
+                            + (missing.isEmpty() || extra.isEmpty() ? "" : ", ")
+                            + (extra.isEmpty() ? "" : "unexpected documents " + extra));
         }
         if (!artifact.edges().equals(new KdbEntryGraph(entries).edges())) {
-            return ServingDecision.liveBuild(ServingReason.EDGE_MISMATCH);
+            return ServingDecision.liveBuild(ServingReason.EDGE_MISMATCH,
+                    "the declared edge list differs from the graph rebuilt over the entries");
         }
         return ServingDecision.artifactServed(artifact.documentTokens());
     }

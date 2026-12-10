@@ -37,6 +37,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -579,7 +580,9 @@ class KdbRetrievalArtifactGeneratorTest {
         assertEquals(output.toAbsolutePath().getParent(), observedStaging.get(0).getParent(),
                 "the staging file must be created in the destination's directory");
         assertTrue(Files.exists(output));
-        KdbRetrievalArtifact.Artifact loaded = KdbRetrievalArtifact.load(output).orElseThrow();
+        KdbRetrievalArtifact.Artifact loaded =
+                assertInstanceOf(KdbRetrievalArtifact.LoadOutcome.Loaded.class,
+                        KdbRetrievalArtifact.load(output)).artifact();
         assertEquals(good, loaded, "the destination must now hold the verified artifact");
         assertFalse(Files.readString(output).equals("stale content from an earlier run"));
         assertNoStagingResidue(tempDir);
