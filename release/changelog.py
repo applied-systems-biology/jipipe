@@ -328,6 +328,14 @@ def _upsert(cms, data, *, alias_prefix=None, sha_index=None):
               "the workflow refuses updates - leaving it alone",
               file=sys.stderr)
         return existing, "skipped-archived"
+    if "version" not in data and (existing.get("data") or {}).get("version"):
+        # a pending re-draft may not touch an item already stamped for a
+        # release: the wholesale update would strip its version (live
+        # corruption 2026-12-10, review of the first rollout run)
+        print(f"[skip] {existing.get('slug')!r} is already stamped for "
+              f"{(existing.get('data') or {}).get('version')!r}; a pending "
+              "re-draft must not touch released items", file=sys.stderr)
+        return existing, "skipped-released"
     # covers are tool-attached state (attach-covers or the curated
     # screenshot cover): a re-import payload does not carry one, and the
     # wholesale data update would wipe it (curated-sweep regression).
@@ -389,6 +397,23 @@ def import_range(repo, cms, llm, *, version, baseline, head,
         )
     resolver = AttributionResolver(repo, mr_provider=mr_provider)
     units = resolver.enumerator.enumerate(baseline, head)
+    if version is None:
+        # units already reported by a stamped changelog item never
+        # re-draft: the wholesale pending update would strip the stamped
+        # item's version (live corruption 2026-12-10, items pending-1443
+        # and pending-1372). The CMS is the authority on what is
+        # reported - the promotion ledger does not cover hand-stamped
+        # transitions like the 6.0.0 bootstrap.
+        reported = set()
+        for item in cms.list_by_slug_prefix("changelog-item", "pending-"):
+            data = item.get("data") or {}
+            if data.get("version"):
+                reported.update((data.get("source-shas") or "").split())
+        if reported:
+            units = [unit for unit in units if unit.sha not in reported]
+        if not units:
+            return {"version": None, "groups": 0, "created": 0,
+                    "updated": 0, "skipped": [], "skipped_items": 0}
     attributions = {unit.sha: resolver.resolve_unit(unit) for unit in units}
     groups = group_units(units, attributions)
     for group in groups:

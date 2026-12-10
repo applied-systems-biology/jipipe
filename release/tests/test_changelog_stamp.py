@@ -375,3 +375,57 @@ def test_mr_provider_fails_closed_without_any_token(monkeypatch):
     monkeypatch.delenv("GITLAB_API_TOKEN", raising=False)
     with pytest.raises(ReleaseError):
         _mr_provider()
+
+
+def test_import_range_pending_skips_released_units(repo_factory):
+    # units already reported by a stamped changelog item never re-draft:
+    # a re-draft's wholesale update stripped the stamped version on the
+    # live CMS (2026-12-10, items pending-1443/pending-1372)
+    from release.tests.test_changelog_housekeeping import (
+        FakeLlm, VALID_DRAFT, build_issue_history, make_attributed_engine,
+    )
+    from release.changelog import import_range
+    repo = repo_factory()
+    baseline, shas = build_issue_history(repo)
+    cms = FakeCms(items={
+        "pending-101-existing": {"id": "i1", "status": "Published", "data": {
+            "title": "Existing", "slug": "pending-101-existing",
+            "class": "features", "version": "6.0.0",
+            "source-shas": f"{shas[0]} {shas[1]}"}},
+    })
+    llm = FakeLlm(items=[VALID_DRAFT])
+    result = import_range(
+        repo, cms, llm, version=None, baseline=baseline,
+        head=shas[-1], mr_provider=make_attributed_engine(repo, shas),
+        apply=True,
+    )
+    assert llm.group_calls == ["pending-mr55"]  # only unreported units draft
+    assert result["groups"] == 1 and result["created"] == 1
+    assert cms.items["pending-101-existing"]["data"]["version"] == "6.0.0"
+
+
+def test_upsert_pending_never_touches_released_items():
+    # defense in depth: a version-less (pending) payload must not update
+    # an item that already carries a release stamp
+    from release.changelog import _upsert
+    cms = FakeCms(items={
+        "pending-101-existing": {"id": "i1", "status": "Published", "data": {
+            "title": "Existing", "slug": "pending-101-existing",
+            "class": "features", "version": "6.0.0"}},
+    })
+    item, action = _upsert(cms, {
+        "title": "Existing", "slug": "pending-101-existing",
+        "class": "features", "content": {"type": "doc", "content": []},
+    })
+    assert action == "skipped-released"
+    assert cms.items["pending-101-existing"]["data"]["version"] == "6.0.0"
+    assert cms.updated == []
+
+    # versioned payloads keep the normal update path
+    item, action = _upsert(cms, {
+        "title": "Existing", "slug": "pending-101-existing",
+        "class": "features", "version": "6.1.0",
+        "content": {"type": "doc", "content": []},
+    })
+    assert action == "updated"
+    assert cms.items["pending-101-existing"]["data"]["version"] == "6.1.0"
