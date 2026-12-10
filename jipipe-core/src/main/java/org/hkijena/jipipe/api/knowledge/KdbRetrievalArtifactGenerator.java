@@ -50,8 +50,8 @@ import java.util.stream.Collectors;
  * disk. A write-then-verify-against-self pattern could never fail, so the
  * comparison runs against the regenerated state, never against the artifact
  * that was just handed over. On any mismatch, or a missing or unloadable
- * file, the output is deleted and the failure is thrown: nothing partial
- * survives.
+ * file, or any unexpected failure of the comparison phase itself, the output
+ * is deleted and the failure is thrown: nothing partial survives.
  * <p>
  * Corpus hash (ruling 3, 2026-12-10): the artifact's {@code corpusHash} is
  * the in-memory content hash of the parsed corpus, not a hash of the raw
@@ -204,22 +204,47 @@ public final class KdbRetrievalArtifactGenerator {
      *                       generated from
      * @param curatedQueries the curated queries the snapshot was generated
      *                       from
-     * @throws IllegalStateException if the file cannot be loaded or any part
+     * @throws IllegalStateException if the file cannot be loaded, any part
      *                               of it disagrees with the regenerated
-     *                               state
+     *                               state, or the comparison phase fails
+     *                               unexpectedly
      */
     public static void verifyOnDisk(Path output,
                                     List<KdbEntry> entries,
                                     List<KdbCuratedQueries.KdbCuratedQuery> curatedQueries) {
-        KdbRetrievalArtifact.Artifact expected = generate(entries, curatedQueries,
-                generatorHeaderString());
         Optional<KdbRetrievalArtifact.Artifact> loaded = KdbRetrievalArtifact.load(output);
         if (loaded.isEmpty()) {
             removeOutput(output);
             throw new IllegalStateException("KDB retrieval artifact verification failed: the file "
                     + output + " is missing or could not be loaded");
         }
-        String mismatch = describeMismatch(expected, loaded.get());
+        String mismatch;
+        try {
+            KdbRetrievalArtifact.Artifact expected = generate(entries, curatedQueries,
+                    generatorHeaderString());
+            mismatch = describeMismatch(expected, loaded.get());
+        } catch (Exception e) {
+            // Defense in depth: an unexpected failure of the post-load
+            // comparison phase (for example while regenerating the expected
+            // state) must also remove the written artifact, so no unverified
+            // file survives. The phase never runs when the output did not
+            // exist, so the removal only ever deletes this verification's own
+            // subject (the pre-existing-file rule). The explicit mismatch
+            // deletion below stays the primary path; if the removal itself
+            // fails, the removal failure is thrown with the original failure
+            // attached as suppressed.
+            try {
+                removeOutput(output);
+            } catch (RuntimeException removalFailure) {
+                removalFailure.addSuppressed(e);
+                throw removalFailure;
+            }
+            if (e instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            throw new IllegalStateException("KDB retrieval artifact verification failed for "
+                    + output, e);
+        }
         if (mismatch != null) {
             removeOutput(output);
             throw new IllegalStateException("KDB retrieval artifact verification failed for "
@@ -237,8 +262,10 @@ public final class KdbRetrievalArtifactGenerator {
      *                       generated from
      * @param curatedQueries the curated queries the snapshot was generated
      *                       from
-     * @throws IllegalStateException if the read-back verification fails (the
-     *                               output is deleted in that case)
+     * @throws IllegalStateException if the read-back verification fails for
+     *                               any reason (mismatch, unloadable file,
+     *                               or an unexpected comparison failure; the
+     *                               output is deleted in every case)
      * @throws IOException           if writing fails
      */
     public static void writeAndVerify(KdbRetrievalArtifact.Artifact artifact,

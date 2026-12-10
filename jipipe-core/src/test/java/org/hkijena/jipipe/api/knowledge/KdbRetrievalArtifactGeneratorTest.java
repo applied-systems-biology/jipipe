@@ -365,6 +365,28 @@ class KdbRetrievalArtifactGeneratorTest {
     }
 
     @Test
+    void writeAndVerifyRemovesTheOutputWhenTheComparisonPhaseFails(
+            @TempDir Path tempDir) throws Exception {
+        // The verification-side regeneration is a failure seam that needs no
+        // subclass: handing the verification an empty entry list makes the
+        // regeneration throw (the corpus hash refuses an empty corpus) after
+        // the artifact was written. Such an unexpected comparison-phase
+        // failure must also remove the written file: no unverified artifact
+        // survives any failure path.
+        List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
+        List<KdbCuratedQueries.KdbCuratedQuery> curated = List.of(
+                new KdbCuratedQueries.KdbCuratedQuery("q1", "alpha", "r",
+                        "tables/decision-trees/a", List.of(), List.of(), false));
+        KdbRetrievalArtifact.Artifact good = KdbRetrievalArtifactGenerator.generate(
+                entries, curated, KdbRetrievalArtifactGenerator.generatorHeaderString());
+        Path output = tempDir.resolve("kdb-index.json");
+        assertThrows(IllegalStateException.class,
+                () -> KdbRetrievalArtifactGenerator.writeAndVerify(good, output, List.of(), curated));
+        assertTrue(Files.notExists(output),
+                "an unexpected comparison-phase failure after the write must remove the output");
+    }
+
+    @Test
     void writeAndVerifyDeletesOutputWhenTheArtifactIsWrong(@TempDir Path tempDir) throws Exception {
         List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
         List<KdbCuratedQueries.KdbCuratedQuery> curated = List.of(

@@ -104,7 +104,11 @@ import java.util.stream.Stream;
  * by regenerating the expected artifact from the same inputs and comparing
  * it against the file on disk; a mismatch removes the file. Both failure
  * kinds exit with status 1 (the JEMB written earlier in the run is left as
- * is: it verified on its own). Without the flag, the command is unchanged.</p>
+ * is: it verified on its own). The KDB destination must differ from the JEMB
+ * output: a run whose {@code --output} and {@code --kdb-index-output}
+ * resolve to the same file is rejected before any work (the KDB write would
+ * replace the verified database while the report claims both were built).
+ * Without the flag, the command is unchanged.</p>
  *
  * <p>Failure handling is fail-closed: any entry whose embedding throws or is
  * empty aborts the run with exit code 1 and the database is NOT written (no
@@ -233,6 +237,14 @@ public class BuildEmbeddingDbCommand {
             HelpCommand.showHelp();
             System.exit(1);
         }
+        // The KDB index destination must differ from the JEMB output: the KDB
+        // write would replace the verified database while the success report
+        // claims both artifacts were built. Rejected before any work runs.
+        if (sameDestinationFile(outputPath, kdbIndexPath)) {
+            System.err.println("The --output and --kdb-index-output destinations must not be the same file: " + outputPath);
+            System.err.println("The KDB index write would replace the verified embedding database.");
+            System.exit(1);
+        }
         if (numThreads < 1) {
             System.err.println("Invalid number of threads: " + numThreads);
             System.exit(1);
@@ -262,9 +274,14 @@ public class BuildEmbeddingDbCommand {
             if (outputParent != null && !Files.exists(outputParent)) {
                 Files.createDirectories(outputParent);
             }
-            Path probePath = outputPath.resolveSibling(outputPath.getFileName().toString() + ".write-probe");
-            Files.write(probePath, new byte[0]);
-            Files.deleteIfExists(probePath);
+            // Unique probe file: creating and removing a uniquely named
+            // temporary file proves that the directory is writable without
+            // touching any file at a predictable probe path (an unrelated
+            // file at the old fixed probe path would have been truncated and
+            // removed).
+            if (outputParent != null) {
+                Files.deleteIfExists(Files.createTempFile(outputParent, "jipipe-write-probe-", ".tmp"));
+            }
         } catch (IOException e) {
             System.err.println("Cannot write the output file '" + outputPath + "': " + e);
             System.err.println("Check that the output directory exists and is writable.");
@@ -272,16 +289,17 @@ public class BuildEmbeddingDbCommand {
         }
 
         // Same probe for the KDB retrieval artifact destination, when given:
-        // fail fast before booting for an unwritable destination.
+        // fail fast before booting for an unwritable destination (unique
+        // probe file, same rationale as the JEMB probe above).
         if (kdbIndexPath != null) {
             try {
                 Path kdbIndexParent = kdbIndexPath.toAbsolutePath().getParent();
                 if (kdbIndexParent != null && !Files.exists(kdbIndexParent)) {
                     Files.createDirectories(kdbIndexParent);
                 }
-                Path kdbIndexProbePath = kdbIndexPath.resolveSibling(kdbIndexPath.getFileName().toString() + ".write-probe");
-                Files.write(kdbIndexProbePath, new byte[0]);
-                Files.deleteIfExists(kdbIndexProbePath);
+                if (kdbIndexParent != null) {
+                    Files.deleteIfExists(Files.createTempFile(kdbIndexParent, "jipipe-write-probe-", ".tmp"));
+                }
             } catch (IOException e) {
                 System.err.println("Cannot write the KDB index output file '" + kdbIndexPath + "': " + e);
                 System.err.println("Check that the output directory exists and is writable.");
@@ -539,7 +557,25 @@ public class BuildEmbeddingDbCommand {
         // (the packaging step fails), but the verified JEMB is left as written
         // (the partial-progress behavior of this command).
         if (kdbIndexPath != null) {
-            generateKdbIndex(kdbIndexPath);
+            try {
+                generateKdbIndex(kdbIndexPath);
+            } catch (Exception e) {
+                // Last-resort fail-closed guard: any exception escaping the
+                // KDB branch (not only the handled verification and IO
+                // failures inside generateKdbIndex) must leave no artifact
+                // file behind. The verified JEMB stays as written; the run
+                // still exits 1 so the packaging step fails.
+                try {
+                    if (Files.deleteIfExists(kdbIndexPath)) {
+                        System.err.println("Removed the unverified KDB index file '" + kdbIndexPath + "' (fail-closed).");
+                    }
+                } catch (IOException deleteError) {
+                    System.err.println("Warning: could not remove the unverified KDB index file '" + kdbIndexPath + "': " + deleteError);
+                }
+                System.err.println("KDB index generation failed: " + e);
+                System.err.println(ExceptionUtils.getStackTrace(e));
+                System.exit(1);
+            }
         }
 
         long elapsed = System.currentTimeMillis() - startTime;
@@ -707,6 +743,26 @@ public class BuildEmbeddingDbCommand {
                 + artifact.documentTokens().size() + " documents, "
                 + artifact.edges().size() + " edges, "
                 + artifact.snapshot().size() + " snapshot rows)");
+    }
+
+    /**
+     * True when the JEMB output and the KDB index output resolve to the same
+     * file: writing the KDB index there would replace the verified embedding
+     * database while the success report claims both artifacts were built.
+     * Comparison uses normalized absolute paths ({@link Path#toAbsolutePath()}
+     * plus {@link Path#normalize()}): relative and absolute spellings of the
+     * same file are caught, while symbolic aliasing (links) is not resolved.
+     *
+     * @param outputPath   the JEMB output path (null when the flag is absent)
+     * @param kdbIndexPath the KDB index output path (null when the flag is absent)
+     * @return true if both paths are non-null and normalize to the same absolute path
+     */
+    static boolean sameDestinationFile(Path outputPath, Path kdbIndexPath) {
+        if (outputPath == null || kdbIndexPath == null) {
+            return false;
+        }
+        return outputPath.toAbsolutePath().normalize()
+                .equals(kdbIndexPath.toAbsolutePath().normalize());
     }
 
     /**
