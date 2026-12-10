@@ -70,6 +70,8 @@ import org.hkijena.jipipe.plugins.imagejalgorithms.nodes.labels.*;
 import org.hkijena.jipipe.plugins.imagejalgorithms.nodes.labels.filter.*;
 import org.hkijena.jipipe.plugins.imagejalgorithms.nodes.labkit.LabkitInferenceAlgorithm;
 import org.hkijena.jipipe.plugins.imagejalgorithms.nodes.lut.*;
+import org.hkijena.jipipe.plugins.imagejalgorithms.nodes.inpaint.InpaintNavierStokes2DAlgorithm;
+import org.hkijena.jipipe.plugins.imagejalgorithms.nodes.inpaint.InpaintTelea2DAlgorithm;
 import org.hkijena.jipipe.plugins.imagejalgorithms.nodes.macro.RunImageJMacroAlgorithm;
 import org.hkijena.jipipe.plugins.imagejalgorithms.nodes.masking.SetToColorAlgorithm;
 import org.hkijena.jipipe.plugins.imagejalgorithms.nodes.masking.SetToContentAwareAlgorithm;
@@ -526,6 +528,8 @@ public class ImageJAlgorithmsPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerNodeType("ij1-color-set-to-grayscale-value", SetToValueAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/color-fill.png"));
         registerNodeType("ij1-color-set-to-content-aware-2d", SetToContentAwareAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/color-fill.png"));
         registerEnumParameterType("ij1-color-set-to-content-aware-2d:method", SetToContentAwareAlgorithm.Method.class, "Method", "Content-aware fill method");
+        registerNodeType("ij1-inpaint-telea2d", InpaintTelea2DAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/bandage.png"));
+        registerNodeType("ij1-inpaint-ns2d", InpaintNavierStokes2DAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/bandage.png"));
     }
 
     private void registerRegistrationAlgorithms() {
