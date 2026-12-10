@@ -1384,8 +1384,10 @@ public class ImageJAlgorithmsPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerNodeType("ij1-blur-median2d", MedianFilter2DAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/insert-math-expression.png"));
         registerNodeType("ij1-blur-median3d", MedianFilter3DAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/insert-math-expression.png"));
         registerNodeType("ij1-filter-kuwahara2d", KuwaharaFilter2DAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/insert-math-expression.png"));
+        registerNodeType("ij1-filter-bilateral2d", BilateralFilter2DAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/insert-math-expression.png"));
 
         registerEnumParameterType("ij1-filter-kuwahara2d:criterion", KuwaharaFilter2DAlgorithm.Criterion.class, "Kuwahara criterion", "Available criteria");
+        registerEnumParameterType("ij1-filter-bilateral2d:border-type", BilateralBorderType.class, "Bilateral filter border type", "Border mode used to extrapolate pixels outside of the image");
     }
 
     @Override
