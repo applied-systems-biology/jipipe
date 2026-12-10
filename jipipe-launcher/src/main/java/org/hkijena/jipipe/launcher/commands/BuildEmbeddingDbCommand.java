@@ -5,9 +5,12 @@ import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.ai.JIPipeOnnxEmbeddingAIModelRunner;
+import org.hkijena.jipipe.api.knowledge.KdbCuratedQueries;
 import org.hkijena.jipipe.api.knowledge.KdbEntryLoader;
 import org.hkijena.jipipe.api.knowledge.KdbEntry;
 import org.hkijena.jipipe.api.knowledge.KdbLoadResult;
+import org.hkijena.jipipe.api.knowledge.KdbRetrievalArtifact;
+import org.hkijena.jipipe.api.knowledge.KdbRetrievalArtifactGenerator;
 import org.hkijena.jipipe.api.knowledge.KdbVectorLane;
 import org.hkijena.jipipe.api.knowledge.KnowledgeService;
 import org.hkijena.jipipe.api.microservice.MicroserviceState;
@@ -90,6 +93,19 @@ import java.util.stream.Stream;
  * changed entries (the cache key is the content hash of the rendered entry
  * text).</p>
  *
+ * <p>The {@code --kdb-index-output} flag additionally generates the KDB
+ * retrieval artifact (format {@code jipipe-kdb-index-1}): the packaged
+ * corpus and the curated queries are loaded from the classpath, the two-lane
+ * retrieval service is built over them, and the artifact's header, token
+ * streams, relation edges, and per-query behavior snapshot are written to
+ * the given file. The binary findability check (every curated query with a
+ * {@code find} key must resolve within the top results) is a hard gate: any
+ * violation aborts the run before the file is written. The write is verified
+ * by regenerating the expected artifact from the same inputs and comparing
+ * it against the file on disk; a mismatch removes the file. Both failure
+ * kinds exit with status 1 (the JEMB written earlier in the run is left as
+ * is: it verified on its own). Without the flag, the command is unchanged.</p>
+ *
  * <p>Failure handling is fail-closed: any entry whose embedding throws or is
  * empty aborts the run with exit code 1 and the database is NOT written (no
  * partial file is ever shipped). Before reporting success, the written file
@@ -155,6 +171,7 @@ public class BuildEmbeddingDbCommand {
         Path tokenizerPath = null;
         Path outputPath = null;
         Path kdbOutputDir = null;
+        Path kdbIndexPath = null;
         String modelId = null;
         int numThreads = 1;
         boolean verbose = false;
@@ -192,6 +209,8 @@ public class BuildEmbeddingDbCommand {
                 outputPath = Paths.get(value);
             } else if (arg.equals("--kdb-output")) {
                 kdbOutputDir = Paths.get(value);
+            } else if (arg.equals("--kdb-index-output")) {
+                kdbIndexPath = Paths.get(value);
             } else if (arg.equals("--model-id")) {
                 modelId = value;
             } else if (arg.equals("--threads")) {
@@ -213,7 +232,8 @@ public class BuildEmbeddingDbCommand {
             System.err.println("Missing required arguments: --model, --tokenizer, and --output are required");
             HelpCommand.showHelp();
             System.exit(1);
-        }        if (numThreads < 1) {
+        }
+        if (numThreads < 1) {
             System.err.println("Invalid number of threads: " + numThreads);
             System.exit(1);
         }
@@ -249,6 +269,24 @@ public class BuildEmbeddingDbCommand {
             System.err.println("Cannot write the output file '" + outputPath + "': " + e);
             System.err.println("Check that the output directory exists and is writable.");
             System.exit(1);
+        }
+
+        // Same probe for the KDB retrieval artifact destination, when given:
+        // fail fast before booting for an unwritable destination.
+        if (kdbIndexPath != null) {
+            try {
+                Path kdbIndexParent = kdbIndexPath.toAbsolutePath().getParent();
+                if (kdbIndexParent != null && !Files.exists(kdbIndexParent)) {
+                    Files.createDirectories(kdbIndexParent);
+                }
+                Path kdbIndexProbePath = kdbIndexPath.resolveSibling(kdbIndexPath.getFileName().toString() + ".write-probe");
+                Files.write(kdbIndexProbePath, new byte[0]);
+                Files.deleteIfExists(kdbIndexProbePath);
+            } catch (IOException e) {
+                System.err.println("Cannot write the KDB index output file '" + kdbIndexPath + "': " + e);
+                System.err.println("Check that the output directory exists and is writable.");
+                System.exit(1);
+            }
         }
 
         // Boot JIPipe headless with the full registry init (never fast-init:
@@ -496,6 +534,14 @@ public class BuildEmbeddingDbCommand {
             throw e;
         }
 
+        // The KDB retrieval artifact, when requested: it runs after the JEMB
+        // verified, before the success report. A KDB failure still exits 1
+        // (the packaging step fails), but the verified JEMB is left as written
+        // (the partial-progress behavior of this command).
+        if (kdbIndexPath != null) {
+            generateKdbIndex(kdbIndexPath);
+        }
+
         long elapsed = System.currentTimeMillis() - startTime;
         System.out.println("Embedding database built: entries=" + storedCount
                 + ", model id=" + modelId
@@ -503,19 +549,10 @@ public class BuildEmbeddingDbCommand {
                 + ", output=" + outputPath
                 + ", read-back sample=" + sampleIds.size() + " entries verified"
                 + (duplicateIds > 0 ? ", duplicate entry ids merged=" + duplicateIds : "")
+                + (kdbIndexPath != null ? ", kdb index=" + kdbIndexPath : "")
                 + ", elapsed=" + (elapsed / 1000) + " s");
     }
 
-    /**
-     * Best-effort removal of the written output file and any {@code .tmp}
-     * residue after a failed read-back verification: the fail-closed contract
-     * is that a failed run ships nothing. Only called after the file was moved
-     * into place, so the file at the output path is this run's product; an
-     * output file that existed before the run (and every pre-move failure
-     * path) is never touched by this.
-     *
-     * @param outputPath the output file path
-     */
     /**
      * Pre-calculates the packaged KDB corpus vectors into {@code outputDir}:
      * renders and hashes every corpus entry exactly like the runtime's
@@ -590,7 +627,100 @@ public class BuildEmbeddingDbCommand {
                 + vectors.values().iterator().next().length + ") into " + outputDir);
     }
 
-    private static void deleteWrittenOutput(Path outputPath) {        try {
+    /**
+     * Generates the KDB retrieval artifact into {@code output}: the packaged
+     * corpus and the curated queries are loaded from the classpath, the
+     * two-lane retrieval service is built over them, the binary findability
+     * check gates the write (any violation: printed, nothing written, exit
+     * 1), the observations are printed (the packaging-log review surface),
+     * and the artifact is written and verified against disk
+     * ({@link KdbRetrievalArtifactGenerator#writeAndVerify}, which deletes
+     * the output on a verification mismatch). No embedding model is
+     * involved: the artifact covers the lexical and relation lanes only.
+     * Fail-closed: every failure path (a missing or empty corpus or curated
+     * queries, a binary findability violation, an artifact build failure, a
+     * write failure, or a disk verification mismatch) exits with status 1
+     * and leaves no partial artifact file behind: a write failure removes
+     * its own temp file, and a verification mismatch removes the written
+     * output.
+     *
+     * @param output the artifact file to write
+     */
+    private static void generateKdbIndex(Path output) {
+        System.out.println("Generating the KDB retrieval artifact ...");
+        List<KdbEntry> entries;
+        List<KdbCuratedQueries.KdbCuratedQuery> curated;
+        try {
+            Path corpusRoot = KnowledgeService.packagedCorpusRoot();
+            entries = new KdbEntryLoader().loadAll(corpusRoot).getEntries();
+            curated = KdbCuratedQueries.loadResource("/org/hkijena/jipipe/ai/kdb/curated-queries.json");
+        } catch (Exception e) {
+            System.err.println("KDB index generation failed while loading the packaged corpus or the curated queries: " + e);
+            System.exit(1);
+            return;
+        }
+        if (entries.isEmpty()) {
+            System.err.println("The packaged KDB corpus is empty. No KDB index was written.");
+            System.exit(1);
+            return;
+        }
+        KdbRetrievalArtifact.Artifact artifact;
+        KnowledgeService service;
+        try {
+            artifact = KdbRetrievalArtifactGenerator.generate(entries, curated,
+                    KdbRetrievalArtifactGenerator.generatorHeaderString());
+            service = KdbRetrievalArtifactGenerator.buildTwoLaneService(entries);
+        } catch (Exception e) {
+            System.err.println("KDB index generation failed while building the retrieval artifact: " + e);
+            System.exit(1);
+            return;
+        }
+        List<String> violations = KdbRetrievalArtifactGenerator.binaryViolations(curated, service);
+        if (!violations.isEmpty()) {
+            System.err.println("KDB index generation failed: " + violations.size()
+                    + " curated quer" + (violations.size() == 1 ? "y" : "ies")
+                    + " violate the binary findability contract. No KDB index was written.");
+            for (String violation : violations) {
+                System.err.println("  " + violation);
+            }
+            System.exit(1);
+            return;
+        }
+        KdbRetrievalArtifactGenerator.printObservations(curated, service, System.out);
+        try {
+            KdbRetrievalArtifactGenerator.writeAndVerify(artifact, output, entries, curated);
+        } catch (IllegalStateException e) {
+            // writeAndVerify already removed the unverified output file
+            System.err.println("KDB index verification failed. No KDB index was written.");
+            System.err.println(e.getMessage());
+            System.exit(1);
+            return;
+        } catch (IOException e) {
+            // KdbRetrievalArtifact.write's own cleanup already removed its
+            // temp file on a failed write; nothing partial survives here.
+            System.err.println("Failed to write the KDB index to '" + output + "': " + e);
+            System.exit(1);
+            return;
+        }
+        System.out.println("KDB retrieval artifact written and verified: " + output
+                + " (format " + KdbRetrievalArtifact.FORMAT + ", "
+                + artifact.documentTokens().size() + " documents, "
+                + artifact.edges().size() + " edges, "
+                + artifact.snapshot().size() + " snapshot rows)");
+    }
+
+    /**
+     * Best-effort removal of the written output file and any {@code .tmp}
+     * residue after a failed read-back verification: the fail-closed contract
+     * is that a failed run ships nothing. Only called after the file was moved
+     * into place, so the file at the output path is this run's product; an
+     * output file that existed before the run (and every pre-move failure
+     * path) is never touched by this.
+     *
+     * @param outputPath the output file path
+     */
+    private static void deleteWrittenOutput(Path outputPath) {
+        try {
             if (Files.deleteIfExists(outputPath)) {
                 System.err.println("Removed the unverified output file '" + outputPath + "' (fail-closed: a failed run ships nothing).");
             }
