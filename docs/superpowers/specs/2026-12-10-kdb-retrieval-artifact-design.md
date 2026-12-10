@@ -190,9 +190,14 @@ Body:
   the graph object from the loaded entries; the edge list is stored for review value
   and verified by the consistency check)
 - the behavior snapshot: for every curated query, the ordered result list (entry
-  key, lanes, fused score as exact double round-trip) exactly as a two-lane service
-  returns it, deterministically ordered by score descending then entry key ascending.
-  The snapshot is the frozen behavior record of the release: it serves the
+  key, lanes in a fixed canonical order, fused score as exact double round-trip)
+  exactly as a two-lane service returns it, deterministically ordered by score
+  descending then entry key ascending. The snapshot stores the first
+  `SNAPSHOT_LIMIT` (10) results per query as the frozen display record; the binary
+  findability rule is evaluated against the full returned list at the lane cap
+  (`LANE_TOP_K`), so a relevant entry ranked between 11 and the cap passes the
+  binary rule while the snapshot keeps its top-10 display. The snapshot is the
+  frozen behavior record of the release: it serves the
   generation-time read-back verification and release-to-release diffing
 
 ### Generation (package time)
@@ -217,8 +222,11 @@ exact bytes users receive - which is the strongest possible verification point:
    `error:<node-id>` forms must yield their declaring entry); on violation the step
    fails the package build with the query id, the entry key, and the result set.
    Best-effort observations are printed, never fatal,
-5. writes `kdb-index.json` deterministically (sorted keys, stable ordering, exact
-   double round-trip for scores, trailing newline),
+5. writes `kdb-index.json` through staged verification: the artifact is written to a
+   unique staging file in the destination's directory, the staging file is read back
+   and verified, and only a fully verified staging file is moved into place. A failed
+   verification removes the staging file and leaves any pre-existing destination
+   byte-for-byte untouched,
 6. reads the file back and verifies header, entry counts, and a deterministic sample
    of the snapshot against the in-memory state; any mismatch aborts with exit code 1
    and removes the written file.
