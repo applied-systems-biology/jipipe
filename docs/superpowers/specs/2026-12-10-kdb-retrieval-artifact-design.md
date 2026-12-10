@@ -255,8 +255,10 @@ contract (below).
 
 The failure rule is uniform across node search and KDB retrieval: **for an entity
 with a name (a node, a corpus entry), a check fails only when the exact name does not
-yield that entity within the result set** - a genuine search algorithm failure.
-Everything else the solver does is best effort and must never fail a build or a
+yield that entity within the result set** - a genuine search algorithm failure. The
+result set is the search's full returned list at the lanes' own cap, not a UI page:
+membership is the contract, rank is best effort. Everything else the solver does is
+best effort and must never fail a build or a
 package: a concept query not finding a related entry, a precision assertion not
 holding, a relation neighbor not being reached, a ranking that places an item low.
 Best-effort observations are recorded and printed, so semantic reach is measurable
