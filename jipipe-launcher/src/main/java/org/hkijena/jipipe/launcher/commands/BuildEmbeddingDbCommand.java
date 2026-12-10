@@ -31,12 +31,11 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
-import java.util.ArrayList;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -906,67 +905,31 @@ public class BuildEmbeddingDbCommand {
                 continue;
             }
             Path candidate = resolved.resolve(name);
-            if (Files.isSymbolicLink(candidate)) {
-                // Follow the link symbolically, whether or not its target
-                // exists yet: read the target and splice its segments at
-                // the front of the walk.
-                if (--linkBudget < 0) {
-                    // A symlink loop: keep the segment verbatim instead of
-                    // walking in circles.
-                    pending.add(name);
+            try {
+                if (!Files.isSymbolicLink(candidate)) {
+                    resolved = candidate.toRealPath();
                     continue;
                 }
-                Path target;
-                try {
-                    target = Files.readSymbolicLink(candidate);
-                } catch (IOException e) {
-                    // The link cannot be read: keep the segment verbatim.
+                if (linkBudget == 0) {
                     pending.add(name);
-                    continue;
+                    pending.addAll(queue);
+                    break;
                 }
+
+                Path target = Files.readSymbolicLink(candidate);
                 if (target.isAbsolute()) {
-                    // The spliced walk restarts at the target's root.
-                    Path newRoot = target.getRoot();
-                    try {
-                        resolved = newRoot.toRealPath();
-                    } catch (IOException e) {
-                        resolved = newRoot.normalize();
-                    }
+                    resolved = target.getRoot().toRealPath();
                 }
-                // A relative target resolves against the link's parent, the
-                // current resolved result: no reset, just splice.
+                // Relative targets start at the link's resolved parent.
+                --linkBudget;
                 for (int i = target.getNameCount() - 1; i >= 0; --i) {
                     queue.addFirst(target.getName(i).toString());
                 }
-                continue;
+            } catch (IOException | SecurityException e) {
+                // Keep missing or unresolvable components symbolically.
+                // Only a candidate identified as a link can splice a target.
+                pending.add(name);
             }
-            if (Files.exists(candidate)) {
-                try {
-                    resolved = candidate.toRealPath();
-                } catch (NoSuchFileException e) {
-                    // The target vanished or an intermediate link is
-                    // dangling (a race): follow symbolically if it is a
-                    // link, otherwise keep the segment verbatim.
-                    try {
-                        Path target = Files.readSymbolicLink(candidate);
-                        if (target.isAbsolute()) {
-                            resolved = target.getRoot().normalize();
-                        }
-                        for (int i = target.getNameCount() - 1; i >= 0; --i) {
-                            queue.addFirst(target.getName(i).toString());
-                        }
-                    } catch (IOException notALink) {
-                        pending.add(name);
-                    }
-                } catch (IOException e) {
-                    // The candidate exists but cannot be resolved (a
-                    // permission problem on an ancestor, say): keep the
-                    // prefix + segment spelling.
-                    resolved = candidate;
-                }
-                continue;
-            }
-            pending.add(name);
         }
         Path result = resolved;
         for (String segment : pending) {

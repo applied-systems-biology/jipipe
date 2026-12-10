@@ -20,10 +20,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -243,6 +245,39 @@ class BuildEmbeddingDbDestinationTest {
                 Files.readAttributes(viaLink, java.nio.file.attribute.BasicFileAttributes.class).fileKey(),
                 Files.readAttributes(direct, java.nio.file.attribute.BasicFileAttributes.class).fileKey(),
                 "after the probe created the target, both spellings must stat the same file");
+    }
+
+    @Test
+    void aSelfReferencingLinkStopsAtTheHopLimit(@TempDir Path tempDir) throws IOException {
+        Path link = tempDir.resolve("a");
+        createLink(link, Path.of("a"));
+        assumeTrue(Files.isSymbolicLink(link), "symlink creation is unavailable");
+
+        Path output = link.resolve("..").resolve("out.db");
+        Path expected = tempDir.toRealPath().resolve("a").resolve("..").resolve("out.db");
+        assertEquals(expected, assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> BuildEmbeddingDbCommand.canonicalize(output)));
+    }
+
+    @Test
+    void aTwoHopLinkChainResolvesBeforeItsTargetExists(@TempDir Path tempDir) throws IOException {
+        Path first = tempDir.resolve("first");
+        Path second = tempDir.resolve("second");
+        Path target = tempDir.resolve("missing");
+        createLink(first, Path.of("second"));
+        createLink(second, target);
+        assumeTrue(Files.isSymbolicLink(first) && Files.isSymbolicLink(second),
+                "symlink creation is unavailable");
+
+        Path viaLinks = first.resolve("out.db");
+        Path direct = target.resolve("out.db");
+        assertFalse(Files.exists(target));
+        assertEquals(BuildEmbeddingDbCommand.canonicalize(direct),
+                BuildEmbeddingDbCommand.canonicalize(viaLinks));
+
+        Files.createDirectory(target);
+        Files.writeString(direct, "jemb");
+        assertTrue(Files.isSameFile(direct, viaLinks));
     }
 
     /**
