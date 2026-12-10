@@ -49,7 +49,7 @@ public class InpaintTelea2DAlgorithm extends Inpaint2DAlgorithm {
     }
 
     @Override
-    protected void inpaint(FloatProcessor image, ByteProcessor mask, int radius) {
-        inpaintTelea(image, mask, radius);
+    protected void inpaint(FloatProcessor image, ByteProcessor mask, int radius, OutputDepth depth) {
+        inpaintTelea(image, mask, radius, depth);
     }
 }

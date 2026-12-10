@@ -49,7 +49,7 @@ public class InpaintNavierStokes2DAlgorithm extends Inpaint2DAlgorithm {
     }
 
     @Override
-    protected void inpaint(FloatProcessor image, ByteProcessor mask, int radius) {
-        inpaintNavierStokes(image, mask, radius);
+    protected void inpaint(FloatProcessor image, ByteProcessor mask, int radius, OutputDepth depth) {
+        inpaintNavierStokes(image, mask, radius, depth);
     }
 }

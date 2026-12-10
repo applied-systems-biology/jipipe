@@ -296,4 +296,56 @@ class Inpaint2DAlgorithmTest {
             }
         }
     }
+
+    /**
+     * 33x33 8-bit image, constant 0, with a centered 5x5 block of 255.
+     */
+    private static ByteProcessor hole8Image() {
+        ByteProcessor image = new ByteProcessor(33, 33);
+        for (int y = 14; y <= 18; y++) {
+            for (int x = 14; x <= 18; x++) {
+                image.set(x, y, 255);
+            }
+        }
+        return image;
+    }
+
+    /**
+     * Runs the given node class on the image with the mask and returns the output image.
+     */
+    private static ImagePlus runNode(Class<? extends Inpaint2DAlgorithm> nodeClass, ImagePlus input, ImagePlus mask) {
+        Inpaint2DAlgorithm node = JIPipe.createNode(nodeClass);
+        node.getInputSlot("Input").addData(new ImagePlusData(input), new JIPipeMutableDataContext(), new JIPipeProgressInfo());
+        node.getInputSlot("Mask").addData(new ImagePlusGreyscaleMaskData(mask), new JIPipeMutableDataContext(), new JIPipeProgressInfo());
+        JIPipeSingleIterationStep iterationStep = new JIPipeSingleIterationStep(node);
+        iterationStep.setInputData(node.getInputSlot("Input"), 0);
+        iterationStep.setInputData(node.getInputSlot("Mask"), 0);
+        node.runIteration(iterationStep, new JIPipeMutableIterationContext(0, 1), new JIPipeGraphNodeRunContext(), new JIPipeProgressInfo());
+        assertEquals(1, node.getOutputSlot("Output").getRowCount(), "Exactly one output row is expected");
+        return node.getOutputSlot("Output").getData(0, ImagePlusData.class, new JIPipeProgressInfo()).getImage();
+    }
+
+    /**
+     * For 8-bit input, OpenCV's uchar instantiation quantizes every written pixel
+     * (saturate_cast with half-to-even cvRound) and all later stencil reads see the quantized
+     * values, so a hole of 255 in a constant 0 image fills to the quantized 0 of the surrounding
+     * on every masked pixel (measured against OpenCV 4.9.0 CV_8U). Rounding only at the end
+     * would propagate unrounded floats instead and return 1 or 2 at 26 of the masked pixels.
+     */
+    @Test
+    void testEightBitFillIsQuantizedOnWrite() {
+        ByteProcessor teleaOutput = (ByteProcessor) runNode(InpaintTelea2DAlgorithm.class, new ImagePlus("test", hole8Image()), new ImagePlus("mask", holeMask())).getProcessor();
+        for (int y = 12; y <= 20; y++) {
+            for (int x = 12; x <= 20; x++) {
+                assertEquals(0, teleaOutput.get(x, y), "Telea must fill the 8-bit masked pixel (" + x + "," + y + ") with the quantized surrounding value, but was " + teleaOutput.get(x, y));
+            }
+        }
+
+        ByteProcessor nsOutput = (ByteProcessor) runNode(InpaintNavierStokes2DAlgorithm.class, new ImagePlus("test", hole8Image()), new ImagePlus("mask", holeMask())).getProcessor();
+        for (int y = 12; y <= 20; y++) {
+            for (int x = 12; x <= 20; x++) {
+                assertEquals(0, nsOutput.get(x, y), "Navier-Stokes must fill the 8-bit masked pixel (" + x + "," + y + ") with the quantized surrounding value, but was " + nsOutput.get(x, y));
+            }
+        }
+    }
 }

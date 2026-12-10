@@ -55,8 +55,30 @@ import java.util.PriorityQueue;
  * distance-map gradient stencil reads the central difference with a factor of 2; a mask that
  * covers the whole image leaves the image unchanged (the queue initialization finds no ring).
  * A mask with a single slice applies to all slices, like in the retired node.
+ * <p>
+ * Like OpenCV's {@code data_type} template parameter, the output depth selects the write
+ * semantics: the float path stores every filled value unchanged, while the integer depths
+ * (8-bit, 16-bit, and each RGB channel) quantize each written pixel with
+ * {@code cv::saturate_cast} (cvRound, which rounds half-to-even, saturated into the value
+ * range), so all later stencil reads see the quantized values, exactly as the uchar and ushort
+ * instantiations of {@code icvTeleaInpaintFMM} and {@code icvNSInpaintFMM} do.
  */
 public abstract class Inpaint2DAlgorithm extends JIPipeIteratingAlgorithm {
+
+    /**
+     * The quantization of filled pixels, mirroring OpenCV's {@code data_type} template parameter.
+     */
+    enum OutputDepth {
+
+        /** 32-bit float output: filled values are stored unchanged. */
+        FLOAT,
+
+        /** 8-bit unsigned output: filled values are quantized with saturate_cast to 0..255. */
+        U8,
+
+        /** 16-bit unsigned output: filled values are quantized with saturate_cast to 0..65535. */
+        U16
+    }
 
     /**
      * Flag of the padded flag image: pixel outside the mask and already processed (ported from
@@ -100,9 +122,10 @@ public abstract class Inpaint2DAlgorithm extends JIPipeIteratingAlgorithm {
     }
 
     /**
-     * Fills the masked (non-zero mask) pixels of the image in place with the node's method.
+     * Fills the masked (non-zero mask) pixels of the image in place with the node's method,
+     * quantizing written pixels for the given output depth.
      */
-    protected abstract void inpaint(FloatProcessor image, ByteProcessor mask, int radius);
+    protected abstract void inpaint(FloatProcessor image, ByteProcessor mask, int radius, OutputDepth depth);
 
     @Override
     public boolean supportsParallelization() {
@@ -160,10 +183,11 @@ public abstract class Inpaint2DAlgorithm extends JIPipeIteratingAlgorithm {
                 }
             }
             // The channels are independent in OpenCV's 3-channel path (the weights are derived
-            // from the distance map and the mask only), so each channel is inpainted separately.
-            inpaint(new FloatProcessor(width, height, red), mask, radius);
-            inpaint(new FloatProcessor(width, height, green), mask, radius);
-            inpaint(new FloatProcessor(width, height, blue), mask, radius);
+            // from the distance map and the mask only), so each channel is inpainted separately
+            // with the uchar write semantics.
+            inpaint(new FloatProcessor(width, height, red), mask, radius, OutputDepth.U8);
+            inpaint(new FloatProcessor(width, height, green), mask, radius, OutputDepth.U8);
+            inpaint(new FloatProcessor(width, height, blue), mask, radius, OutputDepth.U8);
             int[] pixels = new int[width * height];
             for (int i = 0; i < width * height; i++) {
                 pixels[i] = ((alpha[i] & 0xff) << 24) | ((saturate8(red[i]) & 0xff) << 16)
@@ -182,7 +206,7 @@ public abstract class Inpaint2DAlgorithm extends JIPipeIteratingAlgorithm {
                 }
             }
         }
-        inpaint(new FloatProcessor(width, height, data), mask, radius);
+        inpaint(new FloatProcessor(width, height, data), mask, radius, outputDepthOf(ip));
 
         if (ip instanceof ByteProcessor) {
             ByteProcessor result = new ByteProcessor(width, height);
@@ -205,6 +229,20 @@ public abstract class Inpaint2DAlgorithm extends JIPipeIteratingAlgorithm {
     }
 
     /**
+     * Returns the output quantization of OpenCV's {@code data_type} instantiation for the slice
+     * type: integer depths quantize each written pixel, float stores it unchanged.
+     */
+    private static OutputDepth outputDepthOf(ImageProcessor ip) {
+        if (ip instanceof ByteProcessor || ip instanceof ColorProcessor) {
+            return OutputDepth.U8;
+        }
+        if (ip instanceof ShortProcessor) {
+            return OutputDepth.U16;
+        }
+        return OutputDepth.FLOAT;
+    }
+
+    /**
      * Returns the mask as 8-bit processor (non-zero = fill). Non-8-bit masks are converted.
      */
     private static ByteProcessor toMaskProcessor(ImageProcessor maskProcessor) {
@@ -220,44 +258,90 @@ public abstract class Inpaint2DAlgorithm extends JIPipeIteratingAlgorithm {
         return result;
     }
 
+    /**
+     * Applies OpenCV's write of the {@code data_type} instantiation: integer depths quantize the
+     * value with {@code saturate_cast} (cvRound rounds half-to-even, saturated into the value
+     * range), the float instantiation stores it unchanged.
+     */
+    private static float quantizeWrite(double value, OutputDepth depth) {
+        switch (depth) {
+            case U8:
+                return Math.max(0, Math.min(255, (int) Math.rint(value)));
+            case U16:
+                return Math.max(0, Math.min(65535, (int) Math.rint(value)));
+            default:
+                return (float) value;
+        }
+    }
+
     private static int saturate8(float value) {
-        int rounded = (int) Math.round(value);
+        int rounded = (int) Math.rint(value);
         return Math.max(0, Math.min(255, rounded));
     }
 
     private static int saturate16(float value) {
-        int rounded = (int) Math.round(value);
+        int rounded = (int) Math.rint(value);
         return Math.max(0, Math.min(65535, rounded));
     }
 
     /**
      * Telea (2004) inpainting: fills the masked pixels along the FMM order with the
-     * radius-weighted contribution of known neighbors plus a gradient correction.
+     * radius-weighted contribution of known neighbors plus a gradient correction. This is the
+     * 32-bit float path: filled values are stored unrounded.
      *
      * @param image the image, modified in place
      * @param mask  the mask, non-zero pixels are filled
      * @param radius the neighborhood radius, clamped to 1..100
      */
     public static void inpaintTelea(FloatProcessor image, ByteProcessor mask, int radius) {
-        inpaintFMM(image, mask, radius, true);
+        inpaintFMM(image, mask, radius, true, OutputDepth.FLOAT);
+    }
+
+    /**
+     * Telea (2004) inpainting with the write semantics of OpenCV's integer-depth instantiations:
+     * every filled pixel is quantized ({@code saturate_cast} with half-to-even cvRound) so
+     * subsequent reads see the quantized values.
+     *
+     * @param image the image, modified in place
+     * @param mask  the mask, non-zero pixels are filled
+     * @param radius the neighborhood radius, clamped to 1..100
+     * @param depth the output quantization of the written pixels
+     */
+    static void inpaintTelea(FloatProcessor image, ByteProcessor mask, int radius, OutputDepth depth) {
+        inpaintFMM(image, mask, radius, true, depth);
     }
 
     /**
      * Navier-Stokes (Bertalmio et al.) inpainting: fills the masked pixels along the FMM order,
-     * weighting known neighbors by their isophote (gradient) alignment.
+     * weighting known neighbors by their isophote (gradient) alignment. This is the 32-bit float
+     * path: filled values are stored unrounded.
      *
      * @param image the image, modified in place
      * @param mask  the mask, non-zero pixels are filled
      * @param radius the neighborhood radius, clamped to 1..100
      */
     public static void inpaintNavierStokes(FloatProcessor image, ByteProcessor mask, int radius) {
-        inpaintFMM(image, mask, radius, false);
+        inpaintFMM(image, mask, radius, false, OutputDepth.FLOAT);
+    }
+
+    /**
+     * Navier-Stokes (Bertalmio et al.) inpainting with the write semantics of OpenCV's
+     * integer-depth instantiations: every filled pixel is quantized ({@code saturate_cast} with
+     * half-to-even cvRound) so subsequent reads see the quantized values.
+     *
+     * @param image the image, modified in place
+     * @param mask  the mask, non-zero pixels are filled
+     * @param radius the neighborhood radius, clamped to 1..100
+     * @param depth the output quantization of the written pixels
+     */
+    static void inpaintNavierStokes(FloatProcessor image, ByteProcessor mask, int radius, OutputDepth depth) {
+        inpaintFMM(image, mask, radius, false, depth);
     }
 
     /**
      * The shared FMM inpainting (ported from {@code icvInpaint}), parameterized by the method.
      */
-    private static void inpaintFMM(FloatProcessor image, ByteProcessor mask, int radius, boolean telea) {
+    private static void inpaintFMM(FloatProcessor image, ByteProcessor mask, int radius, boolean telea, OutputDepth depth) {
         final int rows = image.getHeight();
         final int cols = image.getWidth();
         final float[] out = (float[]) image.getPixels();
@@ -335,9 +419,9 @@ public abstract class Inpaint2DAlgorithm extends JIPipeIteratingAlgorithm {
             subtract(ring, band);
             clearBorder1(ring, erows, ecols);
             calcFMM(ring, t, outHeap, erows, ecols, true);
-            teleaInpaintFMM(f, t, out, heap, range, erows, ecols, cols);
+            teleaInpaintFMM(f, t, out, heap, range, erows, ecols, cols, depth);
         } else {
-            navierStokesInpaintFMM(f, t, out, heap, range, erows, ecols, cols);
+            navierStokesInpaintFMM(f, t, out, heap, range, erows, ecols, cols, depth);
         }
     }
 
@@ -418,7 +502,7 @@ public abstract class Inpaint2DAlgorithm extends JIPipeIteratingAlgorithm {
      * promoted pixel with the radius-weighted contribution of known neighbors plus the
      * gradient-derived correction term.
      */
-    private static void teleaInpaintFMM(byte[] f, float[] t, float[] out, FMMQueue heap, int range, int erows, int ecols, int cols) {
+    private static void teleaInpaintFMM(byte[] f, float[] t, float[] out, FMMQueue heap, int range, int erows, int ecols, int cols, OutputDepth depth) {
         while (true) {
             FMMQueue.Entry entry = heap.pop();
             if (entry == null) {
@@ -536,9 +620,10 @@ public abstract class Inpaint2DAlgorithm extends JIPipeIteratingAlgorithm {
                             }
                         }
                     }
-                    // OpenCV adds the 0.5 rounding offset of the 8-bit path for all depths.
+                    // OpenCV adds the 0.5 rounding offset of the 8-bit path for all depths, and
+                    // the data_type instantiation quantizes the written value.
                     float sat = (float) (ia / s + (jx + jy) / (Math.sqrt((double) (jx * jx + jy * jy)) + 1.0e-20f) + 0.5f);
-                    out[(i - 1) * cols + (j - 1)] = sat;
+                    out[(i - 1) * cols + (j - 1)] = quantizeWrite(sat, depth);
 
                     f[idx] = FMM_BAND;
                     heap.push(i, j, dist);
@@ -552,7 +637,7 @@ public abstract class Inpaint2DAlgorithm extends JIPipeIteratingAlgorithm {
      * promoted pixel with the weighted contribution of known neighbors, where the weights come
      * from the neighbor distances and the isophote (gradient) alignment.
      */
-    private static void navierStokesInpaintFMM(byte[] f, float[] t, float[] out, FMMQueue heap, int range, int erows, int ecols, int cols) {
+    private static void navierStokesInpaintFMM(byte[] f, float[] t, float[] out, FMMQueue heap, int range, int erows, int ecols, int cols, OutputDepth depth) {
         while (true) {
             FMMQueue.Entry entry = heap.pop();
             if (entry == null) {
@@ -640,7 +725,9 @@ public abstract class Inpaint2DAlgorithm extends JIPipeIteratingAlgorithm {
                             }
                         }
                     }
-                    out[(i - 1) * cols + (j - 1)] = ia / s;
+                    // OpenCV's NS instantiation divides in double and quantizes the written
+                    // value (saturate_cast of the double result).
+                    out[(i - 1) * cols + (j - 1)] = quantizeWrite((double) ia / s, depth);
 
                     f[idx] = FMM_BAND;
                     heap.push(i, j, dist);
