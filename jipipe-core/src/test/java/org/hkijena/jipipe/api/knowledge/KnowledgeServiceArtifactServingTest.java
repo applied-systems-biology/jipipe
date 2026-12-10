@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -213,7 +214,7 @@ class KnowledgeServiceArtifactServingTest {
         // The decision the composition draws from this outcome names the
         // same cause, and its warning differs from a malformed file's.
         KnowledgeService.ServingDecision decision =
-                KnowledgeService.decideServing(List.of(), List.of(), file);
+                KnowledgeService.decideServing(List.of(), file);
         assertEquals(ServingReason.DUPLICATE_DOCUMENT_KEY, decision.reason());
         assertEquals(rejected.detail(), decision.detail());
         assertTrue(KnowledgeService.servingWarning(decision.reason(), decision.detail())
@@ -305,7 +306,8 @@ class KnowledgeServiceArtifactServingTest {
         // warn with their detail, and different causes read differently.
         for (ServingReason reason : List.of(ServingReason.UNSUPPORTED_FORMAT,
                 ServingReason.MALFORMED_JSON, ServingReason.IO_ERROR,
-                ServingReason.DUPLICATE_DOCUMENT_KEY, ServingReason.STRUCTURAL)) {
+                ServingReason.DUPLICATE_DOCUMENT_KEY, ServingReason.NOT_A_REGULAR_FILE,
+                ServingReason.STRUCTURAL)) {
             String warning = KnowledgeService.servingWarning(reason, "cause detail");
             assertNotNull(warning, reason + " must warn");
             assertTrue(warning.contains("cannot be served"),
@@ -338,30 +340,69 @@ class KnowledgeServiceArtifactServingTest {
      * decideServing, the seam between the file system and the pure
      * selection. A load that throws cannot be produced here (load never
      * throws by contract); the defensive catch is stated in the code and
-     * in the report.
+     * in the report. An unreadable file state (readAttributes failing with
+     * an IOException other than NoSuchFile) cannot be simulated portably
+     * here either: a permission bit is bypassed by a root CI runner, so the
+     * IO_ERROR classification of an indeterminate state is stated in the
+     * code and the report instead.
      */
     @Test
     void decideServingClassifiesAbsentAndRejectedFiles(@TempDir Path tempDir) throws IOException {
         // A missing file: ABSENT, silent.
         KnowledgeService.ServingDecision absent = KnowledgeService.decideServing(
-                List.of(), List.of(), tempDir.resolve("missing.json"));
+                List.of(), tempDir.resolve("missing.json"));
         assertEquals(ServingReason.ABSENT, absent.reason());
         assertNull(KnowledgeService.servingWarning(absent.reason(), absent.detail()));
-        // A directory at the artifact path: found but rejected.
+        // A directory at the artifact path: found but rejected with its own
+        // reason.
         Path directory = Files.createDirectories(tempDir.resolve("kdb-index.json"));
         KnowledgeService.ServingDecision nonRegular = KnowledgeService.decideServing(
-                List.of(), List.of(), directory);
-        assertEquals(ServingReason.STRUCTURAL, nonRegular.reason());
+                List.of(), directory);
+        assertEquals(ServingReason.NOT_A_REGULAR_FILE, nonRegular.reason());
         assertTrue(nonRegular.detail().contains("not a regular file"));
         assertNotNull(KnowledgeService.servingWarning(nonRegular.reason(), nonRegular.detail()));
         // A wrong-format file: found but rejected with its own reason.
         Path badFormat = tempDir.resolve("bad-format.json");
         Files.writeString(badFormat, "{\"format\": \"jipipe-kdb-index-999\", \"corpusHash\": \"x\"}");
         KnowledgeService.ServingDecision unsupported = KnowledgeService.decideServing(
-                List.of(), List.of(), badFormat);
+                List.of(), badFormat);
         assertEquals(ServingReason.UNSUPPORTED_FORMAT, unsupported.reason());
         assertTrue(unsupported.detail().contains("jipipe-kdb-index-999"));
         assertNotNull(KnowledgeService.servingWarning(unsupported.reason(), unsupported.detail()));
+    }
+
+    /**
+     * The whole artifact path is fail-soft with a named cause: a curated
+     * resource that cannot be read becomes a rejected decision with the
+     * cause detail and a warning, never a silent ABSENT fallback (ruling of
+     * 2026-12-10, round 4). The curated loader seam substitutes a throwing
+     * loader; the production value is restored in a finally.
+     */
+    @Test
+    void aCuratedResourceFailureIsARejectedDecisionNotASilentAbsent(@TempDir Path tempDir) {
+        Supplier<List<KdbCuratedQueries.KdbCuratedQuery>> production =
+                KnowledgeService.curatedLoader;
+        KnowledgeService.curatedLoader = () -> {
+            throw new IllegalStateException("the curated resource is broken");
+        };
+        try {
+            KnowledgeService.ServingDecision decision = KnowledgeService.decideServing(
+                    List.of(), tempDir.resolve("kdb-index.json"));
+            assertEquals(ServingReason.IO_ERROR, decision.reason(),
+                    "a curated load failure must be a rejected decision, not a silent absent one");
+            assertTrue(decision.detail().contains("the curated resource is broken"),
+                    "the decision must carry the cause detail: " + decision.detail());
+            String warning = KnowledgeService.servingWarning(decision.reason(), decision.detail());
+            assertNotNull(warning, "the rejected decision must warn");
+            assertTrue(warning.contains("the curated resource is broken"),
+                    "the warning must name the cause: " + warning);
+            assertNull(decision.documentTokens(), "the failed decision serves no artifact streams");
+        } finally {
+            KnowledgeService.curatedLoader = production;
+        }
+        // The restored production loader serves the real resource again.
+        assertFalse(KnowledgeService.curatedLoader.get().isEmpty(),
+                "the restored loader must load the packaged curated queries");
     }
 
     /**

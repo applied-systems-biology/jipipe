@@ -80,7 +80,7 @@ class KdbRetrievalArtifactTest {
         Path directory = Files.createDirectories(dir.resolve("kdb-index.json"));
         KdbRetrievalArtifact.LoadOutcome.Rejected rejected = rejectedOutcome(
                 KdbRetrievalArtifact.load(directory));
-        assertEquals(KdbRetrievalArtifact.RejectReason.STRUCTURAL, rejected.reason());
+        assertEquals(KdbRetrievalArtifact.RejectReason.NOT_A_REGULAR_FILE, rejected.reason());
         assertTrue(rejected.detail().contains("not a regular file"),
                 "the detail must name the cause: " + rejected.detail());
     }

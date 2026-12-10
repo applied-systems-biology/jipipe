@@ -23,8 +23,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -220,9 +222,13 @@ public final class KdbRetrievalArtifact {
          */
         DUPLICATE_DOCUMENT_KEY,
         /**
+         * The path exists but is not a regular file (a directory or special
+         * file placed at the artifact name).
+         */
+        NOT_A_REGULAR_FILE,
+        /**
          * Any other structural surprise: a missing or wrong-typed header
-         * field or body section, or a path that exists but is not a regular
-         * file.
+         * field or body section.
          */
         STRUCTURAL
     }
@@ -271,18 +277,31 @@ public final class KdbRetrievalArtifact {
      * file that cannot be served yields {@link LoadOutcome.Rejected} with
      * the reason and a detail naming the cause: malformed JSON, a format
      * marker different from {@link #FORMAT}, a duplicate document key, a
-     * read failure, or any structural surprise in the body sections.
+     * read failure, a path that is not a regular file, or any structural
+     * surprise in the body sections. An existence that cannot be determined
+     * is a rejection too, not an absent outcome.
      *
      * @param file the artifact file
      * @return the load outcome: absent, loaded, or rejected with a cause
      */
     public static LoadOutcome load(Path file) {
         try {
-            if (!Files.exists(file)) {
+            // The file state is determined with readAttributes, not an
+            // exists() probe: an exists() that returns false can mean
+            // "absent" or "existence cannot be determined", and only the
+            // former is the silent development case (ruling of 2026-12-10,
+            // round 4).
+            BasicFileAttributes attributes;
+            try {
+                attributes = Files.readAttributes(file, BasicFileAttributes.class);
+            } catch (NoSuchFileException e) {
                 return new LoadOutcome.Absent();
+            } catch (IOException | SecurityException e) {
+                return new LoadOutcome.Rejected(RejectReason.IO_ERROR,
+                        "the file state could not be determined: " + describe(e));
             }
-            if (!Files.isRegularFile(file)) {
-                return new LoadOutcome.Rejected(RejectReason.STRUCTURAL,
+            if (!attributes.isRegularFile()) {
+                return new LoadOutcome.Rejected(RejectReason.NOT_A_REGULAR_FILE,
                         "the path exists but is not a regular file");
             }
             JsonNode root;
@@ -401,8 +420,15 @@ public final class KdbRetrievalArtifact {
         } catch (Exception e) {
             // Nothing is silently dropped: any unexpected problem is a
             // rejection with its message in the detail.
-            return new LoadOutcome.Rejected(RejectReason.MALFORMED_JSON, String.valueOf(e.getMessage()));
+            return new LoadOutcome.Rejected(RejectReason.MALFORMED_JSON, describe(e));
         }
+    }
+
+    /**
+     * The human-readable cause of a failure for a rejection detail.
+     */
+    private static String describe(Throwable failure) {
+        return failure.getMessage() != null ? failure.getMessage() : failure.toString();
     }
 
     /**

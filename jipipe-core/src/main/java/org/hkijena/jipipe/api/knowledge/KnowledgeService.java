@@ -44,6 +44,7 @@ import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 /**
@@ -283,70 +284,100 @@ public final class KnowledgeService {
         List<KdbEntry> entries = new KdbEntryLoader().loadAll(packagedCorpusRoot()).getEntries();
         KdbVectorLane vectorLane = packagedVectorLane(entries);
         Optional<Path> artifactPath = bundleArtifactPath();
-        if (artifactPath.isPresent()) {
+        if (artifactPath.isEmpty()) {
+            // No candidate at all: the silent development path (no bundle,
+            // or the bundle resolution failed).
+            return new KnowledgeService(entries, vectorLane);
+        }
+        // A candidate exists: the ENTIRE artifact path is fail-soft with a
+        // named cause. Every problem (the curated resource, the load, the
+        // decision, or the construction of the artifact-backed service)
+        // becomes a rejected decision, one warning naming the cause, and a
+        // live-build fallback; nothing is silently dropped (ruling of
+        // 2026-12-10, round 4).
+        ServingDecision decision;
+        try {
+            decision = decideServing(entries, artifactPath.get());
+        } catch (Exception decisionFailure) {
+            // decideServing must not throw; this is defense in depth.
+            decision = ServingDecision.liveBuild(ServingReason.IO_ERROR, describe(decisionFailure));
+        }
+        if (decision.servesArtifact()) {
             try {
-                List<KdbCuratedQueries.KdbCuratedQuery> curated =
-                        KdbCuratedQueries.loadResource(CURATED_QUERIES_LOCATION);
-                // A present artifact that cannot be served is a found-but-
-                // rejected artifact (a broken package), not an absent one:
-                // it warns with its cause, while a genuinely absent artifact
-                // stays silent.
-                ServingDecision decision = decideServing(entries, curated, artifactPath.get());
-                if (decision.servesArtifact()) {
-                    return new KnowledgeService(entries,
-                            KdbLexicalIndex.fromTokenStreams(decision.documentTokens()),
-                            new KdbEntryGraph(entries), vectorLane);
-                }
-                String warning = servingWarning(decision.reason(), decision.detail());
-                if (warning != null) {
-                    LOGGER.warn(warning);
-                }
-            } catch (Exception e) {
-                // The artifact is an optimization, never a requirement: any
-                // problem reading the curated queries or the artifact
-                // degrades to the live build without failing the service.
+                return new KnowledgeService(entries,
+                        KdbLexicalIndex.fromTokenStreams(decision.documentTokens()),
+                        new KdbEntryGraph(entries), vectorLane);
+            } catch (Exception constructionFailure) {
+                decision = ServingDecision.liveBuild(ServingReason.IO_ERROR,
+                        describe(constructionFailure));
             }
+        }
+        String warning = servingWarning(decision.reason(), decision.detail());
+        if (warning != null) {
+            LOGGER.warn(warning);
         }
         return new KnowledgeService(entries, vectorLane);
     }
 
     /**
-     * The serving decision for one bundle artifact path: the load outcome
-     * (absent, loaded, or rejected with a cause) becomes the decision, and
-     * nothing is silently dropped: a load that throws is a rejection with
-     * the exception message in the detail (ruling of 2026-12-10, round 3).
+     * The human-readable cause of a failure for a decision detail.
+     */
+    private static String describe(Throwable failure) {
+        return failure.getMessage() != null ? failure.getMessage() : failure.toString();
+    }
+
+    /**
+     * The serving decision for one bundle artifact candidate: the curated
+     * queries are loaded here, the load outcome (absent, loaded, or
+     * rejected with a cause) becomes the decision, and nothing is silently
+     * dropped: a load that throws is a rejection with the exception message
+     * in the detail, and any failure on the way (the curated resource
+     * included) becomes a rejected decision with its cause (ruling of
+     * 2026-12-10, rounds 3 and 4). This method must not throw.
      * Package-private so the tests can pin the composition-level mapping.
      *
-     * @param entries        the loaded corpus entries
-     * @param curated        the parsed curated queries the corpus hash covers
-     * @param artifactPath   the bundle artifact path (the file may be absent
-     *                       or unusable; the outcome classifies it)
-     * @return the serving decision
+     * @param entries      the loaded corpus entries
+     * @param artifactPath the bundle artifact path (the file may be absent
+     *                     or unusable; the outcome classifies it)
+     * @return the serving decision, never a throw
      */
-    static ServingDecision decideServing(List<KdbEntry> entries,
-                                         List<KdbCuratedQueries.KdbCuratedQuery> curated,
-                                         Path artifactPath) {
-        KdbRetrievalArtifact.LoadOutcome outcome;
+    static ServingDecision decideServing(List<KdbEntry> entries, Path artifactPath) {
         try {
-            outcome = KdbRetrievalArtifact.load(artifactPath);
-        } catch (Exception loadFailure) {
-            // Defense in depth: load never throws by contract, so a throw is
-            // an unexpected environment problem; it is a rejection with the
-            // message, never a silent degradation.
-            outcome = new KdbRetrievalArtifact.LoadOutcome.Rejected(
-                    KdbRetrievalArtifact.RejectReason.IO_ERROR,
-                    loadFailure.getMessage() != null ? loadFailure.getMessage() : loadFailure.toString());
+            List<KdbCuratedQueries.KdbCuratedQuery> curated = curatedLoader.get();
+            KdbRetrievalArtifact.LoadOutcome outcome;
+            try {
+                outcome = KdbRetrievalArtifact.load(artifactPath);
+            } catch (Exception loadFailure) {
+                // Defense in depth: load never throws by contract, so a
+                // throw is an unexpected environment problem; it is a
+                // rejection with the message, never a silent degradation.
+                outcome = new KdbRetrievalArtifact.LoadOutcome.Rejected(
+                        KdbRetrievalArtifact.RejectReason.IO_ERROR, describe(loadFailure));
+            }
+            return switch (outcome) {
+                case KdbRetrievalArtifact.LoadOutcome.Loaded(KdbRetrievalArtifact.Artifact artifact) ->
+                        selectServing(entries, curated, artifact);
+                case KdbRetrievalArtifact.LoadOutcome.Rejected(
+                        KdbRetrievalArtifact.RejectReason reason, String detail) ->
+                        ServingDecision.liveBuild(servingReasonOf(reason), detail);
+                case KdbRetrievalArtifact.LoadOutcome.Absent absent ->
+                        ServingDecision.liveBuild(ServingReason.ABSENT, null);
+            };
+        } catch (Exception failure) {
+            // The curated resource load, or anything else on the way: a
+            // rejected decision with the cause, never a silent degradation.
+            return ServingDecision.liveBuild(ServingReason.IO_ERROR, describe(failure));
         }
-        return switch (outcome) {
-            case KdbRetrievalArtifact.LoadOutcome.Loaded(KdbRetrievalArtifact.Artifact artifact) ->
-                    selectServing(entries, curated, artifact);
-            case KdbRetrievalArtifact.LoadOutcome.Rejected(
-                    KdbRetrievalArtifact.RejectReason reason, String detail) ->
-                    ServingDecision.liveBuild(servingReasonOf(reason), detail);
-            case KdbRetrievalArtifact.LoadOutcome.Absent absent ->
-                    ServingDecision.liveBuild(ServingReason.ABSENT, null);
-        };
     }
+
+    /**
+     * The curated query loader, an injectable seam for tests: the
+     * production value loads the packaged resource. Tests substitute it to
+     * simulate an unreadable curated resource and observe the rejected
+     * decision. Package-private: only the serving tests touch this.
+     */
+    static Supplier<List<KdbCuratedQueries.KdbCuratedQuery>> curatedLoader =
+            () -> KdbCuratedQueries.loadResource(CURATED_QUERIES_LOCATION);
 
     /**
      * The serving reason of a load-level rejection reason: the constants
@@ -359,6 +390,7 @@ public final class KnowledgeService {
             case MALFORMED_JSON -> ServingReason.MALFORMED_JSON;
             case IO_ERROR -> ServingReason.IO_ERROR;
             case DUPLICATE_DOCUMENT_KEY -> ServingReason.DUPLICATE_DOCUMENT_KEY;
+            case NOT_A_REGULAR_FILE -> ServingReason.NOT_A_REGULAR_FILE;
             case STRUCTURAL -> ServingReason.STRUCTURAL;
         };
     }
@@ -425,9 +457,13 @@ public final class KnowledgeService {
          */
         DUPLICATE_DOCUMENT_KEY,
         /**
+         * The artifact path exists but is not a regular file (a directory
+         * or special file placed at the artifact name).
+         */
+        NOT_A_REGULAR_FILE,
+        /**
          * The artifact file is present but is structurally unusable (a
-         * missing or wrong-typed header field or body section, or a path
-         * that is not a regular file).
+         * missing or wrong-typed header field or body section).
          */
         STRUCTURAL,
         /**
@@ -468,7 +504,8 @@ public final class KnowledgeService {
             case HASH_MISMATCH, DOCUMENT_KEY_MISMATCH, EDGE_MISMATCH ->
                     "KDB bundle artifact does not match the packaged corpus (" + cause
                             + "); serving a live rebuild";
-            case UNSUPPORTED_FORMAT, MALFORMED_JSON, IO_ERROR, DUPLICATE_DOCUMENT_KEY, STRUCTURAL ->
+            case UNSUPPORTED_FORMAT, MALFORMED_JSON, IO_ERROR, DUPLICATE_DOCUMENT_KEY,
+                    NOT_A_REGULAR_FILE, STRUCTURAL ->
                     "KDB bundle artifact cannot be served (" + cause + "); serving a live rebuild";
             default -> null;
         };
