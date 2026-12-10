@@ -1,0 +1,138 @@
+[
+  {
+    "id": "node-id-iterative-threshold",
+    "query": "threshold-iterative-by-roi-statistics-2d",
+    "rationale": "Exact node-id lookup: only novel-algorithm-patterns carries the id in its nodeChain; measurement is its declared crossRef and arrives through the relation lane",
+    "find": "bioimage-analysis/patterns/novel-algorithm-patterns"
+  },
+  {
+    "id": "node-id-trackmate-measure",
+    "query": "trackmate-measure-tracks",
+    "rationale": "Exact node-id lookup: only trackmate-tracking carries the id; cellpose-segmentation is its declared crossRef",
+    "find": "bioimage-analysis/patterns/trackmate-tracking"
+  },
+  {
+    "id": "alias-trackmate",
+    "query": "trackmate",
+    "rationale": "Alias vocabulary: the alias token trackmate matches only the tracking pattern lexically; the segmentation crossRef follows through the relation lane",
+    "find": "bioimage-analysis/patterns/trackmate-tracking"
+  },
+  {
+    "id": "alias-z-stack",
+    "query": "z-stack",
+    "rationale": "Alias vocabulary: the alias token z-stack matches only the 3D pattern lexically; the segmentation crossRef follows through the relation lane",
+    "find": "bioimage-analysis/patterns/z-stack-and-3d"
+  },
+  {
+    "id": "concept-otsu",
+    "query": "otsu bimodal histogram",
+    "rationale": "Concept phrase: the Otsu assumption vocabulary hits the four entries that discuss auto thresholding; cellpose-segmentation and measurement follow as segmentation's declared neighbors",
+    "mustContain": [
+      "bioimage-analysis/patterns/segmentation",
+      "bioimage-analysis/decision-trees/count-cells-2d-fluorescence",
+      "bioimage-analysis/decision-trees/choosing-segmentation",
+      "bioimage-analysis/patterns/z-stack-and-3d",
+      "bioimage-analysis/patterns/cellpose-segmentation",
+      "bioimage-analysis/patterns/measurement"
+    ]
+  },
+  {
+    "id": "concept-volumetric",
+    "query": "sphericity volume voxels isotropic",
+    "rationale": "Concept phrase: 3D measurement vocabulary matches only the z-stack pattern; segmentation follows as its declared crossRef",
+    "mustContain": [
+      "bioimage-analysis/patterns/z-stack-and-3d",
+      "bioimage-analysis/patterns/segmentation"
+    ]
+  },
+  {
+    "id": "concept-screening",
+    "query": "multi-well plate screening z-prime",
+    "rationale": "Concept phrase: screening vocabulary matches only the high-content pattern; measurement is its declared crossRef",
+    "mustContain": [
+      "bioimage-analysis/patterns/high-content-screening",
+      "bioimage-analysis/patterns/measurement"
+    ]
+  },
+  {
+    "id": "concept-annotation-management",
+    "query": "rename annotations folder",
+    "rationale": "Concept phrase: annotation management vocabulary hits import-split-annotate, common-workflow-outline, the annotations-and-batch-processing concept, and the building-in-stages concept (it states the annotation layer as stage 0), high-content-screening follows, and measurement as its declared crossRef",
+    "mustContain": [
+      "bioimage-analysis/patterns/import-split-annotate",
+      "bioimage-analysis/patterns/common-workflow-outline",
+      "core-semantics/concepts/annotations-and-batch-processing",
+      "core-semantics/concepts/building-in-stages",
+      "bioimage-analysis/patterns/measurement",
+      "bioimage-analysis/patterns/high-content-screening"
+    ]
+  },
+  {
+    "id": "error-rename-annotation",
+    "query": "error:rename-annotation",
+    "rationale": "Error-string-shaped query: the token error:<node-id> survives as one lexical unit and matches only the entry that documents the failure; the declared crossRef follows through the relation lane",
+    "find": "bioimage-analysis/patterns/import-split-annotate"
+  },
+  {
+    "id": "error-trackmate",
+    "query": "error:trackmate-tracking",
+    "rationale": "Error-string-shaped query: the token error:<node-id> matches only the tracking entry that documents the failure; the crossRef follows",
+    "find": "bioimage-analysis/patterns/trackmate-tracking"
+  },
+  {
+    "id": "cross-domain-segment-then-track",
+    "query": "cellpose tracking time-lapse pre-segmented",
+    "rationale": "Cross-domain query: vocabulary from the segmentation and tracking sides of the corpus; the fused result is the tracking pattern plus the connected segmentation-side entries, reached through both lanes",
+    "mustContain": [
+      "bioimage-analysis/patterns/trackmate-tracking",
+      "bioimage-analysis/patterns/cellpose-segmentation",
+      "bioimage-analysis/patterns/cellpose-training",
+      "bioimage-analysis/decision-trees/choosing-segmentation",
+      "bioimage-analysis/decision-trees/count-cells-2d-fluorescence",
+      "bioimage-analysis/patterns/z-stack-and-3d",
+      "bioimage-analysis/patterns/import-split-annotate",
+      "bioimage-analysis/patterns/segmentation",
+      "bioimage-analysis/patterns/common-workflow-outline",
+      "bioimage-analysis/patterns/measurement"
+    ]
+  },
+  {
+    "id": "cross-domain-measure-and-export",
+    "query": "export measured intensities results",
+    "rationale": "Cross-domain query: measurement vocabulary plus export vocabulary; the fused result spans the measurement pattern and the export outline with their declared neighbors",
+    "mustContain": [
+      "bioimage-analysis/patterns/common-workflow-outline",
+      "bioimage-analysis/patterns/import-split-annotate",
+      "bioimage-analysis/patterns/measurement",
+      "bioimage-analysis/patterns/high-content-screening",
+      "bioimage-analysis/patterns/novel-algorithm-patterns",
+      "bioimage-analysis/patterns/segmentation"
+    ]
+  },
+  {
+    "id": "relation-colocalization",
+    "query": "colocalization pearson manders coefficients",
+    "rationale": "Related-item query: only measurement carries the colocalization vocabulary; high-content-screening and novel-algorithm-patterns share no query token and are reachable only through the relation lane",
+    "mustContain": [
+      "bioimage-analysis/patterns/measurement",
+      "bioimage-analysis/patterns/high-content-screening",
+      "bioimage-analysis/patterns/novel-algorithm-patterns",
+      "bioimage-analysis/patterns/segmentation"
+    ]
+  },
+  {
+    "id": "relation-training",
+    "query": "epochs ground truth fine-tuning",
+    "rationale": "Related-item query: only the training pattern carries the training-set vocabulary; cellpose-segmentation shares no query token and is reachable only through the relation lane",
+    "mustContain": [
+      "bioimage-analysis/patterns/cellpose-training",
+      "bioimage-analysis/patterns/cellpose-segmentation"
+    ]
+  },
+  {
+    "id": "expected-empty",
+    "query": "mendelian inheritance",
+    "rationale": "Expected empty: no corpus entry carries these tokens, so nothing may be returned above the fusion",
+    "expectEmpty": true
+  }
+]
