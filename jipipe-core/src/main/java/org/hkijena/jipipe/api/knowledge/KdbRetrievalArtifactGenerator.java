@@ -365,6 +365,9 @@ public final class KdbRetrievalArtifactGenerator {
     private static final byte SLOT_MAP_TAG = 9;
     private static final byte SLOT_VALUES_TAG = 10;
     private static final byte PROPERTY_MAP_TAG = 11;
+    private static final byte TYPED_VALUE_TAG = 12;
+    private static final byte GENERIC_MAP_TAG = 13;
+    private static final byte GENERIC_LIST_TAG = 14;
 
     /**
      * The corpus content hash: the single corpus-identity function of the
@@ -378,8 +381,12 @@ public final class KdbRetrievalArtifactGenerator {
      * bytes, so {@code ["ab","c"]} and {@code ["a","bc"]} serialize
      * differently; null is a tag distinct from the empty string; every
      * collection is preceded by its element count; and maps carry a size
-     * before their entries. Two different parsed states therefore always
-     * produce different hashes.
+     * before their entries. Slot and property values are written through a
+     * type-discriminated writer: each value carries its runtime type name,
+     * so values of different types never serialize identically (a NUMBER
+     * {@code 1} and a TEXT {@code "1"} differ), and nested property maps and
+     * lists are recursed into with their sizes. Two different parsed states
+     * therefore always produce different hashes.
      * <p>
      * The hash detects every parsed-state change: editing any field the
      * loader narrows into an entry, or any field of a curated query, changes
@@ -481,7 +488,9 @@ public final class KdbRetrievalArtifactGenerator {
 
     /**
      * Writes the entry's slot map: the map tag, the slot count, then each
-     * slot name and its count-prefixed value list in iteration order.
+     * slot name and its count-prefixed value list in iteration order. Each
+     * value is written through the type-discriminated writer, so a NUMBER
+     * {@code 1} and a TEXT {@code "1"} never serialize identically.
      */
     private static void writeSlotMap(MessageDigest digest, Map<String, List<Object>> slotValues) {
         digest.update(SLOT_MAP_TAG);
@@ -491,22 +500,61 @@ public final class KdbRetrievalArtifactGenerator {
             digest.update(SLOT_VALUES_TAG);
             writeIntBytes(digest, slot.getValue().size());
             for (Object value : slot.getValue()) {
-                writeString(digest, value == null ? null : String.valueOf(value));
+                writeTypedValue(digest, value);
             }
         }
     }
 
     /**
      * Writes the entry's property map: the map tag, the property count, then
-     * each key and its string value in iteration order.
+     * each key and its value in iteration order. Property values are an
+     * untyped escape hatch, so each is written through the type-discriminated
+     * writer, which recurses into nested maps and lists.
      */
     private static void writePropertyMap(MessageDigest digest, Map<String, Object> properties) {
         digest.update(PROPERTY_MAP_TAG);
         writeIntBytes(digest, properties.size());
         for (Map.Entry<String, Object> property : properties.entrySet()) {
             writeString(digest, property.getKey());
-            writeString(digest, property.getValue() == null ? null : String.valueOf(property.getValue()));
+            writeTypedValue(digest, property.getValue());
         }
+    }
+
+    /**
+     * Writes one typed value injectively: a tag, the value's runtime type
+     * name (so values of different types never collide, e.g. NUMBER {@code 1}
+     * vs TEXT {@code "1"}), then the type-specific payload. Strings and
+     * numbers carry their normalized text; null is a marker; nested {@link
+     * Map} and {@link List} structures (reachable through untyped properties)
+     * are recursed into, each size-prefixed, so the tree shape is preserved.
+     */
+    private static void writeTypedValue(MessageDigest digest, Object value) {
+        digest.update(TYPED_VALUE_TAG);
+        if (value == null) {
+            digest.update(NULL_TAG);
+            return;
+        }
+        writeString(digest, value.getClass().getName());
+        if (value instanceof Map<?, ?> map) {
+            digest.update(GENERIC_MAP_TAG);
+            writeIntBytes(digest, map.size());
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                writeTypedValue(digest, entry.getKey());
+                writeTypedValue(digest, entry.getValue());
+            }
+            return;
+        }
+        if (value instanceof List<?> list) {
+            digest.update(GENERIC_LIST_TAG);
+            writeIntBytes(digest, list.size());
+            for (Object element : list) {
+                writeTypedValue(digest, element);
+            }
+            return;
+        }
+        // String, Number, Boolean, and any other scalar: the normalized text
+        // plus the type tag above fully determine the value.
+        writeString(digest, String.valueOf(value));
     }
 
     /**

@@ -240,6 +240,60 @@ class KdbRetrievalArtifactGeneratorTest {
                 "a value-less slot and a slot with one empty value must differ");
     }
 
+    @Test
+    void corpusContentHashDistinguishesTypedValues() {
+        // The core regression: a NUMBER value (narrowed to Long) and a TEXT
+        // value carry the same text but different runtime types. The old
+        // String.valueOf encoding collapsed them into one serialization; the
+        // type-discriminated writer must keep them apart.
+        Map<String, List<Object>> numberSlot = new LinkedHashMap<>();
+        numberSlot.put("problem", List.of(1L));
+        Map<String, List<Object>> textSlot = new LinkedHashMap<>();
+        textSlot.put("problem", List.of("1"));
+        assertNotEquals(hash(List.of(entry(List.of(), "title", numberSlot))),
+                hash(List.of(entry(List.of(), "title", textSlot))),
+                "a NUMBER value and a TEXT value of the same text must differ");
+        // A second collision case: a floating NUMBER and a TEXT value of the
+        // same text differ by runtime type.
+        Map<String, List<Object>> doubleSlot = new LinkedHashMap<>();
+        doubleSlot.put("problem", List.of(1.5d));
+        Map<String, List<Object>> doubleTextSlot = new LinkedHashMap<>();
+        doubleTextSlot.put("problem", List.of("1.5"));
+        assertNotEquals(hash(List.of(entry(List.of(), "title", doubleSlot))),
+                hash(List.of(entry(List.of(), "title", doubleTextSlot))),
+                "a floating NUMBER and a TEXT value of the same text must differ");
+        // An integral NUMBER and a floating NUMBER are different runtime types
+        // and must not collide.
+        Map<String, List<Object>> integral = new LinkedHashMap<>();
+        integral.put("problem", List.of(1L));
+        Map<String, List<Object>> fractional = new LinkedHashMap<>();
+        fractional.put("problem", List.of(1.0d));
+        assertNotEquals(hash(List.of(entry(List.of(), "title", integral))),
+                hash(List.of(entry(List.of(), "title", fractional))),
+                "an integral NUMBER and a floating NUMBER must differ");
+    }
+
+    @Test
+    void corpusContentHashDistinguishesPropertyTypes() {
+        // Properties are an untyped escape hatch; two properties whose values
+        // render to the same text but differ in runtime type must collide
+        // only when both text and type agree. A Long 1 and a String "1"
+        // under the same key must hash differently.
+        Map<String, Object> longProperty = new LinkedHashMap<>();
+        longProperty.put("n", 1L);
+        Map<String, Object> stringProperty = new LinkedHashMap<>();
+        stringProperty.put("n", "1");
+        assertNotEquals(hash(List.of(entryWithProperties(longProperty))),
+                hash(List.of(entryWithProperties(stringProperty))),
+                "a Long property and a String property of the same text must differ");
+        // Same text, same type, must be equal (guards against over-detection).
+        Map<String, Object> stringPropertyTwo = new LinkedHashMap<>();
+        stringPropertyTwo.put("n", "1");
+        assertEquals(hash(List.of(entryWithProperties(stringProperty))),
+                hash(List.of(entryWithProperties(stringPropertyTwo))),
+                "two String properties of the same text must hash equally");
+    }
+
     private static String hash(List<KdbEntry> entries) {
         return KdbRetrievalArtifactGenerator.corpusContentHash(entries, List.of());
     }
@@ -260,6 +314,16 @@ class KdbRetrievalArtifactGeneratorTest {
         return new KdbEntry("tables/decision-trees/x", UUID.randomUUID(),
                 KdbEntryKind.DECISION_TREE, KdbDomain.TABLES, title, slots, "body", aliases,
                 null, null, List.of(), new LinkedHashMap<>());
+    }
+
+    /**
+     * A synthetic decision-tree entry with a controllable property map, empty
+     * slots, and no aliases or title, for isolating property typing.
+     */
+    private static KdbEntry entryWithProperties(Map<String, Object> properties) {
+        return new KdbEntry("tables/decision-trees/x", UUID.randomUUID(),
+                KdbEntryKind.DECISION_TREE, KdbDomain.TABLES, null, new LinkedHashMap<>(), "body",
+                List.of(), null, null, List.of(), properties);
     }
 
     private static void writeYaml(Path root, String relative, String content) {
