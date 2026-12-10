@@ -1206,10 +1206,12 @@ def tolerant_mr_provider(provider):
 def _mr_provider():
     """Production MR provenance (historical MRs resolve the same way)."""
     from release.gitlab import GitLabClient, gitlab_mr_provider
-    token = os.environ.get("JIPIPE_RELEASE_GITLAB_TOKEN")
+    token = (os.environ.get("JIPIPE_RELEASE_GITLAB_TOKEN")
+             or os.environ.get("GITLAB_API_TOKEN"))
     if not token:
         raise ReleaseError(
-            "JIPIPE_RELEASE_GITLAB_TOKEN missing: cannot attribute MRs"
+            "no GitLab API token: set JIPIPE_RELEASE_GITLAB_TOKEN (or the "
+            "CI's GITLAB_API_TOKEN); cannot attribute MRs"
         )
     base_url = os.environ.get(
         "JIPIPE_RELEASE_GITLAB_URL", "https://asb-git.hki-jena.de")
