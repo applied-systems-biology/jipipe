@@ -8,6 +8,7 @@ import org.hkijena.jipipe.api.ai.JIPipeOnnxEmbeddingAIModelRunner;
 import org.hkijena.jipipe.api.knowledge.KdbCuratedQueries;
 import org.hkijena.jipipe.api.knowledge.KdbEntryLoader;
 import org.hkijena.jipipe.api.knowledge.KdbEntry;
+import org.hkijena.jipipe.api.knowledge.KdbFinding;
 import org.hkijena.jipipe.api.knowledge.KdbLoadResult;
 import org.hkijena.jipipe.api.knowledge.KdbRetrievalArtifact;
 import org.hkijena.jipipe.api.knowledge.KdbRetrievalArtifactGenerator;
@@ -37,9 +38,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -98,19 +101,25 @@ import java.util.stream.Stream;
  * corpus and the curated queries are loaded from the classpath, the two-lane
  * retrieval service is built over them, and the artifact's header, token
  * streams, relation edges, and per-query behavior snapshot are written to
- * the given file. The binary findability check (every curated query with a
- * {@code find} key must resolve within the top results) is a hard gate: any
- * violation aborts the run before the file is written. The write is verified
- * by regenerating the expected artifact from the same inputs and comparing
- * it against the file on disk; a verification failure removes the file when
- * this run wrote it, while a file that pre-existed the run is left untouched
- * (the packaging step removes stale files at the shell level). Both failure
- * kinds exit with status 1 (the JEMB written earlier in the run is left as
- * is: it verified on its own). The KDB destination must differ from the JEMB
- * output: a run whose {@code --output} and {@code --kdb-index-output}
- * resolve to the same file is rejected before any work (the KDB write would
- * replace the verified database while the report claims both were built).
- * Without the flag, the command is unchanged.</p>
+ * the given file. The inputs are gated before anything is built or written:
+ * a corpus load with error-severity findings, an empty corpus, an empty
+ * curated query list, or a curated structural problem aborts the run with
+ * exit code 1 and nothing is written (a malformed packaged input must not
+ * pass as a verified artifact). The binary findability check (every curated
+ * query with a {@code find} key must resolve within the result set at the
+ * lanes' own cap) is a hard gate: any violation aborts the run before the
+ * file is written. The write uses staged verification: the artifact is
+ * written to a unique staging file in the destination's directory, the
+ * staging file is verified on disk, and only a fully verified staging file
+ * is moved into place; on any failure the staging file is removed and the
+ * destination is left unchanged, so a file that pre-existed the run is
+ * byte-for-byte untouched. Both failure kinds exit with status 1 (the JEMB
+ * written earlier in the run is left as is: it verified on its own). The
+ * KDB destination must differ from the JEMB output: a run whose {@code
+ * --output} and {@code --kdb-index-output} resolve to the same file (in
+ * particular through a symlinked parent directory) is rejected before any
+ * work (the KDB write would replace the verified database while the report
+ * claims both were built). Without the flag, the command is unchanged.</p>
  *
  * <p>Failure handling is fail-closed: any entry whose embedding throws or is
  * empty aborts the run with exit code 1 and the database is NOT written (no
@@ -562,13 +571,13 @@ public class BuildEmbeddingDbCommand {
             try {
                 generateKdbIndex(kdbIndexPath);
             } catch (Exception e) {
-                // The command deletes nothing: the generator owns the file
-                // lifecycle it started (a file this run wrote is removed by
-                // the verification's ownership rule), and a file that
-                // pre-existed the run is never touched. The command owns
-                // reporting and the exit code. System.exit(1) matches the
-                // command's existing shape (every fatal path exits 1).
-                System.err.println("KDB index generation failed: " + e);
+                // The command deletes nothing: the generator's staged write
+                // removes only its own staging file on failure, so the
+                // destination is byte-for-byte unchanged (a pre-existing
+                // artifact file survives). The command owns reporting and
+                // the exit code. System.exit(1) matches the command's
+                // existing shape (every fatal path exits 1).
+                System.err.println("KDB index generation failed. The destination is left unchanged: " + e);
                 System.err.println(ExceptionUtils.getStackTrace(e));
                 System.exit(1);
             }
@@ -661,42 +670,53 @@ public class BuildEmbeddingDbCommand {
 
     /**
      * Generates the KDB retrieval artifact into {@code output}: the packaged
-     * corpus and the curated queries are loaded from the classpath, the
-     * two-lane retrieval service is built over them, the binary findability
-     * check gates the write (any violation: printed, nothing written, exit
-     * 1), the observations are printed (the packaging-log review surface),
-     * and the artifact is written and verified against disk
-     * ({@link KdbRetrievalArtifactGenerator#writeAndVerify}, which deletes
-     * the output on a verification failure when this run wrote it). No
-     * embedding model is involved: the artifact covers the lexical and
-     * relation lanes only. Fail-closed: every failure path (a missing or
-     * empty corpus or curated queries, a binary findability violation, an
-     * artifact build failure, a write failure, or a disk verification
-     * mismatch) exits with status 1; a write failure removes its own temp
-     * file, a verification failure removes the artifact file this run
-     * wrote, and a file that pre-existed the run is never deleted (the
-     * packaging step removes stale files at the shell level).
+     * corpus and the curated queries are loaded from the classpath and gated
+     * before anything is built or written (error-severity corpus load
+     * findings, an empty corpus, an empty curated list, or a curated
+     * structural problem: exit 1, nothing written), the two-lane retrieval
+     * service is built over them, the binary findability check at the lane
+     * cap gates the write (any violation: printed, nothing written, exit 1),
+     * the observations are printed (the packaging-log review surface), and
+     * the artifact is written through staged verification ({@link
+     * KdbRetrievalArtifactGenerator#writeAndVerify}: the artifact lands on a
+     * unique staging file, the staging file is verified, and only verified
+     * bytes are moved into place). No embedding model is involved: the
+     * artifact covers the lexical and relation lanes only. Fail-closed:
+     * every failure path (a missing or empty corpus, error findings, empty
+     * or structurally broken curated queries, a binary findability
+     * violation, an artifact build failure, a write failure, or a disk
+     * verification mismatch) exits with status 1 and the destination is
+     * left unchanged - a failed run deletes only its own staging file, so a
+     * pre-existing artifact file survives byte-for-byte.
      *
      * @param output the artifact file to write
      */
     private static void generateKdbIndex(Path output) {
         System.out.println("Generating the KDB retrieval artifact ...");
-        List<KdbEntry> entries;
+        KdbLoadResult corpus;
         List<KdbCuratedQueries.KdbCuratedQuery> curated;
         try {
             Path corpusRoot = KnowledgeService.packagedCorpusRoot();
-            entries = new KdbEntryLoader().loadAll(corpusRoot).getEntries();
+            corpus = new KdbEntryLoader().loadAll(corpusRoot);
             curated = KdbCuratedQueries.loadResource("/org/hkijena/jipipe/ai/kdb/curated-queries.json");
         } catch (Exception e) {
             System.err.println("KDB index generation failed while loading the packaged corpus or the curated queries: " + e);
             System.exit(1);
             return;
         }
-        if (entries.isEmpty()) {
-            System.err.println("The packaged KDB corpus is empty. No KDB index was written.");
+        // The gate over the loaded inputs: a malformed packaged input must
+        // never reach the write path dressed up as a verified artifact.
+        List<String> inputProblems = kdbInputProblems(corpus, curated);
+        if (!inputProblems.isEmpty()) {
+            System.err.println("KDB index generation failed: the packaged KDB input is invalid."
+                    + " No KDB index was written.");
+            for (String problem : inputProblems) {
+                System.err.println("  " + problem);
+            }
             System.exit(1);
             return;
         }
+        List<KdbEntry> entries = corpus.getEntries();
         KdbRetrievalArtifact.Artifact artifact;
         KnowledgeService service;
         try {
@@ -708,7 +728,7 @@ public class BuildEmbeddingDbCommand {
             System.exit(1);
             return;
         }
-        List<String> violations = KdbRetrievalArtifactGenerator.binaryViolations(curated, service);
+        List<String> violations = KdbRetrievalArtifactGenerator.binaryViolationsAtLaneCap(curated, service);
         if (!violations.isEmpty()) {
             System.err.println("KDB index generation failed: " + violations.size()
                     + " curated quer" + (violations.size() == 1 ? "y" : "ies")
@@ -723,17 +743,16 @@ public class BuildEmbeddingDbCommand {
         try {
             KdbRetrievalArtifactGenerator.writeAndVerify(artifact, output, entries, curated);
         } catch (IllegalStateException e) {
-            // verifyOnDisk removed the artifact file if this run wrote it
-            // (the ownership rule); a file that pre-existed the run is left
-            // in place for the packaging step's stale-file cleanup.
-            System.err.println("KDB index verification failed. No KDB index was written.");
+            // The staged write removed its staging file; the destination was
+            // never touched by this run, so it is byte-for-byte unchanged.
+            System.err.println("KDB index verification failed. The destination is left unchanged.");
             System.err.println(e.getMessage());
             System.exit(1);
             return;
         } catch (IOException e) {
-            // KdbRetrievalArtifact.write's own cleanup already removed its
-            // temp file on a failed write; nothing partial survives here.
-            System.err.println("Failed to write the KDB index to '" + output + "': " + e);
+            // The staged write removed its staging file; nothing partial
+            // survives here and the destination is unchanged.
+            System.err.println("Failed to write the KDB index to '" + output + "'. The destination is left unchanged: " + e);
             System.exit(1);
             return;
         }
@@ -745,23 +764,99 @@ public class BuildEmbeddingDbCommand {
     }
 
     /**
+     * The problems of the loaded KDB inputs, in a stable order: the corpus
+     * load's error-severity findings (the integrity gate's failure class;
+     * the strictest existing signal, {@link KdbLoadResult#hasErrors()}), an
+     * empty corpus, an empty curated query list, and the structural
+     * problems of the curated records against the corpus keys. An empty
+     * list means the inputs are fit for generation.
+     *
+     * @param corpus  the loaded corpus (entries plus findings)
+     * @param curated the loaded curated queries
+     * @return one human-readable problem per line, empty when the inputs are valid
+     */
+    static List<String> kdbInputProblems(KdbLoadResult corpus,
+                                         List<KdbCuratedQueries.KdbCuratedQuery> curated) {
+        List<String> problems = new ArrayList<>();
+        for (KdbFinding finding : corpus.getFindings()) {
+            if (finding.getCode().getSeverity() == KdbFinding.Severity.ERROR) {
+                problems.add("Corpus load finding: " + finding);
+            }
+        }
+        if (corpus.getEntries().isEmpty()) {
+            problems.add("The packaged KDB corpus is empty");
+        }
+        if (curated.isEmpty()) {
+            problems.add("The curated query list is empty");
+        }
+        Set<String> entryKeys = new LinkedHashSet<>();
+        for (KdbEntry entry : corpus.getEntries()) {
+            entryKeys.add(entry.getEntryKey());
+        }
+        problems.addAll(KdbCuratedQueries.structuralProblems(curated, entryKeys));
+        return problems;
+    }
+
+    /**
      * True when the JEMB output and the KDB index output resolve to the same
      * file: writing the KDB index there would replace the verified embedding
      * database while the success report claims both artifacts were built.
-     * Comparison uses normalized absolute paths ({@link Path#toAbsolutePath()}
-     * plus {@link Path#normalize()}): relative and absolute spellings of the
-     * same file are caught, while symbolic aliasing (links) is not resolved.
+     * Comparison is by canonical file identity: a destination that exists is
+     * compared through its real path (symbolic links resolved); a
+     * destination that does not exist (yet) is compared as the real path of
+     * its parent directory plus the literal file name, so a symlinked parent
+     * directory cannot alias two spellings onto the same file (ruling of
+     * 2026-12-10: the old normalized-absolute comparison missed exactly that
+     * case).
      *
      * @param outputPath   the JEMB output path (null when the flag is absent)
      * @param kdbIndexPath the KDB index output path (null when the flag is absent)
-     * @return true if both paths are non-null and normalize to the same absolute path
+     * @return true if both paths are non-null and name the same file
      */
     static boolean sameDestinationFile(Path outputPath, Path kdbIndexPath) {
         if (outputPath == null || kdbIndexPath == null) {
             return false;
         }
-        return outputPath.toAbsolutePath().normalize()
-                .equals(kdbIndexPath.toAbsolutePath().normalize());
+        return canonicalDestination(outputPath).equals(canonicalDestination(kdbIndexPath));
+    }
+
+    /**
+     * The canonical identity of a destination file: the real path when the
+     * file exists (resolving every symbolic link on the way), otherwise the
+     * real path of the parent directory plus the literal file name. When the
+     * parent cannot be resolved either (it does not exist yet), the fallback
+     * is the normalized absolute path, which resolves nothing symbolic.
+     * <p>
+     * The parent is the load-bearing part: the write paths (the JEMB temp
+     * file and move, the KDB staging file and move) all land inside the
+     * parent directory, so two spellings whose parents resolve to the same
+     * directory always write the same file. A destination that is itself a
+     * symbolic link whose target does not exist yet is not collapsed: no
+     * write path of this command opens such a link for writing (the staged
+     * move replaces the link entry itself), so it is not an alias here.
+     */
+    private static Path canonicalDestination(Path path) {
+        Path absolute = path.toAbsolutePath().normalize();
+        if (Files.exists(absolute)) {
+            try {
+                return absolute.toRealPath();
+            } catch (IOException e) {
+                // Fall through to the parent-based spelling below.
+            }
+        }
+        Path parent = absolute.getParent();
+        if (parent == null) {
+            // The file system root: there is no parent to canonicalize.
+            return absolute;
+        }
+        try {
+            return parent.toRealPath().resolve(absolute.getFileName());
+        } catch (IOException e) {
+            // The parent does not exist yet (or cannot be resolved): nothing
+            // symbolic can hide behind a directory that is not there, so the
+            // normalized absolute spelling is the best available identity.
+            return absolute;
+        }
     }
 
     /**

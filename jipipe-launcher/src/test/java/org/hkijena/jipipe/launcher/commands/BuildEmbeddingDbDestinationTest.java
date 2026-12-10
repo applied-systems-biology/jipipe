@@ -14,8 +14,13 @@
 package org.hkijena.jipipe.launcher.commands;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -53,6 +58,38 @@ class BuildEmbeddingDbDestinationTest {
         // A path that merely extends another path's name is a different file.
         assertFalse(BuildEmbeddingDbCommand.sameDestinationFile(
                 Paths.get("build", "out.db"), Paths.get("build", "out.db.kdb.json")));
+    }
+
+    /**
+     * The collision guard must survive symbolic aliasing: two spellings of
+     * the same destination through a symlinked parent directory name one
+     * file, and the guard must reject them together. That is the dangerous
+     * alias for the staged writes: moving into {@code link/out.db} lands in
+     * the linked directory, so it would replace {@code real/out.db}.
+     * Assumption-guarded: symlink creation is unsupported on some platforms
+     * and CI runners.
+     */
+    @Test
+    void sameFileThroughASymlinkedParentIsRejected(@TempDir Path tempDir) throws IOException {
+        Path real = Files.createDirectories(tempDir.resolve("real"));
+        Path link = tempDir.resolve("link");
+        try {
+            Files.createSymbolicLink(link, real);
+        } catch (IOException | UnsupportedOperationException e) {
+            // The platform refuses symlink creation: the case cannot be
+            // exercised here (the real pipeline runs on Linux, where it can).
+            return;
+        }
+        assertTrue(BuildEmbeddingDbCommand.sameDestinationFile(
+                real.resolve("out.db"), link.resolve("out.db")),
+                "the same file through a symlinked parent is one destination");
+        // The reverse spelling resolves identically.
+        assertTrue(BuildEmbeddingDbCommand.sameDestinationFile(
+                link.resolve("out.db"), real.resolve("out.db")));
+        // A different file name in the linked directory is still a different
+        // file: the parent canonicalization must not over-collapse.
+        assertFalse(BuildEmbeddingDbCommand.sameDestinationFile(
+                real.resolve("out.db"), link.resolve("kdb-index.json")));
     }
 
     @Test
