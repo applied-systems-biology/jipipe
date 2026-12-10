@@ -14,6 +14,7 @@
 package org.hkijena.jipipe.api.knowledge;
 
 import org.hkijena.jipipe.api.ai.EmbeddingModelBundle;
+import org.hkijena.jipipe.api.knowledge.KnowledgeService.ServingReason;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,7 +31,10 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.hkijena.jipipe.api.knowledge.KnowledgeService.ServingReason;
+import org.hkijena.jipipe.api.knowledge.KnowledgeService.ServingReason;
 
 /**
  * Tests for serving the retrieval artifact through {@link KnowledgeService}:
@@ -46,11 +50,7 @@ class KnowledgeServiceArtifactServingTest {
     @Test
     void artifactServedStateEqualsLiveBuiltState(@TempDir Path tempDir) throws IOException {
         List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
-        List<KdbCuratedQueries.KdbCuratedQuery> curated = List.of(
-                new KdbCuratedQueries.KdbCuratedQuery("binary-alpha", "alpha", "r",
-                        "tables/decision-trees/a", List.of(), List.of(), false),
-                new KdbCuratedQueries.KdbCuratedQuery("empty-observation", "unrelated-xyz", "r",
-                        null, List.of(), List.of(), true));
+        List<KdbCuratedQueries.KdbCuratedQuery> curated = FixtureCorpus.curated();
         // The artifact is served through the file, exactly as the runtime
         // serving gate serves it: written once, loaded, and the lexical index
         // rebuilt from the loaded token streams.
@@ -129,6 +129,71 @@ class KnowledgeServiceArtifactServingTest {
                 "Without a configured bundle there is no artifact path, and the lookup never throws");
     }
 
+    @Test
+    void selectionServesTheArtifactTokenStreamsOnAMatch(@TempDir Path tempDir) {
+        List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
+        List<KdbCuratedQueries.KdbCuratedQuery> curated = FixtureCorpus.curated();
+        KdbRetrievalArtifact.Artifact artifact = KdbRetrievalArtifactGenerator.generate(entries, curated, "test");
+        KnowledgeService.ServingDecision decision = KnowledgeService.selectServing(entries, curated, artifact);
+        assertEquals(ServingReason.MATCH, decision.reason());
+        // The decision carries exactly the artifact's token streams, the
+        // input of the served index.
+        assertEquals(artifact.documentTokens(), decision.documentTokens());
+        // And a service built from the decision's inputs answers exactly like
+        // the live in-memory build.
+        KnowledgeService served = new KnowledgeService(entries,
+                KdbLexicalIndex.fromTokenStreams(decision.documentTokens()),
+                new KdbEntryGraph(entries), null);
+        KnowledgeService live = new KnowledgeService(entries);
+        for (String query : List.of("alpha", "beta", "gamma delta")) {
+            assertIterableEquals(live.searchKnowledge(query, null, null, 10),
+                    served.searchKnowledge(query, null, null, 10),
+                    "The matched artifact must answer '" + query + "' identically to the live build");
+        }
+    }
+
+    @Test
+    void selectionFallsBackToLiveOnAHashMismatch(@TempDir Path tempDir) {
+        List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
+        List<KdbCuratedQueries.KdbCuratedQuery> curated = FixtureCorpus.curated();
+        KdbRetrievalArtifact.Artifact generated = KdbRetrievalArtifactGenerator.generate(entries, curated, "test");
+        // A tampered corpus hash: the same token streams and edges, but a
+        // hash that names a different corpus.
+        KdbRetrievalArtifact.Artifact tampered = new KdbRetrievalArtifact.Artifact(
+                new KdbRetrievalArtifact.Header(generated.header().format(), generated.header().generator(),
+                        "0000000000000000000000000000000000000000000000000000000000000000"),
+                generated.documentTokens(), generated.edges(), generated.snapshot());
+        KnowledgeService.ServingDecision decision = KnowledgeService.selectServing(entries, curated, tampered);
+        assertEquals(ServingReason.HASH_MISMATCH, decision.reason());
+        assertNull(decision.documentTokens(), "The live-build outcome carries no artifact streams");
+    }
+
+    @Test
+    void selectionFallsBackToLiveOnAnEdgeMismatch(@TempDir Path tempDir) {
+        List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
+        List<KdbCuratedQueries.KdbCuratedQuery> curated = FixtureCorpus.curated();
+        KdbRetrievalArtifact.Artifact generated = KdbRetrievalArtifactGenerator.generate(entries, curated, "test");
+        // The edges are tampered while the hash stays intact: the corpus
+        // content hash covers the entries and the curated queries, not the
+        // relation edges declared in the artifact, so an edge-only drift
+        // must be caught by its own branch. The rebuilt graph disagrees.
+        assertFalse(generated.edges().isEmpty(), "The fixture must declare a relation edge");
+        KdbRetrievalArtifact.Artifact edgeTampered = new KdbRetrievalArtifact.Artifact(
+                generated.header(), generated.documentTokens(), List.of(), generated.snapshot());
+        KnowledgeService.ServingDecision decision = KnowledgeService.selectServing(entries, curated, edgeTampered);
+        assertEquals(ServingReason.EDGE_MISMATCH, decision.reason());
+        assertNull(decision.documentTokens(), "The live-build outcome carries no artifact streams");
+    }
+
+    @Test
+    void selectionFallsBackToLiveSilentlyWhenNoArtifactIsLoaded(@TempDir Path tempDir) {
+        List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
+        KnowledgeService.ServingDecision decision =
+                KnowledgeService.selectServing(entries, FixtureCorpus.curated(), null);
+        assertEquals(ServingReason.ABSENT_OR_UNUSABLE, decision.reason());
+        assertNull(decision.documentTokens());
+    }
+
     /**
      * Three corpus entries in a temporary corpus root, loaded with the real
      * loader: {@code tables/decision-trees/a} (the body mentions alpha
@@ -140,6 +205,18 @@ class KnowledgeServiceArtifactServingTest {
     private static final class FixtureCorpus {
 
         private FixtureCorpus() {
+        }
+
+        /**
+         * The curated queries of the fixture: a binary find (alpha resolves
+         * to the alpha entry) and an expectEmpty observation.
+         */
+        static List<KdbCuratedQueries.KdbCuratedQuery> curated() {
+            return List.of(
+                    new KdbCuratedQueries.KdbCuratedQuery("binary-alpha", "alpha", "r",
+                            "tables/decision-trees/a", List.of(), List.of(), false),
+                    new KdbCuratedQueries.KdbCuratedQuery("empty-observation", "unrelated-xyz", "r",
+                            null, List.of(), List.of(), true));
         }
 
         static List<KdbEntry> entries(Path tempDir) {

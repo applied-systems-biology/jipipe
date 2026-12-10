@@ -258,7 +258,9 @@ public final class KnowledgeService {
      * (no bundle, absent or unloadable file, missing curated queries, hash
      * or edge mismatch) degrades to the live in-memory build. The live build
      * is silent on the normal dev path (no bundle artifact); a loaded
-     * artifact that does not match the corpus logs one warning.
+     * artifact that does not match the corpus logs one warning. The match
+     * itself is decided by the pure {@link #selectServing}; this composition
+     * owns the classpath and bundle reads only.
      */
     private static KnowledgeService createPackagedService() {
         List<KdbEntry> entries = new KdbEntryLoader().loadAll(packagedCorpusRoot()).getEntries();
@@ -268,17 +270,18 @@ public final class KnowledgeService {
             try {
                 List<KdbCuratedQueries.KdbCuratedQuery> curated =
                         KdbCuratedQueries.loadResource(CURATED_QUERIES_LOCATION);
-                Optional<KdbRetrievalArtifact.Artifact> loaded = KdbRetrievalArtifact.load(artifactPath.get());
-                if (loaded.isPresent()) {
-                    KdbRetrievalArtifact.Artifact artifact = loaded.get();
-                    KdbEntryGraph graph = new KdbEntryGraph(entries);
-                    boolean hashMatches = artifact.header().corpusHash()
-                            .equals(KdbRetrievalArtifactGenerator.corpusContentHash(entries, curated));
-                    boolean edgesMatch = artifact.edges().equals(graph.edges());
-                    if (hashMatches && edgesMatch) {
-                        return new KnowledgeService(entries,
-                                KdbLexicalIndex.fromTokenStreams(artifact.documentTokens()), graph, vectorLane);
-                    }
+                // An artifact that fails to load is, at the selection level,
+                // the same as an absent one: the live build, silently.
+                KdbRetrievalArtifact.Artifact artifact =
+                        KdbRetrievalArtifact.load(artifactPath.get()).orElse(null);
+                ServingDecision decision = selectServing(entries, curated, artifact);
+                if (decision.servesArtifact()) {
+                    return new KnowledgeService(entries,
+                            KdbLexicalIndex.fromTokenStreams(decision.documentTokens()),
+                            new KdbEntryGraph(entries), vectorLane);
+                }
+                if (decision.reason() == ServingReason.HASH_MISMATCH
+                        || decision.reason() == ServingReason.EDGE_MISMATCH) {
                     LOGGER.warn("KDB bundle artifact does not match the packaged corpus; serving a live rebuild");
                 }
             } catch (Exception e) {
@@ -310,6 +313,92 @@ public final class KnowledgeService {
             // The bundle is optional: the service degrades to the live build.
         }
         return Optional.empty();
+    }
+
+    /**
+     * The possible outcomes of the artifact serving gate.
+     */
+    enum ServingReason {
+        /**
+         * The artifact matches the corpus: its token streams are served.
+         */
+        MATCH,
+        /**
+         * The artifact's corpus hash differs from the loaded corpus.
+         */
+        HASH_MISMATCH,
+        /**
+         * The artifact's declared relation edges differ from the graph
+         * rebuilt over the entries.
+         */
+        EDGE_MISMATCH,
+        /**
+         * No usable artifact state exists: no artifact was loaded, or the
+         * curated queries needed for the hash check cannot be read (the
+         * latter is decided at the composition level, which then skips the
+         * selector entirely).
+         */
+        ABSENT_OR_UNUSABLE
+    }
+
+    /**
+     * The serving decision of the retrieval artifact gate: either the
+     * artifact state is served (with the token streams the lexical index is
+     * rebuilt from) or the service falls back to the live in-memory build.
+     * A live-build decision carries no token streams.
+     *
+     * @param reason         why the artifact is served or rejected
+     * @param documentTokens the artifact's per-document token streams for a
+     *                       {@link ServingReason#MATCH}, null otherwise
+     */
+    record ServingDecision(ServingReason reason, Map<String, List<String>> documentTokens) {
+
+        static ServingDecision artifactServed(Map<String, List<String>> documentTokens) {
+            return new ServingDecision(ServingReason.MATCH, documentTokens);
+        }
+
+        static ServingDecision liveBuild(ServingReason reason) {
+            return new ServingDecision(reason, null);
+        }
+
+        boolean servesArtifact() {
+            return reason == ServingReason.MATCH;
+        }
+    }
+
+    /**
+     * The pure selection logic of the artifact serving gate (design spec
+     * 5.7): decides whether the packaged service serves the artifact's state
+     * or falls back to the live in-memory build. Pure: the graph and its
+     * edges are rebuilt from the entries and the corpus hash is computed
+     * from the entries plus the curated queries; nothing is read from the
+     * classpath or the file system.
+     * <p>
+     * A null artifact (and, at the composition level, an artifact that fails
+     * to load) selects the live build with {@link ServingReason#ABSENT_OR_UNUSABLE}.
+     * The corpus hash is checked first: a doubly mismatching artifact
+     * reports the hash, not the edges.
+     *
+     * @param entries        the loaded corpus entries
+     * @param curatedQueries the parsed curated queries the corpus hash covers
+     * @param artifact       the loaded retrieval artifact, or null when none
+     *                       is available
+     * @return the serving decision
+     */
+    static ServingDecision selectServing(List<KdbEntry> entries,
+                                         List<KdbCuratedQueries.KdbCuratedQuery> curatedQueries,
+                                         KdbRetrievalArtifact.Artifact artifact) {
+        if (artifact == null) {
+            return ServingDecision.liveBuild(ServingReason.ABSENT_OR_UNUSABLE);
+        }
+        if (!artifact.header().corpusHash()
+                .equals(KdbRetrievalArtifactGenerator.corpusContentHash(entries, curatedQueries))) {
+            return ServingDecision.liveBuild(ServingReason.HASH_MISMATCH);
+        }
+        if (!artifact.edges().equals(new KdbEntryGraph(entries).edges())) {
+            return ServingDecision.liveBuild(ServingReason.EDGE_MISMATCH);
+        }
+        return ServingDecision.artifactServed(artifact.documentTokens());
     }
 
     /**
