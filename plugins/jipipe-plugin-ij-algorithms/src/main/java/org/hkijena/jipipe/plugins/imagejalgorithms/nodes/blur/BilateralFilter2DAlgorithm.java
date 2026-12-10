@@ -60,7 +60,11 @@ import static org.hkijena.jipipe.api.nodes.taxonomy.JIPipeNodeTaxonomySpatialDim
  * </ul>
  * The supported input types match OpenCV: 8-bit greyscale, 8-bit RGB, and 32-bit float
  * greyscale. For RGB the three channels are filtered independently. Higher-dimensional data is
- * processed slice by slice.
+ * processed slice by slice. Note the deliberate divergence from OpenCV's 3-channel behavior:
+ * OpenCV uses a single joint color weight per neighbor (indexed by the sum of the per-channel
+ * differences) applied to all three channels, whereas this port applies one color weight per
+ * channel; do not "fix" this back to the joint behavior. Like OpenCV, non-positive sigma values
+ * are clamped to 1 before the filter runs.
  */
 @SetJIPipeDocumentation(name = "Bilateral filter 2D", description = "Applies a bilateral filter to an image: it reduces unwanted noise very well while keeping edges fairly sharp, but is much slower than most filters. This node replaces the retired OpenCV bilateral filter. Sigma values: the two sigma values can be set to the same; if small (< 10) the filter has little effect, whereas if large (> 150) it acts very strongly and makes the image look \"cartoonish\". Filter size: large filters (d > 5) are very slow, so use d=5 for real-time applications and d=9 for offline runs that need heavy noise filtering. Supported inputs are 8-bit greyscale, 8-bit RGB, and 32-bit float greyscale; if higher-dimensional data is provided, the filter is applied to each 2D slice.")
 @ConfigureJIPipeNode(function = FilteringFunction.class, framework = ImageJ1Framework.class, spatialDimensions = {SPATIAL_2D})
@@ -170,13 +174,16 @@ public class BilateralFilter2DAlgorithm extends JIPipeSimpleIteratingAlgorithm {
      * 8-bit (0..255) bilateral filter. The neighborhood disc includes the center pixel.
      */
     private float[] filter8U(float[] data, int w, int h) {
-        int radius = radius();
-        double gaussColorCoeff = -0.5 / (sigmaColor * sigmaColor);
+        // OpenCV maps non-positive sigmas to 1 before computing the coefficients.
+        double sigmaC = sigmaColor <= 0 ? 1 : sigmaColor;
+        double sigmaS = sigmaSpace <= 0 ? 1 : sigmaSpace;
+        int radius = radius(sigmaS);
+        double gaussColorCoeff = -0.5 / (sigmaC * sigmaC);
         float[] colorWeight = new float[256];
         for (int i = 0; i < 256; i++)
             colorWeight[i] = (float) Math.exp((double) i * i * gaussColorCoeff);
 
-        Neighborhood nb = neighborhood(radius, true);
+        Neighborhood nb = neighborhood(radius, sigmaS, true);
 
         float[] out = new float[w * h];
         for (int y = 0; y < h; y++) {
@@ -206,8 +213,11 @@ public class BilateralFilter2DAlgorithm extends JIPipeSimpleIteratingAlgorithm {
      * without a self term.
      */
     private float[] filter32F(float[] data, int w, int h) {
-        int radius = radius();
-        double gaussColorCoeff = -0.5 / (sigmaColor * sigmaColor);
+        // OpenCV maps non-positive sigmas to 1 before computing the coefficients.
+        double sigmaC = sigmaColor <= 0 ? 1 : sigmaColor;
+        double sigmaS = sigmaSpace <= 0 ? 1 : sigmaSpace;
+        int radius = radius(sigmaS);
+        double gaussColorCoeff = -0.5 / (sigmaC * sigmaC);
 
         // OpenCV calls minMaxLoc with the initial range [-1, 1]; NaN values are ignored there.
         float min = -1f;
@@ -239,7 +249,7 @@ public class BilateralFilter2DAlgorithm extends JIPipeSimpleIteratingAlgorithm {
             }
         }
 
-        Neighborhood nb = neighborhood(radius, false);
+        Neighborhood nb = neighborhood(radius, sigmaS, false);
 
         float[] out = new float[w * h];
         for (int y = 0; y < h; y++) {
@@ -271,8 +281,10 @@ public class BilateralFilter2DAlgorithm extends JIPipeSimpleIteratingAlgorithm {
     /**
      * The filter radius, following OpenCV: {@code diameter / 2} when {@code diameter > 0},
      * otherwise {@code round(sigmaSpace * 1.5)}, minimum 1.
+     *
+     * @param sigmaSpace the (already clamped to at least 1) spatial sigma
      */
-    private int radius() {
+    private int radius(double sigmaSpace) {
         int radius;
         if (diameter <= 0)
             radius = (int) Math.round(sigmaSpace * 1.5);
@@ -285,9 +297,10 @@ public class BilateralFilter2DAlgorithm extends JIPipeSimpleIteratingAlgorithm {
      * Collects the disc-shaped neighborhood offsets and their spatial weights.
      *
      * @param radius        the disc radius
+     * @param sigmaSpace    the (already clamped to at least 1) spatial sigma
      * @param includeCenter whether the center offset (0,0) is part of the neighborhood
      */
-    private Neighborhood neighborhood(int radius, boolean includeCenter) {
+    private Neighborhood neighborhood(int radius, double sigmaSpace, boolean includeCenter) {
         double gaussSpaceCoeff = -0.5 / (sigmaSpace * sigmaSpace);
         int capacity = (radius * 2 + 1) * (radius * 2 + 1);
         int[] di = new int[capacity];

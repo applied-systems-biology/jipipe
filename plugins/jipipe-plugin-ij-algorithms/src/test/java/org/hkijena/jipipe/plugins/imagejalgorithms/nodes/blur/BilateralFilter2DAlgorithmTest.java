@@ -51,6 +51,19 @@ class BilateralFilter2DAlgorithmTest {
     }
 
     /**
+     * 16x16 8-bit image with a sharp vertical edge: left half 0, right half 255.
+     */
+    private static ImagePlus halfEdge8UImage() {
+        ByteProcessor processor = new ByteProcessor(16, 16);
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                processor.set(x, y, x < 8 ? 0 : 255);
+            }
+        }
+        return new ImagePlus("test", processor);
+    }
+
+    /**
      * Wires a bilateral node with the given parameters, runs it on the image, and returns the output data.
      */
     private static ImagePlusData runNode(ImagePlus input, double sigmaColor, double sigmaSpace, int diameter, BilateralBorderType borderType) {
@@ -103,17 +116,42 @@ class BilateralFilter2DAlgorithmTest {
      */
     @Test
     void testEdgeIsPreserved() {
-        ByteProcessor processor = new ByteProcessor(16, 16);
-        for (int y = 0; y < 16; y++) {
-            for (int x = 0; x < 16; x++) {
-                processor.set(x, y, x < 8 ? 0 : 255);
-            }
-        }
-        ByteProcessor output = (ByteProcessor) runNode(new ImagePlus("test", processor), 30, 75, 9, BilateralBorderType.Reflect101).getImage().getProcessor();
+        ByteProcessor output = (ByteProcessor) runNode(halfEdge8UImage(), 30, 75, 9, BilateralBorderType.Reflect101).getImage().getProcessor();
         double left = output.getf(5, 8);
         double right = output.getf(10, 8);
         assertTrue(left < 25, "Pixel 2 px left of the edge must stay dark, but was " + left);
         assertTrue(right > 230, "Pixel 2 px right of the edge must stay bright, but was " + right);
+    }
+
+    /**
+     * A non-positive sigma must behave exactly like sigma 1 (OpenCV clamps it): a 0 sigma color
+     * must not produce an all-black or NaN output (an unclamped 0 sigma divides by zero and the
+     * 0 * -Infinity weight collapses to NaN), and a 0 sigma space on the edge image must behave
+     * like sigma space 1 (finite, filtered result, not a no-op identity).
+     */
+    @Test
+    void testZeroSigmaIsClampedToOne() {
+        // sigma color 0 on the edge image: finite output, and identical to sigma color 1.
+        ByteProcessor zeroColor = (ByteProcessor) runNode(halfEdge8UImage(), 0, 75, 9, BilateralBorderType.Reflect101).getImage().getProcessor();
+        ByteProcessor oneColor = (ByteProcessor) runNode(halfEdge8UImage(), 1, 75, 9, BilateralBorderType.Reflect101).getImage().getProcessor();
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                float v = zeroColor.getf(x, y);
+                assertTrue(!Float.isNaN(v) && v >= 0 && v <= 255, "Zero sigma color must give a finite 0..255 value at (" + x + "," + y + "), but was " + v);
+                assertEquals(oneColor.getf(x, y), v, 0f, "Zero sigma color must match sigma color 1 at (" + x + "," + y + ")");
+            }
+        }
+        // sigma space 0 on the edge image: identical to sigma space 1 (radius and spatial weights
+        // derived from the clamped value).
+        ByteProcessor zeroSpace = (ByteProcessor) runNode(halfEdge8UImage(), 75, 0, 9, BilateralBorderType.Reflect101).getImage().getProcessor();
+        ByteProcessor oneSpace = (ByteProcessor) runNode(halfEdge8UImage(), 75, 1, 9, BilateralBorderType.Reflect101).getImage().getProcessor();
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                float v = zeroSpace.getf(x, y);
+                assertTrue(!Float.isNaN(v) && v >= 0 && v <= 255, "Zero sigma space must give a finite 0..255 value at (" + x + "," + y + "), but was " + v);
+                assertEquals(oneSpace.getf(x, y), v, 0f, "Zero sigma space must match sigma space 1 at (" + x + "," + y + ")");
+            }
+        }
     }
 
     /**
