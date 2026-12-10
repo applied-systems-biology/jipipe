@@ -28,26 +28,31 @@ public abstract class NumericFunctionOperator extends ExpressionOperator {
     public Object evaluate(Iterator<Object> operands, JIPipeExpressionVariablesMap variables) {
         Object o1 = operands.next();
         Object o2 = operands.next();
-        double left;
-        double right;
-        if (o1 instanceof Number)
-            left = ((Number) o1).doubleValue();
-        else if (o1 instanceof String)
-            left = Double.parseDouble((String) o1);
-        else if (o1 instanceof Boolean)
-            left = (boolean) o1 ? 1 : 0;
-        else
-            throw new UnsupportedOperationException("Cannot convert " + o1.getClass() + " to a number!");
-
-        if (o2 instanceof Number)
-            right = ((Number) o2).doubleValue();
-        else if (o2 instanceof String)
-            right = Double.parseDouble((String) o2);
-        else if (o2 instanceof Boolean)
-            right = (boolean) o2 ? 1 : 0;
-        else
-            throw new UnsupportedOperationException("Cannot convert " + o2.getClass() + " to a number!");
+        double left = toDouble(o1);
+        double right = toDouble(o2);
         return evaluate(left, right);
+    }
+
+    /**
+     * Converts an operand of the expression engine to a double.
+     *
+     * <p>Accepts any {@link Number} (converted via {@link Number#doubleValue()}, so integer
+     * and float external variables work the same as boxed doubles), numeric strings, and
+     * booleans (true as 1, false as 0). Any other type is rejected with an exception that
+     * names the type.
+     *
+     * @param value the operand to convert
+     * @return the converted value
+     */
+    public static double toDouble(Object value) {
+        if (value instanceof Number)
+            return ((Number) value).doubleValue();
+        else if (value instanceof String)
+            return Double.parseDouble((String) value);
+        else if (value instanceof Boolean)
+            return (boolean) value ? 1 : 0;
+        else
+            throw new UnsupportedOperationException("Cannot convert " + value.getClass() + " to a number!");
     }
 
     public abstract double evaluate(double left, double right);

@@ -26,6 +26,7 @@ public class JIPipeLauncher {
      */
     public static void main(final String... args) {
         boolean keepRunning = false;
+        int exitCode = 0;
         try {
             List<String> argsList = new ArrayList<>(Arrays.asList(args));
 
@@ -59,11 +60,12 @@ public class JIPipeLauncher {
                 GuiCommand.startGui(argsList);
             }
         } catch (Throwable t) {
+            exitCode = 1;
             System.err.println(t);
             System.err.println(ExceptionUtils.getStackTrace(t));
         } finally {
             if (!keepRunning) {
-                Runtime.getRuntime().halt(0);
+                Runtime.getRuntime().halt(exitCode);
             }
         }
     }

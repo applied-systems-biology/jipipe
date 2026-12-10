@@ -172,23 +172,33 @@ public class JIPipeLegacyNodeDatabaseSearch implements JIPipeNodeDatabaseSearch 
                 continue;
 
             int bestConversionDistance = Integer.MAX_VALUE;
-            if (targetSlotType == JIPipeSlotType.Input) {
-                for (Map.Entry<String, JIPipeDataSlotInfo> slotInfoEntry : entry.getOutputSlots().entrySet()) {
-                    int conversionDistance = dataTypeDistance(slotInfoEntry.getValue().getDataClass(), targetDataType);
-                    if (conversionDistance >= 0 && conversionDistance < bestConversionDistance) {
-                        bestConversionDistance = conversionDistance;
+            // A JIPipeData target is a wildcard (the base type of all data):
+            // it matches every candidate in both directions, so the
+            // conversion-distance gate below is skipped entirely for it
+            // (#1468). This also keeps entries with no slots of the
+            // inspected side from being dropped by an undefined distance.
+            if (targetDataType != JIPipeData.class) {
+                if (targetSlotType == JIPipeSlotType.Input) {
+                    for (Map.Entry<String, JIPipeDataSlotInfo> slotInfoEntry : entry.getOutputSlots().entrySet()) {
+                        int conversionDistance = dataTypeDistance(slotInfoEntry.getValue().getDataClass(), targetDataType);
+                        if (conversionDistance >= 0 && conversionDistance < bestConversionDistance) {
+                            bestConversionDistance = conversionDistance;
+                        }
                     }
-                }
-            } else {
-                for (Map.Entry<String, JIPipeDataSlotInfo> slotInfoEntry : entry.getInputSlots().entrySet()) {
-                    int conversionDistance = dataTypeDistance(targetDataType, slotInfoEntry.getValue().getDataClass());
-                    if (conversionDistance >= 0 && conversionDistance < bestConversionDistance) {
-                        bestConversionDistance = conversionDistance;
+                } else {
+                    for (Map.Entry<String, JIPipeDataSlotInfo> slotInfoEntry : entry.getInputSlots().entrySet()) {
+                        int conversionDistance = dataTypeDistance(targetDataType, slotInfoEntry.getValue().getDataClass());
+                        if (conversionDistance >= 0 && conversionDistance < bestConversionDistance) {
+                            bestConversionDistance = conversionDistance;
+                        }
                     }
                 }
             }
 
-            if (bestConversionDistance == Integer.MAX_VALUE) {
+            // A wildcard (JIPipeData) target matches every entry, so the
+            // "no compatible slot" drop below applies only to concrete
+            // targets.
+            if (bestConversionDistance == Integer.MAX_VALUE && targetDataType != JIPipeData.class) {
                 continue;
             }
 

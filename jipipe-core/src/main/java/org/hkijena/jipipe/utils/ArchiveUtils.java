@@ -17,18 +17,24 @@ import org.apache.commons.compress.archivers.ArchiveEntry;
 import org.apache.commons.compress.archivers.ArchiveException;
 import org.apache.commons.compress.archivers.ArchiveInputStream;
 import org.apache.commons.compress.archivers.ArchiveStreamFactory;
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
+import org.apache.commons.compress.archivers.zip.ZipFile;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 
 import java.io.*;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.attribute.PosixFilePermission;
+import java.util.EnumSet;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 public class ArchiveUtils {
@@ -89,47 +95,99 @@ public class ArchiveUtils {
      * @throws IOException io exception
      */
     public static void decompressZipFile(Path zipFile, Path targetDir, JIPipeProgressInfo progressInfo) throws IOException {
-        byte[] buffer = new byte[1024];
-        ZipInputStream zis = new ZipInputStream(new FileInputStream(zipFile.toFile()));
-        ZipEntry zipEntry = zis.getNextEntry();
-        while (zipEntry != null) {
-            if (zipEntry.isDirectory()) {
-                File newDirectory = decompressZipFileNewFile(targetDir.toFile(), zipEntry);
-                progressInfo.log(newDirectory.toString());
-                if (!Files.isDirectory(newDirectory.toPath()))
-                    Files.createDirectories(newDirectory.toPath());
-            } else {
-                File newFile = decompressZipFileNewFile(targetDir.toFile(), zipEntry);
-                progressInfo.log(newFile.toString());
-                if (!Files.isDirectory(newFile.toPath().getParent()))
-                    Files.createDirectories(newFile.toPath().getParent());
-                if (Files.exists(newFile.toPath())) {
-                    Files.delete(newFile.toPath());
+        byte[] buffer = new byte[BUFFER_SIZE];
+        try (ZipFile zip = new ZipFile(zipFile.toFile())) {
+            Enumeration<ZipArchiveEntry> entries = zip.getEntriesInPhysicalOrder();
+            while (entries.hasMoreElements()) {
+                ZipArchiveEntry zipEntry = entries.nextElement();
+                if (zipEntry.isDirectory()) {
+                    Path newDirectory = decompressZipFileNewFile(targetDir, zipEntry);
+                    progressInfo.log(newDirectory.toString());
+                    if (!Files.isDirectory(newDirectory))
+                        Files.createDirectories(newDirectory);
+                    applyZipEntryPermissions(zipEntry, newDirectory, progressInfo);
+                } else {
+                    Path newFile = decompressZipFileNewFile(targetDir, zipEntry);
+                    progressInfo.log(newFile.toString());
+                    if (!Files.isDirectory(newFile.getParent()))
+                        Files.createDirectories(newFile.getParent());
+                    if (Files.exists(newFile)) {
+                        Files.delete(newFile);
+                    }
+                    try (InputStream fis = zip.getInputStream(zipEntry);
+                         FileOutputStream fos = new FileOutputStream(newFile.toFile())) {
+                        int len;
+                        while ((len = fis.read(buffer)) > 0) {
+                            fos.write(buffer, 0, len);
+                        }
+                    }
+                    applyZipEntryPermissions(zipEntry, newFile, progressInfo);
                 }
-                FileOutputStream fos = new FileOutputStream(newFile);
-                int len;
-                while ((len = zis.read(buffer)) > 0) {
-                    fos.write(buffer, 0, len);
-                }
-                fos.close();
             }
-            zipEntry = zis.getNextEntry();
         }
-        zis.closeEntry();
-        zis.close();
     }
 
-    private static File decompressZipFileNewFile(File destinationDir, ZipEntry zipEntry) throws IOException {
-        File destFile = new File(destinationDir, zipEntry.getName());
+    private static Path decompressZipFileNewFile(Path destinationDir, ZipArchiveEntry zipEntry) throws IOException {
+        Path destFile = destinationDir.resolve(zipEntry.getName());
 
-        String destDirPath = destinationDir.getCanonicalPath();
-        String destFilePath = destFile.getCanonicalPath();
+        String destDirPath = destinationDir.toFile().getCanonicalPath();
+        String destFilePath = destFile.toFile().getCanonicalPath();
 
         if (!destFilePath.startsWith(destDirPath + File.separator)) {
             throw new IOException("Entry is outside of the target dir: " + zipEntry.getName());
         }
 
         return destFile;
+    }
+
+    private static boolean posixPermissionViewsSupported() {
+        return FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
+    }
+
+    /**
+     * Best-effort: restores the Unix mode bits of a zip entry (stored in the entry's external file
+     * attributes) on the extracted path. Entries without a mode (0) keep their default permissions.
+     * Never fails the extraction: skipped with a debug log on filesystems without POSIX support or
+     * when the mode cannot be applied.
+     *
+     * @param zipEntry     the entry whose Unix mode to apply
+     * @param extractedPath the extracted file or directory
+     * @param progressInfo  the progress info
+     */
+    private static void applyZipEntryPermissions(ZipArchiveEntry zipEntry, Path extractedPath, JIPipeProgressInfo progressInfo) {
+        int mode = zipEntry.getUnixMode() & 07777;
+        if (mode == 0) {
+            return;
+        }
+        if (!posixPermissionViewsSupported()) {
+            progressInfo.debug("Skipping Unix mode " + Integer.toOctalString(mode) + " for " + extractedPath
+                    + ": POSIX file attribute views are not supported");
+            return;
+        }
+        try {
+            Files.setPosixFilePermissions(extractedPath, posixPermissionsFromMode(mode));
+        } catch (UnsupportedOperationException ignored) {
+            // Filesystem without POSIX support: best-effort, never fail the extraction
+            progressInfo.debug("Skipping Unix mode " + Integer.toOctalString(mode) + " for " + extractedPath
+                    + ": filesystem does not support POSIX permissions");
+        } catch (IOException io) {
+            progressInfo.debug("Failed to apply Unix mode " + Integer.toOctalString(mode) + " to " + extractedPath
+                    + ": " + io.getMessage());
+        }
+    }
+
+    private static Set<PosixFilePermission> posixPermissionsFromMode(int mode) {
+        Set<PosixFilePermission> perms = EnumSet.noneOf(PosixFilePermission.class);
+        if ((mode & 0400) != 0) perms.add(PosixFilePermission.OWNER_READ);
+        if ((mode & 0200) != 0) perms.add(PosixFilePermission.OWNER_WRITE);
+        if ((mode & 0100) != 0) perms.add(PosixFilePermission.OWNER_EXECUTE);
+        if ((mode & 0040) != 0) perms.add(PosixFilePermission.GROUP_READ);
+        if ((mode & 0020) != 0) perms.add(PosixFilePermission.GROUP_WRITE);
+        if ((mode & 0010) != 0) perms.add(PosixFilePermission.GROUP_EXECUTE);
+        if ((mode & 0004) != 0) perms.add(PosixFilePermission.OTHERS_READ);
+        if ((mode & 0002) != 0) perms.add(PosixFilePermission.OTHERS_WRITE);
+        if ((mode & 0001) != 0) perms.add(PosixFilePermission.OTHERS_EXECUTE);
+        return perms;
     }
 
     public static void decompressTarGZ(Path tarGzFile, Path targetDir, JIPipeProgressInfo progressInfo) throws IOException {
