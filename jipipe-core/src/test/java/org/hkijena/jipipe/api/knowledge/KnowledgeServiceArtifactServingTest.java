@@ -31,6 +31,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -147,7 +148,7 @@ class KnowledgeServiceArtifactServingTest {
         KnowledgeService.ServingDecision missingDecision = KnowledgeService.selectServing(entries, curated,
                 new KdbRetrievalArtifact.Artifact(generated.header(), missing, generated.edges(),
                         generated.snapshot()));
-        assertEquals(ServingReason.HASH_MISMATCH, missingDecision.reason(),
+        assertEquals(ServingReason.DOCUMENT_KEY_MISMATCH, missingDecision.reason(),
                 "an artifact missing a corpus document must not be served");
         assertNull(missingDecision.documentTokens());
         // An extra document that names no corpus entry.
@@ -156,14 +157,14 @@ class KnowledgeServiceArtifactServingTest {
         KnowledgeService.ServingDecision extraDecision = KnowledgeService.selectServing(entries, curated,
                 new KdbRetrievalArtifact.Artifact(generated.header(), extra, generated.edges(),
                         generated.snapshot()));
-        assertEquals(ServingReason.HASH_MISMATCH, extraDecision.reason(),
+        assertEquals(ServingReason.DOCUMENT_KEY_MISMATCH, extraDecision.reason(),
                 "an artifact with a document outside the corpus must not be served");
         // An empty document list under a matching header: the hash matches,
         // the payload is gone.
         KnowledgeService.ServingDecision emptyDecision = KnowledgeService.selectServing(entries, curated,
                 new KdbRetrievalArtifact.Artifact(generated.header(), Map.of(), generated.edges(),
                         generated.snapshot()));
-        assertEquals(ServingReason.HASH_MISMATCH, emptyDecision.reason(),
+        assertEquals(ServingReason.DOCUMENT_KEY_MISMATCH, emptyDecision.reason(),
                 "a documents:[] artifact with a matching hash must not be served");
         assertNull(emptyDecision.documentTokens());
         // The untampered artifact still serves.
@@ -257,8 +258,42 @@ class KnowledgeServiceArtifactServingTest {
         List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
         KnowledgeService.ServingDecision decision =
                 KnowledgeService.selectServing(entries, FixtureCorpus.curated(), null);
-        assertEquals(ServingReason.ABSENT_OR_UNUSABLE, decision.reason());
+        assertEquals(ServingReason.ABSENT, decision.reason(),
+                "a genuinely absent artifact is its own reason, distinct from a rejected one");
         assertNull(decision.documentTokens());
+        // The absence stays silent: it is the normal development path.
+        assertNull(KnowledgeService.servingWarning(decision.reason()),
+                "a genuinely absent artifact must not warn");
+    }
+
+    /**
+     * The reason set separates a found-but-rejected artifact from an absent
+     * one, and every rejected reason carries a warning naming why, while
+     * MATCH and ABSENT stay silent. The composition routes its load failure
+     * to UNREADABLE and every decision through this mapping, so asserting
+     * the mapping asserts the emission logic.
+     */
+    @Test
+    void everyRejectedServingReasonWarnsAndTheSilentOnesDoNot() {
+        assertNotNull(KnowledgeService.servingWarning(ServingReason.UNREADABLE),
+                "a present artifact that does not load (malformed, unknown format, duplicate"
+                        + " payload) must warn");
+        assertTrue(KnowledgeService.servingWarning(ServingReason.UNREADABLE).contains("cannot be served"));
+        assertNotNull(KnowledgeService.servingWarning(ServingReason.HASH_MISMATCH),
+                "a hash-mismatching artifact must warn");
+        assertTrue(KnowledgeService.servingWarning(ServingReason.HASH_MISMATCH)
+                .contains("does not match the packaged corpus"));
+        assertNotNull(KnowledgeService.servingWarning(ServingReason.DOCUMENT_KEY_MISMATCH),
+                "a document-key mismatching artifact must warn");
+        assertTrue(KnowledgeService.servingWarning(ServingReason.DOCUMENT_KEY_MISMATCH)
+                .contains("does not match the packaged corpus"));
+        assertNotNull(KnowledgeService.servingWarning(ServingReason.EDGE_MISMATCH),
+                "an edge-mismatching artifact must warn");
+        assertTrue(KnowledgeService.servingWarning(ServingReason.EDGE_MISMATCH)
+                .contains("does not match the packaged corpus"));
+        assertNull(KnowledgeService.servingWarning(ServingReason.MATCH));
+        assertNull(KnowledgeService.servingWarning(ServingReason.ABSENT),
+                "only a genuinely absent artifact stays silent");
     }
 
     /**

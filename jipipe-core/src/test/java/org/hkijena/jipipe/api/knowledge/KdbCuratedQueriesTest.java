@@ -139,6 +139,80 @@ class KdbCuratedQueriesTest {
     }
 
     /**
+     * An explicit JSON null for a known field is a structural error, not an
+     * omitted field: a null {@code find} would silently switch the binary
+     * findability contract off for the record.
+     */
+    @Test
+    void explicitNullFindIsRejectedAtLoad(@TempDir Path dir) throws Exception {
+        Path file = Files.writeString(dir.resolve("q.json"), """
+            [
+              {"id": "exact-lookup", "query": "alpha", "rationale": "r",
+               "find": null}
+            ]
+            """);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> KdbCuratedQueries.load(file));
+        assertTrue(e.getMessage().contains("exact-lookup"), "the message must name the record id");
+        assertTrue(e.getMessage().contains("find"), "the message must name the field");
+    }
+
+    /**
+     * An explicit null for a list field is a structural error, distinct from
+     * the absent field (which defaults to an empty list).
+     */
+    @Test
+    void explicitNullMustContainIsRejectedAtLoad(@TempDir Path dir) throws Exception {
+        Path file = Files.writeString(dir.resolve("q.json"), """
+            [
+              {"id": "concept", "query": "alpha beta", "rationale": "r",
+               "mustContain": null}
+            ]
+            """);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> KdbCuratedQueries.load(file));
+        assertTrue(e.getMessage().contains("concept"));
+        assertTrue(e.getMessage().contains("mustContain"));
+    }
+
+    /**
+     * An explicit null for a boolean field is a structural error, distinct
+     * from the absent field (which defaults to false).
+     */
+    @Test
+    void explicitNullExpectEmptyIsRejectedAtLoad(@TempDir Path dir) throws Exception {
+        Path file = Files.writeString(dir.resolve("q.json"), """
+            [
+              {"id": "empty-case", "query": "xyzzy", "rationale": "r",
+               "expectEmpty": null}
+            ]
+            """);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> KdbCuratedQueries.load(file));
+        assertTrue(e.getMessage().contains("empty-case"));
+        assertTrue(e.getMessage().contains("expectEmpty"));
+    }
+
+    /**
+     * The absent fields keep their documented defaults: an absent find, empty
+     * lists, and a false expectEmpty load fine.
+     */
+    @Test
+    void absentFieldsKeepTheirDefaults(@TempDir Path dir) throws Exception {
+        Path file = Files.writeString(dir.resolve("q.json"), """
+            [
+              {"id": "minimal", "query": "alpha", "rationale": "r"}
+            ]
+            """);
+        List<KdbCuratedQueries.KdbCuratedQuery> queries = KdbCuratedQueries.load(file);
+        assertEquals(1, queries.size());
+        assertNull(queries.get(0).find());
+        assertTrue(queries.get(0).mustContain().isEmpty());
+        assertTrue(queries.get(0).mustNotContain().isEmpty());
+        assertFalse(queries.get(0).expectEmpty());
+    }
+
+    /**
      * A record whose id is itself malformed is still rejected with a usable
      * message (the fallback names the field, not a null id).
      */

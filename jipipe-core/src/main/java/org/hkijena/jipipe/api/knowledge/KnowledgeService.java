@@ -269,13 +269,15 @@ public final class KnowledgeService {
      * the artifact's token streams and the graph from the entries (equal by
      * the edge check).
      * <p>
-     * The knowledge base never hard-fails at runtime: every artifact problem
-     * (no bundle, absent or unloadable file, missing curated queries, hash
-     * or edge mismatch) degrades to the live in-memory build. The live build
-     * is silent on the normal dev path (no bundle artifact); a loaded
-     * artifact that does not match the corpus logs one warning. The match
-     * itself is decided by the pure {@link #selectServing}; this composition
-     * owns the classpath and bundle reads only.
+      * The knowledge base never hard-fails at runtime: every artifact problem
+     * (no bundle, absent or unloadable file, missing curated queries, hash,
+     * document key, or edge mismatch) degrades to the live in-memory build.
+     * The live build is silent on the normal dev path (no bundle artifact);
+     * an artifact that was found but rejected (it does not load, or it does
+     * not match the corpus) logs one warning naming why ({@link
+     * #servingWarning}). The match itself is decided by the pure {@link
+     * #selectServing}; this composition owns the classpath and bundle reads
+     * only.
      */
     private static KnowledgeService createPackagedService() {
         List<KdbEntry> entries = new KdbEntryLoader().loadAll(packagedCorpusRoot()).getEntries();
@@ -285,19 +287,20 @@ public final class KnowledgeService {
             try {
                 List<KdbCuratedQueries.KdbCuratedQuery> curated =
                         KdbCuratedQueries.loadResource(CURATED_QUERIES_LOCATION);
-                // An artifact that fails to load is, at the selection level,
-                // the same as an absent one: the live build, silently.
-                KdbRetrievalArtifact.Artifact artifact =
-                        KdbRetrievalArtifact.load(artifactPath.get()).orElse(null);
-                ServingDecision decision = selectServing(entries, curated, artifact);
+                // A present artifact that fails to load is a found-but-
+                // rejected artifact (a broken package), not an absent one:
+                // it warns, while a genuinely absent artifact stays silent.
+                ServingDecision decision = KdbRetrievalArtifact.load(artifactPath.get())
+                        .map(artifact -> selectServing(entries, curated, artifact))
+                        .orElse(ServingDecision.liveBuild(ServingReason.UNREADABLE));
                 if (decision.servesArtifact()) {
                     return new KnowledgeService(entries,
                             KdbLexicalIndex.fromTokenStreams(decision.documentTokens()),
                             new KdbEntryGraph(entries), vectorLane);
                 }
-                if (decision.reason() == ServingReason.HASH_MISMATCH
-                        || decision.reason() == ServingReason.EDGE_MISMATCH) {
-                    LOGGER.warn("KDB bundle artifact does not match the packaged corpus; serving a live rebuild");
+                String warning = servingWarning(decision.reason());
+                if (warning != null) {
+                    LOGGER.warn(warning);
                 }
             } catch (Exception e) {
                 // The artifact is an optimization, never a requirement: any
@@ -331,7 +334,10 @@ public final class KnowledgeService {
     }
 
     /**
-     * The possible outcomes of the artifact serving gate.
+     * The possible outcomes of the artifact serving gate. The set
+     * distinguishes a genuinely absent artifact (the normal development
+     * path, silent) from an artifact that was found but rejected (a broken
+     * package, one warning naming why).
      */
     enum ServingReason {
         /**
@@ -339,21 +345,55 @@ public final class KnowledgeService {
          */
         MATCH,
         /**
-         * The artifact's corpus hash differs from the loaded corpus.
+         * No artifact was loaded: no bundle carries one, or the file is
+         * absent. The normal development path, silent.
+         */
+        ABSENT,
+        /**
+         * The artifact file is present but cannot be served because it does
+         * not load: malformed JSON, an unknown format marker, or a
+         * duplicate document payload.
+         */
+        UNREADABLE,
+        /**
+         * The artifact was found but its corpus hash differs from the
+         * loaded corpus.
          */
         HASH_MISMATCH,
         /**
-         * The artifact's declared relation edges differ from the graph
-         * rebuilt over the entries.
+         * The artifact was found but its document key set does not equal
+         * the loaded corpus's entry key set exactly (a missing, extra, or
+         * duplicated document).
          */
-        EDGE_MISMATCH,
+        DOCUMENT_KEY_MISMATCH,
         /**
-         * No usable artifact state exists: no artifact was loaded, or the
-         * curated queries needed for the hash check cannot be read (the
-         * latter is decided at the composition level, which then skips the
-         * selector entirely).
+         * The artifact was found but its declared relation edges differ
+         * from the graph rebuilt over the entries.
          */
-        ABSENT_OR_UNUSABLE
+        EDGE_MISMATCH
+    }
+
+    /**
+     * The warning text for a serving decision that rejects a found
+     * artifact, or null when the outcome stays silent: a genuinely absent
+     * artifact is the normal development path and a served artifact needs
+     * no warning. Every rejected artifact (unreadable payload, hash,
+     * document set, or edges) warns that the bundle does not match the
+     * packaged corpus and a live rebuild is served.
+     *
+     * @param reason the serving decision's reason
+     * @return the warning text, or null when the outcome is silent
+     */
+    static String servingWarning(ServingReason reason) {
+        return switch (reason) {
+            case HASH_MISMATCH, DOCUMENT_KEY_MISMATCH, EDGE_MISMATCH ->
+                    "KDB bundle artifact does not match the packaged corpus (" + reason
+                            + "); serving a live rebuild";
+            case UNREADABLE ->
+                    "KDB bundle artifact cannot be served (it does not load: malformed JSON, an unknown"
+                            + " format, or a duplicate document payload); serving a live rebuild";
+            default -> null;
+        };
     }
 
     /**
@@ -389,9 +429,11 @@ public final class KnowledgeService {
      * from the entries plus the curated queries; nothing is read from the
      * classpath or the file system.
      * <p>
-     * A null artifact (and, at the composition level, an artifact that fails
-     * to load) selects the live build with {@link ServingReason#ABSENT_OR_UNUSABLE}.
-     * The corpus hash is checked first, then the document key set: the hash
+     * A null artifact (an absent artifact; a load failure is decided at the
+     * composition level, which routes it to {@link
+     * ServingReason#UNREADABLE} with a warning) selects the live build with
+     * {@link ServingReason#ABSENT}, silently. The corpus hash is checked
+     * first, then the document key set: the hash
      * covers the corpus state, never the stored payload, so an artifact
      * whose document set does not equal the loaded corpus's entry key set
      * exactly (a missing, extra, or duplicated document) is a mismatching
@@ -408,7 +450,7 @@ public final class KnowledgeService {
                                          List<KdbCuratedQueries.KdbCuratedQuery> curatedQueries,
                                          KdbRetrievalArtifact.Artifact artifact) {
         if (artifact == null) {
-            return ServingDecision.liveBuild(ServingReason.ABSENT_OR_UNUSABLE);
+            return ServingDecision.liveBuild(ServingReason.ABSENT);
         }
         if (!artifact.header().corpusHash()
                 .equals(KdbRetrievalArtifactGenerator.corpusContentHash(entries, curatedQueries))) {
@@ -419,9 +461,9 @@ public final class KnowledgeService {
         // artifact missing a document (or carrying an extra one) would serve
         // an index with a silently absent entry. The key set must equal the
         // loaded corpus's key set exactly; a difference is a corpus-state
-        // mismatch (the same class as a hash mismatch) and rebuilds live.
+        // mismatch of its own kind and rebuilds live with a warning.
         if (!artifact.documentTokens().keySet().equals(entryKeySet(entries))) {
-            return ServingDecision.liveBuild(ServingReason.HASH_MISMATCH);
+            return ServingDecision.liveBuild(ServingReason.DOCUMENT_KEY_MISMATCH);
         }
         if (!artifact.edges().equals(new KdbEntryGraph(entries).edges())) {
             return ServingDecision.liveBuild(ServingReason.EDGE_MISMATCH);

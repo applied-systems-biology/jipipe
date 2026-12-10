@@ -23,6 +23,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
@@ -491,6 +492,32 @@ class KdbRetrievalArtifactGeneratorTest {
                 "each key must print with its lane attribution, got: " + output);
     }
 
+    /**
+     * The observation report prints the full result list at the lane cap, not
+     * the snapshot display window (spec: the packaging log shows every
+     * result, so a spurious hit below rank 10 is visible). The lane-cap
+     * fixture ranks the target 12th: the report must name it.
+     */
+    @Test
+    void printObservationsPrintsTheFullLaneCapResultList(@TempDir Path tempDir) {
+        List<KdbEntry> entries = LaneCapFixture.entries(tempDir);
+        List<KdbCuratedQueries.KdbCuratedQuery> curated = List.of(
+                new KdbCuratedQueries.KdbCuratedQuery("rank-twelve", "common", "r",
+                        null, List.of(), List.of(), false));
+        KnowledgeService service = KdbRetrievalArtifactGenerator.buildTwoLaneService(entries);
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        KdbRetrievalArtifactGenerator.printObservations(curated, service,
+                new PrintStream(captured, true, StandardCharsets.UTF_8));
+        String output = captured.toString(StandardCharsets.UTF_8);
+        assertTrue(output.contains("tables/mistakes/z-target"),
+                "the observation log must print the full lane-cap list, including rank 12: " + output);
+        for (int i = 1; i <= 11; ++i) {
+            String key = "tables/mistakes/d" + (i < 10 ? "0" + i : i);
+            assertTrue(output.contains(key),
+                    "the observation log must print every result, missing " + key + ": " + output);
+        }
+    }
+
     @Test
     void verifyOnDiskOnATamperedFileThrowsAndNeverDeletesAnything(@TempDir Path tempDir) throws Exception {
         List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
@@ -524,7 +551,10 @@ class KdbRetrievalArtifactGeneratorTest {
     @Test
     void writeAndVerifyReplacesTheDestinationOnSuccess(@TempDir Path tempDir) throws Exception {
         // A pre-existing destination is replaced by verified bytes: the
-        // staged write moves the verified staging file over it.
+        // staged write moves the verified staging file over it. The move
+        // hook observes that the staging file sits in the destination's
+        // directory: the same directory is what makes an atomic rename
+        // possible.
         List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
         List<KdbCuratedQueries.KdbCuratedQuery> curated = List.of(
                 new KdbCuratedQueries.KdbCuratedQuery("q1", "alpha", "r",
@@ -533,11 +563,69 @@ class KdbRetrievalArtifactGeneratorTest {
                 entries, curated, KdbRetrievalArtifactGenerator.generatorHeaderString());
         Path output = tempDir.resolve("kdb-index.json");
         Files.writeString(output, "stale content from an earlier run");
-        KdbRetrievalArtifactGenerator.writeAndVerify(good, output, entries, curated);
+        List<Path> observedStaging = new ArrayList<>();
+        KdbRetrievalArtifactGenerator.PublicationMove production =
+                KdbRetrievalArtifactGenerator.publicationMove;
+        KdbRetrievalArtifactGenerator.publicationMove = (staging, target) -> {
+            observedStaging.add(staging);
+            production.move(staging, target);
+        };
+        try {
+            KdbRetrievalArtifactGenerator.writeAndVerify(good, output, entries, curated);
+        } finally {
+            KdbRetrievalArtifactGenerator.publicationMove = production;
+        }
+        assertEquals(1, observedStaging.size(), "the publication move must run exactly once");
+        assertEquals(output.toAbsolutePath().getParent(), observedStaging.get(0).getParent(),
+                "the staging file must be created in the destination's directory");
         assertTrue(Files.exists(output));
         KdbRetrievalArtifact.Artifact loaded = KdbRetrievalArtifact.load(output).orElseThrow();
         assertEquals(good, loaded, "the destination must now hold the verified artifact");
         assertFalse(Files.readString(output).equals("stale content from an earlier run"));
+        assertNoStagingResidue(tempDir);
+    }
+
+    /**
+     * The publication move is atomic and only atomic (ruling of 2026-12-10,
+     * round 2): a file system that refuses ATOMIC_MOVE is a hard failure
+     * with a message naming the directory, never a non-atomic fallback. The
+     * refusal happens before anything is replaced, so the destination is
+     * unchanged and only the staging file is removed. Simulated through the
+     * publication-move seam (the production lambda performs exactly the
+     * atomic move; the refused case is otherwise unreachable on a normal
+     * test file system).
+     */
+    @Test
+    void writeAndVerifyFailsHardWhenAtomicPublicationIsUnsupported(@TempDir Path tempDir) throws Exception {
+        List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
+        List<KdbCuratedQueries.KdbCuratedQuery> curated = List.of(
+                new KdbCuratedQueries.KdbCuratedQuery("q1", "alpha", "r",
+                        "tables/decision-trees/a", List.of(), List.of(), false));
+        KdbRetrievalArtifact.Artifact good = KdbRetrievalArtifactGenerator.generate(
+                entries, curated, KdbRetrievalArtifactGenerator.generatorHeaderString());
+        Path output = tempDir.resolve("kdb-index.json");
+        // A pre-existing destination: the refused publication must leave it
+        // byte-for-byte untouched.
+        Files.writeString(output, "pre-existing bytes");
+        byte[] before = Files.readAllBytes(output);
+        KdbRetrievalArtifactGenerator.PublicationMove production =
+                KdbRetrievalArtifactGenerator.publicationMove;
+        KdbRetrievalArtifactGenerator.publicationMove = (staging, target) -> {
+            throw new AtomicMoveNotSupportedException("staging", "output", "simulated: atomic moves refused");
+        };
+        try {
+            IOException failure = assertThrows(IOException.class,
+                    () -> KdbRetrievalArtifactGenerator.writeAndVerify(good, output, entries, curated));
+            assertTrue(failure.getMessage()
+                            .contains(KdbRetrievalArtifactGenerator.ATOMIC_PUBLICATION_UNSUPPORTED),
+                    "the failure must name the unsupported atomic publication: " + failure.getMessage());
+            assertTrue(failure.getMessage().contains(tempDir.toAbsolutePath().toString()),
+                    "the failure must name the directory: " + failure.getMessage());
+        } finally {
+            KdbRetrievalArtifactGenerator.publicationMove = production;
+        }
+        assertArrayEquals(before, Files.readAllBytes(output),
+                "a refused atomic publication must leave the destination untouched");
         assertNoStagingResidue(tempDir);
     }
 

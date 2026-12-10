@@ -40,9 +40,11 @@ import java.util.Set;
  * The records are parsed from a JSON array with Jackson tree nodes; unknown
  * fields are ignored by construction, lists default to empty, and
  * {@code find} is null when absent. A known field that is present with the
- * wrong type is rejected with an {@link IllegalArgumentException} that names
- * the record id and the field: nothing is silently erased (a silently
- * dropped {@code find} would silently drop a binary contract pin).
+ * wrong type, or present as an explicit JSON null, is rejected with an
+ * {@link IllegalArgumentException} that names the record id and the field:
+ * nothing is silently erased (an explicit null {@code find} would silently
+ * switch the binary contract off for that record, and a null list or
+ * boolean field would silently drop its pin).
  */
 public final class KdbCuratedQueries {
 
@@ -166,15 +168,17 @@ public final class KdbCuratedQueries {
     }
 
     /**
-     * An optional string field: absent or null yields null; any other
-     * non-string value is rejected instead of being silently dropped (a
-     * silently null {@code find} would turn the binary findability contract
-     * off for that record, and a silently null query or rationale would
-     * hide a malformed record from the structural check).
+     * An optional string field: absent yields null; an explicit JSON null
+     * or any other non-string value is rejected instead of being silently
+     * dropped (a silently null {@code find} would turn the binary
+     * findability contract off for that record, and a silently null query
+     * or rationale would hide a malformed record from the structural
+     * check). Absent means the documented default; explicit null means a
+     * malformed record.
      */
     private static String optionalText(JsonNode record, String field, String recordId) {
         JsonNode value = record.get(field);
-        if (value == null || value.isNull()) {
+        if (value == null) {
             return null;
         }
         if (!value.isTextual()) {
@@ -185,14 +189,14 @@ public final class KdbCuratedQueries {
     }
 
     /**
-     * A list-of-strings field: absent or null yields an empty list; a
-     * non-array value or a non-string element is rejected instead of being
-     * silently erased (an erased element would weaken the observation the
-     * record pins).
+     * A list-of-strings field: absent yields an empty list; an explicit
+     * JSON null, a non-array value, or a non-string element is rejected
+     * instead of being silently erased (an erased field or element would
+     * weaken the observation the record pins).
      */
     private static List<String> strictStringList(JsonNode record, String field, String recordId) {
         JsonNode value = record.get(field);
-        if (value == null || value.isNull()) {
+        if (value == null) {
             return Collections.emptyList();
         }
         if (!value.isArray()) {
@@ -214,13 +218,13 @@ public final class KdbCuratedQueries {
     }
 
     /**
-     * A boolean field: absent or null yields false; a non-boolean value is
-     * rejected (a string "true" silently parsed as false would disable an
-     * expected-empty pin).
+     * A boolean field: absent yields false; an explicit JSON null or a
+     * non-boolean value is rejected (a string "true" or a null silently
+     * parsed as false would disable an expected-empty pin).
      */
     private static boolean strictBoolean(JsonNode record, String field, String recordId) {
         JsonNode value = record.get(field);
-        if (value == null || value.isNull()) {
+        if (value == null) {
             return false;
         }
         if (!value.isBoolean()) {

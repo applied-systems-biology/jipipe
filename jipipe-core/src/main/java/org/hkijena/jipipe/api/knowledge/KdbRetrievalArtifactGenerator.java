@@ -56,7 +56,9 @@ import java.util.stream.Collectors;
  * file in the destination's directory, verifies that staging file on disk,
  * and only then moves it into place, so a failure removes nothing but the
  * staging file and leaves any pre-existing destination byte-for-byte
- * untouched (ruling R2, 2026-12-10).
+ * untouched (ruling R2, 2026-12-10). The publication move is atomic only:
+ * a file system that refuses atomic moves is a hard failure that names the
+ * directory, never a non-atomic fallback (ruling of 2026-12-10, round 2).
  * <p>
  * Corpus hash (ruling 3, 2026-12-10): the artifact's {@code corpusHash} is
  * the in-memory content hash of the parsed corpus, not a hash of the raw
@@ -274,16 +276,23 @@ public final class KdbRetrievalArtifactGenerator {
      * 2026-12-10): the artifact is rendered to a unique staging file in the
      * destination's directory, the staging file is verified on disk against
      * the state regenerated from the same inputs, and only a fully verified
-     * staging file is moved into place (atomically where the file system
-     * supports it, with a plain move as the fallback). The destination is
-     * therefore replaced in one step and only by verified bytes.
+     * staging file is moved into place. The publication move is atomic:
+     * {@code Files.move} with {@code ATOMIC_MOVE} and {@code
+     * REPLACE_EXISTING}. A file system that refuses atomic moves is a hard
+     * failure, never a non-atomic fallback (ruling of 2026-12-10, round 2):
+     * a plain replace could leave a torn destination if it failed midway,
+     * which is exactly what staged verification exists to prevent. The
+     * refusal throws with a message naming the directory; the failure path
+     * deletes only the staging file, and the destination is unchanged (the
+     * atomic move was refused before anything was replaced).
      * <p>
-     * On any failure (a write failure, a verification mismatch, an unloadable
-     * staging file, or a failed move) only the staging file is deleted. A
-     * pre-existing destination is left byte-for-byte untouched: it is never
-     * written to before the verification has passed. No ownership proxy
-     * ({@code Files.exists} at entry) exists any more, because nothing this
-     * run writes ever sits at the destination path before the final move.
+     * On any other failure (a write failure, a verification mismatch, an
+     * unloadable staging file, or a failed move) only the staging file is
+     * deleted. A pre-existing destination is left byte-for-byte untouched:
+     * it is never written to before the verification has passed. No
+     * ownership proxy ({@code Files.exists} at entry) exists any more,
+     * because nothing this run writes ever sits at the destination path
+     * before the final move.
      *
      * @param artifact       the artifact to write
      * @param output         the destination file
@@ -296,8 +305,11 @@ public final class KdbRetrievalArtifactGenerator {
      *                               unloadable file, or an unexpected
      *                               comparison failure); the destination is
      *                               unchanged
-     * @throws IOException           if writing, staging, or moving fails; the
-     *                               destination is unchanged
+     * @throws IOException           if writing, staging, or moving fails, or
+     *                               if the file system does not support
+     *                               atomic publication (the message names
+     *                               the directory); the destination is
+     *                               unchanged in every case
      */
     public static void writeAndVerify(KdbRetrievalArtifact.Artifact artifact,
                                       Path output,
@@ -308,9 +320,10 @@ public final class KdbRetrievalArtifactGenerator {
         if (parent != null) {
             Files.createDirectories(parent);
         }
-        // Unique staging file in the destination's directory: the same file
-        // system volume (an atomic move stays possible) and a name no other
-        // writer can collide with.
+        // Unique staging file in the destination's directory: the same
+        // directory is required for an atomic rename (a cross-volume move is
+        // never atomic), and a unique name cannot collide with another
+        // writer.
         Path staging = parent != null
                 ? Files.createTempFile(parent, ".kdb-index-", ".tmp")
                 : Files.createTempFile(".kdb-index-", ".tmp");
@@ -333,16 +346,42 @@ public final class KdbRetrievalArtifactGenerator {
     }
 
     /**
-     * Moves the verified staging file onto the destination: atomically where
-     * the file system supports atomic moves, with a plain replace as the
-     * fallback. Replaces any pre-existing destination: the staging file is
-     * verified, so the replacement is always by verified bytes.
+     * The publication move of the staged write, an injectable seam for
+     * tests: the production value is the atomic move with {@code
+     * REPLACE_EXISTING}. Tests substitute it to simulate a file system that
+     * refuses atomic moves, and to observe the staging file's location.
+     * Package-private: only the generator's tests touch this.
+     */
+    interface PublicationMove {
+        void move(Path staging, Path output) throws IOException;
+    }
+
+    static PublicationMove publicationMove = (staging, output) ->
+            Files.move(staging, output, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+
+    /**
+     * The message thrown when the file system refuses atomic publication.
+     * Package-private and test-visible: the command's exit path and the
+     * tests pin it.
+     */
+    static final String ATOMIC_PUBLICATION_UNSUPPORTED =
+            "Atomic publication of the verified KDB retrieval artifact is unsupported on this file system";
+
+    /**
+     * Moves the verified staging file onto the destination: atomically, and
+     * only atomically. An {@link AtomicMoveNotSupportedException} is a hard
+     * failure naming the directory; there is no non-atomic fallback (a
+     * plain replace cannot guarantee an untouched destination if it fails
+     * midway). Replaces any pre-existing destination with verified bytes.
      */
     private static void moveStagingIntoPlace(Path staging, Path output) throws IOException {
         try {
-            Files.move(staging, output, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            publicationMove.move(staging, output);
         } catch (AtomicMoveNotSupportedException e) {
-            Files.move(staging, output, StandardCopyOption.REPLACE_EXISTING);
+            Path parent = output.toAbsolutePath().getParent();
+            throw new IOException(ATOMIC_PUBLICATION_UNSUPPORTED
+                    + " (directory " + parent + "): a non-atomic replace is refused,"
+                    + " the destination is unchanged", e);
         }
     }
 
@@ -361,11 +400,14 @@ public final class KdbRetrievalArtifactGenerator {
 
     /**
      * Prints the observations of every curated query: the full result list
-     * (each key with the lanes that contributed to it) plus, for queries
-     * with expectations, whether the mustContain, mustNotContain, and
-     * expectEmpty pins held. Printed, never thrown: the binary find is the
-     * only hard contract, the rest is best-effort visibility (design spec
-     * 5.8).
+     * at the lanes' own cap ({@code KnowledgeService.LANE_TOP_K}, the
+     * contract window of the binary rule), each key with the lanes that
+     * contributed to it, plus, for queries with expectations, whether the
+     * mustContain, mustNotContain, and expectEmpty pins held. The full list
+     * is what makes a new spurious hit visible in the packaging log; the
+     * snapshot display window ({@link #SNAPSHOT_LIMIT}) would hide it.
+     * Printed, never thrown: the binary find is the only hard contract, the
+     * rest is best-effort visibility (design spec 5.8).
      *
      * @param curatedQueries the curated queries
      * @param service        the service to evaluate against
@@ -376,7 +418,7 @@ public final class KdbRetrievalArtifactGenerator {
                                          PrintStream out) {
         for (KdbCuratedQueries.KdbCuratedQuery query : curatedQueries) {
             List<KnowledgeResult> results =
-                    service.searchKnowledge(query.query(), null, null, SNAPSHOT_LIMIT);
+                    service.searchKnowledge(query.query(), null, null, KnowledgeService.LANE_TOP_K);
             List<String> resultKeys = results.stream().map(KnowledgeResult::entryKey)
                     .collect(Collectors.toList());
             // Every printed key carries its lane attribution, so the report
