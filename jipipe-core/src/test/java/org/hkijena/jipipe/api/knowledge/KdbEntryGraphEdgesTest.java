@@ -34,15 +34,40 @@ class KdbEntryGraphEdgesTest {
 
     @Test
     void edgesListsDeclaredRefsInDeterministicOrder(@TempDir Path tempDir) {
-        // Fixture: entries a, b, c; a declares crossRefs [b, c]
+        // Fixture: entries a, b, c, d; a declares crossRefs [b, c] and d
+        // declares crossRefs [b]. Two sources pin the source order, and the
+        // shared target pins that every (source, target, slot) edge is kept.
         List<KdbEntry> entries = FixtureCorpusWithRefs.entries(tempDir);
         KdbEntryGraph graph = new KdbEntryGraph(entries);
         List<KdbEntryGraph.StoredEdge> edges = graph.edges();
-        assertEquals(2, edges.size());
+        assertEquals(3, edges.size());
         assertEquals(new KdbEntryGraph.StoredEdge("tables/patterns/a", "tables/patterns/b", "crossRefs"),
                 edges.get(0));
         assertEquals(new KdbEntryGraph.StoredEdge("tables/patterns/a", "tables/patterns/c", "crossRefs"),
                 edges.get(1));
+        assertEquals(new KdbEntryGraph.StoredEdge("tables/patterns/d", "tables/patterns/b", "crossRefs"),
+                edges.get(2));
+    }
+
+    /**
+     * The same pair declared through two different ENTRY_REF slots is two
+     * declarations: the stored edge list keeps both, while traversal still
+     * shows the neighbor once.
+     */
+    @Test
+    void edgesKeepDistinctSlotsForTheSamePair(@TempDir Path tempDir) {
+        List<KdbEntry> entries = FixtureCorpusWithRefs.entriesWithSharedPairAcrossSlots(tempDir);
+        KdbEntryGraph graph = new KdbEntryGraph(entries);
+        List<KdbEntryGraph.StoredEdge> edges = graph.edges();
+        assertEquals(2, edges.size(), "both distinct (source, target, slot) triples must be stored");
+        assertEquals(new KdbEntryGraph.StoredEdge("tables/patterns/a", "tables/patterns/b", "elaborates"),
+                edges.get(0));
+        assertEquals(new KdbEntryGraph.StoredEdge("tables/patterns/a", "tables/patterns/b", "crossRefs"),
+                edges.get(1));
+        // Traversal is unchanged: the neighbor appears once (the first
+        // declared slot labels it).
+        assertEquals(1, graph.neighbors("tables/patterns/a").size());
+        assertEquals("tables/patterns/b", graph.neighbors("tables/patterns/a").get(0).entryKey());
     }
 
     @Test
@@ -85,7 +110,39 @@ class KdbEntryGraphEdgesTest {
                     body: |
                       C declares no relations.
                     """);
-            return loadedEntries(tempDir, 3);
+            write(tempDir, "tables/patterns/d.yaml", """
+                    kind: pattern
+                    title: "Pattern D"
+                    slots:
+                      crossRefs: [tables/patterns/b]
+                    body: |
+                      D declares a crossRef toward b.
+                    """);
+            return loadedEntries(tempDir, 4);
+        }
+
+        /**
+         * One entry declaring the same target through two ENTRY_REF slots
+         * (the pattern kind declares both {@code elaborates} and {@code
+         * crossRefs}): the collapsed-edge case of the finding.
+         */
+        static List<KdbEntry> entriesWithSharedPairAcrossSlots(Path tempDir) {
+            write(tempDir, "tables/patterns/a.yaml", """
+                    kind: pattern
+                    title: "Pattern A"
+                    slots:
+                      elaborates: [tables/patterns/b]
+                      crossRefs: [tables/patterns/b]
+                    body: |
+                      A declares b through both of its relation slots.
+                    """);
+            write(tempDir, "tables/patterns/b.yaml", """
+                    kind: pattern
+                    title: "Pattern B"
+                    body: |
+                      B declares no relations.
+                    """);
+            return loadedEntries(tempDir, 2);
         }
 
         static List<KdbEntry> entriesWithDanglingRef(Path tempDir) {

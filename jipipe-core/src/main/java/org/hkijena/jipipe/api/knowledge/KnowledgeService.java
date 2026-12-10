@@ -30,6 +30,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
@@ -87,6 +89,19 @@ public final class KnowledgeService {
      * The lane id of the vector lane (cosine similarity over embeddings).
      */
     public static final String LANE_VECTOR = "vector";
+
+    /**
+     * The canonical lane order of a result's lane set: lexical, vector,
+     * relation. Every {@link KnowledgeResult} carries its lanes in this
+     * order, and the artifact snapshot writes them in this order, so the
+     * persisted bytes do not depend on the iteration order of an internal
+     * {@code Set} (which the JDK does not guarantee across JVMs). Any lane
+     * id outside the canonical list is appended after it, in the iteration
+     * order of the given set (deterministic: the fusion builds ordered
+     * sets).
+     */
+    private static final List<String> CANONICAL_LANE_ORDER =
+            List.of(LANE_LEXICAL, LANE_VECTOR, LANE_RELATION);
 
     /**
      * The reciprocal rank fusion constant.
@@ -376,8 +391,12 @@ public final class KnowledgeService {
      * <p>
      * A null artifact (and, at the composition level, an artifact that fails
      * to load) selects the live build with {@link ServingReason#ABSENT_OR_UNUSABLE}.
-     * The corpus hash is checked first: a doubly mismatching artifact
-     * reports the hash, not the edges.
+     * The corpus hash is checked first, then the document key set: the hash
+     * covers the corpus state, never the stored payload, so an artifact
+     * whose document set does not equal the loaded corpus's entry key set
+     * exactly (a missing, extra, or duplicated document) is a mismatching
+     * artifact and rebuilds live. A doubly mismatching artifact reports the
+     * hash, not the key set or the edges.
      *
      * @param entries        the loaded corpus entries
      * @param curatedQueries the parsed curated queries the corpus hash covers
@@ -395,10 +414,32 @@ public final class KnowledgeService {
                 .equals(KdbRetrievalArtifactGenerator.corpusContentHash(entries, curatedQueries))) {
             return ServingDecision.liveBuild(ServingReason.HASH_MISMATCH);
         }
+        // The header hash cannot vouch for the payload's completeness: the
+        // hash covers the corpus, never the stored document key set. An
+        // artifact missing a document (or carrying an extra one) would serve
+        // an index with a silently absent entry. The key set must equal the
+        // loaded corpus's key set exactly; a difference is a corpus-state
+        // mismatch (the same class as a hash mismatch) and rebuilds live.
+        if (!artifact.documentTokens().keySet().equals(entryKeySet(entries))) {
+            return ServingDecision.liveBuild(ServingReason.HASH_MISMATCH);
+        }
         if (!artifact.edges().equals(new KdbEntryGraph(entries).edges())) {
             return ServingDecision.liveBuild(ServingReason.EDGE_MISMATCH);
         }
         return ServingDecision.artifactServed(artifact.documentTokens());
+    }
+
+    /**
+     * The entry key set of the loaded corpus, in entry order, with
+     * duplicates collapsed: the key space the artifact's document set must
+     * equal exactly.
+     */
+    private static Set<String> entryKeySet(List<KdbEntry> entries) {
+        Set<String> keys = new LinkedHashSet<>();
+        for (KdbEntry entry : entries) {
+            keys.add(entry.getEntryKey());
+        }
+        return keys;
     }
 
     /**
@@ -635,7 +676,8 @@ public final class KnowledgeService {
                     && !entry.getKind().getId().equals(kindFilter)) {
                 continue;
             }
-            results.add(new KnowledgeResult(fused.getKey(), fused.getValue(), Set.copyOf(lanesByEntry.get(fused.getKey()))));
+            results.add(new KnowledgeResult(fused.getKey(), fused.getValue(),
+                    canonicalLaneSet(lanesByEntry.get(fused.getKey()))));
         }
         results.sort(Comparator.comparingDouble(KnowledgeResult::score).reversed()
                 .thenComparing(KnowledgeResult::entryKey));
@@ -696,6 +738,43 @@ public final class KnowledgeService {
     }
 
     /**
+     * The lane set of a result in the canonical lane order (lexical,
+     * vector, relation): an insertion-ordered unmodifiable set, so
+     * iterating it yields the lanes in that fixed order. The canonical order
+     * is what makes a rendered lane list byte-stable across JVMs.
+     *
+     * @param lanes the contributing lanes (null treated as empty)
+     * @return the lanes as an ordered, unmodifiable set in canonical order
+     */
+    static Set<String> canonicalLaneSet(Set<String> lanes) {
+        return Collections.unmodifiableSet(new LinkedHashSet<>(canonicalLanes(lanes)));
+    }
+
+    /**
+     * The given lanes as an ordered list in the canonical lane order
+     * (lexical, vector, relation); lanes outside the canonical list follow
+     * in the given set's iteration order. Used by the artifact snapshot so
+     * the persisted lane order never depends on a set's iteration order.
+     *
+     * @param lanes the contributing lanes (null treated as empty)
+     * @return the lanes in canonical order
+     */
+    static List<String> canonicalLanes(Collection<String> lanes) {
+        if (lanes == null || lanes.isEmpty()) {
+            return List.of();
+        }
+        Set<String> present = new LinkedHashSet<>(lanes);
+        List<String> ordered = new ArrayList<>(present.size());
+        for (String lane : CANONICAL_LANE_ORDER) {
+            if (present.remove(lane)) {
+                ordered.add(lane);
+            }
+        }
+        ordered.addAll(present);
+        return List.copyOf(ordered);
+    }
+
+    /**
      * The one-hop, labeled ENTRY_REF neighbors of an entry.
      *
      * @param entryKey the entry key
@@ -714,8 +793,12 @@ public final class KnowledgeService {
      * corpus version itself stays searchable. An unparsable qualifier keeps
      * the entry searchable (fail open): the loader narrows versions at the
      * boundary, so this only guards against hand-built entries.
+     * <p>
+     * Package-private so the golden contract's exact-title leg applies the
+     * same visibility predicate the service applies: a version-hidden entry
+     * must not be expected from a search that never returns it.
      */
-    private boolean isVersionDropped(KdbEntry entry) {
+    static boolean isVersionDropped(KdbEntry entry) {
         int[] corpus = parseVersionCore(CORPUS_VERSION);
         if (entry.getSinceVersion() != null) {
             int[] since = parseVersionCore(entry.getSinceVersion());

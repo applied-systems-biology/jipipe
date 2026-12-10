@@ -13,20 +13,29 @@
 
 package org.hkijena.jipipe.api.knowledge;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -92,6 +101,119 @@ class KdbRetrievalArtifactGeneratorTest {
             // loaded, in path order.
             assertEquals(List.of("tables/decision-trees/a", "tables/mistakes/c", "tables/patterns/b"),
                     entries.stream().map(KdbEntry::getEntryKey).toList());
+            return entries;
+        }
+
+        private static void write(Path root, String relative, String content) {
+            try {
+                Path file = root.resolve(relative);
+                Files.createDirectories(file.getParent());
+                Files.writeString(file, content);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+    }
+
+    @Test
+    void snapshotLanesAreWrittenInCanonicalOrder(@TempDir Path tempDir) throws IOException {
+        // The query "alpha beta" matches a lexically and b lexically, and
+        // the declared crossRef puts each into the other's relation lane, so
+        // both snapshot entries carry two lanes. The written JSON must name
+        // them in the canonical order (lexical, vector, relation): a Set's
+        // iteration order is not stable across JVMs, the canonical order is.
+        List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
+        List<KdbCuratedQueries.KdbCuratedQuery> curated = List.of(
+                new KdbCuratedQueries.KdbCuratedQuery("both-lanes", "alpha beta", "r",
+                        null, List.of(), List.of(), false));
+        KnowledgeService service = KdbRetrievalArtifactGenerator.buildTwoLaneService(entries);
+        // In-memory guard: the lanes iterate lexically first, relation
+        // second, for every result that carries both.
+        for (KnowledgeResult result : service.searchKnowledge("alpha beta", null, null, 10)) {
+            assertEquals(List.of("lexical", "relation"), List.copyOf(result.lanes()),
+                    "result lanes must iterate in the canonical order");
+        }
+        KdbRetrievalArtifact.Artifact artifact = KdbRetrievalArtifactGenerator.generate(
+                entries, curated, "test");
+        assertFalse(artifact.snapshot().get(0).results().isEmpty());
+        for (KdbRetrievalArtifact.SnapshotEntry entry : artifact.snapshot().get(0).results()) {
+            assertEquals(List.of("lexical", "relation"), entry.lanes(),
+                    "snapshot lanes must be the canonical order");
+        }
+        Path output = tempDir.resolve("kdb-index.json");
+        KdbRetrievalArtifact.write(artifact, output);
+        JsonNode root = new ObjectMapper().readTree(Files.readAllBytes(output));
+        for (JsonNode row : root.get("snapshot")) {
+            for (JsonNode result : row.get("results")) {
+                List<String> lanes = new ArrayList<>();
+                result.get("lanes").forEach(lane -> lanes.add(lane.asText()));
+                assertEquals(List.of("lexical", "relation"), lanes,
+                        "the written JSON lane order must be exactly the canonical order");
+            }
+        }
+    }
+
+    @Test
+    void laneCapBinaryCheckPassesATargetBetweenSnapshotLimitAndLaneCap(@TempDir Path tempDir) {
+        // Ruling R1: the binary rule is evaluated at the lane cap, not at the
+        // snapshot size. The fixture: eleven decoy entries and the find
+        // target share one body token, so all twelve tie on score and the
+        // entry-key tiebreak ranks the target 12th: inside the lane cap
+        // (50), outside the snapshot window (10).
+        List<KdbEntry> entries = LaneCapFixture.entries(tempDir);
+        KnowledgeService service = KdbRetrievalArtifactGenerator.buildTwoLaneService(entries);
+        List<KdbCuratedQueries.KdbCuratedQuery> curated = List.of(
+                new KdbCuratedQueries.KdbCuratedQuery("rank-twelve", "common", "r",
+                        "tables/mistakes/z-target", List.of(), List.of(), false));
+        // Pin the fixture's premise: the target sits in the window 11..50.
+        List<KnowledgeResult> full = service.searchKnowledge("common", null, null,
+                KnowledgeService.LANE_TOP_K);
+        assertEquals(12, full.size(), "the fixture corpus must yield all twelve entries");
+        int rank = 0;
+        for (KnowledgeResult result : full) {
+            ++rank;
+            if (result.entryKey().equals("tables/mistakes/z-target")) {
+                assertTrue(rank > 10 && rank <= KnowledgeService.LANE_TOP_K,
+                        "the pinned target must rank between 11 and the lane cap, but ranks " + rank);
+            }
+        }
+        // The snapshot-size check reports the target as a violation ...
+        assertFalse(KdbRetrievalArtifactGenerator.binaryViolations(curated, service).isEmpty(),
+                "the target is outside the snapshot window, so the snapshot-size check fails it");
+        // ... while the lane-cap check passes it: membership in the full
+        // returned list is the contract.
+        assertTrue(KdbRetrievalArtifactGenerator.binaryViolationsAtLaneCap(curated, service).isEmpty(),
+                "a target ranked between the snapshot limit and the lane cap passes the binary check");
+    }
+
+    private static final class LaneCapFixture {
+
+        private LaneCapFixture() {
+        }
+
+        /**
+         * Twelve mistake entries with byte-identical parsed content except
+         * the entry key: identical BM25 scores, so the deterministic
+         * entry-key tiebreak orders them, placing {@code z-target} after
+         * the eleven {@code d} decoys.
+         */
+        static List<KdbEntry> entries(Path tempDir) {
+            for (int i = 1; i <= 11; ++i) {
+                write(tempDir, "tables/mistakes/d" + (i < 10 ? "0" + i : i) + ".yaml", """
+                        kind: mistake
+                        title: "Common mistake"
+                        body: |
+                          common.
+                        """);
+            }
+            write(tempDir, "tables/mistakes/z-target.yaml", """
+                    kind: mistake
+                    title: "Common mistake"
+                    body: |
+                      common.
+                    """);
+            List<KdbEntry> entries = new KdbEntryLoader().loadAll(tempDir).getEntries();
+            assertEquals(12, entries.size(), "all fixture entries must load");
             return entries;
         }
 
@@ -336,8 +458,41 @@ class KdbRetrievalArtifactGeneratorTest {
         }
     }
 
+    /**
+     * The snapshot display record and the mustContain pins of the
+     * observation report stay evaluated at the snapshot window, while the
+     * binary check runs at the lane cap: the two sizes are separate
+     * concerns (SNAPSHOT_LIMIT is display, LANE_TOP_K is the contract
+     * window).
+     */
     @Test
-    void verifyOnDiskOnATamperedPreExistingOutputThrowsAndKeepsTheFile(@TempDir Path tempDir) throws Exception {
+    void laneCapExceedsSnapshotLimit() {
+        assertTrue(KnowledgeService.LANE_TOP_K > KdbRetrievalArtifactGenerator.SNAPSHOT_LIMIT);
+    }
+
+    @Test
+    void printObservationsPrintsEachKeyWithItsLaneAttribution(@TempDir Path tempDir) {
+        // The report is the packaging-log review surface: each printed key
+        // must carry the lanes that contributed, so a relation-only reach
+        // reads differently from a lexical hit.
+        List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
+        List<KdbCuratedQueries.KdbCuratedQuery> curated = List.of(
+                new KdbCuratedQueries.KdbCuratedQuery("both-lanes", "alpha beta", "r",
+                        null, List.of(), List.of(), false));
+        KnowledgeService service = KdbRetrievalArtifactGenerator.buildTwoLaneService(entries);
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        KdbRetrievalArtifactGenerator.printObservations(curated, service,
+                new PrintStream(captured, true, StandardCharsets.UTF_8));
+        String output = captured.toString(StandardCharsets.UTF_8);
+        assertTrue(output.contains("[kdb-observation] both-lanes"), "the query line must be printed");
+        assertTrue(output.contains("tables/decision-trees/a [lexical, relation]"),
+                "each key must print with its lane attribution, got: " + output);
+        assertTrue(output.contains("tables/patterns/b [lexical, relation]"),
+                "each key must print with its lane attribution, got: " + output);
+    }
+
+    @Test
+    void verifyOnDiskOnATamperedFileThrowsAndNeverDeletesAnything(@TempDir Path tempDir) throws Exception {
         List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
         List<KdbCuratedQueries.KdbCuratedQuery> curated = List.of(
                 new KdbCuratedQueries.KdbCuratedQuery("q1", "alpha", "r",
@@ -346,15 +501,14 @@ class KdbRetrievalArtifactGeneratorTest {
         KdbRetrievalArtifact.Artifact good = KdbRetrievalArtifactGenerator.generate(
                 entries, curated, KdbRetrievalArtifactGenerator.generatorHeaderString());
         Path output = tempDir.resolve("kdb-index.json");
-        // The unmodified output must verify cleanly.
         KdbRetrievalArtifact.write(good, output);
+        // The unmodified output must verify cleanly.
         KdbRetrievalArtifactGenerator.verifyOnDisk(output, entries, curated);
         assertTrue(Files.exists(output));
         // Place a different artifact at the output, then verify: the disk-side
         // check must detect the mismatch against the regenerated state and
-        // throw. The file pre-existed this verification, so the ownership rule
-        // keeps it: a file of a previous run is never deleted (the packaging
-        // step removes stale files at the shell level).
+        // throw. Verification is read-only: the file stays, deletion is the
+        // staged write's job.
         KdbRetrievalArtifact.Artifact tampered = new KdbRetrievalArtifact.Artifact(
                 good.header(), good.documentTokens(), good.edges(),
                 List.of(new KdbRetrievalArtifact.SnapshotRow("q1", "alpha",
@@ -364,18 +518,13 @@ class KdbRetrievalArtifactGeneratorTest {
         assertThrows(IllegalStateException.class,
                 () -> KdbRetrievalArtifactGenerator.verifyOnDisk(output, entries, curated));
         assertTrue(Files.exists(output),
-                "a pre-existing output belongs to a previous run and is never deleted");
+                "verification is read-only and never deletes the file it checked");
     }
 
     @Test
-    void writeAndVerifyRemovesTheOutputWhenTheComparisonPhaseFails(
-            @TempDir Path tempDir) throws Exception {
-        // The verification-side regeneration is a failure seam that needs no
-        // subclass: handing the verification an empty entry list makes the
-        // regeneration throw (the corpus hash refuses an empty corpus) after
-        // the artifact was written. Such an unexpected comparison-phase
-        // failure must also remove the file this run wrote: no unverified
-        // artifact of this run survives any failure path.
+    void writeAndVerifyReplacesTheDestinationOnSuccess(@TempDir Path tempDir) throws Exception {
+        // A pre-existing destination is replaced by verified bytes: the
+        // staged write moves the verified staging file over it.
         List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
         List<KdbCuratedQueries.KdbCuratedQuery> curated = List.of(
                 new KdbCuratedQueries.KdbCuratedQuery("q1", "alpha", "r",
@@ -383,49 +532,59 @@ class KdbRetrievalArtifactGeneratorTest {
         KdbRetrievalArtifact.Artifact good = KdbRetrievalArtifactGenerator.generate(
                 entries, curated, KdbRetrievalArtifactGenerator.generatorHeaderString());
         Path output = tempDir.resolve("kdb-index.json");
-        assertThrows(IllegalStateException.class,
-                () -> KdbRetrievalArtifactGenerator.writeAndVerify(good, output, List.of(), curated));
-        assertTrue(Files.notExists(output),
-                "a comparison-phase failure after the write must remove the file this run wrote");
-    }
-
-    @Test
-    void verifyOnDiskKeepsAPreExistingOutputOnComparisonFailure(@TempDir Path tempDir) throws Exception {
-        // The ruled construction: a valid artifact A sits at the path (it
-        // pre-existed the verification), and the in-memory state is
-        // regenerated from DIFFERENT curated queries, so the comparison
-        // fails on the header's corpus hash. The failure must throw, and the
-        // pre-existing file must survive: only a file this run wrote is ever
-        // deleted.
-        List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
-        List<KdbCuratedQueries.KdbCuratedQuery> curatedOne = List.of(
-                new KdbCuratedQueries.KdbCuratedQuery("q1", "alpha", "r",
-                        "tables/decision-trees/a", List.of(), List.of(), false));
-        List<KdbCuratedQueries.KdbCuratedQuery> curatedTwo = List.of(
-                new KdbCuratedQueries.KdbCuratedQuery("q1", "beta", "r",
-                        "tables/patterns/b", List.of(), List.of(), false));
-        Path output = tempDir.resolve("kdb-index.json");
-        KdbRetrievalArtifact.Artifact artifactA = KdbRetrievalArtifactGenerator.generate(
-                entries, curatedOne, KdbRetrievalArtifactGenerator.generatorHeaderString());
-        KdbRetrievalArtifact.write(artifactA, output);
+        Files.writeString(output, "stale content from an earlier run");
+        KdbRetrievalArtifactGenerator.writeAndVerify(good, output, entries, curated);
         assertTrue(Files.exists(output));
-        assertThrows(IllegalStateException.class,
-                () -> KdbRetrievalArtifactGenerator.verifyOnDisk(output, entries, curatedTwo));
-        assertTrue(Files.exists(output),
-                "a pre-existing output belongs to a previous run and survives a failed verification");
+        KdbRetrievalArtifact.Artifact loaded = KdbRetrievalArtifact.load(output).orElseThrow();
+        assertEquals(good, loaded, "the destination must now hold the verified artifact");
+        assertFalse(Files.readString(output).equals("stale content from an earlier run"));
+        assertNoStagingResidue(tempDir);
     }
 
     @Test
-    void writeAndVerifyDeletesOutputWhenTheArtifactIsWrong(@TempDir Path tempDir) throws Exception {
+    void writeAndVerifyLeavesAPreExistingDestinationByteIdenticalOnFailure(
+            @TempDir Path tempDir) throws Exception {
+        // Ruling R2: on any failure, delete only the staging file. A
+        // pre-existing destination is never written, so its bytes and its
+        // modification time are untouched.
         List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
         List<KdbCuratedQueries.KdbCuratedQuery> curated = List.of(
                 new KdbCuratedQueries.KdbCuratedQuery("q1", "alpha", "r",
                         "tables/decision-trees/a", List.of(), List.of(), false));
         KdbRetrievalArtifact.Artifact good = KdbRetrievalArtifactGenerator.generate(
                 entries, curated, KdbRetrievalArtifactGenerator.generatorHeaderString());
-        // An artifact whose snapshot disagrees with the curated queries:
-        // writeAndVerify must write it, detect the mismatch on read-back,
-        // delete the file, and throw.
+        // The wrong artifact disagrees with the curated queries on the
+        // snapshot: the staging verification fails.
+        KdbRetrievalArtifact.Artifact wrong = new KdbRetrievalArtifact.Artifact(
+                good.header(), good.documentTokens(), good.edges(),
+                List.of(new KdbRetrievalArtifact.SnapshotRow("q1", "alpha",
+                        List.of(new KdbRetrievalArtifact.SnapshotEntry("tables/mistakes/c",
+                                List.of("lexical"), 0.5)))));
+        Path output = tempDir.resolve("kdb-index.json");
+        KdbRetrievalArtifact.write(good, output);
+        byte[] before = Files.readAllBytes(output);
+        FileTime beforeModified = Files.getLastModifiedTime(output);
+        assertThrows(IllegalStateException.class,
+                () -> KdbRetrievalArtifactGenerator.writeAndVerify(wrong, output, entries, curated));
+        assertArrayEquals(before, Files.readAllBytes(output),
+                "a pre-existing destination must be byte-for-byte untouched on failure");
+        assertEquals(beforeModified, Files.getLastModifiedTime(output),
+                "a pre-existing destination must not be touched (mtime unchanged)");
+        assertNoStagingResidue(tempDir);
+    }
+
+    @Test
+    void writeAndVerifyWithNoPreExistingDestinationLeavesNothingOnFailure(
+            @TempDir Path tempDir) throws Exception {
+        // Ruling R2, no pre-existing destination: a failed verification
+        // removes the staging file and nothing else, so neither the
+        // destination nor any staging residue exists afterwards.
+        List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
+        List<KdbCuratedQueries.KdbCuratedQuery> curated = List.of(
+                new KdbCuratedQueries.KdbCuratedQuery("q1", "alpha", "r",
+                        "tables/decision-trees/a", List.of(), List.of(), false));
+        KdbRetrievalArtifact.Artifact good = KdbRetrievalArtifactGenerator.generate(
+                entries, curated, KdbRetrievalArtifactGenerator.generatorHeaderString());
         KdbRetrievalArtifact.Artifact wrong = new KdbRetrievalArtifact.Artifact(
                 good.header(), good.documentTokens(), good.edges(),
                 List.of(new KdbRetrievalArtifact.SnapshotRow("q1", "alpha",
@@ -434,10 +593,27 @@ class KdbRetrievalArtifactGeneratorTest {
         Path output = tempDir.resolve("kdb-index.json");
         assertThrows(IllegalStateException.class,
                 () -> KdbRetrievalArtifactGenerator.writeAndVerify(wrong, output, entries, curated));
-        assertTrue(Files.notExists(output), "a failed verification must remove the output");
-        // The correct artifact must verify end to end and leave the file in
-        // place.
-        KdbRetrievalArtifactGenerator.writeAndVerify(good, output, entries, curated);
-        assertTrue(Files.exists(output));
+        assertTrue(Files.notExists(output), "a failed verification writes no destination");
+        assertNoStagingResidue(tempDir);
+        // The regeneration seam: a verification whose expected state cannot
+        // be rebuilt (the empty entry list refuses the corpus hash) fails
+        // the same way and leaves the same clean state.
+        assertThrows(IllegalStateException.class,
+                () -> KdbRetrievalArtifactGenerator.writeAndVerify(good, output, List.of(), curated));
+        assertTrue(Files.notExists(output));
+        assertNoStagingResidue(tempDir);
+    }
+
+    /**
+     * No staging file may survive a completed {@code writeAndVerify}: every
+     * failure path and the success path must have removed it.
+     */
+    private static void assertNoStagingResidue(Path tempDir) throws IOException {
+        try (Stream<Path> files = Files.list(tempDir)) {
+            List<String> residue = files.map(path -> path.getFileName().toString())
+                    .filter(name -> name.startsWith(".kdb-index-") && name.endsWith(".tmp"))
+                    .toList();
+            assertTrue(residue.isEmpty(), "staging residue must not survive: " + residue);
+        }
     }
 }

@@ -97,6 +97,7 @@ public final class KdbEntryGraph {
         }
         Map<String, Map<String, String>> outgoing = new LinkedHashMap<>();
         Map<String, Map<String, String>> incoming = new LinkedHashMap<>();
+        Set<StoredEdge> seenEdges = new HashSet<>();
         List<StoredEdge> edges = new ArrayList<>();
         for (KdbEntry entry : entries) {
             for (Map.Entry<String, List<Object>> slot : entry.getSlotValues().entrySet()) {
@@ -115,11 +116,15 @@ public final class KdbEntryGraph {
                     }
                     Map<String, String> targets = outgoing.computeIfAbsent(entry.getEntryKey(),
                             key -> new LinkedHashMap<>());
-                    // putIfAbsent keeps the first declared slot for a pair;
-                    // the edge is captured exactly when the pair is new, in
-                    // insertion order.
-                    if (targets.putIfAbsent(target, slot.getKey()) == null) {
-                        edges.add(new StoredEdge(entry.getEntryKey(), target, slot.getKey()));
+                    // Traversal keeps one slot per pair (the first declared
+                    // one): the visited set shows every neighbor once. The
+                    // edge list keeps every distinct (source, target, slot):
+                    // the same pair declared through two slots is two
+                    // declarations, and the stored state must record both.
+                    targets.putIfAbsent(target, slot.getKey());
+                    StoredEdge edge = new StoredEdge(entry.getEntryKey(), target, slot.getKey());
+                    if (seenEdges.add(edge)) {
+                        edges.add(edge);
                     }
                     incoming.computeIfAbsent(target, key -> new LinkedHashMap<>())
                             .putIfAbsent(entry.getEntryKey(), slot.getKey());
@@ -180,7 +185,11 @@ public final class KdbEntryGraph {
      * The declared relation edges of the corpus, captured during
      * construction from the same relations the neighbor lists are built
      * from, and not recomputed afterwards. The order is deterministic:
-     * source in entry-key insertion order, then target in insertion order.
+     * source in entry-key insertion order, then in the entry's declared
+     * slot order, then the declared value order. Every distinct (source,
+     * target, slot) triple appears once: a pair declared through two
+     * different slots yields two edges, while a repeated declaration of the
+     * same triple yields one.
      *
      * @return an unmodifiable list of edges; empty for a corpus without
      * resolvable ENTRY_REF edges

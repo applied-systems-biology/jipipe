@@ -16,8 +16,10 @@ package org.hkijena.jipipe.api.knowledge;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -46,14 +48,15 @@ import java.util.stream.Collectors;
  * <p>
  * The disk-side verification is the fail-closed seam: {@link
  * #verifyOnDisk(Path, List, List)} regenerates the expected artifact in
- * memory from the same inputs and compares it against the file loaded from
- * disk. A write-then-verify-against-self pattern could never fail, so the
+ * memory from the same inputs and compares it against a file on disk. A
+ * write-then-verify-against-self pattern could never fail, so the
  * comparison runs against the regenerated state, never against the artifact
- * that was just handed over. On any failure (a mismatch, a missing or
- * unloadable file, or an unexpected comparison failure) the failure is
- * thrown, and the output is deleted when this run wrote it: a file that
- * pre-existed the run belongs to a previous run and is never deleted here
- * (the packaging step removes stale files at the shell level).
+ * that was just handed over. The check is read-only; the staged write
+ * ({@link #writeAndVerify}) owns the cleanup: it writes a unique staging
+ * file in the destination's directory, verifies that staging file on disk,
+ * and only then moves it into place, so a failure removes nothing but the
+ * staging file and leaves any pre-existing destination byte-for-byte
+ * untouched (ruling R2, 2026-12-10).
  * <p>
  * Corpus hash (ruling 3, 2026-12-10): the artifact's {@code corpusHash} is
  * the in-memory content hash of the parsed corpus, not a hash of the raw
@@ -151,6 +154,10 @@ public final class KdbRetrievalArtifactGenerator {
         for (KdbCuratedQueries.KdbCuratedQuery query : curatedQueries) {
             List<KdbRetrievalArtifact.SnapshotEntry> results = new ArrayList<>();
             for (KnowledgeResult result : service.searchKnowledge(query.query(), null, null, SNAPSHOT_LIMIT)) {
+                // The result's lane set iterates in the canonical lane order
+                // (KnowledgeService), so this copy is byte-stable across
+                // JVMs: the written snapshot lane order never depends on a
+                // set's iteration order.
                 results.add(new KdbRetrievalArtifact.SnapshotEntry(result.entryKey(),
                         List.copyOf(result.lanes()), result.score()));
             }
@@ -172,17 +179,45 @@ public final class KdbRetrievalArtifactGenerator {
      */
     public static List<String> binaryViolations(List<KdbCuratedQueries.KdbCuratedQuery> curatedQueries,
                                                 KnowledgeService service) {
+        return binaryViolations(curatedQueries, service, SNAPSHOT_LIMIT);
+    }
+
+    /**
+     * The binary findability check at the lane cap (ruling R1, 2026-12-10):
+     * the contract is membership in the search's full returned list at the
+     * lanes' own cap ({@code KnowledgeService.LANE_TOP_K}), not in the
+     * snapshot display window. A relevant entry ranked between the snapshot
+     * limit and the lane cap passes this check while staying out of the
+     * frozen top-10 display record; a genuine search failure (the target is
+     * not yielded at all, or beyond the lane cap) still fails.
+     *
+     * @param curatedQueries the curated queries
+     * @param service        the service to check against
+     * @return one human-readable line per violation: the query id, the
+     *         expected key, and the actual keys
+     */
+    public static List<String> binaryViolationsAtLaneCap(List<KdbCuratedQueries.KdbCuratedQuery> curatedQueries,
+                                                         KnowledgeService service) {
+        return binaryViolations(curatedQueries, service, KnowledgeService.LANE_TOP_K);
+    }
+
+    /**
+     * The binary findability check at an explicit result limit.
+     */
+    private static List<String> binaryViolations(List<KdbCuratedQueries.KdbCuratedQuery> curatedQueries,
+                                                 KnowledgeService service,
+                                                 int limit) {
         List<String> violations = new ArrayList<>();
         for (KdbCuratedQueries.KdbCuratedQuery query : curatedQueries) {
             if (query.find() == null) {
                 continue;
             }
             List<KnowledgeResult> results =
-                    service.searchKnowledge(query.query(), null, null, SNAPSHOT_LIMIT);
+                    service.searchKnowledge(query.query(), null, null, limit);
             boolean found = results.stream().anyMatch(result -> query.find().equals(result.entryKey()));
             if (!found) {
                 violations.add("Query '" + query.id() + "' must find '" + query.find()
-                        + "' within the top " + SNAPSHOT_LIMIT + " results; got: "
+                        + "' within the top " + limit + " results; got: "
                         + results.stream().map(KnowledgeResult::entryKey).collect(Collectors.joining(", ")));
             }
         }
@@ -190,20 +225,18 @@ public final class KdbRetrievalArtifactGenerator {
     }
 
     /**
-     * Verifies the artifact on disk against the state regenerated from the
-     * same inputs: the expected artifact is rebuilt in memory from
+     * Verifies the artifact file on disk against the state regenerated from
+     * the same inputs: the expected artifact is rebuilt in memory from
      * {@code entries} and {@code curatedQueries} (the header from the live
      * generator string, the document tokens, the edges, the snapshot), the
      * file is loaded, and everything is compared: the header (format,
      * generator, corpus hash), the document token streams, the edge list, and
      * every snapshot row. The corpus is small, so no sampling.
      * <p>
-     * The fail-closed guarantee covers this run's product only: if the file
-     * did not exist when the verification started, any failure (a missing or
-     * unloadable file, a mismatch, or any unexpected comparison failure)
-     * deletes it before the failure is thrown. A file that pre-existed the
-     * verification belongs to a previous run and is never deleted here; the
-     * packaging step removes stale files at the shell level.
+     * The check is read-only: a failure throws, and this method never
+     * deletes anything. Deleting is the staged write's job ({@link
+     * #writeAndVerify} removes only its own staging file), so a verification
+     * of any pre-existing file can never destroy it.
      *
      * @param output         the artifact file to verify
      * @param entries        the loaded corpus entries the artifact was
@@ -218,21 +251,6 @@ public final class KdbRetrievalArtifactGenerator {
     public static void verifyOnDisk(Path output,
                                     List<KdbEntry> entries,
                                     List<KdbCuratedQueries.KdbCuratedQuery> curatedQueries) {
-        verifyOnDisk(output, entries, curatedQueries, Files.exists(output));
-    }
-
-    /**
-     * Verification with an explicit ownership flag: {@code preExisting} must
-     * be true exactly when the file existed before this run started working
-     * with the path ({@link #writeAndVerify} captures it before its write,
-     * the public overload at its own start). On any failure the output is
-     * deleted only when it is not pre-existing, and an {@code
-     * IllegalStateException} with the cause is thrown.
-     */
-    private static void verifyOnDisk(Path output,
-                                     List<KdbEntry> entries,
-                                     List<KdbCuratedQueries.KdbCuratedQuery> curatedQueries,
-                                     boolean preExisting) {
         try {
             Optional<KdbRetrievalArtifact.Artifact> loaded = KdbRetrievalArtifact.load(output);
             if (loaded.isEmpty()) {
@@ -245,19 +263,6 @@ public final class KdbRetrievalArtifactGenerator {
                 throw new IllegalStateException(mismatch);
             }
         } catch (Throwable t) {
-            // Ownership rule: a failure path may delete a file only if this
-            // run created it. A file that pre-existed the run belongs to a
-            // previous run and survives every failure here; if the removal
-            // itself fails, its failure is thrown with the original failure
-            // attached as suppressed.
-            if (!preExisting) {
-                try {
-                    removeOutput(output);
-                } catch (RuntimeException removalFailure) {
-                    removalFailure.addSuppressed(t);
-                    throw removalFailure;
-                }
-            }
             String detail = t.getMessage() != null ? t.getMessage() : t.toString();
             throw new IllegalStateException("KDB retrieval artifact verification failed for "
                     + output + ": " + detail, t);
@@ -265,11 +270,20 @@ public final class KdbRetrievalArtifactGenerator {
     }
 
     /**
-     * Writes the artifact and verifies it on disk against the state
-     * regenerated from the same inputs. The ownership flag is captured
-     * before the write: on a verification failure the output is deleted only
-     * when it did not pre-exist the write, so only a file this run wrote is
-     * ever removed.
+     * Writes the artifact through staged verification (ruling R2,
+     * 2026-12-10): the artifact is rendered to a unique staging file in the
+     * destination's directory, the staging file is verified on disk against
+     * the state regenerated from the same inputs, and only a fully verified
+     * staging file is moved into place (atomically where the file system
+     * supports it, with a plain move as the fallback). The destination is
+     * therefore replaced in one step and only by verified bytes.
+     * <p>
+     * On any failure (a write failure, a verification mismatch, an unloadable
+     * staging file, or a failed move) only the staging file is deleted. A
+     * pre-existing destination is left byte-for-byte untouched: it is never
+     * written to before the verification has passed. No ownership proxy
+     * ({@code Files.exists} at entry) exists any more, because nothing this
+     * run writes ever sits at the destination path before the final move.
      *
      * @param artifact       the artifact to write
      * @param output         the destination file
@@ -277,32 +291,81 @@ public final class KdbRetrievalArtifactGenerator {
      *                       generated from
      * @param curatedQueries the curated queries the snapshot was generated
      *                       from
-     * @throws IllegalStateException if the read-back verification fails for
-     *                               any reason (mismatch, unloadable file,
-     *                               or an unexpected comparison failure); a
-     *                               file this run wrote is deleted, a
-     *                               pre-existing file is left in place
-     * @throws IOException           if writing fails
+     * @throws IllegalStateException if the verification of the staging file
+     *                               fails for any reason (mismatch,
+     *                               unloadable file, or an unexpected
+     *                               comparison failure); the destination is
+     *                               unchanged
+     * @throws IOException           if writing, staging, or moving fails; the
+     *                               destination is unchanged
      */
     public static void writeAndVerify(KdbRetrievalArtifact.Artifact artifact,
                                       Path output,
                                       List<KdbEntry> entries,
                                       List<KdbCuratedQueries.KdbCuratedQuery> curatedQueries)
             throws IOException {
-        // Ownership: whether the file pre-existed this run is decided before
-        // the write replaces it, so a later verification failure removes the
-        // file only when this run created it.
-        boolean preExisting = Files.exists(output);
-        KdbRetrievalArtifact.write(artifact, output);
-        verifyOnDisk(output, entries, curatedQueries, preExisting);
+        Path parent = output.toAbsolutePath().getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        // Unique staging file in the destination's directory: the same file
+        // system volume (an atomic move stays possible) and a name no other
+        // writer can collide with.
+        Path staging = parent != null
+                ? Files.createTempFile(parent, ".kdb-index-", ".tmp")
+                : Files.createTempFile(".kdb-index-", ".tmp");
+        try {
+            KdbRetrievalArtifact.writeRendered(artifact, staging);
+            // The verification reads the staging file: what is checked on
+            // disk is exactly the bytes that will be moved into place.
+            verifyOnDisk(staging, entries, curatedQueries);
+            moveStagingIntoPlace(staging, output);
+        } catch (IOException e) {
+            deleteStaging(staging, e);
+            throw e;
+        } catch (RuntimeException e) {
+            deleteStaging(staging, e);
+            throw e;
+        } catch (Error e) {
+            deleteStaging(staging, e);
+            throw e;
+        }
+    }
+
+    /**
+     * Moves the verified staging file onto the destination: atomically where
+     * the file system supports atomic moves, with a plain replace as the
+     * fallback. Replaces any pre-existing destination: the staging file is
+     * verified, so the replacement is always by verified bytes.
+     */
+    private static void moveStagingIntoPlace(Path staging, Path output) throws IOException {
+        try {
+            Files.move(staging, output, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(staging, output, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /**
+     * Removes the staging file on a failure path, attaching the removal
+     * failure to the original failure as suppressed (the original failure is
+     * the one to report).
+     */
+    private static void deleteStaging(Path staging, Throwable failure) {
+        try {
+            Files.deleteIfExists(staging);
+        } catch (IOException removalFailure) {
+            failure.addSuppressed(removalFailure);
+        }
     }
 
     /**
      * Prints the observations of every curated query: the full result list
-     * plus, for queries with expectations, whether the mustContain,
-     * mustNotContain, and expectEmpty pins held. Printed, never thrown: the
-     * binary find is the only hard contract, the rest is best-effort
-     * visibility (design spec 5.8).
+     * (each key with the lanes that contributed to it) plus, for queries
+     * with expectations, whether the mustContain, mustNotContain, and
+     * expectEmpty pins held. Printed, never thrown: the binary find is the
+     * only hard contract, the rest is best-effort visibility (design spec
+     * 5.8).
      *
      * @param curatedQueries the curated queries
      * @param service        the service to evaluate against
@@ -316,7 +379,13 @@ public final class KdbRetrievalArtifactGenerator {
                     service.searchKnowledge(query.query(), null, null, SNAPSHOT_LIMIT);
             List<String> resultKeys = results.stream().map(KnowledgeResult::entryKey)
                     .collect(Collectors.toList());
-            out.println("[kdb-observation] " + query.id() + " '" + query.query() + "' -> " + resultKeys);
+            // Every printed key carries its lane attribution, so the report
+            // shows which lane reached the entry (a key reached only through
+            // the relation lane reads differently from a lexical hit).
+            List<String> printedKeys = results.stream()
+                    .map(result -> result.entryKey() + " " + result.lanes())
+                    .collect(Collectors.toList());
+            out.println("[kdb-observation] " + query.id() + " '" + query.query() + "' -> " + printedKeys);
             if (!query.mustContain().isEmpty()) {
                 boolean holds = query.mustContain().stream().allMatch(resultKeys::contains);
                 out.println("[kdb-observation]   mustContain " + query.mustContain()
@@ -627,19 +696,6 @@ public final class KdbRetrievalArtifactGenerator {
             return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 is not available", e);
-        }
-    }
-
-    /**
-     * Deletes the output file after a failed verification, without hiding the
-     * verification failure.
-     */
-    private static void removeOutput(Path output) {
-        try {
-            Files.deleteIfExists(output);
-        } catch (IOException e) {
-            throw new IllegalStateException("KDB retrieval artifact verification failed and the "
-                    + "output file " + output + " could not be removed: " + e.getMessage(), e);
         }
     }
 }

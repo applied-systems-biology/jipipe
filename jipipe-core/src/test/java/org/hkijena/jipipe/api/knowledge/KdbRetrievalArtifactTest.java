@@ -72,6 +72,54 @@ class KdbRetrievalArtifactTest {
     }
 
     /**
+     * The documented field order of the written JSON (format, generator,
+     * corpusHash, documents, edges, snapshot) and the trailing newline are
+     * part of the byte-determinism contract: a writer that reorders fields
+     * or drops the newline changes every shipped byte for no reason.
+     */
+    @Test
+    void writtenJsonHasTheDocumentedFieldOrderAndTrailingNewline() throws Exception {
+        Path out = dir.resolve("order.json");
+        KdbRetrievalArtifact.write(fixtureArtifact(), out);
+        String json = Files.readString(out);
+        assertTrue(json.endsWith("\n"), "the artifact must end with a trailing newline");
+        int format = json.indexOf("\"format\"");
+        int generator = json.indexOf("\"generator\"");
+        int corpusHash = json.indexOf("\"corpusHash\"");
+        int documents = json.indexOf("\"documents\"");
+        int edges = json.indexOf("\"edges\"");
+        int snapshot = json.indexOf("\"snapshot\"");
+        assertTrue(format >= 0 && generator >= 0 && corpusHash >= 0
+                        && documents >= 0 && edges >= 0 && snapshot >= 0,
+                "every top-level field must be present");
+        assertTrue(format < generator && generator < corpusHash
+                        && corpusHash < documents && documents < edges && edges < snapshot,
+                "the fields must appear in the documented order");
+    }
+
+    /**
+     * Snapshot lanes are written in the canonical lane order (lexical,
+     * vector, relation): the fixture entry's lanes are handed over in a
+     * non-canonical order and the writer must reorder them, so the persisted
+     * bytes never depend on the caller's set iteration order.
+     */
+    @Test
+    void writtenLanesAreInCanonicalOrder() throws Exception {
+        KdbRetrievalArtifact.Artifact artifact = new KdbRetrievalArtifact.Artifact(
+                new KdbRetrievalArtifact.Header(KdbRetrievalArtifact.FORMAT, "test", "abc"),
+                new LinkedHashMap<>(Map.of("test/a", List.of("alpha"))),
+                List.of(),
+                List.of(new KdbRetrievalArtifact.SnapshotRow("q", "alpha",
+                        List.of(new KdbRetrievalArtifact.SnapshotEntry("test/a",
+                                List.of("relation", "lexical"), 0.5)))));
+        Path out = dir.resolve("lanes.json");
+        KdbRetrievalArtifact.write(artifact, out);
+        String json = Files.readString(out);
+        assertTrue(json.indexOf("\"lexical\"") < json.indexOf("\"relation\""),
+                "the canonical lane order is lexical before relation, got: " + json);
+    }
+
+    /**
      * The shared artifact fixture used by the round-trip and the
      * determinism tests.
      */

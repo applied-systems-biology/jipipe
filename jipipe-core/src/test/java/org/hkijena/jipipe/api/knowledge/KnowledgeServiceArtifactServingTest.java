@@ -33,8 +33,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.hkijena.jipipe.api.knowledge.KnowledgeService.ServingReason;
-import org.hkijena.jipipe.api.knowledge.KnowledgeService.ServingReason;
 
 /**
  * Tests for serving the retrieval artifact through {@link KnowledgeService}:
@@ -129,9 +127,78 @@ class KnowledgeServiceArtifactServingTest {
                 "Without a configured bundle there is no artifact path, and the lookup never throws");
     }
 
+    /**
+     * The header hash cannot vouch for the payload: an artifact whose
+     * document set does not equal the loaded corpus's entry key set exactly
+     * (a missing document, an extra one, or an empty document list under a
+     * matching header) must not be served, because the served index would
+     * silently lack entries. The gate treats that as a corpus mismatch and
+     * rebuilds live.
+     */
     @Test
-    void selectionServesTheArtifactTokenStreamsOnAMatch(@TempDir Path tempDir) {
+    void selectionRejectsAnArtifactWhoseDocumentSetDoesNotMatchTheCorpus(@TempDir Path tempDir) {
         List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
+        List<KdbCuratedQueries.KdbCuratedQuery> curated = FixtureCorpus.curated();
+        KdbRetrievalArtifact.Artifact generated = KdbRetrievalArtifactGenerator.generate(entries, curated, "test");
+        // A missing document, with the header (and its matching hash) intact.
+        Map<String, List<String>> missing = new LinkedHashMap<>(generated.documentTokens());
+        missing.remove("tables/decision-trees/a");
+        assertFalse(missing.isEmpty(), "the fixture must keep at least one document");
+        KnowledgeService.ServingDecision missingDecision = KnowledgeService.selectServing(entries, curated,
+                new KdbRetrievalArtifact.Artifact(generated.header(), missing, generated.edges(),
+                        generated.snapshot()));
+        assertEquals(ServingReason.HASH_MISMATCH, missingDecision.reason(),
+                "an artifact missing a corpus document must not be served");
+        assertNull(missingDecision.documentTokens());
+        // An extra document that names no corpus entry.
+        Map<String, List<String>> extra = new LinkedHashMap<>(generated.documentTokens());
+        extra.put("tables/decision-trees/ghost", List.of("alpha"));
+        KnowledgeService.ServingDecision extraDecision = KnowledgeService.selectServing(entries, curated,
+                new KdbRetrievalArtifact.Artifact(generated.header(), extra, generated.edges(),
+                        generated.snapshot()));
+        assertEquals(ServingReason.HASH_MISMATCH, extraDecision.reason(),
+                "an artifact with a document outside the corpus must not be served");
+        // An empty document list under a matching header: the hash matches,
+        // the payload is gone.
+        KnowledgeService.ServingDecision emptyDecision = KnowledgeService.selectServing(entries, curated,
+                new KdbRetrievalArtifact.Artifact(generated.header(), Map.of(), generated.edges(),
+                        generated.snapshot()));
+        assertEquals(ServingReason.HASH_MISMATCH, emptyDecision.reason(),
+                "a documents:[] artifact with a matching hash must not be served");
+        assertNull(emptyDecision.documentTokens());
+        // The untampered artifact still serves.
+        assertEquals(ServingReason.MATCH,
+                KnowledgeService.selectServing(entries, curated, generated).reason());
+    }
+
+    @Test
+    void duplicateDocumentKeysFailTheLoad(@TempDir Path tempDir) throws IOException {
+        // A duplicate document entry would silently overwrite its twin and
+        // break the document set the serving gate compares: the load refuses
+        // the whole artifact instead.
+        Path file = tempDir.resolve("duplicate.json");
+        Files.writeString(file, """
+                {
+                  "format" : "jipipe-kdb-index-1",
+                  "generator" : "test",
+                  "corpusHash" : "abc",
+                  "documents" : [ {
+                    "entryKey" : "test/a",
+                    "tokens" : [ "alpha" ]
+                  }, {
+                    "entryKey" : "test/a",
+                    "tokens" : [ "beta" ]
+                  } ],
+                  "edges" : [ ],
+                  "snapshot" : [ ]
+                }
+                """);
+        assertTrue(KdbRetrievalArtifact.load(file).isEmpty(),
+                "duplicate document keys are a load failure");
+    }
+
+    @Test
+    void selectionServesTheArtifactTokenStreamsOnAMatch(@TempDir Path tempDir) {        List<KdbEntry> entries = FixtureCorpus.entries(tempDir);
         List<KdbCuratedQueries.KdbCuratedQuery> curated = FixtureCorpus.curated();
         KdbRetrievalArtifact.Artifact artifact = KdbRetrievalArtifactGenerator.generate(entries, curated, "test");
         KnowledgeService.ServingDecision decision = KnowledgeService.selectServing(entries, curated, artifact);

@@ -23,9 +23,10 @@ import java.util.Set;
  *                 that contributed)
  * @param lanes    the lanes that contributed to the hit: a subset of
  *                 {@link KnowledgeService#LANE_LEXICAL},
- *                 {@link KnowledgeService#LANE_RELATION}, and
- *                 {@link KnowledgeService#LANE_VECTOR} (present only when a
- *                 vector lane is configured)
+ *                 {@link KnowledgeService#LANE_VECTOR}, and
+ *                 {@link KnowledgeService#LANE_RELATION}, iterating in the
+ *                 canonical lane order (lexical, vector, relation) so the
+ *                 rendered and persisted lane order is stable across JVMs
  */
 public record KnowledgeResult(String entryKey, double score, Set<String> lanes) {
 }

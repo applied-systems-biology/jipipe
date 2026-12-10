@@ -13,6 +13,7 @@
 
 package org.hkijena.jipipe.api.knowledge;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -43,8 +44,11 @@ import java.util.Optional;
  * The JSON is built and read through Jackson tree nodes only, with the
  * fields in a fixed order: writes are byte-deterministic for a given
  * artifact, and the double values of the snapshot round-trip exactly.
- * Loading is fail-closed: an unknown format marker, malformed JSON, or a
- * missing file all yield an empty result, never an exception.
+ * Snapshot lanes are stored in the canonical lane order (see {@link
+ * SnapshotEntry}), so the bytes do not depend on set iteration order.
+ * Loading is fail-closed: an unknown format marker, malformed JSON, a
+ * duplicate document key, or a missing file all yield an empty result,
+ * never an exception.
  */
 public final class KdbRetrievalArtifact {
 
@@ -66,7 +70,10 @@ public final class KdbRetrievalArtifact {
 
     /**
      * One snapshot result: an entry with the lanes that contributed to its
-     * score and the combined score.
+     * score and the combined score. The lanes are stored and written in the
+     * canonical lane order (lexical, vector, relation, the order {@link
+     * KnowledgeService} puts into {@link KnowledgeResult}), so the JSON
+     * bytes are stable across JVMs.
      */
     public record SnapshotEntry(String entryKey, List<String> lanes, double score) {
     }
@@ -97,6 +104,49 @@ public final class KdbRetrievalArtifact {
      * @throws IOException if writing or moving fails
      */
     public static void write(Artifact artifact, Path output) throws IOException {
+        String json = render(artifact);
+        Path parent = output.toAbsolutePath().getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        Path temp = Files.createTempFile(parent, ".kdb-index-", ".tmp");
+        try {
+            Files.writeString(temp, json, StandardCharsets.UTF_8);
+            try {
+                Files.move(temp, output, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temp, output, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
+    /**
+     * Renders the artifact to a file directly, without a temp-file side step:
+     * the generator's staged write targets a unique staging file that only
+     * this run knows, and the staging-to-destination move is where the
+     * atomicity and the REPLACE_EXISTING semantics live.
+     * <p>
+     * Package-private: the generator's staged write is the only caller.
+     *
+     * @param artifact the artifact to write
+     * @param target   the file to write to (created or truncated)
+     * @throws IOException if writing fails
+     */
+    static void writeRendered(Artifact artifact, Path target) throws IOException {
+        Files.writeString(target, render(artifact), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Renders the artifact as the exact JSON text the {@code write} methods
+     * persist: fields in the documented order, pretty-printed, with a
+     * trailing newline. Serialization failures (a value Jackson cannot
+     * write) are rethrown as an {@link IllegalStateException}: the artifact
+     * model is a plain-data record, so a serialization failure is a defect,
+     * not a runtime condition.
+     */
+    private static String render(Artifact artifact) {
         ObjectMapper mapper = new ObjectMapper();
         ObjectNode root = mapper.createObjectNode();
         root.put("format", artifact.header().format());
@@ -128,27 +178,21 @@ public final class KdbRetrievalArtifact {
                 ObjectNode entryNode = results.addObject();
                 entryNode.put("entryKey", entry.entryKey());
                 ArrayNode lanes = entryNode.putArray("lanes");
-                for (String lane : entry.lanes()) {
+                // The written lane order is always the canonical lane order
+                // (lexical, vector, relation), independent of the order the
+                // caller's set iterates in: the persisted bytes must not
+                // depend on JDK set iteration order, which varies across
+                // JVMs.
+                for (String lane : KnowledgeService.canonicalLanes(entry.lanes())) {
                     lanes.add(lane);
                 }
                 entryNode.put("score", entry.score());
             }
         }
-        String json = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(root) + "\n";
-        Path parent = output.toAbsolutePath().getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
-        Path temp = Files.createTempFile(parent, ".kdb-index-", ".tmp");
         try {
-            Files.writeString(temp, json, StandardCharsets.UTF_8);
-            try {
-                Files.move(temp, output, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temp, output, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temp);
+            return mapper.writerWithDefaultPrettyPrinter().writeValueAsString(root) + "\n";
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("The KDB retrieval artifact could not be serialized", e);
         }
     }
 
@@ -199,6 +243,13 @@ public final class KdbRetrievalArtifact {
                         return Optional.empty();
                     }
                     tokens.add(token.asText());
+                }
+                // Duplicate document keys are a malformed artifact: a later
+                // entry would silently overwrite an earlier one and the
+                // document key set would no longer describe the payload.
+                // Fail closed instead of guessing which one wins.
+                if (documentTokens.containsKey(keyNode.asText())) {
+                    return Optional.empty();
                 }
                 documentTokens.put(keyNode.asText(), tokens);
             }
