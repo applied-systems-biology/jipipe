@@ -348,33 +348,38 @@ public final class KdbRetrievalArtifactGenerator {
         return "the document token streams differ";
     }
 
-    /**
-     * The record marker of an entry in the canonical corpus serialization.
-     * A fixed, non-printable byte that delimits one parsed entry in the hash
-     * stream so records cannot run together.
-     */
-    private static final byte ENTRY_RECORD_MARKER = 0x01;
-
-    /**
-     * The record marker of a curated query in the canonical corpus
-     * serialization, distinct from the entry marker.
-     */
-    private static final byte QUERY_RECORD_MARKER = 0x02;
+    // Canonical serialization tags. Every field of the parsed corpus state is
+    // written as a tag byte followed by a fixed-shape payload (a tag plus a
+    // big-endian int for a count or length, the string bytes for a string, a
+    // single byte for a boolean), so the stream is self-describing: the tag
+    // set is closed and each tag's payload shape is known, which is what makes
+    // the serialization unambiguous and the hash injective.
+    private static final byte ENTRY_COUNT_TAG = 1;
+    private static final byte QUERY_COUNT_TAG = 2;
+    private static final byte ENTRY_RECORD_TAG = 3;
+    private static final byte QUERY_RECORD_TAG = 4;
+    private static final byte STRING_TAG = 5;
+    private static final byte NULL_TAG = 6;
+    private static final byte BOOL_TAG = 7;
+    private static final byte STRING_LIST_TAG = 8;
+    private static final byte SLOT_MAP_TAG = 9;
+    private static final byte SLOT_VALUES_TAG = 10;
+    private static final byte PROPERTY_MAP_TAG = 11;
 
     /**
      * The corpus content hash: the single corpus-identity function of the
      * retrieval artifact (ruling 3, 2026-12-10).
      * <p>
-     * This is a SHA-256 over a canonical serialization of the parsed corpus:
-     * every {@link KdbEntry}, in list order, then every curated query, in
-     * list order. Each entry contributes its entry key, kind id, domain id,
-     * title, body, aliases, slot values (slot name then value, in order),
-     * since/until version, source refs, and properties, in that fixed order.
-     * Each query contributes its id, query text, rationale, find key,
-     * mustContain list, mustNotContain list, and expectEmpty flag, in that
-     * fixed order. A distinct marker byte opens each record, and every field
-     * is NUL-terminated; a null field contributes an empty string, keeping
-     * the serialization null-safe.
+     * This is a SHA-256 over an injective canonical serialization of the
+     * parsed corpus: the entry count, then every {@link KdbEntry} in list
+     * order, then the curated query count and every curated query in list
+     * order. The encoding is unambiguous and therefore injective: every
+     * string field is a tag plus its byte length (big-endian int) plus UTF-8
+     * bytes, so {@code ["ab","c"]} and {@code ["a","bc"]} serialize
+     * differently; null is a tag distinct from the empty string; every
+     * collection is preceded by its element count; and maps carry a size
+     * before their entries. Two different parsed states therefore always
+     * produce different hashes.
      * <p>
      * The hash detects every parsed-state change: editing any field the
      * loader narrows into an entry, or any field of a curated query, changes
@@ -399,58 +404,127 @@ public final class KdbRetrievalArtifactGenerator {
                     "The corpus is empty; a retrieval artifact cannot be generated from no entries");
         }
         MessageDigest digest = sha256();
+        writeInt(digest, ENTRY_COUNT_TAG, entries.size());
         for (KdbEntry entry : entries) {
-            digest.update(ENTRY_RECORD_MARKER);
-            update(digest, entry.getEntryKey());
-            update(digest, entry.getKind().getId());
-            update(digest, entry.getDomain().getId());
-            update(digest, entry.getTitle());
-            update(digest, entry.getBody());
-            for (String alias : entry.getAliases()) {
-                update(digest, alias);
-            }
-            for (Map.Entry<String, List<Object>> slot : entry.getSlotValues().entrySet()) {
-                update(digest, slot.getKey());
-                for (Object value : slot.getValue()) {
-                    update(digest, value == null ? null : String.valueOf(value));
-                }
-            }
-            update(digest, entry.getSinceVersion());
-            update(digest, entry.getUntilVersion());
-            for (String sourceRef : entry.getSourceRefs()) {
-                update(digest, sourceRef);
-            }
-            for (Map.Entry<String, Object> property : entry.getProperties().entrySet()) {
-                update(digest, property.getKey());
-                update(digest, property.getValue() == null ? null : String.valueOf(property.getValue()));
-            }
+            digest.update(ENTRY_RECORD_TAG);
+            writeString(digest, entry.getEntryKey());
+            writeString(digest, entry.getKind().getId());
+            writeString(digest, entry.getDomain().getId());
+            writeString(digest, entry.getTitle());
+            writeString(digest, entry.getBody());
+            writeStringList(digest, entry.getAliases());
+            writeSlotMap(digest, entry.getSlotValues());
+            writeString(digest, entry.getSinceVersion());
+            writeString(digest, entry.getUntilVersion());
+            writeStringList(digest, entry.getSourceRefs());
+            writePropertyMap(digest, entry.getProperties());
         }
+        int queryCount = curatedQueries == null ? 0 : curatedQueries.size();
+        writeInt(digest, QUERY_COUNT_TAG, queryCount);
         if (curatedQueries != null) {
             for (KdbCuratedQueries.KdbCuratedQuery query : curatedQueries) {
-                digest.update(QUERY_RECORD_MARKER);
-                update(digest, query.id());
-                update(digest, query.query());
-                update(digest, query.rationale());
-                update(digest, query.find());
-                for (String key : query.mustContain()) {
-                    update(digest, key);
-                }
-                for (String key : query.mustNotContain()) {
-                    update(digest, key);
-                }
-                digest.update(query.expectEmpty() ? (byte) 1 : (byte) 0);
+                digest.update(QUERY_RECORD_TAG);
+                writeString(digest, query.id());
+                writeString(digest, query.query());
+                writeString(digest, query.rationale());
+                writeString(digest, query.find());
+                writeStringList(digest, query.mustContain());
+                writeStringList(digest, query.mustNotContain());
+                writeBool(digest, query.expectEmpty());
             }
         }
         return HexFormat.of().formatHex(digest.digest());
     }
 
     /**
-     * Feeds one value into the digest with a NUL separator. A null value
-     * contributes an empty field, keeping the hash null-safe and stable.
+     * Writes a tag byte and a big-endian int value.
      */
-    private static void update(MessageDigest digest, String value) {
-        digest.update((value == null ? "" : value).getBytes(StandardCharsets.UTF_8));
-        digest.update((byte) 0);
+    private static void writeInt(MessageDigest digest, byte tag, int value) {
+        digest.update(tag);
+        byte[] bytes = {
+                (byte) (value >>> 24),
+                (byte) (value >>> 16),
+                (byte) (value >>> 8),
+                (byte) value
+        };
+        digest.update(bytes);
+    }
+
+    /**
+     * Writes one string field: the string tag plus its byte length plus its
+     * UTF-8 bytes. Length-prefixing makes the stream injective across
+     * variable-length strings (no delimiter ambiguity).
+     */
+    private static void writeString(MessageDigest digest, String value) {
+        if (value == null) {
+            digest.update(NULL_TAG);
+            return;
+        }
+        byte[] utf8 = value.getBytes(StandardCharsets.UTF_8);
+        digest.update(STRING_TAG);
+        writeIntBytes(digest, utf8.length);
+        digest.update(utf8);
+    }
+
+    /**
+     * Writes a count-prefixed list of string fields: the list tag, the
+     * element count, then each element. The count is what makes a collection
+     * boundary unambiguous.
+     */
+    private static void writeStringList(MessageDigest digest, List<String> values) {
+        digest.update(STRING_LIST_TAG);
+        writeIntBytes(digest, values.size());
+        for (String value : values) {
+            writeString(digest, value);
+        }
+    }
+
+    /**
+     * Writes the entry's slot map: the map tag, the slot count, then each
+     * slot name and its count-prefixed value list in iteration order.
+     */
+    private static void writeSlotMap(MessageDigest digest, Map<String, List<Object>> slotValues) {
+        digest.update(SLOT_MAP_TAG);
+        writeIntBytes(digest, slotValues.size());
+        for (Map.Entry<String, List<Object>> slot : slotValues.entrySet()) {
+            writeString(digest, slot.getKey());
+            digest.update(SLOT_VALUES_TAG);
+            writeIntBytes(digest, slot.getValue().size());
+            for (Object value : slot.getValue()) {
+                writeString(digest, value == null ? null : String.valueOf(value));
+            }
+        }
+    }
+
+    /**
+     * Writes the entry's property map: the map tag, the property count, then
+     * each key and its string value in iteration order.
+     */
+    private static void writePropertyMap(MessageDigest digest, Map<String, Object> properties) {
+        digest.update(PROPERTY_MAP_TAG);
+        writeIntBytes(digest, properties.size());
+        for (Map.Entry<String, Object> property : properties.entrySet()) {
+            writeString(digest, property.getKey());
+            writeString(digest, property.getValue() == null ? null : String.valueOf(property.getValue()));
+        }
+    }
+
+    /**
+     * Writes one boolean field: the bool tag plus 1 or 0.
+     */
+    private static void writeBool(MessageDigest digest, boolean value) {
+        digest.update(BOOL_TAG);
+        digest.update(value ? (byte) 1 : (byte) 0);
+    }
+
+    private static void writeIntBytes(MessageDigest digest, int value) {
+        byte[] bytes = {
+                (byte) (value >>> 24),
+                (byte) (value >>> 16),
+                (byte) (value >>> 8),
+                (byte) value
+        };
+        digest.update(bytes);
     }
 
     private static MessageDigest sha256() {

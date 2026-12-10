@@ -20,7 +20,10 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -172,7 +175,7 @@ class KdbRetrievalArtifactGeneratorTest {
                 entries.get(0).getAliases(), entries.get(0).getSinceVersion(),
                 entries.get(0).getUntilVersion(), entries.get(0).getSourceRefs(),
                 entries.get(0).getProperties());
-        List<KdbEntry> editedEntries = new java.util.ArrayList<>(entries);
+        List<KdbEntry> editedEntries = new ArrayList<>(entries);
         editedEntries.set(0, edited);
         assertNotEquals(hash, KdbRetrievalArtifactGenerator.corpusContentHash(editedEntries, curated));
     }
@@ -210,6 +213,53 @@ class KdbRetrievalArtifactGeneratorTest {
         // No entries: no artifact can be generated, so the hash is refused.
         assertThrows(IllegalStateException.class,
                 () -> KdbRetrievalArtifactGenerator.corpusContentHash(List.of(), List.of()));
+    }
+
+    @Test
+    void corpusContentHashDistinguishesCollectionBoundaries() {
+        // The canonical serialization is injective: a different split of the
+        // same bytes across two elements must hash differently, because each
+        // string is length-prefixed and each collection carries a count.
+        KdbEntry boundaryOne = entry(List.of("ab", "c"), "title", slotMap());
+        KdbEntry boundaryTwo = entry(List.of("a", "bc"), "title", slotMap());
+        assertNotEquals(hash(List.of(boundaryOne)), hash(List.of(boundaryTwo)),
+                "a collection boundary change must alter the hash");
+        // A null and an empty-string title are both parseable states and must
+        // hash differently.
+        KdbEntry nullTitle = entry(List.of(), null, slotMap());
+        KdbEntry emptyTitle = entry(List.of(), "", slotMap());
+        assertNotEquals(hash(List.of(nullTitle)), hash(List.of(emptyTitle)),
+                "null and empty string must be distinct in the hash");
+        // A slot that holds one empty value is a different parsed state than
+        // a slot that holds no value; the value list count distinguishes them.
+        Map<String, List<Object>> emptyValue = slotMap();
+        emptyValue.put("question", List.of(""));
+        KdbEntry withEmptyValue = entry(List.of(), "title", emptyValue);
+        KdbEntry noValue = entry(List.of(), "title", new LinkedHashMap<>());
+        assertNotEquals(hash(List.of(withEmptyValue)), hash(List.of(noValue)),
+                "a value-less slot and a slot with one empty value must differ");
+    }
+
+    private static String hash(List<KdbEntry> entries) {
+        return KdbRetrievalArtifactGenerator.corpusContentHash(entries, List.of());
+    }
+
+    private static Map<String, List<Object>> slotMap() {
+        Map<String, List<Object>> slots = new LinkedHashMap<>();
+        slots.put("question", List.of("how to handle alpha"));
+        return slots;
+    }
+
+    /**
+     * A synthetic decision-tree entry with a controllable title, alias list,
+     * and slot map. The title may be null (a MISSING_TITLE state the loader
+     * still keeps), isolating the field under test.
+     */
+    private static KdbEntry entry(List<String> aliases, String title,
+                                  Map<String, List<Object>> slots) {
+        return new KdbEntry("tables/decision-trees/x", UUID.randomUUID(),
+                KdbEntryKind.DECISION_TREE, KdbDomain.TABLES, title, slots, "body", aliases,
+                null, null, List.of(), new LinkedHashMap<>());
     }
 
     private static void writeYaml(Path root, String relative, String content) {
