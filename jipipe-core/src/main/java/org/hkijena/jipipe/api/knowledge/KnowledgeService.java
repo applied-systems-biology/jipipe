@@ -17,6 +17,8 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.service.components.JIPipeAIServiceComponent;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.utils.PathUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
@@ -62,6 +64,8 @@ import java.util.stream.Stream;
  */
 public final class KnowledgeService {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(KnowledgeService.class);
+
     /**
      * The pinned corpus version that {@code untilVersion} is compared
      * against. The constant is deliberately not the running application
@@ -102,7 +106,23 @@ public final class KnowledgeService {
     static final String PACKAGED_CORPUS_LOCATION = "/org/hkijena/jipipe/ai/kdb/entries";
 
     /**
-     * The classpath root of the unpacked corpus below the temporary directory.
+     * The classpath location of the curated queries resource (design spec
+     * 5.8), the sibling of the packaged corpus root. A constant string
+     * literal: it is the packaged resource path.
+     */
+    static final String CURATED_QUERIES_LOCATION = "/org/hkijena/jipipe/ai/kdb/curated-queries.json";
+
+    /**
+     * The retrieval artifact file name inside the embedding model bundle
+     * directory (design spec 5.7): the file the packaging step writes and
+     * the serving gate loads.
+     */
+    static final String BUNDLE_ARTIFACT_NAME = "kdb-index.json";
+
+    /**
+     * The file system root of the unpacked corpus entries below the
+     * temporary directory (jar deployments only; the curated queries
+     * resource is unpacked next to it).
      */
     private static volatile Path unpackedPackagedCorpus;
 
@@ -140,12 +160,39 @@ public final class KnowledgeService {
      *                   only, indistinguishable from the two-lane service)
      */
     public KnowledgeService(List<KdbEntry> entries, KdbVectorLane vectorLane) {
+        this(entries, KdbLexicalIndex.build(entries), new KdbEntryGraph(entries), vectorLane);
+    }
+
+    /**
+     * Creates a service over the given, pre-computed state: the lexical
+     * index and the entry graph are taken as-is instead of being built from
+     * the entries. This is the artifact-serving seam (design spec 5.7): the
+     * packaged service passes the index rebuilt from the bundle artifact's
+     * token streams, which replaces the startup indexing cost.
+     * <p>
+     * Package-private on purpose: nothing outside the artifact-serving path
+     * constructs a service over foreign state. The caller guarantees that
+     * the index and the graph describe the given entries (the serving gate
+     * verifies the artifact's corpus hash and edge list before calling); a
+     * mismatching index silently changes what the service finds, which is
+     * exactly the artifact-governs behavior.
+     *
+     * @param entries      the loaded corpus entries (the search-time source
+     *                     of the entry payloads and the key map)
+     * @param lexicalIndex the lexical index over the entries, typically
+     *                     rebuilt from the artifact's token streams
+     * @param graph        the entry graph over the entries
+     * @param vectorLane   the vector lane, or null when no embedding model
+     *                     is configured
+     */
+    KnowledgeService(List<KdbEntry> entries, KdbLexicalIndex lexicalIndex, KdbEntryGraph graph,
+                     KdbVectorLane vectorLane) {
         this.entriesByKey = new LinkedHashMap<>();
         for (KdbEntry entry : entries) {
             entriesByKey.put(entry.getEntryKey(), entry);
         }
-        this.lexicalIndex = KdbLexicalIndex.build(entries);
-        this.graph = new KdbEntryGraph(entries);
+        this.lexicalIndex = lexicalIndex;
+        this.graph = graph;
         this.vectorLane = vectorLane;
         // The render time joins are live (design spec 5.5.1): the payload
         // renderer resolves node facts from the registry per lookup and takes
@@ -197,10 +244,72 @@ public final class KnowledgeService {
     /**
      * Builds the packaged service: the corpus entries from the classpath
      * root plus the optional vector lane.
+     * <p>
+     * When the embedding model bundle carries a retrieval artifact ({@code
+     * kdb-index.json}, design spec 5.7), the artifact is served instead of
+     * rebuilding the lexical index: the artifact loads, its corpus hash
+     * matches the in-memory content hash of the loaded entries plus the
+     * curated queries (ruling 3, 2026-12-10), and its declared edges match
+     * the graph rebuilt from the entries. On a match the index comes from
+     * the artifact's token streams and the graph from the entries (equal by
+     * the edge check).
+     * <p>
+     * The knowledge base never hard-fails at runtime: every artifact problem
+     * (no bundle, absent or unloadable file, missing curated queries, hash
+     * or edge mismatch) degrades to the live in-memory build. The live build
+     * is silent on the normal dev path (no bundle artifact); a loaded
+     * artifact that does not match the corpus logs one warning.
      */
     private static KnowledgeService createPackagedService() {
         List<KdbEntry> entries = new KdbEntryLoader().loadAll(packagedCorpusRoot()).getEntries();
-        return new KnowledgeService(entries, packagedVectorLane(entries));
+        KdbVectorLane vectorLane = packagedVectorLane(entries);
+        Optional<Path> artifactPath = bundleArtifactPath();
+        if (artifactPath.isPresent()) {
+            try {
+                List<KdbCuratedQueries.KdbCuratedQuery> curated =
+                        KdbCuratedQueries.loadResource(CURATED_QUERIES_LOCATION);
+                Optional<KdbRetrievalArtifact.Artifact> loaded = KdbRetrievalArtifact.load(artifactPath.get());
+                if (loaded.isPresent()) {
+                    KdbRetrievalArtifact.Artifact artifact = loaded.get();
+                    KdbEntryGraph graph = new KdbEntryGraph(entries);
+                    boolean hashMatches = artifact.header().corpusHash()
+                            .equals(KdbRetrievalArtifactGenerator.corpusContentHash(entries, curated));
+                    boolean edgesMatch = artifact.edges().equals(graph.edges());
+                    if (hashMatches && edgesMatch) {
+                        return new KnowledgeService(entries,
+                                KdbLexicalIndex.fromTokenStreams(artifact.documentTokens()), graph, vectorLane);
+                    }
+                    LOGGER.warn("KDB bundle artifact does not match the packaged corpus; serving a live rebuild");
+                }
+            } catch (Exception e) {
+                // The artifact is an optimization, never a requirement: any
+                // problem reading the curated queries or the artifact
+                // degrades to the live build without failing the service.
+            }
+        }
+        return new KnowledgeService(entries, vectorLane);
+    }
+
+    /**
+     * The retrieval artifact file of the embedding model bundle: the bundle
+     * directory's {@link #BUNDLE_ARTIFACT_NAME}, when a bundle is configured
+     * and carries the file. Empty when no bundle is configured, the file is
+     * absent, or the bundle resolution fails; it never throws. Mirrors the
+     * bundle resolution of {@link #packagedVectorLane(List)}.
+     */
+    static Optional<Path> bundleArtifactPath() {
+        try {
+            var bundleDir = org.hkijena.jipipe.api.ai.EmbeddingModelBundle.resolveBundleDir();
+            if (bundleDir.isPresent()) {
+                Path candidate = bundleDir.get().resolve(BUNDLE_ARTIFACT_NAME);
+                if (Files.isRegularFile(candidate)) {
+                    return Optional.of(candidate);
+                }
+            }
+        } catch (Throwable ignored) {
+            // The bundle is optional: the service degrades to the live build.
+        }
+        return Optional.empty();
     }
 
     /**
@@ -230,8 +339,11 @@ public final class KnowledgeService {
     }
 
     /**
-     * Unpacks the corpus tree from the jipipe-core jar into a temporary
-     * directory, exactly once per process.
+     * Unpacks the packaged KDB resources from the jipipe-core jar into a
+     * temporary directory, exactly once per process: the entries tree plus
+     * its sibling curated-queries.json (the corpus root's parent, so a jar
+     * deployment unpacks the same resource neighborhood the file layout
+     * has).
      */
     private static synchronized Path unpackPackagedCorpus(URL url) {
         if (unpackedPackagedCorpus != null) {
@@ -241,7 +353,10 @@ public final class KnowledgeService {
             File jarFile = new File(((JarURLConnection) url.openConnection()).getJarFileURL().toURI());
             Path tempRoot = Files.createTempDirectory("jipipe-kdb-corpus");
             tempRoot.toFile().deleteOnExit();
-            String prefix = PACKAGED_CORPUS_LOCATION.substring(1) + "/";
+            // The prefix is the packaged KDB root (the corpus location's
+            // parent directory), so the entries tree and the curated
+            // queries resource are both unpacked.
+            String prefix = PACKAGED_CORPUS_LOCATION.substring(1, PACKAGED_CORPUS_LOCATION.lastIndexOf('/') + 1);
             try (JarFile jar = new JarFile(jarFile)) {
                 Enumeration<JarEntry> jarEntries = jar.entries();
                 while (jarEntries.hasMoreElements()) {
@@ -257,8 +372,10 @@ public final class KnowledgeService {
                     }
                 }
             }
-            unpackedPackagedCorpus = tempRoot;
-            return tempRoot;
+            // The corpus root stays the entries tree; the curated queries
+            // live next to it inside the temporary directory.
+            unpackedPackagedCorpus = tempRoot.resolve("entries");
+            return unpackedPackagedCorpus;
         } catch (IOException | URISyntaxException e) {
             throw new IllegalStateException("The packaged KDB corpus root could not be unpacked from " + url, e);
         }
