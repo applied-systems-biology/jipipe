@@ -173,11 +173,13 @@ Header (all fields mandatory):
   know the marker ignores the file and rebuilds, it never guesses)
 - `generator`: a deterministic summary of the scoring constants the artifact was
   built with (BM25 K1 and B, RRF K, the result limit), for diff diagnostics
-- `corpusHash`: SHA-256 over the sorted (relative path, bytes) pairs of the corpus
-  sources, defined exactly as: every `*.yaml` file below `entries/` plus the
-  `curated-queries.json` file, relative paths with `/` separators, and a fail-closed
-  error when the set is empty. Non-YAML files (README.txt, editor backups) are not
-  part of the hash; generator and runtime use this one definition
+- `corpusHash`: SHA-256 over a canonical serialization of the parsed corpus state
+  (the loaded entries) plus the parsed curated queries. Defined over parsed state, not
+  over file bytes (ruling 2026-12-10: the generator verifies its own output on disk
+  against a state regenerated from the same entries and curated records, so the hash
+  must be derivable from parsed state alone; it detects every change that can alter
+  retrieval behavior and is intentionally insensitive to yaml comments, whitespace,
+  and README edits). Both the generator and the runtime use this one definition.
 
 Body:
 
