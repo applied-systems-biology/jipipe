@@ -828,79 +828,92 @@ public class BuildEmbeddingDbCommand {
 
     /**
      * The canonical spelling of a path, independent of whether the path
-     * exists: the longest existing prefix of the parent chain is resolved
-     * with {@code toRealPath()} (symbolic links and {@code ..} resolved by
-     * the kernel), and the remaining non-existing segments are appended
-     * verbatim after a textual cleanup that resolves only {@code .} and
-     * {@code ..} inside that suffix (ruling of 2026-12-10, round 2). A
-     * final component that exists is resolved like any other; a final
-     * component that does not exist stays literal.
+     * exists, and order-correct: the segments are processed left to right,
+     * maintaining the current path. A segment that exists (and whose
+     * predecessors all resolved) is resolved with {@code toRealPath()},
+     * following symbolic links immediately; a segment that does not exist
+     * is appended to the not-yet-existing suffix verbatim. A {@code ..}
+     * cancels textually only within that not-yet-existing suffix; once
+     * anything real has been resolved, it climbs into the resolved path
+     * (the POSIX semantics: {@code link/..} applies after the link was
+     * dereferenced), and a following segment is again checked against the
+     * real path, so resolution resumes after every cancellation (ruling of
+     * 2026-12-10, round 3).
      * <p>
-     * The existence independence is the load-bearing property: the command
-     * creates missing parent directories later in the run, so two
-     * spellings whose parents will resolve to the same directory must be
-     * recognized as one file before any work starts. Pure normalization
-     * ({@code normalize()} alone) would resolve {@code ..} textually and
-     * can therefore misidentify paths that cross a symbolic link with a
-     * {@code ..}; the longest-existing-prefix walk avoids that by letting
-     * the kernel resolve everything that exists.
+     * The order-correctness is the load-bearing property: the command
+     * creates missing parent directories later in the run, so two spellings
+     * that a stat after that creation would resolve to the same inode must
+     * already be recognized as one file. A longest-existing-prefix walk
+     * followed by textual cancellation misses exactly that: a {@code ..}
+     * that cancels a missing segment followed by a symlinked segment
+     * re-enters the real tree, and the segments after it must resolve
+     * there.
      * <p>
      * Package-private so the destination tests can exercise the walk
      * directly.
      *
      * @param path the path to canonicalize
      * @return the canonical spelling: real path components for everything
-     *         that exists, literal (dot-cleaned) components for everything
-     *         that does not
+     *         that exists, literal components for the not-yet-existing
+     *         suffix
      */
     static Path canonicalize(Path path) {
         Path absolute = path.toAbsolutePath();
-        // The deepest ancestor that exists is the longest existing prefix:
-        // every deeper component is missing (if it existed, it or one of
-        // its ancestors would have been found first). The root always
-        // exists, so the walk terminates with at least the root as prefix.
-        Path probe = absolute;
-        while (probe != null && !Files.exists(probe)) {
-            probe = probe.getParent();
+        Path current = absolute.getRoot();
+        if (current == null) {
+            current = absolute;
         }
-        if (probe == null) {
-            // No component exists, not even the root: unreachable on a
-            // working file system; the normalized spelling is the only
-            // honest answer.
+        try {
+            current = current.toRealPath();
+        } catch (IOException e) {
+            // Even the root could not be resolved: the normalized absolute
+            // spelling is the only honest answer.
             return absolute.normalize();
         }
-        Path realPrefix;
-        try {
-            realPrefix = probe.toRealPath();
-        } catch (IOException e) {
-            // The prefix exists but cannot be resolved (a permission
-            // problem on an ancestor, say): fall back to its normalized
-            // spelling, which resolves nothing symbolic.
-            realPrefix = probe.normalize();
-        }
-        if (probe.getNameCount() >= absolute.getNameCount()) {
-            // The full path exists and was resolved in full.
-            return realPrefix;
-        }
-        // The non-existing suffix, appended after a textual cleanup: `.`
-        // drops out and `..` cancels the previous suffix segment. A `..`
-        // can never climb into the existing prefix: if the segment below
-        // the prefix existed, the walk would have found a deeper prefix.
-        Path cleaned = realPrefix;
-        for (int i = probe.getNameCount(); i < absolute.getNameCount(); ++i) {
+        // The not-yet-existing suffix: segments appended verbatim because
+        // nothing below the current real path exists yet. A `..` cancels
+        // inside this list; once it is empty, `..` climbs into the real
+        // path.
+        List<String> pending = new ArrayList<>();
+        for (int i = 0; i < absolute.getNameCount(); ++i) {
             String name = absolute.getName(i).toString();
-            if (name.equals(".") || name.isEmpty()) {
+            if (name.isEmpty() || name.equals(".")) {
                 continue;
             }
             if (name.equals("..")) {
-                if (cleaned.getNameCount() > realPrefix.getNameCount()) {
-                    cleaned = cleaned.getParent();
+                if (!pending.isEmpty()) {
+                    // The canceled segment never existed: textual cancel
+                    // within the not-yet-existing suffix.
+                    pending.remove(pending.size() - 1);
+                } else if (current.getParent() != null) {
+                    // The current path is real (every component resolved),
+                    // so its parent is the POSIX parent. A `..` at the file
+                    // system root stays at the root.
+                    current = current.getParent();
                 }
                 continue;
             }
-            cleaned = cleaned.resolve(name);
+            if (pending.isEmpty()) {
+                Path candidate = current.resolve(name);
+                if (Files.exists(candidate)) {
+                    try {
+                        current = candidate.toRealPath();
+                    } catch (IOException e) {
+                        // The candidate exists but cannot be resolved (a
+                        // permission problem on an ancestor, say): keep the
+                        // unresolved prefix + segment spelling.
+                        current = candidate;
+                    }
+                    continue;
+                }
+            }
+            pending.add(name);
         }
-        return cleaned;
+        Path result = current;
+        for (String segment : pending) {
+            result = result.resolve(segment);
+        }
+        return result;
     }
 
     /**

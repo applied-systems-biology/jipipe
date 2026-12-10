@@ -137,6 +137,78 @@ class BuildEmbeddingDbDestinationTest {
     }
 
     /**
+     * The exact reviewer case of round 3: {@code link -> root} and {@code
+     * missing} not yet existing. {@code root/missing/../link/missing/sub/
+     * out.db} cancels the missing segment and then re-enters the real tree
+     * through the link, so both spellings resolve to the same file once the
+     * command's probe creates {@code missing/sub} - and the guard must
+     * already treat them as one file before that. Textual cancellation
+     * without resuming real-path resolution treats them as distinct, which
+     * let the KDB publication replace the verified JEMB.
+     */
+    @Test
+    void dotDotThatCancelsAndThenReentersThroughALinkIsOneFile(@TempDir Path tempDir) throws IOException {
+        Path root = Files.createDirectories(tempDir.resolve("root"));
+        // The link lives inside root and points at root itself: after the ..
+        // cancels the missing segment, the crossed spelling re-enters root
+        // through this link.
+        Path link = root.resolve("link");
+        createLink(link, root);
+        assumeTrue(Files.isSymbolicLink(link),
+                "symlink creation is not supported on this platform; the guard case is skipped");
+        assertFalse(Files.exists(root.resolve("missing")),
+                "the fixture needs the segment that the .. cancels to be missing");
+        Path plain = root.resolve("missing").resolve("sub").resolve("out.db");
+        Path crossed = root.resolve("missing").resolve("..")
+                .resolve("link").resolve("missing").resolve("sub").resolve("out.db");
+        // Guard time: the prediction must already equate the spellings.
+        assertTrue(BuildEmbeddingDbCommand.sameDestinationFile(plain, crossed),
+                "both spellings resolve through the same link once the missing parents exist");
+        // The invariant: create the file through one spelling (the way the
+        // JEMB probe creates the parents), and a stat of the other spelling
+        // resolves to the same inode.
+        Files.createDirectories(plain.getParent());
+        Files.writeString(plain, "jemb");
+        assertEquals(
+                Files.readAttributes(crossed, java.nio.file.attribute.BasicFileAttributes.class).fileKey(),
+                Files.readAttributes(plain, java.nio.file.attribute.BasicFileAttributes.class).fileKey(),
+                "after creation both spellings must stat the same file");
+    }
+
+    /**
+     * A {@code ..} that follows a symlink pointing elsewhere must resolve
+     * after dereferencing the link (POSIX), not cancel the link textually:
+     * {@code link2/../x} with {@code link2 -> other/deeper} is {@code
+     * other/x}, not {@code root/x}.
+     */
+    @Test
+    void dotDotAfterALinkResolvesTheLinkFirst(@TempDir Path tempDir) throws IOException {
+        Path root = Files.createDirectories(tempDir.resolve("root"));
+        Path deeper = Files.createDirectories(root.resolve("other").resolve("deeper"));
+        Path link2 = root.resolve("link2");
+        createLink(link2, deeper);
+        assumeTrue(Files.isSymbolicLink(link2),
+                "symlink creation is not supported on this platform; the guard case is skipped");
+        Path throughLink = root.resolve("link2").resolve("..").resolve("x");
+        Path direct = root.resolve("other").resolve("x");
+        // The dereferenced spelling is the direct spelling of the same file;
+        // a textual cancellation would have produced root/x instead.
+        assertEquals(BuildEmbeddingDbCommand.canonicalize(direct),
+                BuildEmbeddingDbCommand.canonicalize(throughLink),
+                "link2/.. must resolve to the link target's parent, not the link's literal parent");
+        assertNotEquals(BuildEmbeddingDbCommand.canonicalize(root.resolve("x")),
+                BuildEmbeddingDbCommand.canonicalize(throughLink),
+                "a textual cancellation would wrongly produce root/x");
+        // The invariant: create the file through the direct spelling, and a
+        // stat of the link spelling resolves to it.
+        Files.writeString(direct, "x");
+        assertEquals(
+                Files.readAttributes(throughLink, java.nio.file.attribute.BasicFileAttributes.class).fileKey(),
+                Files.readAttributes(direct, java.nio.file.attribute.BasicFileAttributes.class).fileKey(),
+                "after creation both spellings must stat the same file");
+    }
+
+    /**
      * Distinct destinations stay distinct: the canonicalization must not
      * over-collapse unrelated paths, including two non-existing files in the
      * same directory.
@@ -162,14 +234,22 @@ class BuildEmbeddingDbDestinationTest {
     private static Path createRealAndLink(Path tempDir) throws IOException {
         Path real = Files.createDirectories(tempDir.resolve("real"));
         Path link = tempDir.resolve("link");
+        createLink(link, real);
+        return Files.isSymbolicLink(link) ? link : null;
+    }
+
+    /**
+     * Creates a symbolic link, ignoring the failure modes of platforms that
+     * refuse them (the callers check {@code isSymbolicLink} and skip with a
+     * visible assumption).
+     */
+    private static void createLink(Path link, Path target) throws IOException {
         try {
-            Files.createSymbolicLink(link, real);
-            return link;
+            Files.createSymbolicLink(link, target);
         } catch (IOException | UnsupportedOperationException e) {
             // The platform refuses symlink creation (some Windows
             // configurations; the real pipeline runs on Linux, where it
-            // works). Returning null makes the caller's assumption skip.
-            return null;
+            // works). The caller's assumption makes the skip visible.
         }
     }
 
