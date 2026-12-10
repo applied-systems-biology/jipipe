@@ -493,6 +493,8 @@ public class ImageJAlgorithmsPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerNodeType("ij1-generate-missing-results-table-2", GenerateMissingTablesAlgorithm2.class, JIPipe.RESOURCES.getIcon16URL("actions/image-auto-adjust.png"));
         registerNodeType("ij1-generate-filter-kernel", GenerateStructureElement2DAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/morphology.png"));
         registerNodeType("ij1-generate-filter-kernel-3d", GenerateStructureElement3DAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/morphology.png"));
+        registerNodeType("ij1-generate-gabor-kernel2d", GenerateGaborKernel2DAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/morphology.png"));
+        registerNodeType("ij1-generate-gaussian-kernel2d", GenerateGaussianKernel2DAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/morphology.png"));
         registerNodeType("ij1-data-to-preview", DataToPreviewAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/viewimage.png"));
         registerNodeType("render-jipipe-project", RenderJIPipeProjectAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("actions/viewimage.png"));
         registerNodeType("external-imagej-macro", RunImageJMacroAlgorithm.class, JIPipe.RESOURCES.getIcon16URL("apps/imagej.png"));
