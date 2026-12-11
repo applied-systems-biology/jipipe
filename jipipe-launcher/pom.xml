@@ -5,11 +5,11 @@
     <parent>
         <artifactId>pom-jipipe</artifactId>
         <groupId>org.hkijena</groupId>
-        <version>9.0.0-SNAPSHOT</version>
+        <version>7.0.0-SNAPSHOT</version>
     </parent>
 
     <artifactId>jipipe-launcher</artifactId>
-    <version>9.0.0-SNAPSHOT</version>
+    <version>7.0.0-SNAPSHOT</version>
 
     <name>jipipe-launcher</name>
     <description>JIPipe Launcher</description>
