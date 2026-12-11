@@ -216,9 +216,10 @@ public class ImageJAlgorithmsPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         return Sets.newHashSet(CorePlugin.AS_DEPENDENCY, TablesPlugin.AS_DEPENDENCY, StringsPlugin.AS_DEPENDENCY, FormsPlugin.AS_DEPENDENCY, ImageJDataTypesPlugin.AS_DEPENDENCY);
     }
 
+    /** Provides the retired opencv plugin id so saved projects that list it keep loading (issue #1477) */
     @Override
     public StringList getDependencyProvides() {
-        return new StringList();
+        return new StringList("org.hkijena.jipipe:opencv");
     }
 
     @Override

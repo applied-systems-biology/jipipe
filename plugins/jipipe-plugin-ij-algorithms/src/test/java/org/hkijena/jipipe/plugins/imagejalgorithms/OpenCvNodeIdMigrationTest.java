@@ -16,12 +16,15 @@ package org.hkijena.jipipe.plugins.imagejalgorithms;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.JIPipeDependency;
+import org.hkijena.jipipe.JIPipeMutableDependency;
 import org.hkijena.jipipe.api.data.JIPipeDataTypeIdMigration;
 import org.hkijena.jipipe.api.data.JIPipeDataSlot;
 import org.hkijena.jipipe.api.nodes.JIPipeGraph;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.nodes.JIPipeNodeIdMigration;
 import org.hkijena.jipipe.api.notifications.JIPipeNotificationInbox;
+import org.hkijena.jipipe.api.service.components.JIPipePluginsServiceComponent;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReport;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReportContext;
 import org.hkijena.jipipe.api.validation.JIPipeValidationReportEntryLevel;
@@ -35,6 +38,7 @@ import org.hkijena.jipipe.utils.json.JsonUtils;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -49,6 +53,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * onto the native replacement nodes owned by {@link ImageJAlgorithmsPlugin}
  * (issue #1477). The test JVM does not have the retired opencv plugin on its
  * classpath, so the migrations fire like they will after the module removal.
+ * Also pins that the live registry provides the retired plugin's dependency
+ * id, so saved projects that list it keep loading.
  */
 class OpenCvNodeIdMigrationTest {
 
@@ -255,5 +261,19 @@ class OpenCvNodeIdMigrationTest {
         // Registered replacements must not be migrated onto themselves by accident:
         // a migration only fires when the legacy id is unregistered
         assertEquals("ij1-inpaint-telea2d", JIPipe.getNodes().migrateNodeId("ij1-inpaint-telea2d", null));
+    }
+
+    @Test
+    void testRetiredOpencvDependencyIdIsProvided() {
+        // Projects saved while the opencv plugin existed list its dependency id;
+        // after its retirement (issue #1477) the live registry must still
+        // satisfy that id, or project open raises the missing-plugins dialog
+        assertTrue(new ImageJAlgorithmsPlugin().getDependencyProvides().contains("org.hkijena.jipipe:opencv"),
+                "the ij-algorithms plugin must provide the retired opencv dependency id");
+
+        JIPipeDependency saved = new JIPipeMutableDependency("org.hkijena.jipipe:opencv", "5.2.1", "OpenCV Integration");
+        Set<JIPipeDependency> missing = JIPipePluginsServiceComponent.findUnsatisfiedDependencies(Collections.singleton(saved));
+        assertTrue(missing.isEmpty(),
+                "the retired opencv dependency id must be satisfied by the live registry, but was reported missing");
     }
 }
