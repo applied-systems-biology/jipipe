@@ -888,7 +888,7 @@ publish_gitlab_mirror:
       http_code="$(
         curl --retry 10 --retry-delay 20 --retry-max-time 1800 --retry-all-errors \
           --silent --show-error --fail-with-body \
-          --upload-file "$MANIFEST" --output /dev/null --write-out "%{http_code}" \
+          --upload-file "$MANIFEST" --output "$(mktemp)" --write-out "%{http_code}" \
           --header "PRIVATE-TOKEN: $PACKAGE_UPLOAD_TOKEN" \
           --header "Expect:" \
           "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/jipipe-stable-publications/${VERSION}/manifest.json"
@@ -910,7 +910,7 @@ publish_gitlab_mirror:
         '{tag_name: $tag, ref: $ref, name: ("JIPipe " + $tag), description: $desc, assets: {links: $links}}')"
       http_code="$(
         curl --retry 10 --retry-delay 20 --retry-max-time 1800 --retry-all-errors \
-          --silent --show-error --output /dev/null --write-out "%{http_code}" \
+          --silent --show-error --output "$(mktemp)" --write-out "%{http_code}" \
           --header "PRIVATE-TOKEN: $PACKAGE_UPLOAD_TOKEN" \
           --header "Content-Type: application/json" \
           -d "$PAYLOAD" \
