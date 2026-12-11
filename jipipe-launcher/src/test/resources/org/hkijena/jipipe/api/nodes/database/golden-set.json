@@ -491,8 +491,8 @@
     "id": "typo-ipaining-08",
     "query": "ipaining",
     "tags": ["typo"],
-    "expect": ["opencv-photo-inpainting"],
-    "evidence": "typo variant of 'inpainting' (dropped letter; OpenCV node named Image inpainting); JW 0.84; probe: 0 results pre-fix"
+    "expect": ["ij1-inpaint-telea2d", "ij1-inpaint-ns2d"],
+    "evidence": "typo variant of 'inpainting' (dropped letter); the retired OpenCV 'Image inpainting' node is replaced by the two native inpainting nodes, whose name token 'inpaint' weak-fuzzy-matches the query at JW 0.78 (band 0.62), the same tier 'inpainting' (JW 0.83) matched at; re-derived on the post-retirement ship set (#1477); probe: 0 results pre-fix"
   },
   {
     "id": "typo-gusian-09",

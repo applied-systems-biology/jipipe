@@ -22,6 +22,7 @@ import org.hkijena.jipipe.api.compat.ImageJDataImporter;
 import org.hkijena.jipipe.api.compat.ImageJDataImporterUI;
 import org.hkijena.jipipe.api.data.JIPipeData;
 import org.hkijena.jipipe.api.data.JIPipeDataConverter;
+import org.hkijena.jipipe.api.data.JIPipeDataTypeIdMigration;
 import org.hkijena.jipipe.api.data.JIPipeLegacyDataImportOperation;
 import org.hkijena.jipipe.api.data.JIPipeLegacyDataOperation;
 import org.hkijena.jipipe.api.environments.JIPipeArtifactEnvironment;
@@ -36,6 +37,7 @@ import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityProvider;
 import org.hkijena.jipipe.api.metadata.JIPipeAuthorMetadata;
 import org.hkijena.jipipe.api.nodes.JIPipeGraph;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
+import org.hkijena.jipipe.api.nodes.JIPipeNodeIdMigration;
 import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
 import org.hkijena.jipipe.api.nodes.annotation.JIPipeAnnotationGraphNodeTool;
 import org.hkijena.jipipe.api.nodes.annotation.JIPipeGraphCanvasNote;
@@ -741,6 +743,57 @@ public abstract class JIPipeDefaultJavaPlugin extends AbstractService implements
      */
     public void registerMetadataObjectType(Class<? extends JIPipeMetadataObject> objectClass, String id, String... alternativeIds) {
         service.getMetadataTypes().register(objectClass, id, alternativeIds);
+    }
+
+    /**
+     * Registers a load-time migration that rewrites saved node ids of type
+     * {@code fromId} into {@code toId}. This mirrors the alternative-id
+     * precedent of {@link #registerMetadataObjectType(Class, String, String...)}
+     * on the node registry: while {@code alternativeIds} capture legacy ids
+     * that map onto the same object class, a node migration loads the saved
+     * node as the replacement node type.
+     * <p>
+     * The migration only fires when {@code fromId} is not registered, so an
+     * installation that still provides the legacy node is unaffected.
+     * <p>
+     * Both ids must be stable string literals: the legacy id is persisted in
+     * saved projects and pipelines, the replacement id is a registered node id.
+     *
+     * @param fromId   the legacy node id as it is saved in projects
+     * @param toId     the replacement node id
+     * @param migrator optional hook that runs after the replacement node was loaded (can be null)
+     */
+    public void registerNodeMigration(String fromId, String toId, JIPipeNodeIdMigration.JIPipeNodeMigration migrator) {
+        service.getNodes().registerNodeIdMigration(JIPipeNodeIdMigration.of(fromId, toId).withHook(migrator));
+    }
+
+    /**
+     * Resolver-based variant of {@link #registerNodeMigration(String, String, JIPipeNodeIdMigration.JIPipeNodeMigration)}
+     * for replacements where the saved node JSON decides which registered node
+     * type is correct: the target id cannot be a fixed {@code toId}, so the
+     * resolver receives the serialized node JSON and returns the target.
+     *
+     * @param fromId           the legacy node id as it is saved in projects
+     * @param targetIdResolver resolves the target node id from the saved node JSON
+     * @param migrator         optional hook that runs after the replacement node was loaded (can be null)
+     */
+    public void registerNodeMigration(String fromId, JIPipeNodeIdMigration.TargetIdResolver targetIdResolver, JIPipeNodeIdMigration.JIPipeNodeMigration migrator) {
+        service.getNodes().registerNodeIdMigration(JIPipeNodeIdMigration.resolving(fromId, targetIdResolver).withHook(migrator));
+    }
+
+    /**
+     * Registers a load-time migration that rewrites saved slot data type ids
+     * of type {@code fromId} into {@code toId}. Applied to the
+     * {@code slot-data-type} values of migrated nodes while a graph is loaded
+     * from JSON, before the node deserializes its slots.
+     * <p>
+     * Both ids must be stable string literals.
+     *
+     * @param fromId the legacy data type id as it is saved in projects
+     * @param toId   the replacement data type id
+     */
+    public void registerDatatypeMigration(String fromId, String toId) {
+        service.getDataTypes().registerDataTypeIdMigration(JIPipeDataTypeIdMigration.of(fromId, toId));
     }
 
     /**

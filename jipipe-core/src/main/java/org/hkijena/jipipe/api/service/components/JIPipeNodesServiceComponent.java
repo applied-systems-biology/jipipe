@@ -13,6 +13,7 @@
 
 package org.hkijena.jipipe.api.service.components;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.collect.HashMultimap;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMultimap;
@@ -25,6 +26,7 @@ import org.hkijena.jipipe.api.data.JIPipeData;
 import org.hkijena.jipipe.api.data.JIPipeEmptyData;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.nodes.JIPipeNodeExample;
+import org.hkijena.jipipe.api.nodes.JIPipeNodeIdMigration;
 import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
 import org.hkijena.jipipe.api.nodes.taxonomy.*;
 import org.hkijena.jipipe.api.service.JIPipeService;
@@ -53,6 +55,7 @@ public final class JIPipeNodesServiceComponent extends JIPipeServiceComponent im
     private final Map<JIPipeNodeInfo, ImageIcon> iconInstances = new HashMap<>();
     private final List<JIPipeNodeTemplate> scheduledRegisterExamples = new ArrayList<>();
     private final List<JIPipeNodeTemplate> scheduledRegisterTemplates = new ArrayList<>();
+    private final Map<String, JIPipeNodeIdMigration> registeredNodeIdMigrations = new LinkedHashMap<>();
     private final URL defaultIconURL;
     private final TaxonomyResolver taxonomyResolver;
     private boolean stateChanged;
@@ -378,6 +381,92 @@ public final class JIPipeNodesServiceComponent extends JIPipeServiceComponent im
             iconURLs.remove(info);
         }
         taxonomyResolver.removeNodeMembership(id);
+    }
+
+    // --- Node id migration ---
+
+    /**
+     * Registers a load-time migration that rewrites a legacy (retired) node id
+     * onto its replacement. Applied when graphs and node templates are loaded
+     * from JSON. The legacy id must be a stable string literal: it is the id
+     * that saved projects contain. Registering a second migration for an
+     * already-registered legacy id overwrites it (the last registration wins)
+     * and logs a warning.
+     *
+     * @param migration the migration
+     */
+    public void registerNodeIdMigration(JIPipeNodeIdMigration migration) {
+        JIPipeNodeIdMigration existing = registeredNodeIdMigrations.get(migration.getFromId());
+        if (existing != null && existing != migration) {
+            getProgressInfo().log("WARNING: A different node id migration for '" + migration.getFromId() + "' is already registered and is overwritten");
+        }
+        registeredNodeIdMigrations.put(migration.getFromId(), migration);
+        getProgressInfo().log("Registered node id migration for '" + migration.getFromId() + "'");
+    }
+
+    /**
+     * Removes a node id migration.
+     *
+     * @param fromId the legacy node id the migration was registered for
+     * @return the removed migration, or {@code null} if none was registered
+     */
+    public JIPipeNodeIdMigration unregisterNodeIdMigration(String fromId) {
+        return registeredNodeIdMigrations.remove(fromId);
+    }
+
+    /**
+     * @return an unmodifiable copy of all registered node id migrations, keyed by their legacy node id
+     */
+    public Map<String, JIPipeNodeIdMigration> getRegisteredNodeIdMigrations() {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(registeredNodeIdMigrations));
+    }
+
+    /**
+     * Returns the node id migration registered for the given legacy node id.
+     *
+     * @param fromId the legacy node id
+     * @return the migration, or {@code null} if none is registered
+     */
+    public JIPipeNodeIdMigration getNodeIdMigration(String fromId) {
+        return registeredNodeIdMigrations.get(fromId);
+    }
+
+    /**
+     * Resolves the id to load for the given (possibly legacy) node id. Returns
+     * the id unchanged unless a migration is registered for it, the legacy id
+     * itself is not registered (an installation that still provides the real
+     * node is unaffected), and the resolved replacement is registered
+     * (fail-safe for partially loaded plugins).
+     *
+     * @param id the node id as it is saved
+     * @return the id to load
+     */
+    public String migrateNodeId(String id) {
+        return migrateNodeId(id, null);
+    }
+
+    /**
+     * Resolves the id to load for the given (possibly legacy) node id. See
+     * {@link #migrateNodeId(String)} for the resolution rules; the serialized
+     * node JSON is handed to resolver-based migrations so the target can be
+     * chosen from the saved parameters.
+     *
+     * @param id                 the node id as it is saved
+     * @param serializedNodeJson the serialized node JSON. Can be null if the caller has no node JSON available.
+     * @return the id to load
+     */
+    public String migrateNodeId(String id, JsonNode serializedNodeJson) {
+        JIPipeNodeIdMigration migration = registeredNodeIdMigrations.get(id);
+        if (migration == null)
+            return id;
+        // A registered node with this id is the real thing: only ids that are
+        // no longer registered (retired node types) are migrated
+        if (hasNodeInfoWithId(id))
+            return id;
+        String target = migration.resolveTargetId(serializedNodeJson);
+        if (target == null || target.equals(id) || !hasNodeInfoWithId(target))
+            return id;
+        return target;
     }
 
     public void scheduleRegisterExample(JIPipeNodeTemplate template) {

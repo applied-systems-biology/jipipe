@@ -5,12 +5,12 @@
     <parent>
         <artifactId>pom-jipipe</artifactId>
         <groupId>org.hkijena</groupId>
-        <version>6.0.0-SNAPSHOT</version>
+        <version>9.0.0-SNAPSHOT</version>
         <relativePath>../../pom.xml</relativePath>
     </parent>
 
     <artifactId>jipipe-plugin-ij-weka</artifactId>
-    <version>6.0.0-SNAPSHOT</version>
+    <version>9.0.0-SNAPSHOT</version>
 
     <name>jipipe-plugin-ij-weka</name>
     <description>JIPipe Trainable Weka Filter Integration</description>

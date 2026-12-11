@@ -369,6 +369,42 @@ jackson_classpath_guard() {
     echo "[jackson-guard] OK: single classpath-root provider for the shared Jackson classes in $jars_dir"
 }
 
+jaunch_bundled_java_guard() {
+    # jaunch_bundled_java_guard PACKAGE_TREE
+    #
+    # The macOS template bundles the Azul JDK as a .jdk bundle one directory
+    # level deeper than the stock jaunch search patterns expect
+    # (java/macos-arm64/<azul-dir>/zulu-21.jdk/Contents/Home versus the
+    # configured java/macos-arm64/*/Contents/Home), and the wrapper
+    # directory's convenience symlinks were flattened to plain files when the
+    # template was committed, so jaunch never discovers the bundled runtime
+    # and falls back to a system-wide JDK 21, which most users do not have
+    # ("no suitable Java edition could be found", jipipe work item #1480).
+    # Add the nested-layout pattern to the packaged jvm.toml; the vendored
+    # jaunch config stays the source of truth.
+    local dir="$1"
+    local toml="$dir/config/jaunch/jvm.toml"
+    if [ ! -f "$toml" ]; then
+        echo "[jaunch-java-guard] WARN: $toml not found; skipping"
+        return 0
+    fi
+    if grep -q 'java/macos-arm64/\*/\*/Contents/Home' "$toml"; then
+        echo "[jaunch-java-guard] OK: nested-layout pattern already present in $toml"
+        return 0
+    fi
+    awk '
+        { print }
+        /java\/macos-arm64\/\*\/Contents\/Home/ {
+            line = $0
+            sub(/\/\*\/Contents\/Home/, "/*/*/Contents/Home", line)
+            sub(/# bundled \(macOS arm64\).*$/, "# bundled (macOS arm64, nested .jdk bundle)", line)
+            print line
+        }
+    ' "$toml" > "$toml.tmp"
+    mv "$toml.tmp" "$toml"
+    echo "[jaunch-java-guard] Patched $toml with the nested .jdk-bundle search pattern (jipipe work item #1480)"
+}
+
 apply_marker_substitutions() {
     # apply_marker_substitutions FILE...
     local file
@@ -442,6 +478,7 @@ if [ "$PLATFORM" = "linux" ] || [ "$PLATFORM" = "all" ]; then
     cp -v "$JAUNCH_DIR/output/jipipe-linux-x64" .
     cp -v "$JAUNCH_DIR/output/jaunch/jipipe.toml" ./config/jaunch/
     copy_jaunch_into "$PACKAGE_DIR"
+    jaunch_bundled_java_guard "$PACKAGE_DIR"
 
     # Regenerate the embedding DB on the Linux leg; the staged DB serves all legs
     if [ "$EMBEDDING_STAGED" -eq 1 ]; then
@@ -499,6 +536,7 @@ if [ "$PLATFORM" = "macos" ] || [ "$PLATFORM" = "all" ]; then
     cp -rv "$JAUNCH_DIR/output/JIPipe.app" ./Fiji/JIPipe.app
     cp -v "$JAUNCH_DIR/output/jaunch/jipipe.toml" ./Fiji/config/jaunch/
     copy_jaunch_into "./Fiji"
+    jaunch_bundled_java_guard "./Fiji"
     stage_embedding_bundle_into "./Fiji"
 
     cd "$TMP_DIR"
@@ -528,6 +566,7 @@ if [ "$PLATFORM" = "windows" ] || [ "$PLATFORM" = "all" ]; then
     cp -v "$JAUNCH_DIR/output/jipipe-windows-x64-console.exe" .
     cp -v "$JAUNCH_DIR/output/jaunch/jipipe.toml" ./config/jaunch/
     copy_jaunch_into "."
+    jaunch_bundled_java_guard "."
     stage_embedding_bundle_into "."
 
     # Copy the prepared tree to NSIS

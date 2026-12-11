@@ -76,6 +76,24 @@ def odata_string(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
+# Asset upload Content-Types by file extension (#1442: Squidex rejects a
+# PNG multipart part declared as image/svg+xml as a "malicious SVG").
+_CONTENT_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".svg": "image/svg+xml",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
+
+
+def content_type_for(file_name):
+    """The multipart Content-Type for an asset upload, by extension."""
+    suffix = os.path.splitext(str(file_name))[1].lower()
+    return _CONTENT_TYPES.get(suffix, "application/octet-stream")
+
+
 def _excerpt(payload):
     if isinstance(payload, dict):
         return json.dumps(payload)[:300]
@@ -242,6 +260,24 @@ class SquidexCmsClient:
         )
         return items[0] if items else None
 
+    def find_release_item_any_status(self, version):
+        """The release item for this version in ANY status (drafts
+        included): the release-entry upsert target (#1442). Published-only
+        lookups would miss the tool's own failed-run drafts and collide
+        with the version field's uniqueness. Two items sharing a version
+        resolve arbitrarily downstream - refuse instead (review M10)."""
+        items = self._list(
+            "release",
+            odata_filter=f"data/version/iv eq {odata_string(version)}",
+            top=2, unpublished=True,
+        )
+        if len(items) > 1:
+            raise SquidexCmsError(
+                f"release version {version!r} matches {len(items)} items "
+                f"({', '.join(item['id'] for item in items)}); resolve the "
+                "duplicate before running release-entry")
+        return items[0] if items else None
+
     def get_snapshot_item(self):
         items = self._list("snapshot", top=1)
         return items[0] if items else None
@@ -287,7 +323,7 @@ class SquidexCmsClient:
                 f'Content-Disposition: form-data; name="file"; '
                 f'filename="{file_name}"\r\n'
             ).encode("utf-8"),
-            b"Content-Type: image/svg+xml\r\n\r\n",
+            f"Content-Type: {content_type_for(file_name)}\r\n\r\n".encode("utf-8"),
             file_bytes,
             f"\r\n--{boundary}--\r\n".encode("utf-8"),
         ])

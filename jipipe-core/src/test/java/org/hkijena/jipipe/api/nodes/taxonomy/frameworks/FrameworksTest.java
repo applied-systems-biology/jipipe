@@ -27,7 +27,7 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Verifies the 20-framework core ship set of {@link JIPipeNodeTaxonomyFramework}s:
+ * Verifies the 19-framework core ship set of {@link JIPipeNodeTaxonomyFramework}s:
  * the exact stable literal ids, display names, abbreviations (at most 4
  * characters, unique) and the node pattern style ids rendered on canvas
  * nodes, a clean {@link FrameworkRegistry#validate()} for the full set, and
@@ -38,7 +38,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class FrameworksTest {
 
     /**
-     * The 20 core ship-set framework class literals.
+     * The 19 core ship-set framework class literals.
      */
     private static List<Class<? extends JIPipeNodeTaxonomyFramework>> allFrameworks() {
         return List.of(
@@ -51,7 +51,6 @@ class FrameworksTest {
                 TrackMateFramework.class,
                 JIPipeDLFramework.class,
                 JFreeChartFramework.class,
-                OpenCVFramework.class,
                 OmniposeFramework.class,
                 IlastikFramework.class,
                 ClijFramework.class,
@@ -82,7 +81,7 @@ class FrameworksTest {
                     "Id of " + framework.getName() + " must be a non-null literal starting with 'jipipe:framework:', got: " + id);
             ids.add(id);
         }
-        assertEquals(20, ids.size(), "Expected 20 unique framework ids, got " + ids.size() + " for: " + ids);
+        assertEquals(19, ids.size(), "Expected 19 unique framework ids, got " + ids.size() + " for: " + ids);
         assertFalse(ids.contains(new NoFramework().getId()),
                 "A seed framework must not collide with the NoFramework sentinel id");
     }
@@ -96,7 +95,6 @@ class FrameworksTest {
         assertEquals("jipipe:framework:trackmate", new TrackMateFramework().getId());
         assertEquals("jipipe:framework:jipipedl", new JIPipeDLFramework().getId());
         assertEquals("jipipe:framework:jfreechart", new JFreeChartFramework().getId());
-        assertEquals("jipipe:framework:opencv", new OpenCVFramework().getId());
         assertEquals("jipipe:framework:clij", new ClijFramework().getId());
         assertEquals("jipipe:framework:imagej1", new ImageJ1Framework().getId());
         assertEquals("jipipe:framework:imagej2", new ImageJ2Framework().getId());
@@ -123,8 +121,6 @@ class FrameworksTest {
         assertEquals("carpet", new JIPipeDLFramework().getPatternStyleId());
         assertEquals("JFreeChart", new JFreeChartFramework().getName());
         assertEquals("waves", new JFreeChartFramework().getPatternStyleId());
-        assertEquals("OpenCV", new OpenCVFramework().getName());
-        assertEquals("weave", new OpenCVFramework().getPatternStyleId());
         assertEquals("CLIJ", new ClijFramework().getName());
         assertEquals("honeycomb", new ClijFramework().getPatternStyleId());
         assertEquals("ImageJ 1", new ImageJ1Framework().getName());
@@ -167,8 +163,8 @@ class FrameworksTest {
                     "Abbreviation of " + framework.getName() + " must be at most 4 characters: " + abbreviation);
             abbreviations.add(abbreviation);
         }
-        assertEquals(20, abbreviations.size(),
-                "Expected 20 unique abbreviations, got " + abbreviations.size() + " for: " + abbreviations);
+        assertEquals(19, abbreviations.size(),
+                "Expected 19 unique abbreviations, got " + abbreviations.size() + " for: " + abbreviations);
     }
 
     @Test
@@ -180,7 +176,6 @@ class FrameworksTest {
         assertEquals("TM", new TrackMateFramework().getAbbreviation());
         assertEquals("JDL", new JIPipeDLFramework().getAbbreviation());
         assertEquals("JFC", new JFreeChartFramework().getAbbreviation());
-        assertEquals("OCV", new OpenCVFramework().getAbbreviation());
         assertEquals("CLIJ", new ClijFramework().getAbbreviation());
         assertEquals("IJ1", new ImageJ1Framework().getAbbreviation());
         assertEquals("IJ2", new ImageJ2Framework().getAbbreviation());
@@ -206,7 +201,7 @@ class FrameworksTest {
         for (Class<? extends JIPipeNodeTaxonomyFramework> framework : allFrameworks()) {
             registry.register(instantiate(framework));
         }
-        assertEquals(20, registry.all().size());
+        assertEquals(19, registry.all().size());
         Set<String> errors = registry.validate();
         assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
     }
@@ -227,6 +222,6 @@ class FrameworksTest {
                 .map(f -> instantiate(f).getColor())
                 .collect(Collectors.toSet());
         assertTrue(colors.size() > 1,
-                "Expected the 20 ship-set frameworks to span more than one palette color, got: " + colors);
+                "Expected the 19 ship-set frameworks to span more than one palette color, got: " + colors);
     }
 }
