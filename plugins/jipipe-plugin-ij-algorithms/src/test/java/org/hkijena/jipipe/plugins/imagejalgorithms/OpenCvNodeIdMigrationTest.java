@@ -167,6 +167,9 @@ class OpenCvNodeIdMigrationTest {
                 loadConvertDepthNode("CV_32F"),
                 "the saved depth parameter must select the 32-bit converter");
         assertInstanceOf(ConvertImageTo8BitAlgorithm.class,
+                loadConvertDepthNode("CV_8U"),
+                "the default depth CV_8U maps to the 8-bit converter");
+        assertInstanceOf(ConvertImageTo8BitAlgorithm.class,
                 loadConvertDepthNode("CV_8S"),
                 "8-bit signed depths map to the 8-bit converter");
         assertInstanceOf(ConvertImageTo8BitAlgorithm.class,

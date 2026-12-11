@@ -293,11 +293,16 @@ public final class JIPipeDatatypesServiceComponent extends JIPipeServiceComponen
      * type id onto its replacement. Applied to the {@code slot-data-type}
      * values of migrated nodes while a graph is loaded from JSON. The legacy
      * id must be a stable string literal: it is the id that saved projects
-     * contain.
+     * contain. Registering a second migration for an already-registered
+     * legacy id overwrites it (the last registration wins) and logs a warning.
      *
      * @param migration the migration
      */
     public void registerDataTypeIdMigration(JIPipeDataTypeIdMigration migration) {
+        JIPipeDataTypeIdMigration existing = registeredDataTypeIdMigrations.get(migration.getFromId());
+        if (existing != null && existing != migration) {
+            getProgressInfo().log("WARNING: A different data type id migration for '" + migration.getFromId() + "' is already registered and is overwritten");
+        }
         registeredDataTypeIdMigrations.put(migration.getFromId(), migration);
         getProgressInfo().log("Registered data type id migration for '" + migration.getFromId() + "'");
     }
@@ -317,16 +322,6 @@ public final class JIPipeDatatypesServiceComponent extends JIPipeServiceComponen
      */
     public Map<String, JIPipeDataTypeIdMigration> getRegisteredDataTypeIdMigrations() {
         return Collections.unmodifiableMap(new LinkedHashMap<>(registeredDataTypeIdMigrations));
-    }
-
-    /**
-     * Returns the data type id migration registered for the given legacy data type id.
-     *
-     * @param fromId the legacy data type id
-     * @return the migration, or {@code null} if none is registered
-     */
-    public JIPipeDataTypeIdMigration getDataTypeIdMigration(String fromId) {
-        return registeredDataTypeIdMigrations.get(fromId);
     }
 
     /**

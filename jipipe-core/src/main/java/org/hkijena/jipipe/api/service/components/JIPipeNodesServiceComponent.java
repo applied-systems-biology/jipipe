@@ -389,11 +389,17 @@ public final class JIPipeNodesServiceComponent extends JIPipeServiceComponent im
      * Registers a load-time migration that rewrites a legacy (retired) node id
      * onto its replacement. Applied when graphs and node templates are loaded
      * from JSON. The legacy id must be a stable string literal: it is the id
-     * that saved projects contain.
+     * that saved projects contain. Registering a second migration for an
+     * already-registered legacy id overwrites it (the last registration wins)
+     * and logs a warning.
      *
      * @param migration the migration
      */
     public void registerNodeIdMigration(JIPipeNodeIdMigration migration) {
+        JIPipeNodeIdMigration existing = registeredNodeIdMigrations.get(migration.getFromId());
+        if (existing != null && existing != migration) {
+            getProgressInfo().log("WARNING: A different node id migration for '" + migration.getFromId() + "' is already registered and is overwritten");
+        }
         registeredNodeIdMigrations.put(migration.getFromId(), migration);
         getProgressInfo().log("Registered node id migration for '" + migration.getFromId() + "'");
     }

@@ -1195,13 +1195,6 @@ public class JIPipeGraph implements JIPipeValidatable, JIPipeFunctionallyCompara
                 // opencv-image data type). Ids without a migration are left
                 // untouched.
                 migrateSlotDataTypeIds(currentNodeJson);
-                if (migrated) {
-                    context.on(JIPipeValidationReportEntryLevel.Info)
-                            .title("Migrated node type '" + id + "' to '" + migratedId + "'")
-                            .explanation("The node type '" + id + "' is not available anymore. The node was loaded as its replacement '" + migratedId + "'.")
-                            .solution("No action is required. Save the project or graph to persist the new node type.")
-                            .report(issues);
-                }
 
                 if (!JIPipe.getNodes().hasNodeInfoWithId(migratedId)) {
                     System.err.println("Unable to find node type with ID '" + migratedId + "'. Skipping.");
@@ -1240,6 +1233,17 @@ public class JIPipeGraph implements JIPipeValidatable, JIPipeFunctionallyCompara
                     }
                 }
                 insertNode(nodeUUID, node, compartmentUUID);
+                // The INFO note is reported only after the replacement node was
+                // instantiated, loaded, and inserted: an earlier note would claim
+                // a successful load that can still fail (unregistered replacement,
+                // failing instantiation).
+                if (migrated) {
+                    context.on(JIPipeValidationReportEntryLevel.Info)
+                            .title("Migrated node type '" + id + "' to '" + migratedId + "'")
+                            .explanation("The node type '" + id + "' is not available anymore. The node was loaded as its replacement '" + migratedId + "'.")
+                            .solution("No action is required. Save the project or graph to persist the new node type.")
+                            .report(issues);
+                }
 //                System.out.println("Insert: " + algorithm + " alias " + aliasId + " in compartment " + compartmentUUID);
                 if (aliasId != null) {
                     nodeAliasIds.remove(nodeUUID);
@@ -1268,10 +1272,12 @@ public class JIPipeGraph implements JIPipeValidatable, JIPipeFunctionallyCompara
 
     /**
      * Rewrites all {@code slot-data-type} values in a node's JSON through the
-     * data type id migration registry. Applied to migrated nodes before the
-     * node JSON is deserialized: the slot info deserializer resolves the data
-     * type by id and fails on unknown ids. Values without a migration are
-     * left untouched.
+     * data type id migration registry. Applied to every node before the node
+     * JSON is deserialized, not only to nodes whose node id migrated: a node
+     * of a still-registered type can carry a retired slot data type (e.g. a
+     * converter whose output slot is the retired opencv-image data type).
+     * The slot info deserializer resolves the data type by id and fails on
+     * unknown ids. Values without a migration are left untouched.
      *
      * @param nodeJson the serialized node JSON (modified in place)
      */
