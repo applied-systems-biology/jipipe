@@ -19,6 +19,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.collect.BiMap;
 import com.google.common.collect.HashBiMap;
 import com.google.common.collect.ImmutableList;
@@ -1177,11 +1178,31 @@ public class JIPipeGraph implements JIPipeValidatable, JIPipeFunctionallyCompara
 
             if (!nodeUUIDs.containsKey(nodeUUID)) {
                 String id = currentNodeJson.get("jipipe:node-info-id").asText();
-                if (!JIPipe.getNodes().hasNodeInfoWithId(id)) {
-                    System.err.println("Unable to find node type with ID '" + id + "'. Skipping.");
+
+                // Load-time id migration: saved projects can reference node
+                // types that were retired and replaced by other node types
+                // (e.g. the retired OpenCV plugin). The migration only fires
+                // when the legacy id itself is not registered, so an
+                // installation that still provides the real node is unaffected.
+                String migratedId = JIPipe.getNodes().migrateNodeId(id, currentNodeJson);
+                boolean migrated = !migratedId.equals(id);
+                if (migrated) {
+                    // Rewrite the legacy slot data type ids before the node
+                    // deserializes its slots: the slot info deserializer
+                    // resolves the data type by id and fails on unknown ids
+                    migrateSlotDataTypeIds(currentNodeJson);
+                    context.on(JIPipeValidationReportEntryLevel.Info)
+                            .title("Migrated node type '" + id + "' to '" + migratedId + "'")
+                            .explanation("The node type '" + id + "' is not available anymore. The node was loaded as its replacement '" + migratedId + "'.")
+                            .solution("No action is required. Save the project or graph to persist the new node type.")
+                            .report(issues);
+                }
+
+                if (!JIPipe.getNodes().hasNodeInfoWithId(migratedId)) {
+                    System.err.println("Unable to find node type with ID '" + migratedId + "'. Skipping.");
                     context.error()
-                            .title("Unable to find node type '" + id + "'!")
-                            .explanation("The JSON data requested to load a node of type '" + id + "', but it is not known to JIPipe.")
+                            .title("Unable to find node type '" + migratedId + "'!")
+                            .explanation("The JSON data requested to load a node of type '" + migratedId + "', but it is not known to JIPipe.")
                             .solution("Please check if all extensions are are correctly loaded.")
                             .details(JsonUtils.toPrettyJsonString(jsonNode))
                             .report(issues);
@@ -1204,9 +1225,15 @@ public class JIPipeGraph implements JIPipeValidatable, JIPipeFunctionallyCompara
                     aliasId = aliasIdNode.asText();
                 }
 
-                JIPipeNodeInfo info = JIPipe.getNodes().getInfoById(id);
+                JIPipeNodeInfo info = JIPipe.getNodes().getInfoById(migratedId);
                 JIPipeGraphNode node = info.newInstance();
                 node.fromJson(currentNodeJson, context, issues, notifications);
+                if (migrated) {
+                    JIPipeNodeIdMigration migration = JIPipe.getNodes().getNodeIdMigration(id);
+                    if (migration != null && migration.getMigrator() != null) {
+                        migration.getMigrator().migrate(node, currentNodeJson);
+                    }
+                }
                 insertNode(nodeUUID, node, compartmentUUID);
 //                System.out.println("Insert: " + algorithm + " alias " + aliasId + " in compartment " + compartmentUUID);
                 if (aliasId != null) {
@@ -1230,6 +1257,45 @@ public class JIPipeGraph implements JIPipeValidatable, JIPipeFunctionallyCompara
                     node.getNodeMetadata().clearEntriesWithPathPrefix(
                             JIPipePathMetadataStore.key("location", migrationKey));
                 }
+            }
+        }
+    }
+
+    /**
+     * Rewrites all {@code slot-data-type} values in a node's JSON through the
+     * data type id migration registry. Applied to migrated nodes before the
+     * node JSON is deserialized: the slot info deserializer resolves the data
+     * type by id and fails on unknown ids. Values without a migration are
+     * left untouched.
+     *
+     * @param nodeJson the serialized node JSON (modified in place)
+     */
+    private static void migrateSlotDataTypeIds(JsonNode nodeJson) {
+        JsonNode slotConfiguration = nodeJson.get("jipipe:slot-configuration");
+        if (slotConfiguration != null) {
+            migrateDataTypeIdsRecursively(slotConfiguration);
+        }
+    }
+
+    /**
+     * Rewrites all {@code slot-data-type} values inside the given JSON through
+     * the data type id migration registry.
+     */
+    private static void migrateDataTypeIdsRecursively(JsonNode json) {
+        if (json.isObject()) {
+            ObjectNode object = (ObjectNode) json;
+            JsonNode dataTypeNode = object.get("slot-data-type");
+            if (dataTypeNode != null && dataTypeNode.isTextual()) {
+                String migrated = JIPipe.getDataTypes().migrateDataTypeId(dataTypeNode.asText());
+                if (!migrated.equals(dataTypeNode.asText()))
+                    object.put("slot-data-type", migrated);
+            }
+            for (JsonNode child : object) {
+                migrateDataTypeIdsRecursively(child);
+            }
+        } else if (json.isArray()) {
+            for (JsonNode child : json) {
+                migrateDataTypeIdsRecursively(child);
             }
         }
     }

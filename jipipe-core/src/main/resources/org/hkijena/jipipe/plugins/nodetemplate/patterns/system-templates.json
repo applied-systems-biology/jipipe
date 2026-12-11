@@ -786,7 +786,7 @@
     "name": "Background-corrected intensity histogram"
   },
   "dag-derived-derived-wn-cluster-0152-9-301437e47642": {
-    "description": "Prepares an image for display by removing background and smoothing it, then outputs an 8-bit grayscale image. Technically, it applies slice-wise rolling-ball background subtraction and Gaussian blur before converting intensities to 0–255.<br>Wiring: Find or subtract background 2D.Output → Gaussian blur 2D.Input; Gaussian blur 2D.Output → Convert image to 8-bit.Input.",
+    "description": "Prepares an image for display by removing background and smoothing it, then outputs an 8-bit grayscale image. Technically, it applies slice-wise rolling-ball background subtraction and Gaussian blur before converting intensities to 0-255.<br>Wiring: Find or subtract background 2D.Output → Gaussian blur 2D.Input; Gaussian blur 2D.Output → Convert image to 8-bit.Input.",
     "file": "dag-derived-derived-wn-cluster-0152-9-301437e47642.json",
     "functionId": "jipipe:function:images",
     "name": "Background-corrected smoothed 8-bit image"
@@ -2334,7 +2334,7 @@
     "name": "Upload images and result tables to OMERO"
   },
   "dag-mined-cluster-0276": {
-    "description": "Imports an image and a mask, converts them to 8-bit, applies OpenCV inpainting to fill the masked regions, and outputs the filled image with converted depth.<br>Wiring: File list.Filenames → Import image.Files; File list.Filenames → Import image.Files; Import image.Image → Convert.Input; Import image.Image → Convert image to 8-bit.Input; Import image.Image → Convert image to 8-bit.Input; Convert.Output → OpenCV Convert Depth.Input; Convert image to 8-bit.Output → Image inpainting.Input; Convert image to 8-bit.Output → Image inpainting.Mask.",
+    "description": "Imports an image and a mask, converts them to 8-bit, applies inpainting to fill the masked regions, and outputs the filled image with converted depth.<br>Wiring: File list.Filenames → Import image.Files; File list.Filenames → Import image.Files; Import image.Image → Convert.Input; Import image.Image → Convert image to 8-bit.Input; Import image.Image → Convert image to 8-bit.Input; Convert.Output → Convert depth.Input; Convert image to 8-bit.Output → Image inpainting.Input; Convert image to 8-bit.Output → Image inpainting.Mask.",
     "file": "dag-mined-cluster-0276.json",
     "functionId": "jipipe:function:images",
     "name": "Fill masked areas in an image"

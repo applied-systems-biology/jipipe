@@ -68,6 +68,7 @@ public final class JIPipeDatatypesServiceComponent extends JIPipeServiceComponen
     private final Graph<JIPipeDataInfo, DataConverterEdge> conversionGraph = new DefaultDirectedGraph<>(DataConverterEdge.class);
     private final DijkstraShortestPath<JIPipeDataInfo, DataConverterEdge> shortestPath = new DijkstraShortestPath<>(conversionGraph);
     private final Map<Class<? extends JIPipeData>, Class<? extends JIPipeDesktopDataViewer>> defaultDataViewers = new HashMap<>();
+    private final Map<String, JIPipeDataTypeIdMigration> registeredDataTypeIdMigrations = new LinkedHashMap<>();
     private final URL defaultIconURL;
     private final ImageIcon defaultIcon;
 
@@ -283,6 +284,71 @@ public final class JIPipeDatatypesServiceComponent extends JIPipeServiceComponen
                 conversionGraph.removeVertex(info);
             }
         }
+    }
+
+    // --- Data type id migration ---
+
+    /**
+     * Registers a load-time migration that rewrites a legacy (retired) data
+     * type id onto its replacement. Applied to the {@code slot-data-type}
+     * values of migrated nodes while a graph is loaded from JSON. The legacy
+     * id must be a stable string literal: it is the id that saved projects
+     * contain.
+     *
+     * @param migration the migration
+     */
+    public void registerDataTypeIdMigration(JIPipeDataTypeIdMigration migration) {
+        registeredDataTypeIdMigrations.put(migration.getFromId(), migration);
+        getProgressInfo().log("Registered data type id migration for '" + migration.getFromId() + "'");
+    }
+
+    /**
+     * Removes a data type id migration.
+     *
+     * @param fromId the legacy data type id the migration was registered for
+     * @return the removed migration, or {@code null} if none was registered
+     */
+    public JIPipeDataTypeIdMigration unregisterDataTypeIdMigration(String fromId) {
+        return registeredDataTypeIdMigrations.remove(fromId);
+    }
+
+    /**
+     * @return an unmodifiable copy of all registered data type id migrations, keyed by their legacy data type id
+     */
+    public Map<String, JIPipeDataTypeIdMigration> getRegisteredDataTypeIdMigrations() {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(registeredDataTypeIdMigrations));
+    }
+
+    /**
+     * Returns the data type id migration registered for the given legacy data type id.
+     *
+     * @param fromId the legacy data type id
+     * @return the migration, or {@code null} if none is registered
+     */
+    public JIPipeDataTypeIdMigration getDataTypeIdMigration(String fromId) {
+        return registeredDataTypeIdMigrations.get(fromId);
+    }
+
+    /**
+     * Resolves the id to use for the given (possibly legacy) data type id.
+     * Returns the id unchanged unless a migration is registered for it, the
+     * legacy id itself is not registered (an installation that still provides
+     * the real data type is unaffected), and the replacement is registered
+     * (fail-safe for partially loaded plugins).
+     *
+     * @param id the data type id as it is saved
+     * @return the id to use
+     */
+    public String migrateDataTypeId(String id) {
+        if (hasDatatypeWithId(id))
+            return id;
+        JIPipeDataTypeIdMigration migration = registeredDataTypeIdMigrations.get(id);
+        if (migration == null)
+            return id;
+        String target = migration.getToId();
+        if (target == null || !hasDatatypeWithId(target))
+            return id;
+        return target;
     }
 
     /**

@@ -223,14 +223,16 @@ class SystemPatternTemplatesTest {
      * Canonical RESOLVABLE node-info-id multiset (sorted, comma-joined) of a
      * bundled raw graph resource: the node ids that the running test JVM's
      * registry actually resolves (see {@code everyPatternGraphDeserializes}
-     * for why version-gated cLij2 kernels are filtered). Repeated node types
-     * are preserved (multiset, not set) so they still disambiguate same-name
-     * patterns.
+     * for why version-gated cLij2 kernels are filtered). Each raw id is passed
+     * through the node id migration registry first, exactly like the load path
+     * does, so retired ids (e.g. the OpenCV nodes, #1477) count as their
+     * migrated replacements on both sides. Repeated node types are preserved
+     * (multiset, not set) so they still disambiguate same-name patterns.
      */
     private static String resolvableNodeInfoIds(String raw, JIPipeNodesServiceComponent nodes) throws Exception {
         JsonNode nodesJson = new ObjectMapper().readTree(raw).get("nodes");
         List<String> ids = new ArrayList<>();
-        nodesJson.forEach(n -> ids.add(n.get("jipipe:node-info-id").asText()));
+        nodesJson.forEach(n -> ids.add(nodes.migrateNodeId(n.get("jipipe:node-info-id").asText(), n)));
         ids.removeIf(id -> !nodes.hasNodeInfoWithId(id));
         Collections.sort(ids);
         return String.join(",", ids);

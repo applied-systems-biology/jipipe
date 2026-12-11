@@ -13,6 +13,7 @@
 
 package org.hkijena.jipipe.plugins.imagejalgorithms;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.collect.Sets;
 import de.biomedical_imaging.ij.steger.OverlapOption;
 import inra.ijpb.binary.ChamferWeights;
@@ -423,7 +424,7 @@ public class ImageJAlgorithmsPlugin extends JIPipePrepackagedDefaultJavaPlugin {
                 "Bioinformatics (Oxford Univ Press) 32(22): 3532-3534, PMID 27412086, doi:10.1093/bioinformatics/btw413");
         result.add("Eliceiri K. V., Berthold M. R., Goldberg I. G., Ibanez L., Manjunath B. S., Martone M. E., Murphy R. F., Peng H., Plant A. L., Roysam B., Stuurmann N.," +
                 " Swedlow J.R., Tomancak P., Carpenter A. E. (2012) Biological Imaging Software Tools Nature Methods 9(7), 697-710");
-        result.add("Steger, C., 1998. An unbiased detector of curvilinear structures. IEEE Transactions on Pattern Analysis and Machine Intelligence, 20(2), pp.113–125.");
+        result.add("Steger, C., 1998. An unbiased detector of curvilinear structures. IEEE Transactions on Pattern Analysis and Machine Intelligence, 20(2), pp.113-125.");
         result.add("FeatureJ by Erik Meijering. http://imagescience.org/meijering/software/featurej/");
         result.add("MTrackJ by Erik Meijering. https://imagescience.org/meijering/software/mtrackj/");
         result.add("RandomJ by Erik Meijering. https://imagescience.org/meijering/software/randomj/");
@@ -514,6 +515,64 @@ public class ImageJAlgorithmsPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         // Register examples
         registerNodeExamplesFromResources(RESOURCES, "examples");
         registerProjectTemplatesFromResources(RESOURCES, "templates");
+
+        // Migrations for the retired OpenCV plugin (#1477): the native
+        // replacement nodes are owned by this plugin, so it also carries the
+        // load-time id migrations that rewrite saved opencv-* ids onto them.
+        // The opencv plugin module itself is removed; these registrations are
+        // the only place the legacy ids survive. A migration only fires when
+        // the legacy id is not registered, so an installation that still has
+        // the opencv plugin keeps loading the real nodes.
+        registerNodeMigration("opencv-filter-bilateral", "ij1-filter-bilateral2d", null);
+        // Migration caveat (from the port of bilateralFilter): the native node
+        // filters each RGB channel independently, while OpenCV 4.9.0 used one
+        // joint color weight per neighbor, so migrated RGB pipelines can
+        // deviate slightly from the retired node's output (documented in
+        // BilateralFilter2DAlgorithm's Javadoc). The legacy parameter keys
+        // ('sigma-color', 'sigma-space', 'diameter', 'border-type' with the
+        // old OpenCvBorderType constant names) transfer verbatim.
+        registerNodeMigration("opencv-generate-gabor", "ij1-generate-gabor-kernel2d", null);
+        registerNodeMigration("opencv-generate-gaussian", "ij1-generate-gaussian-kernel2d", null);
+        // Migration caveats (from the port of the inpainting numerics): the
+        // saved 'method' parameter has no native counterpart (Telea and
+        // Navier-Stokes are separate native nodes, the retired ShiftMap method
+        // has no equivalent) and is dropped, so the migration targets the
+        // Telea node and users of the retired NS method switch to
+        // 'ij1-inpaint-ns2d' after loading. The saved 'radius' transfers
+        // verbatim. Mask semantics changed slightly: the native nodes fill
+        // every non-zero mask pixel, while the retired node's mask conversion
+        // treated a mask value of exactly 1 as background, so such masks fill
+        // slightly more after migration.
+        registerNodeMigration("opencv-photo-inpainting", "ij1-inpaint-telea2d", null);
+        registerNodeMigration("opencv-convert-type", "ij-convert-image-to-rgb-colors", null);
+        // The correct bit-depth converter depends on the saved 'depth'
+        // parameter, so the target id is resolved per node from the node JSON
+        registerNodeMigration("opencv-convert-depth", ImageJAlgorithmsPlugin::convertDepthTargetId, null);
+        registerDatatypeMigration("opencv-image", "imagej-imgplus");
+    }
+
+    /**
+     * Resolves the target node id for the retired {@code opencv-convert-depth}
+     * node from its saved {@code depth} parameter (an enum serialized by
+     * constant name at the top level of the node JSON).
+     *
+     * @param serializedNodeJson the serialized node JSON. Can be null if the caller has no node JSON available.
+     * @return the native bit-depth converter id matching the saved depth
+     */
+    private static String convertDepthTargetId(JsonNode serializedNodeJson) {
+        String depth = serializedNodeJson == null ? "" : serializedNodeJson.path("depth").asText("");
+        switch (depth) {
+            case "CV_16U":
+            case "CV_16S":
+                return "ij-convert-image-to-16-bit";
+            case "CV_32F":
+            case "CV_32S":
+                return "ij-convert-image-to-32-bit";
+            default:
+                // CV_8U and CV_8S, and every value that cannot be classified
+                // (including a missing parameter): the documented fallback
+                return "ij-convert-image-to-8-bit";
+        }
     }
 
     private void registerMachineLearningAlgorithms() {
