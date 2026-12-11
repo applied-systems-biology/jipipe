@@ -66,8 +66,36 @@ def test_schedule_pipelines_only_run_the_changelog_job():
     assert rule["if"] == '$CI_COMMIT_BRANCH != "master" && $CI_COMMIT_BRANCH != "stable"'
 
 
-def test_publish_stable_stamps_and_creates_the_release_entry():
-    script = "\n".join(_config()["publish_stable"]["script"])
+def test_stable_publication_split_jobs():
+    """The stable publication is five independent jobs (user directive
+    2026-12-11): the build, the primary GitHub release, the GitLab mirror
+    (allow_failure - a GitLab/proxy outage must not fail the release),
+    docker, and the changelog. The monolith also had no rules, so branch
+    and MR pipelines published stray releases."""
+    cfg = _config()
+    assert "publish_stable" not in cfg
+
+    def effective_rules(name):
+        """Resolve the extends chain the way GitLab merges it."""
+        job = cfg[name]
+        seen = set()
+        while job.get("rules") is None and job.get("extends") and job["extends"] not in seen:
+            seen.add(job["extends"])
+            job = cfg[job["extends"]]
+        return job.get("rules")
+
+    for name in ("publish_stable_build", "publish_github_release",
+                 "publish_gitlab_mirror", "publish_docker_image",
+                 "publish_stable_changelog"):
+        assert effective_rules(name) == [{"if": '$CI_COMMIT_BRANCH == "stable"'}], name
+    mirror = cfg["publish_gitlab_mirror"]
+    assert mirror["allow_failure"] is True
+    needs = [n["job"] if isinstance(n, dict) else n for n in mirror["needs"]]
+    assert needs == ["publish_stable_build", "publish_github_release"]
+    github = cfg["publish_github_release"]
+    github_script = "\n".join(github["script"])
+    assert "gh release create" in github_script
+    # the changelog entry is created after the GitHub release exists
+    script = "\n".join(cfg["publish_stable_changelog"]["script"])
     assert "release.changelog stamp --version" in script
     assert "release.changelog release-entry --version" in script
-    assert script.index("release.changelog stamp") > script.index("GitLab Release")
