@@ -249,3 +249,27 @@ def test_module_entrypoint_actually_invokes_main():
     )
     assert process.returncode != 0
     assert "--source-branch" in process.stderr + process.stdout
+
+
+def test_build_push_url_strips_embedded_job_credentials():
+    # Regression (2026-12-11, first live reconciler run on !301): the push
+    # URL was built by injecting the reconciler credentials into
+    # CI_REPOSITORY_URL without removing its own job-token userinfo,
+    # producing a double-auth URL that curl rejects.
+    from release.reconcile import build_push_url
+
+    ci_url = "https://gitlab-ci-token:JOBSECRET@gitlab.example.com/group/project.git"
+    assert build_push_url(ci_url, "BOTSECRET") == (
+        "https://reconciler:BOTSECRET@gitlab.example.com/group/project.git"
+    )
+
+
+def test_build_push_url_handles_plain_and_missing_inputs():
+    from release.reconcile import build_push_url
+
+    assert build_push_url(
+        "https://gitlab.example.com/group/project.git", "BOTSECRET"
+    ) == "https://reconciler:BOTSECRET@gitlab.example.com/group/project.git"
+    assert build_push_url("https://host/project.git", "") is None
+    assert build_push_url("git@host:group/project.git", "BOTSECRET") is None
+    assert build_push_url("", "BOTSECRET") is None

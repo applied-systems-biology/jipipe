@@ -188,6 +188,26 @@ def push(repo, source_branch, push_url):
     _git(repo, "push", "-q", push_url, f"HEAD:refs/heads/{source_branch}")
 
 
+def build_push_url(repository, token):
+    """The authenticated push URL for the MR's source branch.
+
+    CI_REPOSITORY_URL embeds the job-token credentials
+    (https://gitlab-ci-token:TOKEN@host/path.git); any existing userinfo
+    is stripped before the reconciler credentials are injected, because a
+    URL with two auth blocks is rejected by the git/http client
+    ("URL rejected: Port number was not a decimal number", seen live on
+    the first real reconciler run, 2026-12-11). Returns None when there
+    is nothing to build from (no token, or a non-http repository URL).
+    """
+    if not token:
+        return None
+    if not (repository.startswith("http://") or repository.startswith("https://")):
+        return None
+    # the same host/path, authenticated as the reconciler token
+    without_userinfo = re.sub(r"(https?://)[^/@]+@", r"\1", repository)
+    return re.sub(r"(https?://)", r"\1reconciler:" + token + "@", without_userinfo)
+
+
 def reconcile(repo, source_branch, target_branch, labels, master_ref="origin/master",
               push_url=None):
     """One reconciler run. Returns ("skipped"|"pass"|"reconciled", message).
@@ -285,9 +305,7 @@ def main(argv=None):
     push_url = None
     if push_token:
         repository = os.environ.get("CI_REPOSITORY_URL", "")
-        if repository.startswith("http://") or repository.startswith("https://"):
-            # the same host/path, authenticated as the reconciler token
-            push_url = re.sub(r"(https?://)", r"\1reconciler:" + push_token + "@", repository)
+        push_url = build_push_url(repository, push_token)
     try:
         outcome, message = reconcile(
             args.repo,
