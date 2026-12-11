@@ -292,9 +292,13 @@ class ReleasePlanner:
 
         # M5: a unit's milestone absent from a non-empty milestone record
         # source (closed or deleted) must not silently lose its dependency
-        # declarations.
+        # declarations. Scoped to candidates: ledger-promoted units are not
+        # part of this promotion, so their milestone records are irrelevant
+        # (a promotion closes its milestone at publish; without the scoping
+        # every later plan from the same baseline crashed on the promoted
+        # units - caught live on 2026-12-11, milestone 32 promotion).
         if self.milestone_descriptions:
-            for unit in report.units:
+            for unit in candidates:
                 for milestone in report.attributions[unit.sha].milestone_ids:
                     if milestone not in self.milestone_descriptions:
                         raise ReleaseError(
