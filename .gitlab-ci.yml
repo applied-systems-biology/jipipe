@@ -737,6 +737,7 @@ docker_build_push:
   extends: .jipipe_ci
   needs: []
   timeout: 2h
+  retry: 1
   # stable's tip is a merge commit; the verify gate reads its parents
   variables:
     GIT_DEPTH: "20"
@@ -833,6 +834,7 @@ publish_gitlab_mirror:
   # release. It also runs only after the primary GitHub publication
   # succeeded (needs), and a failure is reported (warning) without failing
   # the pipeline.
+  resource_group: jipipe-stable-publication
   needs:
     - job: publish_stable_build
       artifacts: true
@@ -926,6 +928,7 @@ publish_gitlab_mirror:
 publish_docker_image:
   extends: .publish_artifacts
   stage: publish
+  resource_group: jipipe-stable-publication
   services:
     - docker:24-dind
   variables:
@@ -948,6 +951,8 @@ publish_docker_image:
         docker push "appsysbiohkijena/jipipe-base:24.04"
       fi
       docker build \
+        --build-arg BASE_IMAGE="$BASE_IMAGE" \
+        --build-arg PACKAGE_PATH="$TAR_GZ" \
         --build-arg JIPIPE_VERSION="${VERSION}" \
         -t "appsysbiohkijena/jipipe:${VERSION}" \
         -t appsysbiohkijena/jipipe:latest \
@@ -960,6 +965,7 @@ publish_docker_image:
 publish_stable_changelog:
   extends: .publish_artifacts
   stage: publish
+  resource_group: jipipe-stable-publication
   # runs last: the website entries link the GitHub release assets
   variables:
     # the CMS client id (the secret rides in the masked protected

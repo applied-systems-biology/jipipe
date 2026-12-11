@@ -92,9 +92,25 @@ def test_stable_publication_split_jobs():
     assert mirror["allow_failure"] is True
     needs = [n["job"] if isinstance(n, dict) else n for n in mirror["needs"]]
     assert needs == ["publish_stable_build", "publish_github_release"]
+    # the publication jobs serialize against each other across pipelines
+    # (the monolith carried one resource_group; the split must not lose
+    # it - concurrent publications would race on docker :latest and the
+    # CMS release entries)
+    for name in ("publish_github_release", "publish_gitlab_mirror",
+                 "publish_docker_image", "publish_stable_changelog"):
+        assert cfg[name].get("resource_group") == "jipipe-stable-publication", name
+    assert cfg[".stable_publish_base"].get("retry") == 1
     github = cfg["publish_github_release"]
     github_script = "\n".join(github["script"])
     assert "gh release create" in github_script
+    # the docker build receives the payload and base image as build args
+    # (live finding, pipeline 3119: the TAR_GZ variable was computed but
+    # never passed, so COPY put the build-context directory into
+    # /tmp/jipipe.tar.gz)
+    docker_script = "\n".join(cfg["publish_docker_image"]["script"])
+    assert "TAR_GZ=" in docker_script
+    assert '--build-arg PACKAGE_PATH="$TAR_GZ"' in docker_script
+    assert '--build-arg BASE_IMAGE="$BASE_IMAGE"' in docker_script
     # the changelog entry is created after the GitHub release exists
     script = "\n".join(cfg["publish_stable_changelog"]["script"])
     assert "release.changelog stamp --version" in script
