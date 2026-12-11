@@ -81,8 +81,10 @@ public class GenerateGaborKernel2DAlgorithm extends JIPipeSimpleIteratingAlgorit
         double sigmaX = sigma;
         double sigmaY = sigma / gamma;
         int nstds = 3;
-        int xmax = width > 0 ? width / 2 : (int) Math.round(Math.max(Math.abs(nstds * sigmaX * c), Math.abs(nstds * sigmaY * s)));
-        int ymax = height > 0 ? height / 2 : (int) Math.round(Math.max(Math.abs(nstds * sigmaX * s), Math.abs(nstds * sigmaY * c)));
+        // cvRound rounds half-to-even (Math.rint), which only differs from Math.round on
+        // exact .5 values.
+        int xmax = width > 0 ? width / 2 : (int) Math.rint(Math.max(Math.abs(nstds * sigmaX * c), Math.abs(nstds * sigmaY * s)));
+        int ymax = height > 0 ? height / 2 : (int) Math.rint(Math.max(Math.abs(nstds * sigmaX * s), Math.abs(nstds * sigmaY * c)));
         int xmin = -xmax;
         int ymin = -ymax;
         FloatProcessor processor = new FloatProcessor(xmax - xmin + 1, ymax - ymin + 1);

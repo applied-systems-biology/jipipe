@@ -149,6 +149,12 @@ class KernelGeneratorAlgorithmTest {
 
         ImagePlus size1 = runAndGetOutput(gaussianNode(1, 0));
         assertEquals(1.0, size1.getProcessor().getf(0, 0), 1e-9);
+
+        ImagePlus size9 = runAndGetOutput(gaussianNode(9, 0));
+        double[] expected9 = {4.0 / 256, 13.0 / 256, 30.0 / 256, 51.0 / 256, 60.0 / 256, 51.0 / 256, 30.0 / 256, 13.0 / 256, 4.0 / 256};
+        for (int i = 0; i < 9; i++) {
+            assertEquals(expected9[i], size9.getProcessor().getf(0, i), 1e-9, "size 9, sigma 0 must use OpenCV's fixed table");
+        }
     }
 
     /**

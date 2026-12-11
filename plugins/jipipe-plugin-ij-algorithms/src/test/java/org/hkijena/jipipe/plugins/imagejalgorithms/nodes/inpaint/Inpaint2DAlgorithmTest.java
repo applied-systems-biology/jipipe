@@ -165,23 +165,34 @@ class Inpaint2DAlgorithmTest {
 
     /**
      * A mask that touches the image border must not loop forever or read out of bounds: both
-     * methods return within the timeout and produce finite values.
+     * methods return within the timeout and produce finite values. The masked pixels carry the
+     * absurd value 1000 that cannot survive the fill (the neighborhood scan skips masked
+     * pixels), so the assertions also verify that the masked pixels were actually filled from
+     * the surrounding zeros.
      */
     @Test
     void testBorderTouchingMaskTerminates() {
         assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
             FloatProcessor image = new FloatProcessor(16, 16);
+            for (int y = 0; y < 16; y++) {
+                image.setf(0, y, 1000f);
+            }
             Inpaint2DAlgorithm.inpaintTelea(image, firstColumnMask(), 3);
             for (int y = 0; y < 16; y++) {
                 assertTrue(Float.isFinite(image.getf(0, y)), "Telea must produce a finite value at (0," + y + "), but was " + image.getf(0, y));
+                assertTrue(Math.abs(image.getf(0, y)) < 10f, "Telea must fill the masked pixel (0," + y + ") from the surrounding zeros, but it retained the planted value " + image.getf(0, y));
             }
         }, "Telea inpainting must terminate for a border-touching mask");
 
         assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
             FloatProcessor image = new FloatProcessor(16, 16);
+            for (int y = 0; y < 16; y++) {
+                image.setf(0, y, 1000f);
+            }
             Inpaint2DAlgorithm.inpaintNavierStokes(image, firstColumnMask(), 3);
             for (int y = 0; y < 16; y++) {
                 assertTrue(Float.isFinite(image.getf(0, y)), "Navier-Stokes must produce a finite value at (0," + y + "), but was " + image.getf(0, y));
+                assertTrue(Math.abs(image.getf(0, y)) < 10f, "Navier-Stokes must fill the masked pixel (0," + y + ") from the surrounding zeros, but it retained the planted value " + image.getf(0, y));
             }
         }, "Navier-Stokes inpainting must terminate for a border-touching mask");
     }
@@ -293,6 +304,75 @@ class Inpaint2DAlgorithmTest {
             for (int x = 0; x < 16; x++) {
                 assertTrue(Math.abs(out1.getf(x, y) - 100) <= 1, "Slice 1 must be filled with its own surroundings at (" + x + "," + y + "), but was " + out1.getf(x, y));
                 assertTrue(Math.abs(out2.getf(x, y) - 200) <= 1, "Slice 2 must be filled with its own surroundings at (" + x + "," + y + "), but was " + out2.getf(x, y));
+            }
+        }
+    }
+
+    /**
+     * A stacked mask applies slice by slice (the stacked branch of the mask selection, which
+     * maps the slice index through {@code zeroSliceIndexToOneStackIndex}): each slice must be
+     * filled along its own mask, not along the mask of another slice. The two slices carry
+     * their holes at different positions with different surroundings, so applying the wrong
+     * slice's mask would leave the hole unfilled and fail the assertion.
+     */
+    @Test
+    void testStackedMaskAppliesPerSlice() {
+        ByteProcessor slice1 = new ByteProcessor(16, 16);
+        ByteProcessor slice2 = new ByteProcessor(16, 16);
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                slice1.set(x, y, 100);
+                slice2.set(x, y, 200);
+            }
+        }
+        // Slice 1 has its hole in block A (3..5), slice 2 in block B (10..12)
+        for (int y = 3; y <= 5; y++) {
+            for (int x = 3; x <= 5; x++) {
+                slice1.set(x, y, 0);
+            }
+        }
+        for (int y = 10; y <= 12; y++) {
+            for (int x = 10; x <= 12; x++) {
+                slice2.set(x, y, 0);
+            }
+        }
+        ByteProcessor mask1 = new ByteProcessor(16, 16);
+        ByteProcessor mask2 = new ByteProcessor(16, 16);
+        for (int y = 3; y <= 5; y++) {
+            for (int x = 3; x <= 5; x++) {
+                mask1.set(x, y, 255);
+            }
+        }
+        for (int y = 10; y <= 12; y++) {
+            for (int x = 10; x <= 12; x++) {
+                mask2.set(x, y, 255);
+            }
+        }
+        ImageStack inputStack = new ImageStack(16, 16);
+        inputStack.addSlice("slice1", slice1);
+        inputStack.addSlice("slice2", slice2);
+        ImagePlus input = new ImagePlus("test", inputStack);
+        input.setDimensions(1, 2, 1);
+        ImageStack maskStack = new ImageStack(16, 16);
+        maskStack.addSlice("mask1", mask1);
+        maskStack.addSlice("mask2", mask2);
+        ImagePlus mask = new ImagePlus("mask", maskStack);
+        mask.setDimensions(1, 2, 1);
+
+        ImagePlus output = runNode(InpaintTelea2DAlgorithm.class, input, mask);
+        assertEquals(2, output.getStackSize(), "The output must keep the two input slices");
+        ByteProcessor out1 = (ByteProcessor) output.getStack().getProcessor(1);
+        ByteProcessor out2 = (ByteProcessor) output.getStack().getProcessor(2);
+        for (int y = 3; y <= 5; y++) {
+            for (int x = 3; x <= 5; x++) {
+                assertTrue(Math.abs(out1.getf(x, y) - 100) <= 1, "Slice 1 must fill its own hole at (" + x + "," + y + "), but was " + out1.getf(x, y));
+                assertEquals(200f, out2.getf(x, y), 0f, "Slice 2 must not fill the unmasked block of mask 1 at (" + x + "," + y + ")");
+            }
+        }
+        for (int y = 10; y <= 12; y++) {
+            for (int x = 10; x <= 12; x++) {
+                assertTrue(Math.abs(out2.getf(x, y) - 200) <= 1, "Slice 2 must fill its own hole at (" + x + "," + y + "), but was " + out2.getf(x, y));
+                assertEquals(100f, out1.getf(x, y), 0f, "Slice 1 must not fill the unmasked block of mask 2 at (" + x + "," + y + ")");
             }
         }
     }

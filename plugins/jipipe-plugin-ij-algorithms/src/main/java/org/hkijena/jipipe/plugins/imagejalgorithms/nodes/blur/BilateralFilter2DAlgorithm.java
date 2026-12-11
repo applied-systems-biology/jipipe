@@ -126,7 +126,7 @@ public class BilateralFilter2DAlgorithm extends JIPipeSimpleIteratingAlgorithm {
             for (int y = 0; y < h; y++)
                 for (int x = 0; x < w; x++)
                     data[y * w + x] = bp.getf(x, y);
-            float[] out = filter8U(data, w, h);
+            float[] out = filter8U(data, w, h, tables8U());
             ByteProcessor result = new ByteProcessor(w, h);
             for (int y = 0; y < h; y++)
                 for (int x = 0; x < w; x++)
@@ -147,9 +147,12 @@ public class BilateralFilter2DAlgorithm extends JIPipeSimpleIteratingAlgorithm {
                     blue[y * w + x] = px & 0xff;
                     alpha[y * w + x] = (px >>> 24) & 0xff;
                 }
-            float[] outRed = filter8U(red, w, h);
-            float[] outGreen = filter8U(green, w, h);
-            float[] outBlue = filter8U(blue, w, h);
+            // The three channels share the same tables: the color weights and the neighborhood
+            // depend only on the sigmas, so they are built once per slice instead of per channel.
+            Filter8UTables tables = tables8U();
+            float[] outRed = filter8U(red, w, h, tables);
+            float[] outGreen = filter8U(green, w, h, tables);
+            float[] outBlue = filter8U(blue, w, h, tables);
             int[] pixels = new int[w * h];
             for (int i = 0; i < w * h; i++) {
                 pixels[i] = ((alpha[i] & 0xff) << 24) | ((clampByte(outRed[i]) & 0xff) << 16)
@@ -172,18 +175,12 @@ public class BilateralFilter2DAlgorithm extends JIPipeSimpleIteratingAlgorithm {
 
     /**
      * 8-bit (0..255) bilateral filter. The neighborhood disc includes the center pixel.
+     * The color-weight table and the neighborhood are precomputed once (see
+     * {@link #tables8U()}) and shared by all channels of an image.
      */
-    private float[] filter8U(float[] data, int w, int h) {
-        // OpenCV maps non-positive sigmas to 1 before computing the coefficients.
-        double sigmaC = sigmaColor <= 0 ? 1 : sigmaColor;
-        double sigmaS = sigmaSpace <= 0 ? 1 : sigmaSpace;
-        int radius = radius(sigmaS);
-        double gaussColorCoeff = -0.5 / (sigmaC * sigmaC);
-        float[] colorWeight = new float[256];
-        for (int i = 0; i < 256; i++)
-            colorWeight[i] = (float) Math.exp((double) i * i * gaussColorCoeff);
-
-        Neighborhood nb = neighborhood(radius, sigmaS, true);
+    private float[] filter8U(float[] data, int w, int h, Filter8UTables tables) {
+        Neighborhood nb = tables.neighborhood;
+        float[] colorWeight = tables.colorWeight;
 
         float[] out = new float[w * h];
         for (int y = 0; y < h; y++) {
@@ -203,6 +200,36 @@ public class BilateralFilter2DAlgorithm extends JIPipeSimpleIteratingAlgorithm {
             }
         }
         return out;
+    }
+
+    /**
+     * Builds the tables of the 8-bit filter: the color-difference lookup table and the
+     * neighborhood. OpenCV maps non-positive sigmas to 1 before computing the coefficients.
+     * The tables depend only on the sigmas, so an image builds them once and shares them
+     * across its RGB channels.
+     */
+    private Filter8UTables tables8U() {
+        double sigmaC = sigmaColor <= 0 ? 1 : sigmaColor;
+        double sigmaS = sigmaSpace <= 0 ? 1 : sigmaSpace;
+        int radius = radius(sigmaS);
+        double gaussColorCoeff = -0.5 / (sigmaC * sigmaC);
+        float[] colorWeight = new float[256];
+        for (int i = 0; i < 256; i++)
+            colorWeight[i] = (float) Math.exp((double) i * i * gaussColorCoeff);
+        return new Filter8UTables(colorWeight, neighborhood(radius, sigmaS, true));
+    }
+
+    /**
+     * The precomputed tables of the 8-bit filter, shared by all channels of an image.
+     */
+    private static final class Filter8UTables {
+        final float[] colorWeight;
+        final Neighborhood neighborhood;
+
+        Filter8UTables(float[] colorWeight, Neighborhood neighborhood) {
+            this.colorWeight = colorWeight;
+            this.neighborhood = neighborhood;
+        }
     }
 
     /**

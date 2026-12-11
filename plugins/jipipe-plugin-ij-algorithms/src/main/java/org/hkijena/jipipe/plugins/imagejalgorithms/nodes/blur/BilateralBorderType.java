@@ -17,28 +17,14 @@ package org.hkijena.jipipe.plugins.imagejalgorithms.nodes.blur;
  * Border modes used to extrapolate pixels outside of the image, as understood by the bilateral filter node.
  * <p>
  * The constant names match the retired OpenCV plugin's {@code OpenCvBorderType} enum so that saved
- * parameter values deserialize by name into this enum. The integer codes document the original
- * OpenCV border type values (BORDER_CONSTANT = 0, BORDER_REPLICATE = 1, BORDER_REFLECT = 2,
+ * parameter values deserialize by name into this enum. The original OpenCV border type codes are
+ * recorded here for provenance (BORDER_CONSTANT = 0, BORDER_REPLICATE = 1, BORDER_REFLECT = 2,
  * BORDER_WRAP = 3, BORDER_REFLECT_101 = 4). {@code Reflect101} is the OpenCV default.
  */
 public enum BilateralBorderType {
-    Constant(0),
-    Replicate(1),
-    Reflect(2),
-    Wrap(3),
-    Reflect101(4),
-    ;
-
-    private final int openCvCode;
-
-    BilateralBorderType(int openCvCode) {
-        this.openCvCode = openCvCode;
-    }
-
-    /**
-     * @return the integer code of the original OpenCV border type
-     */
-    public int getOpenCvCode() {
-        return openCvCode;
-    }
+    Constant,
+    Replicate,
+    Reflect,
+    Wrap,
+    Reflect101
 }
