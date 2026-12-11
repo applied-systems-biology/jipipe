@@ -869,15 +869,16 @@ publish_gitlab_mirror:
       upload_one() {
         f="$1"
         name="$(basename "$f")"
+        body="$(mktemp)"
         http_code="$(
           curl --retry 10 --retry-delay 20 --retry-max-time 1800 --retry-all-errors \
             --silent --show-error --fail-with-body \
-            --upload-file "$f" --output /dev/null --write-out "%{http_code}" \
+            --upload-file "$f" --output "$body" --write-out "%{http_code}" \
             --header "PRIVATE-TOKEN: $PACKAGE_UPLOAD_TOKEN" \
             --header "Expect:" \
             "$BASE_API/$name"
         )"
-        test "$http_code" = "201" || { echo "Upload failed for $name (HTTP $http_code)"; exit 1; }
+        test "$http_code" = "201" || { echo "Upload failed for $name (HTTP $http_code)"; cat "$body" || true; exit 1; }
         echo "Uploaded $name"
       }
       echo "$FILES" | while IFS= read -r f; do upload_one "$f"; done
@@ -960,6 +961,10 @@ publish_stable_changelog:
   extends: .publish_artifacts
   stage: publish
   # runs last: the website entries link the GitHub release assets
+  variables:
+    # the CMS client id (the secret rides in the masked protected
+    # SQUIDEX_CLIENT_SECRET project variable)
+    SQUIDEX_CLIENT_ID: "jipipe-website:ci-changelog"
   needs:
     - job: publish_stable_build
       artifacts: true
