@@ -116,3 +116,37 @@ def test_unclassified_unit_blocks_the_plan(repo_factory, tmp_path):
     assert plan.blocked
     assert any("classification required" in reason for reason in plan.reasons)
     assert plan.bumps[head] is None
+
+
+def test_m5_skips_ledger_promoted_units_with_closed_milestones(repo_factory):
+    # Regression (2026-12-11, milestone 32 promotion): the M5 guard walked
+    # ALL enumerated units, so after a promotion closed its milestone every
+    # later plan from the same baseline crashed on the promoted units
+    # ("absent from the milestone record source") - the promotion flow
+    # requires that baseline (stable descends from it), blocking all
+    # future promotions. Promoted units are excluded and their milestone
+    # records are irrelevant; unpromoted units still fail closed.
+    repo = repo_factory()
+    baseline = commit_file(repo, "base.txt", "base", "baseline")
+    first = commit_file(repo, "one.txt", "1", "work\n\nMilestone-ID: 42")
+    head = commit_file(repo, "two.txt", "2", "work\n\nMilestone-ID: 43")
+
+    class _Ledger:
+        promoted_source_shas = {first}
+
+    planner = ReleasePlanner(
+        repo,
+        mr_provider=lambda sha: [
+            {"iid": 240, "target_ref": "master", "state": "merged", "labels": ["semver::nobump"]}
+        ],
+        # non-empty record source with milestone 42 (the promoted unit's
+        # milestone, closed at publish) absent; 43 is active
+        milestone_descriptions={43: "other milestone"},
+        readiness=lambda milestone_id: (True, "test: ready"),
+    )
+    planner.preloaded_ledger = _Ledger()
+
+    plan = planner.plan([42], baseline, head)
+    assert plan.excluded[first] == "already promoted (ledger)"
+    # head is excluded too, but for milestone scoping, not the M5 crash
+    assert "not part of this release" in plan.excluded[head]
