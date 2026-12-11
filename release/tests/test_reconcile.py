@@ -228,3 +228,24 @@ def test_main_reconciles_and_exits_nonzero_for_the_rerun(world):
     from release.poms import read_project_version
 
     assert read_project_version(world["repo"]) == "6.1.0-SNAPSHOT"
+
+
+def test_module_entrypoint_actually_invokes_main():
+    # Regression (2026-12-11, caught on !300): the module defined main()
+    # but never called it, so `python3 -m release.reconcile` exited 0 as a
+    # silent no-op and no MR's semver marker was ever reconciled. With the
+    # guard in place, a run without the required arguments fails inside
+    # main() (argparse, exit code 2, usage text); without the guard the
+    # module exits 0 with no output.
+    import sys
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[2]
+    process = subprocess.run(
+        [sys.executable, "-m", "release.reconcile"],
+        capture_output=True,
+        text=True,
+        cwd=str(repo_root),
+    )
+    assert process.returncode != 0
+    assert "--source-branch" in process.stderr + process.stdout

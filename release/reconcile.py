@@ -25,6 +25,7 @@ CI contract (stdlib-only; the image has no PyYAML):
 """
 import re
 import subprocess
+import sys
 
 from release.poms import (
     base_xy,
@@ -313,3 +314,7 @@ def main(argv=None):
         return 1
     print("version_reconcile: OK (" + outcome + "): " + message)
     return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
