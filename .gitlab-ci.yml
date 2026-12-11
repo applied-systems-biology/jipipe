@@ -355,8 +355,9 @@ upload_to_package_registry:
 
         http_code="$(
           curl \
-            --retry 3 \
-            --retry-delay 5 \
+            --retry 10 \
+            --retry-delay 20 \
+            --retry-max-time 1800 \
             --retry-all-errors \
             --silent \
             --show-error \
@@ -403,6 +404,10 @@ upload_to_package_registry:
 
       package_json="$(
         curl \
+          --retry 10 \
+          --retry-delay 20 \
+          --retry-max-time 1800 \
+          --retry-all-errors \
           --silent \
           --show-error \
           --fail-with-body \
@@ -424,6 +429,10 @@ upload_to_package_registry:
 
       files_json="$(
         curl \
+          --retry 10 \
+          --retry-delay 20 \
+          --retry-max-time 1800 \
+          --retry-all-errors \
           --silent \
           --show-error \
           --fail-with-body \
@@ -785,7 +794,7 @@ publish_stable:
         f="$1"
         name="$(basename "$f")"
         http_code="$(
-          curl --retry 3 --retry-delay 5 --retry-all-errors \
+          curl --retry 10 --retry-delay 20 --retry-max-time 1800 --retry-all-errors \
             --silent --show-error --fail-with-body \
             --upload-file "$f" --output /dev/null --write-out "%{http_code}" \
             --header "PRIVATE-TOKEN: $PACKAGE_UPLOAD_TOKEN" \
@@ -801,7 +810,8 @@ publish_stable:
       MANIFEST="publication-manifest-${VERSION}.json"
       MANIFEST_URL="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/jipipe-stable-publications/${VERSION}/manifest.json"
       http_code="$(
-        curl --silent --show-error --fail-with-body \
+        curl --retry 10 --retry-delay 20 --retry-max-time 1800 --retry-all-errors \
+          --silent --show-error --fail-with-body \
           --upload-file "$MANIFEST" --output /dev/null --write-out "%{http_code}" \
           --header "PRIVATE-TOKEN: $PACKAGE_UPLOAD_TOKEN" \
           --header "Expect:" \
@@ -857,7 +867,8 @@ publish_stable:
         --argjson links "$LINKS" \
         '{tag_name: $tag, ref: $ref, name: ("JIPipe " + $tag), description: $desc, assets: {links: $links}}')"
       http_code="$(
-        curl --silent --show-error --output /dev/null --write-out "%{http_code}" \
+        curl --retry 10 --retry-delay 20 --retry-max-time 1800 --retry-all-errors \
+          --silent --show-error --output /dev/null --write-out "%{http_code}" \
           --header "PRIVATE-TOKEN: $PACKAGE_UPLOAD_TOKEN" \
           --header "Content-Type: application/json" \
           -d "$PAYLOAD" \
