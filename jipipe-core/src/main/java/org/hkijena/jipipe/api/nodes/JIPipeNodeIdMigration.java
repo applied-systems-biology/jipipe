@@ -35,6 +35,10 @@ import com.fasterxml.jackson.databind.JsonNode;
  * and returns the target id. The (optional) {@link JIPipeNodeMigration} hook
  * is different: it runs after the replacement node was instantiated and its
  * parameters were deserialized, and can adjust the loaded node.
+ * <p>
+ * Both the resolver and the hook must not throw: an exception propagates and
+ * aborts the graph load. This fail-fast behavior is deliberate; the load path
+ * does not catch and degrade.
  */
 public final class JIPipeNodeIdMigration {
 
@@ -45,7 +49,8 @@ public final class JIPipeNodeIdMigration {
     public interface TargetIdResolver {
 
         /**
-         * Resolves the target node id for the given node JSON.
+         * Resolves the target node id for the given node JSON. Must not
+         * throw: an exception propagates and aborts the graph load.
          *
          * @param serializedNodeJson the serialized node JSON. Can be null if the caller has no node JSON available.
          * @return the target node id, or null to keep the original id
@@ -66,6 +71,7 @@ public final class JIPipeNodeIdMigration {
          * org.hkijena.jipipe.api.validation.JIPipeValidationReport,
          * org.hkijena.jipipe.api.notifications.JIPipeNotificationInbox)} completed,
          * so the hook reads and overrides the deserialized parameter values.
+         * Must not throw: an exception propagates and aborts the graph load.
          *
          * @param node               the loaded node (an instance of the resolved target node type)
          * @param serializedNodeJson the serialized node JSON the node was loaded from

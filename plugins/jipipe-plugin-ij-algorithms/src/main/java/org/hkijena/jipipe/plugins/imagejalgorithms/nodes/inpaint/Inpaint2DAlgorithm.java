@@ -182,9 +182,10 @@ public abstract class Inpaint2DAlgorithm extends JIPipeIteratingAlgorithm {
                     alpha[y * width + x] = (pixel >>> 24) & 0xff;
                 }
             }
-            // The channels are independent in OpenCV's 3-channel path (the weights are derived
-            // from the distance map and the mask only), so each channel is inpainted separately
-            // with the uchar write semantics.
+            // Each RGB channel is inpainted separately with the uchar write semantics. The
+            // Telea weights derive from the distance map and the mask only; the Navier-Stokes
+            // weights additionally involve the gradient of the channel being inpainted (still
+            // that channel's own data only, so the channels stay independent).
             inpaint(new FloatProcessor(width, height, red), mask, radius, OutputDepth.U8);
             inpaint(new FloatProcessor(width, height, green), mask, radius, OutputDepth.U8);
             inpaint(new FloatProcessor(width, height, blue), mask, radius, OutputDepth.U8);

@@ -35,7 +35,7 @@ import org.hkijena.jipipe.plugins.imagejdatatypes.datatypes.d2.greyscale.ImagePl
  * (modules/imgproc/src/smooth.dispatch.cpp). Replaces the retired opencv-generate-gaussian node.
  */
 @SetJIPipeDocumentation(name = "Generate Gaussian Kernel",
-        description = "Generates a Gaussian kernel: the kernel is built with the given size and standard deviation sigma, and the filter coefficients are returned as a 32-bit float column vector image (width 1, height size), as OpenCV's getGaussianKernel returns it. If sigma is non-positive, it is computed from the size as sigma = 0.3*((size-1)*0.5 - 1) + 0.8; for the small sizes 1, 3, 7 and 9 with a non-positive sigma, OpenCV's fixed coefficient tables are used instead of the formula. Native port of the retired OpenCV Gaussian kernel node.")
+        description = "Generates a Gaussian kernel: the kernel is built with the given size and standard deviation sigma, and the filter coefficients are returned as a 32-bit float column vector image (width 1, height size), as OpenCV's getGaussianKernel returns it. If sigma is non-positive, it is computed from the size as sigma = 0.3*((size-1)*0.5 - 1) + 0.8; for the small sizes 1, 3, 5, 7 and 9 with a non-positive sigma, OpenCV's fixed coefficient tables are used instead of the formula. Native port of the retired OpenCV Gaussian kernel node.")
 @ConfigureJIPipeNode(dataSourceMenuLocation = ImagePlusData.class, function = ImageDataFunction.class, framework = ImageJ1Framework.class)
 @AddJIPipeOutputSlot(value = ImagePlus2DGreyscale32FData.class, name = "Kernel", create = true)
 public class GenerateGaussianKernel2DAlgorithm extends JIPipeSimpleIteratingAlgorithm {
@@ -68,7 +68,7 @@ public class GenerateGaussianKernel2DAlgorithm extends JIPipeSimpleIteratingAlgo
      * {@code getGaussianKernelBitExact} (modules/imgproc/src/smooth.dispatch.cpp).
      * <p>
      * The kernel is normalized to sum to 1. When sigma is non-positive and the size is one of
-     * the small sizes 1, 3, 7 or 9, OpenCV's fixed coefficient tables are returned; otherwise
+     * the small sizes 1, 3, 5, 7 or 9, OpenCV's fixed coefficient tables are returned; otherwise
      * sigma is computed from the size as {@code 0.3*((size-1)*0.5 - 1) + 0.8} and the general
      * formula is applied.
      *
