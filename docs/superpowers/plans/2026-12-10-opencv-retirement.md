@@ -4,7 +4,7 @@
 
 **Goal:** Port the OpenCV-exclusive nodes to JIPipe-native implementations, then retire `jipipe-plugin-opencv` entirely (plugin, `OpenCvImageData`, viewer, conversions, bytedeco bridge, IJ-OpenCV update-site dependency, `OpenCVFramework`), migrating saved `opencv-*` node ids onto the native replacement nodes at load time.
 
-**Architecture:** New native nodes land in `jipipe-plugin-ij-algorithms` (ImagePlus-based, per-slice iteration) and keep the legacy parameter keys. Saved projects migrate at load: the plugin registers id migrations on the service components (core API, mirroring `registerMetadataObjectType`'s alternative-id precedent), and `JIPipeGraph.nodesFromJson` rewrites the six `opencv-*` node ids plus the `opencv-image` slot datatype id to the native replacements, so no opencv-specific code (classes, stubs, datatype, framework) survives. Then the opencv module and all packaging references are deleted. The duplicate-jar root cause (bytedeco 4.9.0-1.5.10 pom vs 3.4.2-1.4.2 template jars, javacpp 1.5.x vs 1.4.x API) disappears with the module; the template jars are removed in the distribution-files repo and republished.
+**Architecture:** New native nodes land in `jipipe-plugin-ij-algorithms` (ImagePlus-based, per-slice iteration) and keep the legacy parameter keys. Saved projects migrate at load: the plugin registers id migrations on the service components (core API, mirroring `registerMetadataObjectType`'s alternative-id precedent), and `JIPipeGraph.nodesFromJson` rewrites the six `opencv-*` node ids plus the `opencv-image` slot datatype id to the native replacements, so no opencv-specific code (classes, stubs, datatype, framework) survives. Then the opencv module and all packaging references are deleted. The duplicate-jar root cause (bytedeco 4.9.0-1.5.10 pom vs 3.4.2-1.4.2 template jars, javacpp 1.5.x vs 1.4.x API) disappears with the module. The template jars themselves are DEFERRED (ruling 2026-12-11: removal is entangled per the dependency analysis; they stay until JIPipe ships its own ImageJ distribution - tracked on #1363).
 
 **Tech Stack:** Java 21, Maven multi-module, JUnit 5 (`JIPipe.ensureInstance()` + manual `JIPipeSingleIterationStep` harness pattern), ImageJ1 (`ij.*`), ImageJ Legacy Patcher `LauncherSessionListener` (already present in the target modules), Python 3 for dist script regeneration.
 
@@ -188,23 +188,9 @@
 - [ ] **Step 2: Re-run the affected modules** until green.
 - [ ] **Step 3: Commit** `test(#1477): align ship-set and registry tests with the OpenCV retirement`
 
-### Task 7: Distribution template cleanup (jipipe-distribution-files) + build-inputs lock
+### Task 7: Deferred - template OpenCV jars stay (ruling 2026-12-11)
 
-**Files:**
-- Modify (separate repo at `/data/src/jipipe-distribution-files`, branch `1477-remove-opencv-jars` cut from its default branch): delete from `scripts/dist-templates/linux-x64/jars/`, `scripts/dist-templates/win-x64/jars/` (verify the layout: may be `JIPipe.app/Contents/Resources/...` nested on macOS), `scripts/dist-templates/macos-arm64/...`:
-  `IJ-OpenCV-1.2.1.jar`, `imagej-opencv-0.1.4.jar`, `opencv-3.4.2-1.4.2*.jar` (6 files), `javacpp-1.4.2.jar`, `bytelist-1.0.15.jar`, `scijava-ops-opencv-1.0.1-SNAPSHOT.jar`
-- Guard: before deleting, grep every remaining jar in each template for `org/bytedeco` and `org.opencv` class references (`for j in jars/*.jar; do unzip -l "$j" | grep -q "org/bytedeco" && echo "$j"; done`) to prove nothing else needs the removed jars. If a Fiji plugin other than the removed set references them, stop and report instead of deleting.
-- After: `dist/publish-inputs.sh --from /data/src/jipipe-distribution-files --version <new-date> --components templates-linux-x64,templates-win-x64,templates-macos-arm64` (needs `JIPIPE_RELEASE_GITLAB_TOKEN`; if publishing is blocked, commit the template change + a lock-bump note and flag it in the MR description as the CI-side manual step)
-- Modify: `dist/build-inputs.lock` in the jipipe repo: bump the three template lines to the newly published version.
-
-**Interfaces:**
-- Consumes: Task 5 (the JIPipe side no longer ships the opencv plugin jar).
-- Produces: templates without any opencv/bytedeco jars; a lock file pinning them.
-
-- [ ] **Step 1: Run the bytedeco/opencv reference guard** over all three templates; report findings before deleting.
-- [ ] **Step 2: Delete the jars, commit in the distribution-files repo** `chore: remove the OpenCV jars from the distribution templates (jipipe #1477)`.
-- [ ] **Step 3: Publish the new template versions and bump `dist/build-inputs.lock`.**
-- [ ] **Step 4: Commit the lock bump** `chore(#1477): pin the OpenCV-free distribution templates`.
+**Status: DEFERRED by user ruling (2026-12-11).** The OpenCV jars in the Fiji distribution templates (jipipe-distribution-files; the pinned template build inputs) are NOT removed by this change: the full dependency analysis showed the removal is entangled (other bytedeco/javacpp consumers and db.xml.gz / update-site plumbing). The cleanup happens when JIPipe ships its own ImageJ distribution - tracked as a follow-up note on #1363 (note posted 2026-12-11; the analysis report is kept at `.superpowers/sdd/2026-12-10-opencv-retirement/task-7-dependency-analysis.md` and referenced from that note). No template changes, no lock bump, no `publish-inputs.sh` run. A deferral note is also posted on #1477 stating the consequence: packages after this MR still contain the opencv template jars as dead weight with no JIPipe consumer; the `NoClassDefFoundError` validation warning is gone because the JIPipe-side plugin and datatype are removed.
 
 ### Task 8: Full build + real packaged-launcher verification (user mandate)
 
@@ -218,7 +204,7 @@
 
 - [ ] **Step 1: `mvn package` from the root** (full build; check exit code and that the plugin jar list in `plugins/*/target` has no opencv artifact).
 - [ ] **Step 2: Build the real distribution:** `dist/build-distribution.sh --iid 9999 --flavor snapshot --platform linux --no-embedding-db --output /tmp/opencode/jipipe-1477-package-test/output` (uses the freshly pinned template inputs; the mvn stage re-runs inside the script, which is the CI-parity build).
-- [ ] **Step 3: Package contents check:** unzip the produced `JIPipe-<version>.zip` and assert: no `jipipe-plugin-opencv*.jar` under `plugins/JIPipe/`, no `opencv-3.4.2*`/`IJ-OpenCV`/`javacpp-1.4.2`/`imagej-opencv`/`scijava-ops-opencv` under `jars/`, and `jipipe-plugin-ij-algorithms` present.
+- [ ] **Step 3: Package contents check:** unzip the produced `JIPipe-<version>.zip` and assert: no `jipipe-plugin-opencv*.jar` under `plugins/JIPipe/`, and `jipipe-plugin-ij-algorithms` present. The template `jars/` directory still contains the opencv template jars (IJ-OpenCV, opencv-3.4.2*, javacpp-1.4.2, bytelist, imagej-opencv, scijava-ops-opencv): that is EXPECTED per the Task 7 deferral ruling (dead weight, no JIPipe consumer) - record their presence in the report, do not fail on it.
 - [ ] **Step 4: Fresh-installation run (the "adapt to new installation" flow):** extract the Prepackaged Linux64 tar.gz into a new directory; launch its `jipipe.sh` (or the ImageJ launcher binary) with a virgin profile (check how the launcher resolves the JIPipe user dir in the package: it is `$HOME`-based; run with `HOME=/tmp/opencode/jipipe-1477-package-test/home` to force a brand-new config directory); let the first-run adaptation complete; wait for a clean startup banner or timeout after 180s.
 - [ ] **Step 5: Log check (the acceptance criterion):** the run's log (find the launcher's log file, or capture stdout) must contain NO `cannot be instantiated` warning, NO `NoClassDefFoundError`, NO `org.bytedeco` reference, NO `opencv` registry error; record the full grep of the captured output into the task report. Additionally verify the service initialized (e.g. `jipipe.sh --help` output showing CLI availability, or the GUI startup banner).
 - [ ] **Step 6: Real-instance jar-swap check (optional but requested):** copy `~/.local/share/JIPipeLauncher/instances/snapshot/` to `/tmp/opencode/jipipe-1477-package-test/instance-copy/`; replace its JIPipe jars (the `plugins/JIPipe/*.jar` set) with the newly built set from Step 2's package; run it with a fresh `HOME`; same log checks as Step 5. This proves an updated rolling installation loads the retirement cleanly. If the copied instance's launcher refuses the jar swap, fall back to Step 4 evidence and note it.
@@ -227,7 +213,7 @@
 ### Task 9: MR
 
 - [ ] **Step 1: deja recall** (task nouns: opencv retirement, id migration, template lock) for any forgotten convention before the final push.
-- [ ] **Step 2: Push the branch** `1477-opencv-retirement`; open the MR: title `Port OpenCV algorithms natively and retire jipipe-plugin-opencv (#1477)`; description: summary of the ports + removal + the saved-project id migration + template lock bump + the packaged-launcher verification evidence; `Closes #1477`; milestone `OpenCV retirement` (milestone_id 32); labels `semver::major`; milestone assignment on the MR itself.
+- [ ] **Step 2: Push the branch** `1477-opencv-retirement`; open the MR: title `Port OpenCV algorithms natively and retire jipipe-plugin-opencv (#1477)`; description: summary of the ports + removal + the saved-project id migration + the packaged-launcher verification evidence + a short "Deferred" section stating the template jars are intentionally left in place per ruling 2026-12-11 (tracked on #1363) with the `NoClassDefFoundError` warning gone because the JIPipe-side plugin/datatype are removed; `Closes #1477`; milestone `OpenCV retirement` (milestone_id 32); labels `semver::major`; milestone assignment on the MR itself.
 - [ ] **Step 3: Deferred-minors check:** resolve any list entries from Tasks 1-8 before declaring done (AGENTS.md ruling: empty list at merge time is the expected state).
 
 ## Notes for executors
