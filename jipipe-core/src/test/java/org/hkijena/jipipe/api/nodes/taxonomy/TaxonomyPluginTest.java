@@ -146,7 +146,7 @@ class TaxonomyPluginTest {
             "jipipe:function:tracking-linking");
 
     /**
-     * The 20 expected core framework ids, alphabetical by file path.
+     * The 19 expected core framework ids, alphabetical by file path.
      * This list is the ID-stability pin: every entry must remain registered
      * under exactly this id.
      */
@@ -165,7 +165,6 @@ class TaxonomyPluginTest {
             "jipipe:framework:jipipedl",
             "jipipe:framework:omero",
             "jipipe:framework:omnipose",
-            "jipipe:framework:opencv",
             "jipipe:framework:python",
             "jipipe:framework:r",
             "jipipe:framework:scene-3d",

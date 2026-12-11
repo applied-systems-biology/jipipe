@@ -358,7 +358,6 @@ public class TaxonomyPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerTaxonomyFramework(new JIPipeDLFramework());
         registerTaxonomyFramework(new OmniposeFramework());
         registerTaxonomyFramework(new IlastikFramework());
-        registerTaxonomyFramework(new OpenCVFramework());
         registerTaxonomyFramework(new TrackMateFramework());
         registerTaxonomyFramework(new WekaFramework());
         registerTaxonomyFramework(new FilamentsFramework());

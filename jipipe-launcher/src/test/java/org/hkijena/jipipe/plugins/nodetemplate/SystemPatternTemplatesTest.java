@@ -562,15 +562,22 @@ class SystemPatternTemplatesTest {
             JsonNode tree = JsonUtils.getObjectMapper().readTree(raw);
             JIPipeGraph graph = JsonUtils.readFromString(raw, JIPipeGraph.class);
 
-            // Node alias-id -> node-info-id (from the bundled resource).
+            // Node alias-id -> node-info-id (from the bundled resource),
+            // resolved through the node id migration registry first, exactly
+            // like the load path does (see resolvableNodeInfoIds): a bundled
+            // raw id may be a retired id that loads as its migrated
+            // replacement (#1477), so the oracle must compare against the
+            // migrated id, not the raw one.
             Map<String, String> infoIdOfNode = new HashMap<>();
             for (Map.Entry<String, JsonNode> node : tree.get("nodes").properties()) {
-                infoIdOfNode.put(node.getKey(), node.getValue().get("jipipe:node-info-id").asText());
+                infoIdOfNode.put(node.getKey(),
+                        nodes.migrateNodeId(node.getValue().get("jipipe:node-info-id").asText(), node.getValue()));
             }
 
-            // Only the raw edges whose endpoints both resolve in the test
-            // JVM's registry are expected to load - the loaded graph can
-            // only hold cross-edges between loaded (i.e. resolvable) nodes.
+            // Only the edges whose endpoints both resolve in the test JVM's
+            // registry (after migration) are expected to load - the loaded
+            // graph can only hold cross-edges between loaded (i.e.
+            // resolvable) nodes.
             int resolvableRawEdges = 0;
             for (JsonNode edge : tree.get("edges")) {
                 String sourceId = infoIdOfNode.get(edge.get("source-node").asText());

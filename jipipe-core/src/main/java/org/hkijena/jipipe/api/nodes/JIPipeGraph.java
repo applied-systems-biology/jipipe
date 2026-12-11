@@ -1186,11 +1186,16 @@ public class JIPipeGraph implements JIPipeValidatable, JIPipeFunctionallyCompara
                 // installation that still provides the real node is unaffected.
                 String migratedId = JIPipe.getNodes().migrateNodeId(id, currentNodeJson);
                 boolean migrated = !migratedId.equals(id);
+                // Rewrite the legacy slot data type ids before the node
+                // deserializes its slots: the slot info deserializer resolves
+                // the data type by id and fails on unknown ids. Applied to
+                // every node, not only ones whose node id migrated: a node of
+                // a still-registered type can carry a retired slot data type
+                // (e.g. a converter whose output slot is the retired
+                // opencv-image data type). Ids without a migration are left
+                // untouched.
+                migrateSlotDataTypeIds(currentNodeJson);
                 if (migrated) {
-                    // Rewrite the legacy slot data type ids before the node
-                    // deserializes its slots: the slot info deserializer
-                    // resolves the data type by id and fails on unknown ids
-                    migrateSlotDataTypeIds(currentNodeJson);
                     context.on(JIPipeValidationReportEntryLevel.Info)
                             .title("Migrated node type '" + id + "' to '" + migratedId + "'")
                             .explanation("The node type '" + id + "' is not available anymore. The node was loaded as its replacement '" + migratedId + "'.")

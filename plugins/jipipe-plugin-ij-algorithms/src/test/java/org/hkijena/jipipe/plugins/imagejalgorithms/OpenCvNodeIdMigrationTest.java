@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.data.JIPipeDataTypeIdMigration;
+import org.hkijena.jipipe.api.data.JIPipeDataSlot;
 import org.hkijena.jipipe.api.nodes.JIPipeGraph;
 import org.hkijena.jipipe.api.nodes.JIPipeGraphNode;
 import org.hkijena.jipipe.api.nodes.JIPipeNodeIdMigration;
@@ -208,6 +209,39 @@ class OpenCvNodeIdMigrationTest {
         assertTrue(issues.stream().anyMatch(entry -> entry.getLevel() == JIPipeValidationReportEntryLevel.Error
                         && entry.getTitle().contains("Unable to find node type 'not-a-node'!")),
                 "the migration must not swallow real unknown ids: " + issues);
+    }
+
+    @Test
+    void testStillRegisteredNodeWithRetiredSlotDataTypeLoadsRewired() {
+        // A node whose NODE id is still registered (no node migration fires)
+        // but whose slot configuration references the retired opencv-image
+        // data type: the slot must load and be rewired to the native data
+        // type, and the node must keep its identity. Without this the slot
+        // deserializer fails on the unknown data type and the node's edge is
+        // silently dropped (the shipped dag-mined-cluster-0276 pattern
+        // exposed this).
+        JIPipeGraph original = new JIPipeGraph();
+        JIPipeGraphNode blur = JIPipe.createNode("ij1-blur-gaussian2d");
+        original.insertNode(blur);
+        ObjectNode root = (ObjectNode) JsonUtils.toJsonNode(original);
+        String uuid = blur.getUUIDInParentGraph().toString();
+        ObjectNode blurJson = (ObjectNode) root.get("nodes").get(uuid);
+        ObjectNode outputSlot = (ObjectNode) blurJson.get("jipipe:slot-configuration").get("output").get("Output");
+        outputSlot.put("slot-data-type", "opencv-image");
+
+        JIPipeValidationReport issues = new JIPipeValidationReport();
+        JIPipeGraph loaded = new JIPipeGraph();
+        loaded.fromJson(root, JIPipeValidationReportContext.UNSPECIFIED, issues, new JIPipeNotificationInbox());
+        assertTrue(issues.isValid(), "a node with a retired slot data type must load fully: " + issues);
+        assertEquals(1, loaded.getNodeCount());
+
+        JIPipeGraphNode reloaded = loaded.findNode(uuid);
+        assertInstanceOf(GaussianBlur2DAlgorithm.class, reloaded,
+                "the non-opencv node must keep its identity");
+        assertEquals("ij1-blur-gaussian2d", reloaded.getInfo().getId());
+        JIPipeDataSlot output = reloaded.getOutputSlot("Output");
+        assertEquals("imagej-imgplus", JIPipe.getDataTypes().getIdOf(output.getInfo().getDataClass()),
+                "the retired slot data type must be rewired to its native replacement");
     }
 
     @Test
