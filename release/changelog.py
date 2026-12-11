@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from release.attribution import AttributionResolver
-from release.changelog_cms import create_or_update
+from release.changelog_cms import SquidexCmsError, create_or_update
 from release.changelog_llm import ALLOWED_CLASSES, LlmError
 from release.gitlab import GitLabError
 from release.units import ReleaseError
@@ -810,6 +810,32 @@ def download_entry(url):
     return {"os": os_name, "name": name, "url": url}
 
 
+_UNKNOWN_FIELD_RE = re.compile(r"([\w-]+): Not a known field")
+
+
+def _send_tolerating_schema_lag(send, data):
+    """Run one CMS create/update, tolerating a schema that lags the
+    payload (live finding, stable publication 2026-12-11: the release
+    schema predates the #1442 'launcherVersion' field and Squidex
+    rejects unknown fields with HTTP 400 'launcherVersion: Not a known
+    field', failing the whole changelog step). Unknown fields named by
+    the validation error are dropped with a warning and the send is
+    retried once; once the schema adds the fields the full payload
+    flows again with no code change. Other errors propagate."""
+    try:
+        return send(data)
+    except SquidexCmsError as error:
+        message = str(error)
+        unknown = sorted(set(_UNKNOWN_FIELD_RE.findall(message)))
+        if not unknown or "HTTP 400" not in message:
+            raise
+        print(f"[release-entry] WARNING: the CMS schema does not know "
+              f"the field(s) {', '.join(unknown)}; sending the payload "
+              f"without them (extend the schema to restore the full "
+              f"payload)")
+        return send({k: v for k, v in data.items() if k not in unknown})
+
+
 def release_entry(cms, *, version, release_date, download_urls, apply=False):
     """Create or refresh the Squidex `release` item of one stable version
     (work item #1442, spec section 2 of the changelog design).
@@ -858,10 +884,12 @@ def release_entry(cms, *, version, release_date, download_urls, apply=False):
                   f"version={version} downloads={len(downloads)}")
             return {"slug": slug, "action": action}
         if existing is None:
-            item = cms.create_draft("release", data)
+            item = _send_tolerating_schema_lag(
+                lambda d: cms.create_draft("release", d), data)
             cms.publish("release", item["id"])
         else:
-            cms.update("release", existing["id"], data)
+            _send_tolerating_schema_lag(
+                lambda d: cms.update("release", existing["id"], d), data)
             cms.publish("release", existing["id"])
         print(f"[release-entry] {action} {slug} ({version})")
         return {"slug": slug, "action": action}

@@ -156,6 +156,9 @@ def test_download_entry_maps_os():
 
 
 from release.changelog import release_entry
+from release.changelog_cms import SquidexCmsError
+
+import pytest
 
 SNAPSHOT = {"id": "snap", "data": {"enabled": True, "version": "6.1",
                                    "content": {"type": "doc", "content": [
@@ -176,6 +179,73 @@ def test_release_entry_creates_from_snapshot():
     assert item["data"]["release-date"] == "2026-12-09T00:00:00Z"
     assert item["data"]["downloads"] == [{"os": "windows", "name": "JIPipe-6.1.0-Installer-Win64.exe", "url": URL + "JIPipe-6.1.0-Installer-Win64.exe"}]
     assert item["data"]["launcherVersion"] is None
+
+
+class _LaggingSchemaCms(FakeCms):
+    """FakeCms mimicking the live release schema of the 2026-12-11
+    stable publication: it predates 'launcherVersion' and rejects
+    unknown payload fields the way Squidex does (HTTP 400 validation
+    error naming the field)."""
+
+    KNOWN_FIELDS = {"version", "release-date", "summary", "content",
+                    "downloads"}
+
+    def _reject_unknown(self, method, schema, data):
+        unknown = sorted(set(data) - self.KNOWN_FIELDS)
+        if unknown:
+            details = ", ".join(f"{k}: Not a known field." for k in unknown)
+            raise SquidexCmsError(
+                f"{method} /api/content/jipipe-website/{schema} failed "
+                f'with HTTP 400: {{"message": "Validation error", '
+                f'"details": [{details}]}}')
+
+    def create_draft(self, schema, data):
+        self._reject_unknown("POST", schema, data)
+        return super().create_draft(schema, data)
+
+    def update(self, schema, item_id, data):
+        self._reject_unknown("PUT", schema, data)
+        return super().update(schema, item_id, data)
+
+
+def test_release_entry_tolerates_cms_schema_lag_on_create():
+    cms = _LaggingSchemaCms(snapshot=SNAPSHOT)
+    result = release_entry(cms, version="6.1.0", release_date="2026-12-09",
+                           download_urls=[URL + "JIPipe-6.1.0-Installer-Win64.exe"], apply=True)
+    assert result["action"] == "created"
+    item = cms.releases[0]
+    assert item["status"] == "Published"  # the publish still runs
+    assert "launcherVersion" not in item["data"]  # dropped, not sent
+    assert item["data"]["version"] == "6.1.0"
+    assert item["data"]["downloads"]  # the rest of the payload is intact
+
+
+def test_release_entry_tolerates_cms_schema_lag_on_draft_replace():
+    cms = _LaggingSchemaCms(snapshot=SNAPSHOT)
+    # a draft left behind by the failed run of the same publication
+    cms.releases.append({"id": "r-draft", "status": "Draft", "data": {
+        "version": "6.1.0", "summary": "s",
+        "content": {"type": "doc", "content": []},
+        "downloads": [], "launcherVersion": None}})
+    result = release_entry(cms, version="6.1.0", release_date="2026-12-09",
+                           download_urls=[], apply=True)
+    assert result["action"] == "updated"
+    item = cms.releases[0]
+    assert item["status"] == "Published"
+    assert "launcherVersion" not in item["data"]  # replaced wholesale
+
+
+def test_release_entry_propagates_non_schema_cms_errors():
+    class _DownCms(FakeCms):
+        def create_draft(self, schema, data):
+            raise SquidexCmsError(
+                "POST /api/content/jipipe-website/release failed with "
+                "HTTP 500: upstream unavailable")
+
+    cms = _DownCms(snapshot=SNAPSHOT)
+    with pytest.raises(SquidexCmsError):
+        release_entry(cms, version="6.1.0", release_date="2026-12-09",
+                      download_urls=[], apply=True)
 
 
 def test_release_entry_published_rerun_only_touches_ci_fields():
