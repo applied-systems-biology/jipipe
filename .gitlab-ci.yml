@@ -933,7 +933,10 @@ publish_docker_image:
     - set -euo pipefail
     - |
       VERSION_FILE="$(ls dist/output/*/build-version.txt | head -n 1)"
+      OUTDIR="$(dirname "$VERSION_FILE")"
       VERSION="$(cat "$VERSION_FILE")"
+      TAR_GZ="$(ls "$OUTDIR"/JIPipe-*-Prepackaged-Linux64.tar.gz | head -n 1)"
+      test -n "$TAR_GZ" || { echo "Linux64 tar.gz not found"; ls -lah "$OUTDIR"; exit 1; }
       test -n "${DOCKER_HUB_TOKEN:-}" || { echo "DOCKER_HUB_TOKEN is not set."; exit 1; }
       BASE_TAG="base-$(sha256sum dist/docker/Dockerfile.base | cut -c1-12)"
       BASE_IMAGE="appsysbiohkijena/jipipe-base:${BASE_TAG}"
