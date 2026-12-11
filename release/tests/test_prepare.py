@@ -302,3 +302,34 @@ def test_prepare_replays_bumps_in_first_parent_order(repo_factory, tmp_path):
     worktree = tmp_path / "worktree"
     # only units in the plan replay; 6.0 -> minor -> 6.1
     assert "<version>6.1.0-SNAPSHOT</version>" in (worktree / "pom.xml").read_text()
+
+
+def test_prepare_replay_starts_from_the_pre_pick_base(repo_factory, tmp_path):
+    """A picked merge unit can carry the version reconciler's bot bump
+    inside its own diff (the bot commit rides inside the feature merge,
+    invisible to the version-only commit exclusion - a merge unit that
+    also carries code is never itself version-only). The marker replay
+    must start from the stable base's version, not the post-pick state,
+    or the bump double-counts: the milestone 32 promotion of 2026-12-11
+    normalized stable to 9.0 instead of 7.0 this way."""
+    repo = repo_factory()
+    baseline, head = pom_history(repo)
+    # a feature branch whose diff carries the reconciler bump 6.0 -> 7.0
+    # plus code, merged no-ff so the merge unit's diff includes both
+    run_git(repo, "checkout", "-q", "-b", "feature")
+    for rel in ("pom.xml", "module/pom.xml"):
+        path = repo / rel
+        path.write_text(path.read_text().replace("6.0.0-SNAPSHOT", "7.0.0-SNAPSHOT"))
+    commit_file(repo, "feature.txt", "feature", "feature work")
+    run_git(repo, "checkout", "-q", "master")
+    run_git(repo, "merge", "--no-ff", "-q", "-m", "Merge branch 'feature'\n\nMilestone-ID: 42", "feature")
+    merged = run_git(repo, "rev-parse", "HEAD")
+
+    plan = make_plan(repo, baseline, merged, stable_base=baseline)
+    plan.bumps = {merged: "major"}
+    plan.bump_evidence = {merged: "test: marker semver::major"}
+    prepare(plan, repo, tmp_path / "worktree")
+    worktree = tmp_path / "worktree"
+    # the pick already applied 6.0 -> 7.0; the replay (6.0 + major = 7.0)
+    # must agree and leave the POM at 7.0, not advance to 8.0
+    assert "<version>7.0.0-SNAPSHOT</version>" in (worktree / "pom.xml").read_text()
