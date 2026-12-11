@@ -869,15 +869,16 @@ publish_gitlab_mirror:
       upload_one() {
         f="$1"
         name="$(basename "$f")"
+        body="$(mktemp)"
         http_code="$(
           curl --retry 10 --retry-delay 20 --retry-max-time 1800 --retry-all-errors \
             --silent --show-error --fail-with-body \
-            --upload-file "$f" --output /dev/null --write-out "%{http_code}" \
+            --upload-file "$f" --output "$body" --write-out "%{http_code}" \
             --header "PRIVATE-TOKEN: $PACKAGE_UPLOAD_TOKEN" \
             --header "Expect:" \
             "$BASE_API/$name"
         )"
-        test "$http_code" = "201" || { echo "Upload failed for $name (HTTP $http_code)"; exit 1; }
+        test "$http_code" = "201" || { echo "Upload failed for $name (HTTP $http_code)"; cat "$body" || true; exit 1; }
         echo "Uploaded $name"
       }
       echo "$FILES" | while IFS= read -r f; do upload_one "$f"; done
@@ -887,7 +888,7 @@ publish_gitlab_mirror:
       http_code="$(
         curl --retry 10 --retry-delay 20 --retry-max-time 1800 --retry-all-errors \
           --silent --show-error --fail-with-body \
-          --upload-file "$MANIFEST" --output /dev/null --write-out "%{http_code}" \
+          --upload-file "$MANIFEST" --output "$(mktemp)" --write-out "%{http_code}" \
           --header "PRIVATE-TOKEN: $PACKAGE_UPLOAD_TOKEN" \
           --header "Expect:" \
           "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/jipipe-stable-publications/${VERSION}/manifest.json"
@@ -909,7 +910,7 @@ publish_gitlab_mirror:
         '{tag_name: $tag, ref: $ref, name: ("JIPipe " + $tag), description: $desc, assets: {links: $links}}')"
       http_code="$(
         curl --retry 10 --retry-delay 20 --retry-max-time 1800 --retry-all-errors \
-          --silent --show-error --output /dev/null --write-out "%{http_code}" \
+          --silent --show-error --output "$(mktemp)" --write-out "%{http_code}" \
           --header "PRIVATE-TOKEN: $PACKAGE_UPLOAD_TOKEN" \
           --header "Content-Type: application/json" \
           -d "$PAYLOAD" \
@@ -933,7 +934,10 @@ publish_docker_image:
     - set -euo pipefail
     - |
       VERSION_FILE="$(ls dist/output/*/build-version.txt | head -n 1)"
+      OUTDIR="$(dirname "$VERSION_FILE")"
       VERSION="$(cat "$VERSION_FILE")"
+      TAR_GZ="$(ls "$OUTDIR"/JIPipe-*-Prepackaged-Linux64.tar.gz | head -n 1)"
+      test -n "$TAR_GZ" || { echo "Linux64 tar.gz not found"; ls -lah "$OUTDIR"; exit 1; }
       test -n "${DOCKER_HUB_TOKEN:-}" || { echo "DOCKER_HUB_TOKEN is not set."; exit 1; }
       BASE_TAG="base-$(sha256sum dist/docker/Dockerfile.base | cut -c1-12)"
       BASE_IMAGE="appsysbiohkijena/jipipe-base:${BASE_TAG}"
@@ -957,6 +961,10 @@ publish_stable_changelog:
   extends: .publish_artifacts
   stage: publish
   # runs last: the website entries link the GitHub release assets
+  variables:
+    # the CMS client id (the secret rides in the masked protected
+    # SQUIDEX_CLIENT_SECRET project variable)
+    SQUIDEX_CLIENT_ID: "jipipe-website:ci-changelog"
   needs:
     - job: publish_stable_build
       artifacts: true
