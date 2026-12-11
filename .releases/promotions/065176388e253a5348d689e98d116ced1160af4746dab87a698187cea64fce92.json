@@ -1,0 +1,116 @@
+{
+  "baseline_sha": "f235addf9621ca73b5bfb0d3528913b6b46376bd",
+  "changes": [
+    {
+      "kind": "merge-delta",
+      "mainline": 1,
+      "milestone_ids": [
+        32
+      ],
+      "mr_iid": 293,
+      "mr_iids": [
+        293
+      ],
+      "promotion_commit_sha": "3dc3800392f2ed887d38971ef1e2c3fc35cc7e56",
+      "source_sha": "eed2fe9d8d89523313a255db657430cd6afbeea8"
+    },
+    {
+      "kind": "merge-delta",
+      "mainline": 1,
+      "milestone_ids": [
+        32
+      ],
+      "mr_iid": 294,
+      "mr_iids": [
+        294
+      ],
+      "promotion_commit_sha": "c0d98ce46c14e91108fff5419d28e92f3a63f8d0",
+      "source_sha": "ef017bbf053ea0dccdd5aa7d8b22d2de89590c59"
+    },
+    {
+      "kind": "merge-delta",
+      "mainline": 1,
+      "milestone_ids": [
+        32
+      ],
+      "mr_iid": 295,
+      "mr_iids": [
+        295
+      ],
+      "promotion_commit_sha": "b984012749e18187d8cee5c9f54d2d9c8c5c3f02",
+      "source_sha": "0cda49faef5462785d03940a6fd563e39ab8d6d5"
+    },
+    {
+      "kind": "merge-delta",
+      "mainline": 1,
+      "milestone_ids": [
+        32
+      ],
+      "mr_iid": 296,
+      "mr_iids": [
+        296
+      ],
+      "promotion_commit_sha": "33551642458bf923f8f0c3c4099b32dfebed79ff",
+      "source_sha": "914fd8f4da9c929573338c19b05d95af9cbe3818"
+    },
+    {
+      "kind": "merge-delta",
+      "mainline": 1,
+      "milestone_ids": [
+        32
+      ],
+      "mr_iid": 298,
+      "mr_iids": [
+        298
+      ],
+      "promotion_commit_sha": "07433d0be86f9f55e21e6de63dab389ae5a03826",
+      "source_sha": "0736b1b1cc353b49dc3a997cb182b75601a94188"
+    },
+    {
+      "kind": "merge-delta",
+      "mainline": 1,
+      "milestone_ids": [
+        32
+      ],
+      "mr_iid": 300,
+      "mr_iids": [
+        300
+      ],
+      "promotion_commit_sha": "3dc778c8227ccbbb85cb7d4bd964439525de2742",
+      "source_sha": "81a93af74db1561854ccc4b8c5937f9508feab19"
+    },
+    {
+      "kind": "merge-delta",
+      "mainline": 1,
+      "milestone_ids": [
+        32
+      ],
+      "mr_iid": 301,
+      "mr_iids": [
+        301
+      ],
+      "promotion_commit_sha": "acd8f3ca801bf7c3b85b516f1efcc4f5deffa44f",
+      "source_sha": "f65a4af12f1a6c21319ec534df196cc2b3f825d0"
+    },
+    {
+      "kind": "merge-delta",
+      "mainline": 1,
+      "milestone_ids": [
+        32
+      ],
+      "mr_iid": 302,
+      "mr_iids": [
+        302
+      ],
+      "promotion_commit_sha": "ac30b6b4a65f99f425b55cd0f243d7e3f1ef2421",
+      "source_sha": "f91844fe9e569aef2dcee5b7e4ae1bce96e4df52"
+    }
+  ],
+  "master_sha": "master",
+  "milestone_ids": [
+    32
+  ],
+  "plan_id": "065176388e253a5348d689e98d116ced1160af4746dab87a698187cea64fce92",
+  "schema_version": 1,
+  "stable_base_sha": "507f8e0e012850fb8ebd31ad9136779922f15b5c"
+}
