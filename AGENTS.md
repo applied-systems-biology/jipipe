@@ -181,6 +181,11 @@ mvn test
 mvn test -Dtest=MyTestClass
 ```
 
+Stale pre-retirement 6.0.0-SNAPSHOT jars in `~/.m2` break isolated
+`-pl jipipe-launcher` runs (the launcher resolves sibling plugins from the local
+repo and sees an incomplete registry): use `-am` or a fresh `mvn install` of the
+reactor first.
+
 ### Adding Tests
 
 For new modules, add JUnit 5 dependencies and create `src/test/java` structure following the contrib module pattern.

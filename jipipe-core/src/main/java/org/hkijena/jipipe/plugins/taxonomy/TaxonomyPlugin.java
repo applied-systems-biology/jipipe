@@ -72,7 +72,7 @@ import java.util.*;
 
 /**
  * Registers the curated node taxonomy into the live registries: the 84
- * functions (13 top-level branches + 71 seed leaves) and the 20 frameworks.
+ * functions (13 top-level branches + 71 seed leaves) and the 19 frameworks.
  * <p>
  * This is the single place that populates the {@code FunctionRegistry} and
  * {@code FrameworkRegistry}; node plugins only record their membership in
@@ -344,7 +344,7 @@ public class TaxonomyPlugin extends JIPipePrepackagedDefaultJavaPlugin {
             registerTaxonomyFunction(function);
         }
 
-        // 20 frameworks (flat set; order is irrelevant).
+        // 19 frameworks (flat set; order is irrelevant).
         registerTaxonomyFramework(new CoreFramework());
         registerTaxonomyFramework(new PythonFramework());
         registerTaxonomyFramework(new RFramework());
@@ -358,7 +358,6 @@ public class TaxonomyPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerTaxonomyFramework(new JIPipeDLFramework());
         registerTaxonomyFramework(new OmniposeFramework());
         registerTaxonomyFramework(new IlastikFramework());
-        registerTaxonomyFramework(new OpenCVFramework());
         registerTaxonomyFramework(new TrackMateFramework());
         registerTaxonomyFramework(new WekaFramework());
         registerTaxonomyFramework(new FilamentsFramework());

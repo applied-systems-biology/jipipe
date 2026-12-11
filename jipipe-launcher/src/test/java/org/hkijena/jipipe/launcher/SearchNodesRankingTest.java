@@ -3,6 +3,7 @@ package org.hkijena.jipipe.launcher;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.automation.JIPipeAutomationAPI;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -75,5 +76,44 @@ class SearchNodesRankingTest {
     void limitIsApplied() {
         JsonNode result = JIPipeAutomationAPI.searchNodes(null, "threshold", 5);
         assertEquals(5, result.get("results").size());
+    }
+
+    @Test
+    void inpaintQueryFindsTheNativeNodes() {
+        // The OpenCV plugin (#1477) is retired and replaced by the native
+        // inpainting nodes: the query must return them
+        JsonNode result = JIPipeAutomationAPI.searchNodes(null, "inpaint", 200);
+        JsonNode results = result.get("results");
+        assertFalse(results.isEmpty(), "'inpaint' must find results");
+        assertNotEquals(1000, rankOf(results, "ij1-inpaint-telea2d"),
+                "the native Telea inpainting node must be among the results; results: " + results);
+        assertNotEquals(1000, rankOf(results, "ij1-inpaint-ns2d"),
+                "the native Navier-Stokes inpainting node must be among the results; results: " + results);
+    }
+
+    @Test
+    void retiredOpencvIdsDoNotResurfaceInSearch() {
+        // Review Focus guard against an accidental reintroduction of the
+        // retired opencv ids (e.g. via stub nodes): with the module removed,
+        // search cannot return them anymore. While the retired module is
+        // still on this test JVM's classpath (it is removed in #1477), the
+        // REAL opencv nodes are registered and search legitimately returns
+        // them, so the guard is skipped until then.
+        boolean retiredModulePresent;
+        try {
+            Class.forName("org.hkijena.jipipe.plugins.opencv.OpenCvPlugin");
+            retiredModulePresent = true;
+        } catch (ClassNotFoundException e) {
+            retiredModulePresent = false;
+        }
+        Assumptions.assumeTrue(!retiredModulePresent,
+                "the retired opencv module is still on the test classpath: its real nodes are registered");
+
+        JsonNode result = JIPipeAutomationAPI.searchNodes(null, "inpaint", 200);
+        JsonNode results = result.get("results");
+        for (int i = 0; i < results.size(); i++) {
+            assertFalse(results.get(i).get("id").asText().startsWith("opencv-"),
+                    "no retired opencv id may resurface in search: " + results.get(i));
+        }
     }
 }

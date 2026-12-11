@@ -139,7 +139,6 @@ class NodePatternEngineTest {
                 new org.hkijena.jipipe.api.nodes.taxonomy.frameworks.TrackMateFramework(),
                 new org.hkijena.jipipe.api.nodes.taxonomy.frameworks.JIPipeDLFramework(),
                 new org.hkijena.jipipe.api.nodes.taxonomy.frameworks.JFreeChartFramework(),
-                new org.hkijena.jipipe.api.nodes.taxonomy.frameworks.OpenCVFramework(),
                 new org.hkijena.jipipe.api.nodes.taxonomy.frameworks.ClijFramework(),
                 new org.hkijena.jipipe.api.nodes.taxonomy.frameworks.ImageJ1Framework(),
                 new org.hkijena.jipipe.api.nodes.taxonomy.frameworks.ImageJ2Framework(),
