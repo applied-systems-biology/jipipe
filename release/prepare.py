@@ -88,6 +88,18 @@ def prepare(plan, repo, worktree_path):
     _git(repo, "worktree", "add", "--detach", str(worktree_path), stable_base)
     branch = f"promotion/{plan.digest()[:12]}"
     try:
+        # the stable base's POM version, BEFORE any pick: the marker replay
+        # must start here, because a picked merge unit can itself carry the
+        # version reconciler's bot bump inside its diff (the version-only
+        # commit exclusion cannot see it there); starting from the post-pick
+        # state double-counts that bump (2026-12-11, milestone 32 promotion
+        # normalized stable to 9.0 instead of 7.0). Repos without a root
+        # POM (fixtures, POM-less promotions) have no base version; the
+        # replay then falls back to the post-pick state.
+        from release.poms import read_project_version as _rpv
+
+        base_pom = Path(worktree_path) / "pom.xml"
+        stable_base_version = _rpv(worktree_path) if base_pom.is_file() else None
         mappings = []
         for unit in plan.units:
             args = ["cherry-pick", "-x", "--empty=stop", "--no-edit"]
@@ -116,7 +128,9 @@ def prepare(plan, repo, worktree_path):
             mappings.append(
                 PickMapping(source_sha=unit.sha, promotion_commit_sha=promotion_sha)
             )
-        ledger_commit = _commit_promotion_metadata(plan, worktree_path, mappings, stable_base)
+        ledger_commit = _commit_promotion_metadata(
+            plan, worktree_path, mappings, stable_base, stable_base_version
+        )
     except Exception:
         _discard(repo, worktree_path)
         raise
@@ -129,13 +143,14 @@ def prepare(plan, repo, worktree_path):
     )
 
 
-def _commit_promotion_metadata(plan, worktree_path, mappings, stable_base):
+def _commit_promotion_metadata(plan, worktree_path, mappings, stable_base, stable_base_version):
     """The final promotion commit: the integration ledger plus the
     stable-side POM base normalization (design 3.2.6)."""
     by_source = {mapping.source_sha: mapping.promotion_commit_sha for mapping in mappings}
 
-    # Replay the plan's bumps in first-parent order onto stable's current
-    # POM base; a none/no-bump plan leaves every POM untouched.
+    # Replay the plan's bumps in first-parent order onto the stable base's
+    # POM version (PRE-pick: see stable_base_version above); a none/no-bump
+    # plan leaves every POM untouched.
     changed_poms = []
     bumps = getattr(plan, "bumps", None) or {}
     if any(bump in ("minor", "major") for bump in bumps.values()):
@@ -143,7 +158,7 @@ def _commit_promotion_metadata(plan, worktree_path, mappings, stable_base):
         from release.semver import advance_xy
 
         old_version = read_project_version(worktree_path)
-        xy = base_xy(old_version)
+        xy = base_xy(stable_base_version or old_version)
         for unit in plan.units:
             bump = bumps.get(unit.sha)
             if bump in ("minor", "major"):
