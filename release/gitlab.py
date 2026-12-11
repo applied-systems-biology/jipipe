@@ -93,7 +93,7 @@ class GitLabClient:
         project_id,
         token=None,
         transport=None,
-        max_attempts=3,
+        max_attempts=6,
         timeout=30,
         backoff_seconds=0.5,
         auth_header="PRIVATE-TOKEN",
@@ -158,7 +158,11 @@ class GitLabClient:
                 break
             if attempt == self.max_attempts:
                 break
-            time.sleep(self.backoff_seconds * attempt)
+            # server errors (502/503/504 through the front proxy) can last
+            # minutes: exponential backoff, bounded by max_attempts
+            # (resilience hardening 2026-12-11: three 0.5s-spaced attempts
+            # did not survive a proxy 502 episode during a publication)
+            time.sleep(min(2 ** attempt, 60))
         detail = ""
         if isinstance(last_payload, dict) and last_payload.get("message"):
             detail = f": {last_payload['message']}"
