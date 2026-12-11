@@ -242,7 +242,7 @@
     "distance-transform",
     "segmentation"
   ],
-  "opencv-photo-inpainting": [
+  "ij1-inpaint-telea2d": [
     "image-restoration",
     "image-repair",
     "mask"
@@ -632,11 +632,6 @@
     "roi",
     "ome",
     "extraction"
-  ],
-  "opencv-convert-depth": [
-    "image-depth",
-    "conversion",
-    "image-processing"
   ],
   "omero-download-table": [
     "data-import",
@@ -1581,11 +1576,6 @@
     "conversion",
     "3d"
   ],
-  "opencv-convert-type": [
-    "conversion",
-    "image",
-    "opencv"
-  ],
   "filaments-set-edge-properties-2": [
     "filament",
     "edge-properties",
@@ -1907,7 +1897,7 @@
     "extraction",
     "node-metadata"
   ],
-  "opencv-filter-bilateral": [
+  "ij1-filter-bilateral2d": [
     "image-processing",
     "denoising",
     "smoothing"
@@ -2533,7 +2523,7 @@
     "visualization",
     "export"
   ],
-  "opencv-generate-gabor": [
+  "ij1-generate-gabor-kernel2d": [
     "filtering",
     "gabor",
     "image-processing"
@@ -4042,7 +4032,7 @@
     "fft",
     "image-processing"
   ],
-  "opencv-generate-gaussian": [
+  "ij1-generate-gaussian-kernel2d": [
     "gaussian-kernel",
     "filtering",
     "convolution"

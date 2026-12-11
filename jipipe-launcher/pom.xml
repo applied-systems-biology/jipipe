@@ -114,11 +114,6 @@
                 <version>2.5.0</version>
             </dependency>
             <dependency>
-                <groupId>org.bytedeco</groupId>
-                <artifactId>javacv-platform</artifactId>
-                <version>1.5.10</version>
-            </dependency>
-            <dependency>
                 <groupId>com.github.Biomedical-Imaging-Group</groupId>
                 <artifactId>OrientationJ</artifactId>
                 <version>ce968334bcd09ce70f54df74e9f7a2fbe5c79cca</version>
@@ -248,11 +243,6 @@
         </dependency>
         <dependency>
             <groupId>org.hkijena</groupId>
-            <artifactId>jipipe-plugin-opencv</artifactId>
-            <scope>runtime</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.hkijena</groupId>
             <artifactId>jipipe-plugin-ilastik</artifactId>
             <scope>runtime</scope>
         </dependency>
@@ -289,11 +279,6 @@
         <dependency>
             <groupId>org.jogamp.jogl</groupId>
             <artifactId>jogl-all</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.bytedeco</groupId>
-            <artifactId>javacv-platform</artifactId>
-            <scope>runtime</scope>
         </dependency>
         <dependency>
             <groupId>com.github.Biomedical-Imaging-Group</groupId>
