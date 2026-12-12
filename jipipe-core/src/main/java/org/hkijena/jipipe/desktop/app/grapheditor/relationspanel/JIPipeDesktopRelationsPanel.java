@@ -205,6 +205,11 @@ public class JIPipeDesktopRelationsPanel extends JIPipeDesktopWorkbenchPanel imp
      * manager emits a transient event for the cleared selection BEFORE the
      * new one, and both must not reach the handler (the transient empty
      * event previously bounced back/forward navigation, see the task report).
+     *
+     * This only works because JIPipeEventEmitter.emit() is synchronous: the
+     * flag is up while the echoes arrive on the same call stack (the
+     * hierarchy-event catch-up checks the same flag for the same reason).
+     * If event emission ever becomes queued, this guard must be reworked.
      */
     private boolean updatingSelection;
 
@@ -483,6 +488,16 @@ public class JIPipeDesktopRelationsPanel extends JIPipeDesktopWorkbenchPanel imp
      * hidden period (the graph-changed handler skips while not showing).
      */
     private void refreshFromSelection() {
+        if (updatingSelection) {
+            // The panel is mid-write (setCanvasSelection): the write's own
+            // bookkeeping (updateCurrent) is authoritative, and the selection
+            // is transient here (cleared before re-added). Interpreting it
+            // re-centered the layout on the panel's own navigation and
+            // corrupted currentIds from the transient empty selection
+            // (diagnosed 2026-12-12: the catch-up bypassed the guard because
+            // it does not arrive as a selection event).
+            return;
+        }
         if (!focusedIds.isEmpty()) {
             recomputeFocused();
         }
@@ -496,29 +511,45 @@ public class JIPipeDesktopRelationsPanel extends JIPipeDesktopWorkbenchPanel imp
      * a single-node selection (issue #1457: selecting a node in the graph is
      * what sets the central node - the Refocus button only re-snaps to the
      * current selection). Multi-selections only populate a panel that has no
-     * focused node yet. Callers must have passed the show/reentrancy guards;
-     * panel-driven selections never reach this path (the reentrancy guard
-     * swallows them), so card clicks keep the current layout.
+     * focused node yet. Callers must have passed the show guard, and the
+     * panel must not be mid-write (the catch-up checks the same reentrancy
+     * flag as the event handler: a panel-internal write also reaches this
+     * path through hierarchy events, and interpreting its transient
+     * selection re-centered the layout on the panel's own navigation - see
+     * refreshFromSelection).
      */
     private void applyCanvasSelection() {
         Set<String> selectionIds = currentSelectionIds();
-        if (selectionIds.equals(currentIds)) {
-            // No change for the current node set: no trail churn
+        if (selectionIds.equals(currentIds) && focusedIds.equals(selectionIds)) {
+            // Fully consistent: the selection is already the current node AND
+            // the centered layout. No trail churn, no rebuild. This is also
+            // the convergence point of the show-time catch-up cascade.
             return;
         }
         boolean wasEmpty = focusedIds.isEmpty();
         if (selectionIds.size() == 1) {
             // A canvas-driven selection of a single node is a navigation;
-            // multi-selections do not append (the trail tracks single centers)
-            trail.navigateTo(selectionIds.iterator().next());
+            // multi-selections do not append (the trail tracks single centers).
+            // No consecutive duplicates, same rule as the panel's navigateTo.
+            String id = selectionIds.iterator().next();
+            if (!Objects.equals(id, trail.current())) {
+                trail.navigateTo(id);
+            }
         }
         // After the trail mutation, so the toolbar reflects the final trail
         // state (updateCurrent refreshes it last)
         updateCurrent(selectionIds);
         if (selectionIds.size() == 1) {
             // The user's expectation (issue #1457): the clicked node becomes
-            // the center of the relations layout
-            refocusAround(currentIds);
+            // the center of the relations layout - ALWAYS, also when it was
+            // already the current node. The previous current-equality
+            // early-out dropped exactly this re-center: after a panel-
+            // internal navigation the current node can differ from the
+            // center, and selecting it from the canvas is an explicit
+            // centering (bug report 2026-12-12).
+            if (!focusedIds.equals(currentIds)) {
+                refocusAround(currentIds);
+            }
         } else if (wasEmpty && !selectionIds.isEmpty()) {
             // The initial populate: focus the current selection (not a
             // navigation of an existing layout)
