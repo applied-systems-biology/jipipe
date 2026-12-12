@@ -139,7 +139,7 @@ public class JIPipeDesktopStatusBarLayout implements LayoutManager2 {
         int height = parent.getHeight() - insets.top - insets.bottom;
 
         List<Component> leftFixed = new ArrayList<>();
-        List<Component> rightFixed = new ArrayList<>();
+        List<Component> rightSide = new ArrayList<>();
         List<Component> rightCollapsibles = new ArrayList<>();
         boolean messageSeen = false;
         for (Component component : ordered) {
@@ -149,10 +149,13 @@ public class JIPipeDesktopStatusBarLayout implements LayoutManager2 {
             Object role = constraints.get(component);
             if (MESSAGE.equals(role)) {
                 messageSeen = true;
-            } else if (COLLAPSIBLE.equals(role)) {
+            } else if (COLLAPSIBLE.equals(role) && messageSeen) {
                 rightCollapsibles.add(component);
+                rightSide.add(component);
+            } else if (messageSeen) {
+                rightSide.add(component);
             } else {
-                (messageSeen ? rightFixed : leftFixed).add(component);
+                leftFixed.add(component);
             }
         }
 
@@ -162,9 +165,14 @@ public class JIPipeDesktopStatusBarLayout implements LayoutManager2 {
         for (Component component : leftFixed) {
             leftFixedWidth += component.getPreferredSize().width;
         }
+        Map<Component, Integer> rightWidths = new IdentityHashMap<>();
         int rightFixedWidth = 0;
-        for (Component component : rightFixed) {
-            rightFixedWidth += component.getPreferredSize().width;
+        for (Component component : rightSide) {
+            if (!rightCollapsibles.contains(component)) {
+                int width = component.getPreferredSize().width;
+                rightWidths.put(component, width);
+                rightFixedWidth += width;
+            }
         }
 
         List<JIPipeDesktopStatusBarLayoutSolver.CollapsibleItem> items = new ArrayList<>();
@@ -228,7 +236,9 @@ public class JIPipeDesktopStatusBarLayout implements LayoutManager2 {
         }
 
         // Place the components: left fixed from the left edge, then the
-        // message, then the right side (collapsibles + fixed) from the right edge
+        // message, then the right side from the right edge. The right side is
+        // placed in reverse bar order, so the on-screen order always matches
+        // the child order (collapsible and anchored items interleaved as added)
         int y = insets.top;
         int x = insets.left;
         for (Component component : leftFixed) {
@@ -238,22 +248,20 @@ public class JIPipeDesktopStatusBarLayout implements LayoutManager2 {
         }
         if (messageComponent != null) {
             messageComponent.setBounds(x, y, solution.messageWidth(), height);
-            x += solution.messageWidth();
         }
         x = parent.getWidth() - insets.right;
-        for (int i = rightCollapsibles.size() - 1; i >= 0; i--) {
-            Component component = rightCollapsibles.get(i);
-            int width = Boolean.TRUE.equals(collapsed.get(component))
-                    ? collapsedWidths.get(component)
-                    : expandedWidths.get(component);
+        for (int i = rightSide.size() - 1; i >= 0; i--) {
+            Component component = rightSide.get(i);
+            int width;
+            if (rightCollapsibles.contains(component)) {
+                width = Boolean.TRUE.equals(collapsed.get(component))
+                        ? collapsedWidths.get(component)
+                        : expandedWidths.get(component);
+            } else {
+                width = rightWidths.get(component);
+            }
             x -= width;
             component.setBounds(x, y, width, height);
-        }
-        for (int i = rightFixed.size() - 1; i >= 0; i--) {
-            Component component = rightFixed.get(i);
-            Dimension size = component.getPreferredSize();
-            x -= size.width;
-            component.setBounds(x, y, size.width, height);
         }
     }
 
