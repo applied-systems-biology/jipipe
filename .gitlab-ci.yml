@@ -253,6 +253,13 @@ upload_to_package_registry:
   needs:
     - job: distribution_package
       artifacts: true
+  variables:
+    # Artifact-only job: a fresh build directory per attempt, no git
+    # sources (docs recommendation for deployment-style jobs). The global
+    # fetch strategy reuses the runner workspace, and a reused .git that
+    # lost objects breaks the fetch ("missing blob object ...", incident
+    # 2026-12-12, #1488); this job never reads the repository.
+    GIT_STRATEGY: empty
   script:
     - set -euo pipefail
 
@@ -529,6 +536,11 @@ upload_to_github_prerelease:
     - job: distribution_package
       artifacts: true
     - job: sync_github_repo
+  variables:
+    # Artifact-only job: a fresh build directory per attempt, no git
+    # sources (see upload_to_package_registry, incident 2026-12-12,
+    # #1488).
+    GIT_STRATEGY: empty
   script:
     - set -euo pipefail
     - |
@@ -667,6 +679,11 @@ docker_build_push:
     # because the daemon runs in the separate service container. TLS is
     # disabled by the global DOCKER_TLS_CERTDIR variable.
     DOCKER_HOST: tcp://docker:2375
+    # Pristine workspace per attempt: the reused runner workspace broke
+    # the depth-1 fetch with "missing blob object ..." (incident
+    # 2026-12-12, #1488). The job reads repo files (dist/docker/), so it
+    # clones fresh instead of trusting the reused .git.
+    GIT_STRATEGY: clone
   script:
     - set -euo pipefail
     - |
