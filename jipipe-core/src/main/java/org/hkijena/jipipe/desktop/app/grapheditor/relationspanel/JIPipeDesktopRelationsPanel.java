@@ -205,6 +205,11 @@ public class JIPipeDesktopRelationsPanel extends JIPipeDesktopWorkbenchPanel imp
      * manager emits a transient event for the cleared selection BEFORE the
      * new one, and both must not reach the handler (the transient empty
      * event previously bounced back/forward navigation, see the task report).
+     *
+     * This only works because JIPipeEventEmitter.emit() is synchronous: the
+     * flag is up while the echoes arrive on the same call stack (the
+     * hierarchy-event catch-up checks the same flag for the same reason).
+     * If event emission ever becomes queued, this guard must be reworked.
      */
     private boolean updatingSelection;
 
