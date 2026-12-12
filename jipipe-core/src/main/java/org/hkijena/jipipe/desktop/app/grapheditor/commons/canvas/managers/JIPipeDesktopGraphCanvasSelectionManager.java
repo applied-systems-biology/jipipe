@@ -168,6 +168,13 @@ public class JIPipeDesktopGraphCanvasSelectionManager {
             if (selection.iterator().next() != ui) {
                 clearSelection();
                 addToSelection(ui);
+            } else {
+                // Re-assert the unchanged selection: a click on the already-
+                // selected node is still an outside navigation signal for
+                // selection listeners (e.g. the relations panel centers on
+                // it), and the silent no-op previously swallowed exactly
+                // that (bug report 2026-12-12)
+                updateSelection();
             }
         } else {
             clearSelection();
