@@ -90,7 +90,10 @@ public class JIPipeDesktopAuthorMetadataDesktopParameterEditorUI extends JIPipeD
                 new MarkdownText("# Edit author\n\nUse this editor to update additional author properties."),
                 "Edit author",
                 JIPipeDesktopParameterFormPanel.WITH_DOCUMENTATION | JIPipeDesktopParameterFormPanel.DOCUMENTATION_NO_UI | JIPipeDesktopParameterFormPanel.WITH_SEARCH_BAR | JIPipeDesktopParameterFormPanel.WITH_SCROLLING);
-        reload();
+        // The dialog edits the author object in place, so no parameter event is fired.
+        // Commit the author through the parameter access, so the change is propagated
+        // to the parent list (and persists in settings). This also reloads this editor.
+        setParameter(parameter, true);
     }
 
     @Override

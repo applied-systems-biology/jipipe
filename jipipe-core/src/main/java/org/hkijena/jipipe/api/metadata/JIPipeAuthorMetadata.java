@@ -145,9 +145,18 @@ public class JIPipeAuthorMetadata extends AbstractJIPipeParameterCollection {
         return dialog;
     }
 
+    /**
+     * Returns a display name for this author: the first and last name, separated by a space.
+     * Names that are not set are omitted. Returns an empty string if no name is set.
+     *
+     * @return the display name, or an empty string
+     */
+    public String getDisplayName() {
+        return (StringUtils.nullToEmpty(firstName).trim() + " " + StringUtils.nullToEmpty(lastName).trim()).trim();
+    }
+
     public String getOrcidUrl() {
-        if (!StringUtils.isNullOrEmpty(getOrcid())) {
-            if (getOrcid().startsWith("http") || getOrcid().contains("orcid.org")) {
+        if (!StringUtils.isNullOrEmpty(getOrcid())) {            if (getOrcid().startsWith("http") || getOrcid().contains("orcid.org")) {
                 return getOrcid();
             }
             return "https://orcid.org/" + getOrcid();
