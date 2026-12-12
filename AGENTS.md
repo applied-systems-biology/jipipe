@@ -532,6 +532,25 @@ streamed compat render of the store.
 
 ## Distribution Build Scripts
 
+Packaging lives in this repository since work item #1374. The
+`jipipe-distribution-files` repository is **retired as a build path**: builds never run its
+scripts, and its former `step1`/`step2`/`step3` scripts are replaced one-to-one by
+[`dist/build-distribution.sh`](dist/build-distribution.sh) (hand-maintained, not generated).
+**Never open packaging-logic changes against the retired repository or its step scripts.**
+Packaging changes belong in `dist/build-distribution.sh` in this repository (user ruling
+2026-12-12, after an agent patched the retired `step3` script for #1412).
+
+The large, rarely changing build inputs (platform templates, the Maven dependency repository,
+the JDK, plugin dependencies, the embedding model bundle) are not tracked in this repository:
+they are versioned bundles in the GitLab generic package registry, pinned by
+[`dist/build-inputs.lock`](dist/build-inputs.lock) (which also serves as the CI cache key).
+Publish new bundle versions with `dist/publish-inputs.sh` from a `jipipe-distribution-files`
+checkout (the retired repository remains the editing home for that content only), and bump the
+matching `build-inputs.lock` line in the same MR. `dist/fetch-inputs.sh` resolves the pinned
+bundles for local builds; see [`dist/README.md`](dist/README.md).
+
+### Generated ZIP build scripts
+
 The ZIP build scripts (`dist/zip/build.sh`, `dist/zip/build-release.sh`, `dist/zip/build-no-dependencies.sh`) are
 **generated files** - do not edit them directly.
 
@@ -539,15 +558,19 @@ The ZIP build scripts (`dist/zip/build.sh`, `dist/zip/build-release.sh`, `dist/z
 
 1. Add the dependency to [`dist/dist-info.json`](dist/dist-info.json) under the `"dependencies"` object, mapping the jar
    filename to its Maven Central download URL
-2. Run `python3 dist/generate-dist-scripts.py` (from the `dist/` directory) to regenerate all build scripts
-3. If the dependency is also needed in the `jipipe-distribution-files` repo, add the jar to
-   `scripts/plugin-dependencies/` in that repo
+2. Run `python3 dist/generate-dist-scripts.py` (from the `dist/` directory) to regenerate the ZIP build scripts
+3. If the dependency must ship as a bundled jar, add it to `scripts/maven-dependencies/` or
+   `scripts/plugin-dependencies/` in the `jipipe-distribution-files` checkout, publish a new bundle
+   version with `dist/publish-inputs.sh`, and bump the matching line in `dist/build-inputs.lock`
+   in the same MR
 
 ### Key files
 
+- **[`dist/build-distribution.sh`](dist/build-distribution.sh)** - The packaging entry point (all flavors and platform legs)
+- **[`dist/build-inputs.lock`](dist/build-inputs.lock)** - Pins the registry-hosted input bundle versions (CI cache key)
 - **[`dist/dist-info.json`](dist/dist-info.json)** - Source of truth for external dependencies, contrib modules, and
   JIPipe modules
-- **[`dist/generate-dist-scripts.py`](dist/generate-dist-scripts.py)** - Generator script that produces the build shell
+- **[`dist/generate-dist-scripts.py`](dist/generate-dist-scripts.py)** - Generator script that produces the ZIP build shell
   scripts from `dist-info.json`
 
 ## Merge requests and the release machinery (6.0.0 release strategy)
