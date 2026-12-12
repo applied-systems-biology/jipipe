@@ -478,6 +478,13 @@ sync_github_repo:
     # remote that does not already share its ancestry ("remote unpack
     # failed: index-pack failed" - the pack would miss parent objects).
     GIT_DEPTH: "0"
+    # Pristine workspace per attempt: the global default (GIT_STRATEGY
+    # fetch) reuses the runner's build dir, and a reused .git that lost
+    # objects makes the server omit them during have-negotiation
+    # ("missing blob object ..., remote did not send all necessary
+    # objects", incident 2026-12-12, #1488). A mirror push must never
+    # trust a cached .git.
+    GIT_STRATEGY: clone
   script:
     - set -euo pipefail
     - |
