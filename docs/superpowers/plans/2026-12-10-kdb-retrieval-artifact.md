@@ -769,31 +769,35 @@ git commit -m "feat(#1412): build-embedding-db writes the KDB retrieval artifact
 
 ---
 
-### Task 9: Packaging step writes the artifact into the bundle (distribution repo)
+### Task 9: Packaging step writes the artifact into the bundle
+
+**Correction (2026-12-12):** this task originally targeted `scripts/step3-build-packages.sh` in the
+`jipipe-distribution-files` repository. That repository is retired as a build path since #1374:
+packaging logic is ported one-to-one into `dist/build-distribution.sh` in this repository, and the
+build inputs come from the GitLab generic package registry. The change below lands there instead;
+the retired repository must not receive packaging-logic changes.
 
 **Files:**
-- Modify (separate repository `/data/src/jipipe-distribution-files`, branch `1412-kdb-retrieval-artifact` cut from its default branch): `scripts/step3-build-packages.sh` lines ~131 and ~135 (both `build-embedding-db` invocations, the direct one and the `xvfb-run` fallback)
+- Modify (this repository): `dist/build-distribution.sh`, the Linux-leg embedding section (both `build-embedding-db` invocations, the direct one and the `xvfb-run` fallback) plus the fail-closed cleanup
 
 **Interfaces:**
 - Consumes: Task 8's `--kdb-index-output` flag (requires this repo's launcher jar inside the assembled package).
-- Produces: `$EMBEDDING_BUNDLE_DIR/kdb-index.json` generated through the packaged launcher before the bundle is copied into the package layouts (the existing `cp -r "$EMBEDDING_BUNDLE_DIR" ...` lines pick it up unchanged).
+- Produces: `$EMBEDDING_DIR/kdb-index.json` generated through the packaged launcher before the bundle is copied into the package layouts (the existing `cp -r "$EMBEDDING_DIR" "$PACKAGE_DIR/embedding-model-bundle"` line picks it up unchanged).
 
-- [ ] **Step 1: Edit both invocations**
+- [ ] **Step 1: Edit both invocations and the fail-closed cleanup**
 
-Append ` --kdb-index-output "$EMBEDDING_BUNDLE_DIR/kdb-index.json"` to both `build-embedding-db` command lines. The existing `|| EMBEDDING_DB_RC=1` failure handling covers the new failure modes (exit 1 from the KDB branch fails the step).
+Append ` --kdb-index-output "$EMBEDDING_DIR/kdb-index.json"` to both `build-embedding-db` command lines. The existing `|| EMBEDDING_DB_RC=1` failure handling covers the new failure modes (exit 1 from the KDB branch fails the step). Extend the fail-closed branch so it also removes `kdb-index.json` and `kdb-index.json.tmp`, and update its warning message.
 
 - [ ] **Step 2: Verify the edit**
 
-Run: `grep -n "kdb-index-output" /data/src/jipipe-distribution-files/scripts/step3-build-packages.sh`
-Expected: exactly 2 lines, both within the `build-embedding-db` invocations.
+Run: `grep -n "kdb-index-output" dist/build-distribution.sh`
+Expected: exactly 2 lines, both within the `build-embedding-db` invocations, plus the cleanup line.
 
-- [ ] **Step 3: Commit in the distribution repo**
+- [ ] **Step 3: Commit in this repository**
 
 ```bash
-cd /data/src/jipipe-distribution-files
-git checkout -b 1412-kdb-retrieval-artifact
-git add scripts/step3-build-packages.sh
-git commit -m "feat(#1412): packaging regenerates the KDB retrieval artifact into the embedding bundle"
+git add dist/build-distribution.sh
+git commit -m "fix(#1412): packaging regenerates the KDB retrieval artifact into the embedding bundle"
 ```
 
 ---

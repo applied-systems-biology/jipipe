@@ -489,11 +489,11 @@ if [ "$PLATFORM" = "linux" ] || [ "$PLATFORM" = "all" ]; then
         else
             echo "[embedding-db] INFO: Regenerating the embedding DB through the packaged launcher (runs the full node registry; this takes a few minutes)"
             EMBEDDING_DB_RC=0
-            timeout 1800 ./jipipe-linux-x64 --headless build-embedding-db --model "$EMBEDDING_DIR/onnx/model.onnx" --tokenizer "$EMBEDDING_DIR/tokenizer.json" --model-id "$EMBEDDING_MODEL_ID" --output "$EMBEDDING_DIR/embeddings.db" || EMBEDDING_DB_RC=1
+            timeout 1800 ./jipipe-linux-x64 --headless build-embedding-db --model "$EMBEDDING_DIR/onnx/model.onnx" --tokenizer "$EMBEDDING_DIR/tokenizer.json" --model-id "$EMBEDDING_MODEL_ID" --output "$EMBEDDING_DIR/embeddings.db" --kdb-index-output "$EMBEDDING_DIR/kdb-index.json" || EMBEDDING_DB_RC=1
             if [ "$EMBEDDING_DB_RC" -ne 0 ] && [ ! -f "$EMBEDDING_DIR/embeddings.db" ]; then
                 if command -v xvfb-run >/dev/null 2>&1; then
                     echo "[embedding-db] INFO: Headless launch failed; retrying under xvfb-run"
-                    timeout 1800 xvfb-run -a ./jipipe-linux-x64 --headless build-embedding-db --model "$EMBEDDING_DIR/onnx/model.onnx" --tokenizer "$EMBEDDING_DIR/tokenizer.json" --model-id "$EMBEDDING_MODEL_ID" --output "$EMBEDDING_DIR/embeddings.db" || EMBEDDING_DB_RC=1
+                    timeout 1800 xvfb-run -a ./jipipe-linux-x64 --headless build-embedding-db --model "$EMBEDDING_DIR/onnx/model.onnx" --tokenizer "$EMBEDDING_DIR/tokenizer.json" --model-id "$EMBEDDING_MODEL_ID" --output "$EMBEDDING_DIR/embeddings.db" --kdb-index-output "$EMBEDDING_DIR/kdb-index.json" || EMBEDDING_DB_RC=1
                 else
                     echo "[embedding-db] INFO: xvfb-run is not available; skipping the embedding DB regeneration retry"
                 fi
@@ -501,9 +501,11 @@ if [ "$PLATFORM" = "linux" ] || [ "$PLATFORM" = "all" ]; then
             if [ "$EMBEDDING_DB_RC" -eq 0 ] && [ -f "$EMBEDDING_DIR/embeddings.db" ] && [ "$(head -c 4 "$EMBEDDING_DIR/embeddings.db" 2>/dev/null)" = "JEMB" ]; then
                 echo "[embedding-db] INFO: Regenerated embedding DB written to '$EMBEDDING_DIR/embeddings.db' ($(stat -c%s "$EMBEDDING_DIR/embeddings.db") bytes)"
             else
-                # Fail-closed: a run that declared itself failed must not ship.
-                rm -f "$EMBEDDING_DIR/embeddings.db" "$EMBEDDING_DIR/embeddings.db.tmp" 2>/dev/null || true
-                echo "[embedding-db] WARN: Embedding DB regeneration failed (exit code $EMBEDDING_DB_RC); packages ship without a regenerated embedding DB (the runtime falls back to just-in-time computation)"
+                # Fail-closed: a run that declared itself failed must not ship. Remove
+                # the DB and the KDB artifact (and any .tmp residue from a killed run)
+                # before the per-leg copies can pick up a half-verified file.
+                rm -f "$EMBEDDING_DIR/embeddings.db" "$EMBEDDING_DIR/embeddings.db.tmp" "$EMBEDDING_DIR/kdb-index.json" "$EMBEDDING_DIR/kdb-index.json.tmp" 2>/dev/null || true
+                echo "[embedding-db] WARN: Embedding DB regeneration failed (exit code $EMBEDDING_DB_RC); packages ship without a regenerated embedding DB or KDB retrieval artifact (the runtime falls back to live computation)"
             fi
         fi
         if ! cp -r "$EMBEDDING_DIR" "$PACKAGE_DIR/embedding-model-bundle"; then
