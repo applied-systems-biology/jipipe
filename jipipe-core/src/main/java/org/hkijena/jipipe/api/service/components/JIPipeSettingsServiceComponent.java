@@ -1654,6 +1654,14 @@ public final class JIPipeSettingsServiceComponent extends JIPipeServiceComponent
      * merge's conservative rule then keeps such a block (it is never
      * destroyed), so the gap degrades at worst to a missing conflict banner,
      * not to data loss.
+     * <p>
+     * The same locations are also registered for change reporting
+     * ({@link #ensureObserved}): a block or key that appears after the
+     * document was materialized (for example a sheet block seeded by its
+     * first attach, or a first-time author configuration) would otherwise
+     * save silently and never deliver a settings change event, so UI
+     * subscribers (such as the author status control) would not refresh
+     * until the next restart (issue #1485).
      *
      * @param doc the document
      * @param blockPath the canonical block path
@@ -1661,6 +1669,8 @@ public final class JIPipeSettingsServiceComponent extends JIPipeServiceComponent
      *                {@code null} for whole-block writers
      */
     private void observeBlockWrites(SettingsDocument doc, String blockPath, String subPath) {
+        ensureObserved(doc, blockPath, subPath);
+        ensureObserved(doc, blockPath, null);
         registerLocalChangeListener(doc, blockPath, subPath);
         registerLocalChangeListener(doc, blockPath, null);
     }
