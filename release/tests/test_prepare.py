@@ -333,3 +333,59 @@ def test_prepare_replay_starts_from_the_pre_pick_base(repo_factory, tmp_path):
     # the pick already applied 6.0 -> 7.0; the replay (6.0 + major = 7.0)
     # must agree and leave the POM at 7.0, not advance to 8.0
     assert "<version>7.0.0-SNAPSHOT</version>" in (worktree / "pom.xml").read_text()
+
+
+def test_prepare_resolves_pom_version_token_conflicts_to_the_stable_side(repo_factory, tmp_path):
+    """A merge unit can carry the version reconciler's bot bump in its
+    diff while the stable base sits at an OLDER base version: the
+    intermediate bump belongs to a milestone this promotion does not
+    include (2026-12-12 stable rollup: stable at 7.0, an excluded
+    milestone's merge carried 7.0 -> 7.1 on master, the included unit's
+    diff carried 7.1 -> 7.2). The pick then conflicts on POM
+    version-token lines only; the resolver keeps the stable side - the
+    version must move through the final replay (stable base + this
+    plan's bumps), not by importing master's local version line - and
+    the unit's non-POM content applies. Anything else still aborts."""
+    repo = repo_factory()
+    baseline, head = pom_history(repo)
+    # an excluded milestone's merge bumps 6.0 -> 6.1 on master
+    run_git(repo, "checkout", "-q", "-b", "other-minor")
+    for rel in ("pom.xml", "module/pom.xml"):
+        path = repo / rel
+        path.write_text(path.read_text().replace("6.0.0-SNAPSHOT", "6.1.0-SNAPSHOT"))
+    commit_file(repo, "other.txt", "other", "other milestone work")
+    run_git(repo, "checkout", "-q", "master")
+    run_git(repo, "merge", "--no-ff", "-q", "-m", "Merge branch 'other-minor'\n\nMilestone-ID: 43", "other-minor")
+    excluded_merge = run_git(repo, "rev-parse", "HEAD")
+    # the included unit: a branch bumping 6.1 -> 6.2 plus code, merged no-ff
+    run_git(repo, "checkout", "-q", "-b", "feature")
+    for rel in ("pom.xml", "module/pom.xml"):
+        path = repo / rel
+        path.write_text(path.read_text().replace("6.1.0-SNAPSHOT", "6.2.0-SNAPSHOT"))
+    commit_file(repo, "feature.txt", "feature", "feature work")
+    run_git(repo, "checkout", "-q", "master")
+    run_git(repo, "merge", "--no-ff", "-q", "-m", "Merge branch 'feature'\n\nMilestone-ID: 42", "feature")
+    merged = run_git(repo, "rev-parse", "HEAD")
+
+    planner = ReleasePlanner(
+        repo,
+        mr_provider=nobump_mr_provider(),
+        milestone_descriptions={42: "test milestone", 43: "excluded milestone"},
+        readiness=lambda milestone_id: (True, "test: ready"),
+    )
+    plan = planner.plan([42], baseline, merged, stable_base=baseline)
+    plan.bumps = {merged: "minor"}
+    plan.bump_evidence = {merged: "test: marker semver::minor"}
+    result = prepare(plan, repo, tmp_path / "worktree")
+    worktree = tmp_path / "worktree"
+    assert all(unit.sha != excluded_merge for unit in plan.units), \
+        "the other milestone's merge must not be a unit"
+    # the unit's non-POM content applied; the excluded milestone's did not
+    assert (worktree / "feature.txt").read_text() == "feature"
+    assert not (worktree / "other.txt").exists()
+    # the version stayed at the stable side during the pick and moved
+    # exactly once, through the replay (6.0 + minor = 6.1)
+    assert "<version>6.1.0-SNAPSHOT</version>" in (worktree / "pom.xml").read_text()
+    assert "<version>6.1.0-SNAPSHOT</version>" in (worktree / "module" / "pom.xml").read_text()
+    assert "<version>6.2.0-SNAPSHOT</version>" not in (worktree / "pom.xml").read_text()
+    assert "<version>6.0.0-SNAPSHOT</version>" not in (worktree / "pom.xml").read_text()
