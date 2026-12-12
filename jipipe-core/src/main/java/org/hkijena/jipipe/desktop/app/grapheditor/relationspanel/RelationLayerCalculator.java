@@ -64,9 +64,11 @@ public class RelationLayerCalculator {
      * <p>
      * {@code upstream} is ordered furthest first (the top of the panel),
      * {@code downstream} is ordered nearest first (just below the center).
-     * Within a level, layers are ordered by ascending physical distance to
-     * the nearest center (ties by id, so recomputes are deterministic).
-     * Empty levels are omitted.
+     * Within a level, layers are ordered left-to-right by the node's
+     * horizontal canvas position (ties by vertical position, then by id, so
+     * recomputes are deterministic), so a node placed to the right of the
+     * center in the workflow also appears to the right in the panel (issue
+     * #1457). Empty levels are omitted.
      */
     public record Result(Set<String> centers, List<List<Layer>> upstream, List<List<Layer>> downstream) {
     }
@@ -126,16 +128,9 @@ public class RelationLayerCalculator {
             (upstreamSide ? upstreamLevels : downstreamLevels).computeIfAbsent(distance, k -> new ArrayList<>()).add(new Layer(id, distance));
         }
 
-        Map<String, NodePos> centerPositions = new HashMap<>();
-        for (String center : centers) {
-            NodePos pos = nodes.get(center);
-            if (pos != null) {
-                centerPositions.put(center, pos);
-            }
-        }
         return new Result(Set.copyOf(centers),
-                orderedLevels(upstreamLevels, centerPositions, nodes),
-                orderedLevels(downstreamLevels, centerPositions, nodes));
+                orderedLevels(upstreamLevels, nodes),
+                orderedLevels(downstreamLevels, nodes));
     }
 
     /**
@@ -165,43 +160,29 @@ public class RelationLayerCalculator {
 
     /**
      * Orders the levels of one side (the map's key order) and each level's
-     * layers by ascending physical distance to the nearest center (ties by
-     * id, so recomputes are deterministic).
+     * layers left-to-right by the node's horizontal canvas position (ties by
+     * vertical position, then by id, so recomputes are deterministic).
      */
     private static List<List<Layer>> orderedLevels(TreeMap<Integer, List<Layer>> levels,
-                                                   Map<String, NodePos> centerPositions,
                                                    Map<String, NodePos> nodes) {
         List<List<Layer>> result = new ArrayList<>();
         for (List<Layer> level : levels.values()) {
             List<Layer> ordered = new ArrayList<>(level);
             ordered.sort((a, b) -> {
-                int byDistance = Double.compare(nearestCenterDistance(a.id(), centerPositions, nodes),
-                        nearestCenterDistance(b.id(), centerPositions, nodes));
-                if (byDistance != 0) {
-                    return byDistance;
+                NodePos posA = nodes.get(a.id());
+                NodePos posB = nodes.get(b.id());
+                int byX = Double.compare(posA.x(), posB.x());
+                if (byX != 0) {
+                    return byX;
+                }
+                int byY = Double.compare(posA.y(), posB.y());
+                if (byY != 0) {
+                    return byY;
                 }
                 return a.id().compareTo(b.id());
             });
             result.add(List.copyOf(ordered));
         }
         return result;
-    }
-
-    /**
-     * The Euclidean distance from a node to its nearest center, or
-     * {@link Double#POSITIVE_INFINITY} when no center has a position.
-     */
-    private static double nearestCenterDistance(String id, Map<String, NodePos> centerPositions, Map<String, NodePos> nodes) {
-        NodePos pos = nodes.get(id);
-        double nearest = Double.POSITIVE_INFINITY;
-        for (NodePos center : centerPositions.values()) {
-            double dx = pos.x() - center.x();
-            double dy = pos.y() - center.y();
-            double distance = Math.sqrt(dx * dx + dy * dy);
-            if (distance < nearest) {
-                nearest = distance;
-            }
-        }
-        return nearest;
     }
 }
