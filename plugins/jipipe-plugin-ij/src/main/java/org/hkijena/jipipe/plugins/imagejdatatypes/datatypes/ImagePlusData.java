@@ -463,7 +463,7 @@ public class ImagePlusData implements JIPipeData {
                     valueUnit = "I";
                 }
                 if (!xUnit.equals("px") || !yUnit.equals("px") || !zUnit.equals("px") || !timeUnit.equals("s") || !valueUnit.equals("I")) {
-                    builder.add(JIPipeDataInstanceInfo.DetailLevel.Detailed, valueUnit + ", " + physWidth + xUnit + " * " + physHeight + yUnit + " * " + getNChannels() + " * " + physDepth + zUnit + " * " + getNFrames() + timeUnit);
+                    builder.add(JIPipeDataInstanceInfo.DetailLevel.Detailed, valueUnit + ", " + ImageJUtils.d2s(physWidth) + xUnit + " * " + ImageJUtils.d2s(physHeight) + yUnit + " * " + getNChannels() + " * " + ImageJUtils.d2s(physDepth) + zUnit + " * " + getNFrames() + timeUnit);
                 }
             }
         }

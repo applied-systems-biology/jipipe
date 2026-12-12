@@ -27,10 +27,12 @@ import ij.gui.ImageCanvas;
 import ij.gui.Overlay;
 import ij.gui.PolygonRoi;
 import ij.gui.Roi;
+import ij.measure.ResultsTable;
 import ij.plugin.PlugIn;
 import ij.plugin.filter.AVI_Writer;
 import ij.plugin.filter.Convolver;
 import ij.process.*;
+import ij.util.Tools;
 import org.hkijena.jipipe.api.JIPipeProgressInfo;
 import org.hkijena.jipipe.api.data.thumbnails.JIPipeImageThumbnailData;
 import org.hkijena.jipipe.api.validation.JIPipeValidationRuntimeException;
@@ -69,6 +71,57 @@ import java.util.stream.Collectors;
  */
 public class ImageJUtils {
 
+
+    /**
+     * Converts a double into a human-readable string for display purposes (d2s).
+     * Similar to {@link IJ#d2s(double, int)}, but the number of decimal places is derived
+     * from the value (at most six), unnecessary trailing zeros are removed, and very small
+     * or very large values use scientific notation.
+     * This avoids artifacts of floating point arithmetic, for example '15.000008' instead of '15'.
+     *
+     * @param value the value
+     * @return the formatted string
+     */
+    public static String d2s(double value) {
+        if (Double.isNaN(value) || Double.isInfinite(value)) {
+            return String.valueOf(value);
+        }
+        int decimalPlaces = Tools.getDecimalPlaces(value);
+        String s;
+        if (decimalPlaces < 0) {
+            // ImageJ signals 'use scientific notation' with a negative value
+            s = ResultsTable.d2s(value, 2);
+        } else {
+            s = IJ.d2s(value, Math.min(6, decimalPlaces));
+        }
+        return trimTrailingZeros(s);
+    }
+
+    /**
+     * Removes unnecessary trailing zeros from the decimal part of a number string.
+     * Handles scientific notation by only trimming the mantissa.
+     *
+     * @param s the string ('15.00', '0.108', '1.000E-9')
+     * @return the trimmed string ('15', '0.108', '1E-9')
+     */
+    private static String trimTrailingZeros(String s) {
+        int exponentIndex = s.indexOf('E');
+        if (exponentIndex >= 0) {
+            return trimTrailingZeros(s.substring(0, exponentIndex)) + s.substring(exponentIndex);
+        }
+        int pointIndex = s.indexOf('.');
+        if (pointIndex < 0) {
+            return s;
+        }
+        int end = s.length();
+        while (end > pointIndex + 1 && s.charAt(end - 1) == '0') {
+            end--;
+        }
+        if (end > pointIndex && s.charAt(end - 1) == '.') {
+            end--;
+        }
+        return s.substring(0, end);
+    }
 
     public static ImageProcessor extractFromProcessor(ImageProcessor processor, Rectangle source) {
         try {
