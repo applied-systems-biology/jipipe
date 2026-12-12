@@ -492,9 +492,13 @@ public class JIPipeDesktopRelationsPanel extends JIPipeDesktopWorkbenchPanel imp
     /**
      * The selection update path shared by the selection event handler and the
      * show-time catch-up: updates the current node (single selections append
-     * to the trail; multi-selections do not) and populates the panel around
-     * the selection when it has no focused node yet. Callers must have
-     * passed the show/reentrancy guards.
+     * to the trail; multi-selections do not) and re-centers the panel around
+     * a single-node selection (issue #1457: selecting a node in the graph is
+     * what sets the central node - the Refocus button only re-snaps to the
+     * current selection). Multi-selections only populate a panel that has no
+     * focused node yet. Callers must have passed the show/reentrancy guards;
+     * panel-driven selections never reach this path (the reentrancy guard
+     * swallows them), so card clicks keep the current layout.
      */
     private void applyCanvasSelection() {
         Set<String> selectionIds = currentSelectionIds();
@@ -511,7 +515,11 @@ public class JIPipeDesktopRelationsPanel extends JIPipeDesktopWorkbenchPanel imp
         // After the trail mutation, so the toolbar reflects the final trail
         // state (updateCurrent refreshes it last)
         updateCurrent(selectionIds);
-        if (wasEmpty && !selectionIds.isEmpty()) {
+        if (selectionIds.size() == 1) {
+            // The user's expectation (issue #1457): the clicked node becomes
+            // the center of the relations layout
+            refocusAround(currentIds);
+        } else if (wasEmpty && !selectionIds.isEmpty()) {
             // The initial populate: focus the current selection (not a
             // navigation of an existing layout)
             refocusAround(currentIds);
