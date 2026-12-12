@@ -102,6 +102,7 @@ import org.hkijena.jipipe.desktop.commons.components.project.JIPipeDesktopAccele
 import org.hkijena.jipipe.desktop.commons.components.project.JIPipeDesktopArtifactsOptionsControl;
 import org.hkijena.jipipe.desktop.commons.components.project.JIPipeDesktopRecentProjectsMenu;
 import org.hkijena.jipipe.desktop.commons.components.servers.JIPipeDesktopServerStatusControl;
+import org.hkijena.jipipe.desktop.commons.components.statusbar.JIPipeDesktopStatusBarLayout;
 import org.hkijena.jipipe.desktop.commons.components.support.JIPipeDesktopSupportAssistantWindow;
 import org.hkijena.jipipe.desktop.commons.components.tabs.JIPipeDesktopTabPane;
 import org.hkijena.jipipe.desktop.commons.components.tools.JIPipeDesktopMemoryManager;
@@ -217,6 +218,13 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
      * can add/remove the unified AI item ({@link #updateAiStatusBarItem()}).
      */
     private JXStatusBar statusBar;
+    /**
+     * The adaptive layout of the status bar (issue #1482): ellipsizes the status
+     * message and degrades the collapsible controls to icon-only, so the right-hand
+     * controls (and their notification bubbles) are never pushed off-screen. Held as
+     * a field so {@link #sendStatusBarText(String)} can update the full message.
+     */
+    private JIPipeDesktopStatusBarLayout statusBarLayout;
     /**
      * The unified AI status bar item, or null while the AI feature is disabled. The AI
      * toggle adds/removes it live ({@link #updateAiStatusBarItem()}): a user who turned
@@ -776,6 +784,8 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
     private void initializeStatusBar() {
         statusBar = new JXStatusBar();
         statusBar.putClientProperty(BasicStatusBarUI.AUTO_ADD_SEPARATOR, false);
+        statusBarLayout = new JIPipeDesktopStatusBarLayout();
+        statusBar.setLayout(statusBarLayout);
 
         // Background processes
         JIPipeDesktopRunnableBackgroundQueuesIndicator backgroundQueuesIndicator = new JIPipeDesktopRunnableBackgroundQueuesIndicator();
@@ -786,32 +796,32 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
         statusBar.add(backgroundQueuesIndicator);
         statusBar.add(Box.createHorizontalStrut(16));
 
-        // Status bar text
+        // Status bar text: the adaptive layout ellipsizes it as needed and keeps the
+        // full text as the tooltip (issue #1482)
         statusText = new JLabel("Ready ...");
-        statusBar.add(statusText);
-        statusBar.add(Box.createHorizontalGlue(), new JXStatusBar.Constraint(JXStatusBar.Constraint.ResizeBehavior.FILL));
+        statusBar.add(statusText, JIPipeDesktopStatusBarLayout.MESSAGE);
 
-        // Author control
+        // Author control (collapsible: degrades to icon-only when the window is narrow)
         JIPipeDesktopAuthorProfileButton authorProfileButton = new JIPipeDesktopAuthorProfileButton(this);
         authorProfileButton.setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
-        statusBar.add(authorProfileButton);
+        statusBar.add(authorProfileButton, JIPipeDesktopStatusBarLayout.COLLAPSIBLE);
 
         // Statistics button (only shown on first launch)
         JIPipeStatisticsApplicationSettings statsSettings = JIPipeStatisticsApplicationSettings.getInstance();
         if (statsSettings.isShowFirstTimePrompt() && statsSettings.isEnabled()) {
             JIPipeDesktopStatisticsButton statisticsButton = new JIPipeDesktopStatisticsButton(this);
             statisticsButton.setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
-            statusBar.add(statisticsButton);
+            statusBar.add(statisticsButton, JIPipeDesktopStatusBarLayout.COLLAPSIBLE);
         }
 
         // Artifacts control
-        statusBar.add(new JIPipeDesktopArtifactsOptionsControl(this));
+        statusBar.add(new JIPipeDesktopArtifactsOptionsControl(this), JIPipeDesktopStatusBarLayout.COLLAPSIBLE);
 
         // Acceleration control
-        statusBar.add(new JIPipeDesktopAccelerationOptionsControl(this));
+        statusBar.add(new JIPipeDesktopAccelerationOptionsControl(this), JIPipeDesktopStatusBarLayout.COLLAPSIBLE);
 
         // Server control
-        statusBar.add(new JIPipeDesktopServerStatusControl(this));
+        statusBar.add(new JIPipeDesktopServerStatusControl(this), JIPipeDesktopStatusBarLayout.COLLAPSIBLE);
 
         // The memory meter doubles as the anchor of the live AI item toggle: the unified
         // AI item sits directly before it, and add/remove keeps that position.
@@ -822,7 +832,8 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
         // and MCP status control; the MCP layer controls and logs live in the AI monitor.
         // The AI feature toggle is the absolute opt-out: the item exists only while the
         // AI feature is enabled, and the live toggle adds/removes it
-        // (updateAiStatusBarItem).
+        // (updateAiStatusBarItem). Both items are anchored: they host notification
+        // bubbles and are never degraded by the layout (issue #1482).
         aiStatusBarItemAnchor = memoryManager;
         if (AIApplicationSettings.getInstance().isEnableAI()) {
             aiStatusBarItem = new JIPipeDesktopAIManager(this);
@@ -1253,7 +1264,16 @@ public class JIPipeDesktopProjectWorkbench extends JPanel implements JIPipeDeskt
      */
     public void sendStatusBarText(String text) {
         LocalDateTime localDateTime = LocalDateTime.now();
-        statusText.setText(localDateTime.format(DateTimeFormatter.ISO_LOCAL_DATE) + " " + localDateTime.format(DateTimeFormatter.ofPattern("HH:mm:ss")) + " " + text);
+        String fullText = localDateTime.format(DateTimeFormatter.ISO_LOCAL_DATE) + " " + localDateTime.format(DateTimeFormatter.ofPattern("HH:mm:ss")) + " " + text;
+        if (statusBarLayout != null) {
+            // The adaptive layout applies the (ellipsized) text at layout time and
+            // keeps the full text as the tooltip (issue #1482)
+            statusBarLayout.setMessageText(fullText);
+            statusBar.revalidate();
+            statusBar.repaint();
+        } else if (statusText != null) {
+            statusText.setText(fullText);
+        }
     }
 
     private void initializeMenu() {
