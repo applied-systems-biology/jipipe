@@ -17,6 +17,8 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.service.components.JIPipeAIServiceComponent;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.utils.PathUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
@@ -28,6 +30,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
@@ -40,6 +44,7 @@ import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 /**
@@ -61,6 +66,8 @@ import java.util.stream.Stream;
  * (it needs registry access) and is not applied here.
  */
 public final class KnowledgeService {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(KnowledgeService.class);
 
     /**
      * The pinned corpus version that {@code untilVersion} is compared
@@ -85,6 +92,19 @@ public final class KnowledgeService {
     public static final String LANE_VECTOR = "vector";
 
     /**
+     * The canonical lane order of a result's lane set: lexical, vector,
+     * relation. Every {@link KnowledgeResult} carries its lanes in this
+     * order, and the artifact snapshot writes them in this order, so the
+     * persisted bytes do not depend on the iteration order of an internal
+     * {@code Set} (which the JDK does not guarantee across JVMs). Any lane
+     * id outside the canonical list is appended after it, in the iteration
+     * order of the given set (deterministic: the fusion builds ordered
+     * sets).
+     */
+    private static final List<String> CANONICAL_LANE_ORDER =
+            List.of(LANE_LEXICAL, LANE_VECTOR, LANE_RELATION);
+
+    /**
      * The reciprocal rank fusion constant.
      */
     static final double RRF_K = 60.0;
@@ -102,7 +122,23 @@ public final class KnowledgeService {
     static final String PACKAGED_CORPUS_LOCATION = "/org/hkijena/jipipe/ai/kdb/entries";
 
     /**
-     * The classpath root of the unpacked corpus below the temporary directory.
+     * The classpath location of the curated queries resource (design spec
+     * 5.8), the sibling of the packaged corpus root. A constant string
+     * literal: it is the packaged resource path.
+     */
+    static final String CURATED_QUERIES_LOCATION = "/org/hkijena/jipipe/ai/kdb/curated-queries.json";
+
+    /**
+     * The retrieval artifact file name inside the embedding model bundle
+     * directory (design spec 5.7): the file the packaging step writes and
+     * the serving gate loads.
+     */
+    static final String BUNDLE_ARTIFACT_NAME = "kdb-index.json";
+
+    /**
+     * The file system root of the unpacked corpus entries below the
+     * temporary directory (jar deployments only; the curated queries
+     * resource is unpacked next to it).
      */
     private static volatile Path unpackedPackagedCorpus;
 
@@ -140,12 +176,39 @@ public final class KnowledgeService {
      *                   only, indistinguishable from the two-lane service)
      */
     public KnowledgeService(List<KdbEntry> entries, KdbVectorLane vectorLane) {
+        this(entries, KdbLexicalIndex.build(entries), new KdbEntryGraph(entries), vectorLane);
+    }
+
+    /**
+     * Creates a service over the given, pre-computed state: the lexical
+     * index and the entry graph are taken as-is instead of being built from
+     * the entries. This is the artifact-serving seam (design spec 5.7): the
+     * packaged service passes the index rebuilt from the bundle artifact's
+     * token streams, which replaces the startup indexing cost.
+     * <p>
+     * Package-private on purpose: nothing outside the artifact-serving path
+     * constructs a service over foreign state. The caller guarantees that
+     * the index and the graph describe the given entries (the serving gate
+     * verifies the artifact's corpus hash and edge list before calling); a
+     * mismatching index silently changes what the service finds, which is
+     * exactly the artifact-governs behavior.
+     *
+     * @param entries      the loaded corpus entries (the search-time source
+     *                     of the entry payloads and the key map)
+     * @param lexicalIndex the lexical index over the entries, typically
+     *                     rebuilt from the artifact's token streams
+     * @param graph        the entry graph over the entries
+     * @param vectorLane   the vector lane, or null when no embedding model
+     *                     is configured
+     */
+    KnowledgeService(List<KdbEntry> entries, KdbLexicalIndex lexicalIndex, KdbEntryGraph graph,
+                     KdbVectorLane vectorLane) {
         this.entriesByKey = new LinkedHashMap<>();
         for (KdbEntry entry : entries) {
             entriesByKey.put(entry.getEntryKey(), entry);
         }
-        this.lexicalIndex = KdbLexicalIndex.build(entries);
-        this.graph = new KdbEntryGraph(entries);
+        this.lexicalIndex = lexicalIndex;
+        this.graph = graph;
         this.vectorLane = vectorLane;
         // The render time joins are live (design spec 5.5.1): the payload
         // renderer resolves node facts from the registry per lookup and takes
@@ -197,10 +260,359 @@ public final class KnowledgeService {
     /**
      * Builds the packaged service: the corpus entries from the classpath
      * root plus the optional vector lane.
+     * <p>
+     * When the embedding model bundle carries a retrieval artifact ({@code
+     * kdb-index.json}, design spec 5.7), the artifact is served instead of
+     * rebuilding the lexical index: the artifact loads, its corpus hash
+     * matches the in-memory content hash of the loaded entries plus the
+     * curated queries (ruling 3, 2026-12-10), and its declared edges match
+     * the graph rebuilt from the entries. On a match the index comes from
+     * the artifact's token streams and the graph from the entries (equal by
+     * the edge check).
+     * <p>
+      * The knowledge base never hard-fails at runtime: every artifact problem
+     * (no bundle, absent or unloadable file, missing curated queries, hash,
+     * document key, or edge mismatch) degrades to the live in-memory build.
+     * The live build is silent on the normal dev path (no bundle artifact);
+     * an artifact that was found but rejected (it does not load, or it does
+     * not match the corpus) logs one warning naming why ({@link
+     * #servingWarning}). The match itself is decided by the pure {@link
+     * #selectServing}; this composition owns the classpath and bundle reads
+     * only.
      */
     private static KnowledgeService createPackagedService() {
         List<KdbEntry> entries = new KdbEntryLoader().loadAll(packagedCorpusRoot()).getEntries();
-        return new KnowledgeService(entries, packagedVectorLane(entries));
+        KdbVectorLane vectorLane = packagedVectorLane(entries);
+        Optional<Path> artifactPath = bundleArtifactPath();
+        if (artifactPath.isEmpty()) {
+            // No candidate at all: the silent development path (no bundle,
+            // or the bundle resolution failed).
+            return new KnowledgeService(entries, vectorLane);
+        }
+        // A candidate exists: the ENTIRE artifact path is fail-soft with a
+        // named cause. Every problem (the curated resource, the load, the
+        // decision, or the construction of the artifact-backed service)
+        // becomes a rejected decision, one warning naming the cause, and a
+        // live-build fallback; nothing is silently dropped (ruling of
+        // 2026-12-10, round 4).
+        ServingDecision decision;
+        try {
+            decision = decideServing(entries, artifactPath.get());
+        } catch (Exception decisionFailure) {
+            // decideServing must not throw; this is defense in depth.
+            decision = ServingDecision.liveBuild(ServingReason.IO_ERROR, describe(decisionFailure));
+        }
+        if (decision.servesArtifact()) {
+            try {
+                return new KnowledgeService(entries,
+                        KdbLexicalIndex.fromTokenStreams(decision.documentTokens()),
+                        new KdbEntryGraph(entries), vectorLane);
+            } catch (Exception constructionFailure) {
+                decision = ServingDecision.liveBuild(ServingReason.IO_ERROR,
+                        describe(constructionFailure));
+            }
+        }
+        String warning = servingWarning(decision.reason(), decision.detail());
+        if (warning != null) {
+            LOGGER.warn(warning);
+        }
+        return new KnowledgeService(entries, vectorLane);
+    }
+
+    /**
+     * The human-readable cause of a failure for a decision detail.
+     */
+    private static String describe(Throwable failure) {
+        return failure.getMessage() != null ? failure.getMessage() : failure.toString();
+    }
+
+    /**
+     * The serving decision for one bundle artifact candidate: the curated
+     * queries are loaded here, the load outcome (absent, loaded, or
+     * rejected with a cause) becomes the decision, and nothing is silently
+     * dropped: a load that throws is a rejection with the exception message
+     * in the detail, and any failure on the way (the curated resource
+     * included) becomes a rejected decision with its cause (ruling of
+     * 2026-12-10, rounds 3 and 4). This method must not throw.
+     * Package-private so the tests can pin the composition-level mapping.
+     *
+     * @param entries      the loaded corpus entries
+     * @param artifactPath the bundle artifact path (the file may be absent
+     *                     or unusable; the outcome classifies it)
+     * @return the serving decision, never a throw
+     */
+    static ServingDecision decideServing(List<KdbEntry> entries, Path artifactPath) {
+        try {
+            List<KdbCuratedQueries.KdbCuratedQuery> curated = curatedLoader.get();
+            KdbRetrievalArtifact.LoadOutcome outcome;
+            try {
+                outcome = KdbRetrievalArtifact.load(artifactPath);
+            } catch (Exception loadFailure) {
+                // Defense in depth: load never throws by contract, so a
+                // throw is an unexpected environment problem; it is a
+                // rejection with the message, never a silent degradation.
+                outcome = new KdbRetrievalArtifact.LoadOutcome.Rejected(
+                        KdbRetrievalArtifact.RejectReason.IO_ERROR, describe(loadFailure));
+            }
+            return switch (outcome) {
+                case KdbRetrievalArtifact.LoadOutcome.Loaded(KdbRetrievalArtifact.Artifact artifact) ->
+                        selectServing(entries, curated, artifact);
+                case KdbRetrievalArtifact.LoadOutcome.Rejected(
+                        KdbRetrievalArtifact.RejectReason reason, String detail) ->
+                        ServingDecision.liveBuild(servingReasonOf(reason), detail);
+                case KdbRetrievalArtifact.LoadOutcome.Absent absent ->
+                        ServingDecision.liveBuild(ServingReason.ABSENT, null);
+            };
+        } catch (Exception failure) {
+            // The curated resource load, or anything else on the way: a
+            // rejected decision with the cause, never a silent degradation.
+            return ServingDecision.liveBuild(ServingReason.IO_ERROR, describe(failure));
+        }
+    }
+
+    /**
+     * The curated query loader, an injectable seam for tests: the
+     * production value loads the packaged resource. Tests substitute it to
+     * simulate an unreadable curated resource and observe the rejected
+     * decision. Package-private: only the serving tests touch this.
+     */
+    static Supplier<List<KdbCuratedQueries.KdbCuratedQuery>> curatedLoader =
+            () -> KdbCuratedQueries.loadResource(CURATED_QUERIES_LOCATION);
+
+    /**
+     * The serving reason of a load-level rejection reason: the constants
+     * are deliberately parallel so a broken package's cause survives into
+     * the decision and its warning.
+     */
+    private static ServingReason servingReasonOf(KdbRetrievalArtifact.RejectReason reason) {
+        return switch (reason) {
+            case UNSUPPORTED_FORMAT -> ServingReason.UNSUPPORTED_FORMAT;
+            case MALFORMED_JSON -> ServingReason.MALFORMED_JSON;
+            case IO_ERROR -> ServingReason.IO_ERROR;
+            case DUPLICATE_DOCUMENT_KEY -> ServingReason.DUPLICATE_DOCUMENT_KEY;
+            case NOT_A_REGULAR_FILE -> ServingReason.NOT_A_REGULAR_FILE;
+            case STRUCTURAL -> ServingReason.STRUCTURAL;
+        };
+    }
+
+    /**
+     * The retrieval artifact file of the embedding model bundle: the bundle
+     * directory's {@link #BUNDLE_ARTIFACT_NAME}, when a bundle is
+     * configured. The optional carries the candidate path whenever a bundle
+     * directory is configured, whether or not the file exists or is usable:
+     * classifying the file state (absent, regular, present but not a
+     * regular file) is the load's and the decision's job, so a path that
+     * exists but is not a regular file is a found-but-rejected artifact
+     * instead of a silently absent one (ruling of 2026-12-10, round 3).
+     * Empty when no bundle is configured or the bundle resolution fails; it
+     * never throws. Mirrors the bundle resolution of {@link
+     * #packagedVectorLane(List)}.
+     */
+    static Optional<Path> bundleArtifactPath() {
+        try {
+            var bundleDir = org.hkijena.jipipe.api.ai.EmbeddingModelBundle.resolveBundleDir();
+            if (bundleDir.isPresent()) {
+                return Optional.of(bundleDir.get().resolve(BUNDLE_ARTIFACT_NAME));
+            }
+        } catch (Throwable ignored) {
+            // The bundle is optional: the service degrades to the live build.
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * The possible outcomes of the artifact serving gate. The set
+     * distinguishes a genuinely absent artifact (the normal development
+     * path, silent) from an artifact that was found but rejected (a broken
+     * package, one warning naming why). The load-level rejection reasons
+     * mirror {@link KdbRetrievalArtifact.RejectReason} so a broken
+     * package's cause survives into the decision and its warning.
+     */
+    enum ServingReason {
+        /**
+         * The artifact matches the corpus: its token streams are served.
+         */
+        MATCH,
+        /**
+         * No artifact was loaded: no bundle carries one, or the file is
+         * absent. The normal development path, silent.
+         */
+        ABSENT,
+        /**
+         * The artifact file is present but its format marker differs from
+         * the expected one.
+         */
+        UNSUPPORTED_FORMAT,
+        /**
+         * The artifact file is present but does not parse as JSON.
+         */
+        MALFORMED_JSON,
+        /**
+         * The artifact file is present but could not be read.
+         */
+        IO_ERROR,
+        /**
+         * The artifact file is present but two document entries carry the
+         * same entry key.
+         */
+        DUPLICATE_DOCUMENT_KEY,
+        /**
+         * The artifact path exists but is not a regular file (a directory
+         * or special file placed at the artifact name).
+         */
+        NOT_A_REGULAR_FILE,
+        /**
+         * The artifact file is present but is structurally unusable (a
+         * missing or wrong-typed header field or body section).
+         */
+        STRUCTURAL,
+        /**
+         * The artifact was found but its corpus hash differs from the
+         * loaded corpus.
+         */
+        HASH_MISMATCH,
+        /**
+         * The artifact was found but its document key set does not equal
+         * the loaded corpus's entry key set exactly (a missing, extra, or
+         * duplicated document).
+         */
+        DOCUMENT_KEY_MISMATCH,
+        /**
+         * The artifact was found but its declared relation edges differ
+         * from the graph rebuilt over the entries.
+         */
+        EDGE_MISMATCH
+    }
+
+    /**
+     * The warning text for a serving decision that rejects a found
+     * artifact, or null when the outcome stays silent: a genuinely absent
+     * artifact is the normal development path and a served artifact needs
+     * no warning. Every rejected artifact warns what is wrong with it, and
+     * the message includes the specific cause detail, so a duplicate
+     * document payload reads differently from a malformed or
+     * wrong-format file.
+     *
+     * @param reason the serving decision's reason
+     * @param detail the cause detail (may be null)
+     * @return the warning text, or null when the outcome is silent
+     */
+    static String servingWarning(ServingReason reason, String detail) {
+        String cause = detail == null || detail.isEmpty() ? String.valueOf(reason)
+                : reason + ": " + detail;
+        return switch (reason) {
+            case HASH_MISMATCH, DOCUMENT_KEY_MISMATCH, EDGE_MISMATCH ->
+                    "KDB bundle artifact does not match the packaged corpus (" + cause
+                            + "); serving a live rebuild";
+            case UNSUPPORTED_FORMAT, MALFORMED_JSON, IO_ERROR, DUPLICATE_DOCUMENT_KEY,
+                    NOT_A_REGULAR_FILE, STRUCTURAL ->
+                    "KDB bundle artifact cannot be served (" + cause + "); serving a live rebuild";
+            default -> null;
+        };
+    }
+
+    /**
+     * The serving decision of the retrieval artifact gate: either the
+     * artifact state is served (with the token streams the lexical index is
+     * rebuilt from) or the service falls back to the live in-memory build.
+     * A live-build decision carries no token streams; a rejected decision
+     * carries the human-readable cause detail that the warning includes.
+     *
+     * @param reason         why the artifact is served or rejected
+     * @param detail         the cause detail for a rejected decision, null
+     *                       otherwise
+     * @param documentTokens the artifact's per-document token streams for a
+     *                       {@link ServingReason#MATCH}, null otherwise
+     */
+    record ServingDecision(ServingReason reason, String detail,
+                           Map<String, List<String>> documentTokens) {
+
+        static ServingDecision artifactServed(Map<String, List<String>> documentTokens) {
+            return new ServingDecision(ServingReason.MATCH, null, documentTokens);
+        }
+
+        static ServingDecision liveBuild(ServingReason reason, String detail) {
+            return new ServingDecision(reason, detail, null);
+        }
+
+        boolean servesArtifact() {
+            return reason == ServingReason.MATCH;
+        }
+    }
+
+    /**
+     * The pure selection logic of the artifact serving gate (design spec
+     * 5.7): decides whether the packaged service serves the artifact's state
+     * or falls back to the live in-memory build. Pure: the graph and its
+     * edges are rebuilt from the entries and the corpus hash is computed
+     * from the entries plus the curated queries; nothing is read from the
+     * classpath or the file system.
+     * <p>
+     * A null artifact (an absent artifact; a load failure is decided at the
+     * composition level, which routes it to a rejected outcome with a
+     * warning) selects the live build with
+     * {@link ServingReason#ABSENT}, silently. The corpus hash is checked
+     * first, then the document key set: the hash
+     * covers the corpus state, never the stored payload, so an artifact
+     * whose document set does not equal the loaded corpus's entry key set
+     * exactly (a missing, extra, or duplicated document) is a mismatching
+     * artifact and rebuilds live. A doubly mismatching artifact reports the
+     * hash, not the key set or the edges.
+     *
+     * @param entries        the loaded corpus entries
+     * @param curatedQueries the parsed curated queries the corpus hash covers
+     * @param artifact       the loaded retrieval artifact, or null when none
+     *                       is available
+     * @return the serving decision
+     */
+    static ServingDecision selectServing(List<KdbEntry> entries,
+                                         List<KdbCuratedQueries.KdbCuratedQuery> curatedQueries,
+                                         KdbRetrievalArtifact.Artifact artifact) {
+        if (artifact == null) {
+            return ServingDecision.liveBuild(ServingReason.ABSENT, null);
+        }
+        String expectedHash = KdbRetrievalArtifactGenerator.corpusContentHash(entries, curatedQueries);
+        if (!artifact.header().corpusHash().equals(expectedHash)) {
+            return ServingDecision.liveBuild(ServingReason.HASH_MISMATCH,
+                    "the artifact hash " + artifact.header().corpusHash()
+                            + " does not match the corpus hash " + expectedHash);
+        }
+        // The header hash cannot vouch for the payload's completeness: the
+        // hash covers the corpus, never the stored document key set. An
+        // artifact missing a document (or carrying an extra one) would serve
+        // an index with a silently absent entry. The key set must equal the
+        // loaded corpus's key set exactly; a difference is a corpus-state
+        // mismatch of its own kind and rebuilds live with a warning.
+        Set<String> corpusKeys = entryKeySet(entries);
+        Set<String> artifactKeys = artifact.documentTokens().keySet();
+        if (!artifactKeys.equals(corpusKeys)) {
+            Set<String> missing = new LinkedHashSet<>(corpusKeys);
+            missing.removeAll(artifactKeys);
+            Set<String> extra = new LinkedHashSet<>(artifactKeys);
+            extra.removeAll(corpusKeys);
+            return ServingDecision.liveBuild(ServingReason.DOCUMENT_KEY_MISMATCH,
+                    (missing.isEmpty() ? "" : "missing documents " + missing)
+                            + (missing.isEmpty() || extra.isEmpty() ? "" : ", ")
+                            + (extra.isEmpty() ? "" : "unexpected documents " + extra));
+        }
+        if (!artifact.edges().equals(new KdbEntryGraph(entries).edges())) {
+            return ServingDecision.liveBuild(ServingReason.EDGE_MISMATCH,
+                    "the declared edge list differs from the graph rebuilt over the entries");
+        }
+        return ServingDecision.artifactServed(artifact.documentTokens());
+    }
+
+    /**
+     * The entry key set of the loaded corpus, in entry order, with
+     * duplicates collapsed: the key space the artifact's document set must
+     * equal exactly.
+     */
+    private static Set<String> entryKeySet(List<KdbEntry> entries) {
+        Set<String> keys = new LinkedHashSet<>();
+        for (KdbEntry entry : entries) {
+            keys.add(entry.getEntryKey());
+        }
+        return keys;
     }
 
     /**
@@ -230,8 +642,11 @@ public final class KnowledgeService {
     }
 
     /**
-     * Unpacks the corpus tree from the jipipe-core jar into a temporary
-     * directory, exactly once per process.
+     * Unpacks the packaged KDB resources from the jipipe-core jar into a
+     * temporary directory, exactly once per process: the entries tree plus
+     * its sibling curated-queries.json (the corpus root's parent, so a jar
+     * deployment unpacks the same resource neighborhood the file layout
+     * has).
      */
     private static synchronized Path unpackPackagedCorpus(URL url) {
         if (unpackedPackagedCorpus != null) {
@@ -241,7 +656,10 @@ public final class KnowledgeService {
             File jarFile = new File(((JarURLConnection) url.openConnection()).getJarFileURL().toURI());
             Path tempRoot = Files.createTempDirectory("jipipe-kdb-corpus");
             tempRoot.toFile().deleteOnExit();
-            String prefix = PACKAGED_CORPUS_LOCATION.substring(1) + "/";
+            // The prefix is the packaged KDB root (the corpus location's
+            // parent directory), so the entries tree and the curated
+            // queries resource are both unpacked.
+            String prefix = PACKAGED_CORPUS_LOCATION.substring(1, PACKAGED_CORPUS_LOCATION.lastIndexOf('/') + 1);
             try (JarFile jar = new JarFile(jarFile)) {
                 Enumeration<JarEntry> jarEntries = jar.entries();
                 while (jarEntries.hasMoreElements()) {
@@ -257,8 +675,10 @@ public final class KnowledgeService {
                     }
                 }
             }
-            unpackedPackagedCorpus = tempRoot;
-            return tempRoot;
+            // The corpus root stays the entries tree; the curated queries
+            // live next to it inside the temporary directory.
+            unpackedPackagedCorpus = tempRoot.resolve("entries");
+            return unpackedPackagedCorpus;
         } catch (IOException | URISyntaxException e) {
             throw new IllegalStateException("The packaged KDB corpus root could not be unpacked from " + url, e);
         }
@@ -429,7 +849,8 @@ public final class KnowledgeService {
                     && !entry.getKind().getId().equals(kindFilter)) {
                 continue;
             }
-            results.add(new KnowledgeResult(fused.getKey(), fused.getValue(), Set.copyOf(lanesByEntry.get(fused.getKey()))));
+            results.add(new KnowledgeResult(fused.getKey(), fused.getValue(),
+                    canonicalLaneSet(lanesByEntry.get(fused.getKey()))));
         }
         results.sort(Comparator.comparingDouble(KnowledgeResult::score).reversed()
                 .thenComparing(KnowledgeResult::entryKey));
@@ -490,6 +911,43 @@ public final class KnowledgeService {
     }
 
     /**
+     * The lane set of a result in the canonical lane order (lexical,
+     * vector, relation): an insertion-ordered unmodifiable set, so
+     * iterating it yields the lanes in that fixed order. The canonical order
+     * is what makes a rendered lane list byte-stable across JVMs.
+     *
+     * @param lanes the contributing lanes (null treated as empty)
+     * @return the lanes as an ordered, unmodifiable set in canonical order
+     */
+    static Set<String> canonicalLaneSet(Set<String> lanes) {
+        return Collections.unmodifiableSet(new LinkedHashSet<>(canonicalLanes(lanes)));
+    }
+
+    /**
+     * The given lanes as an ordered list in the canonical lane order
+     * (lexical, vector, relation); lanes outside the canonical list follow
+     * in the given set's iteration order. Used by the artifact snapshot so
+     * the persisted lane order never depends on a set's iteration order.
+     *
+     * @param lanes the contributing lanes (null treated as empty)
+     * @return the lanes in canonical order
+     */
+    static List<String> canonicalLanes(Collection<String> lanes) {
+        if (lanes == null || lanes.isEmpty()) {
+            return List.of();
+        }
+        Set<String> present = new LinkedHashSet<>(lanes);
+        List<String> ordered = new ArrayList<>(present.size());
+        for (String lane : CANONICAL_LANE_ORDER) {
+            if (present.remove(lane)) {
+                ordered.add(lane);
+            }
+        }
+        ordered.addAll(present);
+        return List.copyOf(ordered);
+    }
+
+    /**
      * The one-hop, labeled ENTRY_REF neighbors of an entry.
      *
      * @param entryKey the entry key
@@ -508,8 +966,12 @@ public final class KnowledgeService {
      * corpus version itself stays searchable. An unparsable qualifier keeps
      * the entry searchable (fail open): the loader narrows versions at the
      * boundary, so this only guards against hand-built entries.
+     * <p>
+     * Package-private so the golden contract's exact-title leg applies the
+     * same visibility predicate the service applies: a version-hidden entry
+     * must not be expected from a search that never returns it.
      */
-    private boolean isVersionDropped(KdbEntry entry) {
+    static boolean isVersionDropped(KdbEntry entry) {
         int[] corpus = parseVersionCore(CORPUS_VERSION);
         if (entry.getSinceVersion() != null) {
             int[] since = parseVersionCore(entry.getSinceVersion());

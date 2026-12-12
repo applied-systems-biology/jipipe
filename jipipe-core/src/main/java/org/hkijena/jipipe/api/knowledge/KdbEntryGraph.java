@@ -65,10 +65,28 @@ public final class KdbEntryGraph {
     private static final String INVERSE_RELATION_FALLBACK = "referenced-by";
 
     private final Map<String, List<RelatedEntry>> neighborsByKey;
+    private final List<StoredEdge> edges;
+
+    /**
+     * A single declared relation edge of the corpus, as captured during
+     * graph construction. The edge list is the deterministic, dangling
+     * reference free view over the same {@code outgoing} relations the
+     * neighbor lists are built from: it is a storage and verification
+     * artifact of the graph, not a traversal result.
+     *
+     * @param source the entry key of the entry that declares the relation
+     * @param target the entry key of the referenced entry, resolvable in
+     *               the corpus (dangling references are excluded)
+     * @param slot   the declared ENTRY_REF slot name (for example
+     *               {@code crossRefs}), never the inverse label
+     */
+    public record StoredEdge(String source, String target, String slot) {
+    }
 
     /**
      * Builds the graph over the given entries. The entries are not modified
-     * and not retained: only the derived neighbor lists are kept.
+     * and not retained: only the derived neighbor lists and the edge list
+     * are kept.
      *
      * @param entries the loaded corpus entries
      */
@@ -79,6 +97,8 @@ public final class KdbEntryGraph {
         }
         Map<String, Map<String, String>> outgoing = new LinkedHashMap<>();
         Map<String, Map<String, String>> incoming = new LinkedHashMap<>();
+        Set<StoredEdge> seenEdges = new HashSet<>();
+        List<StoredEdge> edges = new ArrayList<>();
         for (KdbEntry entry : entries) {
             for (Map.Entry<String, List<Object>> slot : entry.getSlotValues().entrySet()) {
                 Optional<KdbSlotDef> slotDef = entry.getKind().getSlot(slot.getKey());
@@ -94,8 +114,18 @@ public final class KdbEntryGraph {
                         // the graph cannot traverse it.
                         continue;
                     }
-                    outgoing.computeIfAbsent(entry.getEntryKey(), key -> new LinkedHashMap<>())
-                            .putIfAbsent(target, slot.getKey());
+                    Map<String, String> targets = outgoing.computeIfAbsent(entry.getEntryKey(),
+                            key -> new LinkedHashMap<>());
+                    // Traversal keeps one slot per pair (the first declared
+                    // one): the visited set shows every neighbor once. The
+                    // edge list keeps every distinct (source, target, slot):
+                    // the same pair declared through two slots is two
+                    // declarations, and the stored state must record both.
+                    targets.putIfAbsent(target, slot.getKey());
+                    StoredEdge edge = new StoredEdge(entry.getEntryKey(), target, slot.getKey());
+                    if (seenEdges.add(edge)) {
+                        edges.add(edge);
+                    }
                     incoming.computeIfAbsent(target, key -> new LinkedHashMap<>())
                             .putIfAbsent(entry.getEntryKey(), slot.getKey());
                 }
@@ -106,6 +136,7 @@ public final class KdbEntryGraph {
             neighborsByKey.put(entryKey, neighbors(entryKey, outgoing, incoming));
         }
         this.neighborsByKey = neighborsByKey;
+        this.edges = List.copyOf(edges);
     }
 
     /**
@@ -148,5 +179,22 @@ public final class KdbEntryGraph {
      */
     public List<RelatedEntry> neighbors(String entryKey) {
         return neighborsByKey.getOrDefault(entryKey, List.of());
+    }
+
+    /**
+     * The declared relation edges of the corpus, captured during
+     * construction from the same relations the neighbor lists are built
+     * from, and not recomputed afterwards. The order is deterministic:
+     * source in entry-key insertion order, then in the entry's declared
+     * slot order, then the declared value order. Every distinct (source,
+     * target, slot) triple appears once: a pair declared through two
+     * different slots yields two edges, while a repeated declaration of the
+     * same triple yields one.
+     *
+     * @return an unmodifiable list of edges; empty for a corpus without
+     * resolvable ENTRY_REF edges
+     */
+    public List<StoredEdge> edges() {
+        return edges;
     }
 }

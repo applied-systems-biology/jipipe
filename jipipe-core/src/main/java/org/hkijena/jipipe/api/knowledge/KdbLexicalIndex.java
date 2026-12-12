@@ -77,20 +77,48 @@ public final class KdbLexicalIndex {
      * @return the immutable index
      */
     public static KdbLexicalIndex build(List<KdbEntry> entries) {
+        Map<String, List<String>> tokensByDocument = new LinkedHashMap<>();
+        for (KdbEntry entry : entries) {
+            tokensByDocument.put(entry.getEntryKey(), documentTokens(entry));
+        }
+        return indexFrom(tokensByDocument);
+    }
+
+    /**
+     * Reconstructs the index from stored per-document token streams, the
+     * seam for serving retrieval from a package-time generated artifact.
+     * The streams are already tokenized with {@link #tokenize(String)} and
+     * the map's iteration order is the document order. Scores are
+     * bit-identical to {@link #build(List)}, because both paths go through
+     * the same aggregation.
+     *
+     * @param documentTokens the per-document token streams, keyed by entry key
+     * @return the immutable index
+     */
+    static KdbLexicalIndex fromTokenStreams(Map<String, List<String>> documentTokens) {
+        return indexFrom(documentTokens);
+    }
+
+    private static KdbLexicalIndex indexFrom(Map<String, List<String>> documentTokens) {
+        Aggregates aggregates = aggregate(documentTokens);
+        return new KdbLexicalIndex(aggregates.termFrequencies(), aggregates.documentLengths(),
+                aggregates.documentFrequencies(), aggregates.averageDocumentLength());
+    }
+
+    private static Aggregates aggregate(Map<String, List<String>> documentTokens) {
         Map<String, Map<String, Integer>> termFrequencies = new LinkedHashMap<>();
         Map<String, Integer> documentLengths = new LinkedHashMap<>();
-        for (KdbEntry entry : entries) {
-            List<String> tokens = documentTokens(entry);
+        for (Map.Entry<String, List<String>> document : documentTokens.entrySet()) {
             Map<String, Integer> frequencies = new LinkedHashMap<>();
-            for (String token : tokens) {
+            for (String token : document.getValue()) {
                 frequencies.merge(token, 1, Integer::sum);
             }
-            termFrequencies.put(entry.getEntryKey(), frequencies);
-            documentLengths.put(entry.getEntryKey(), tokens.size());
+            termFrequencies.put(document.getKey(), frequencies);
+            documentLengths.put(document.getKey(), document.getValue().size());
         }
         Map<String, Integer> documentFrequencies = new HashMap<>();
-        for (Map<String, Integer> frequencies : termFrequencies.values()) {
-            for (String token : frequencies.keySet()) {
+        for (Map.Entry<String, Map<String, Integer>> document : termFrequencies.entrySet()) {
+            for (String token : document.getValue().keySet()) {
                 documentFrequencies.merge(token, 1, Integer::sum);
             }
         }
@@ -98,7 +126,7 @@ public final class KdbLexicalIndex {
                 .mapToInt(Integer::intValue)
                 .average()
                 .orElse(0.0);
-        return new KdbLexicalIndex(termFrequencies, documentLengths, documentFrequencies, averageDocumentLength);
+        return new Aggregates(termFrequencies, documentLengths, documentFrequencies, averageDocumentLength);
     }
 
     /**
@@ -134,7 +162,16 @@ public final class KdbLexicalIndex {
         return Character.isLetterOrDigit(codePoint) || codePoint == '-' || codePoint == ':' || codePoint == '_';
     }
 
-    private static List<String> documentTokens(KdbEntry entry) {
+    /**
+     * The full token stream of one entry, in document order: entry key,
+     * title, aliases, TEXT and NODE_REF slot values, and body. Exposed to
+     * the package so tests (and the artifact generator) can store exactly
+     * the streams the index is built from.
+     *
+     * @param entry the corpus entry
+     * @return the tokens, possibly empty
+     */
+    static List<String> documentTokens(KdbEntry entry) {
         List<String> tokens = new ArrayList<>();
         tokens.addAll(tokenize(entry.getEntryKey()));
         if (entry.getTitle() != null) {
@@ -224,5 +261,16 @@ public final class KdbLexicalIndex {
      * @param score    the BM25 score
      */
     public record ScoredEntry(String entryKey, double score) {
+    }
+
+    /**
+     * The four aggregate structures the index is built from: the term
+     * frequencies per document, the document lengths, the document
+     * frequencies, and the average document length.
+     */
+    private record Aggregates(Map<String, Map<String, Integer>> termFrequencies,
+                              Map<String, Integer> documentLengths,
+                              Map<String, Integer> documentFrequencies,
+                              double averageDocumentLength) {
     }
 }
