@@ -13,10 +13,16 @@
 
 package org.hkijena.jipipe.api.settings;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.IntNode;
 import com.fasterxml.jackson.databind.node.TextNode;
+import org.hkijena.jipipe.api.OptionalJIPipeAuthorMetadata;
+import org.hkijena.jipipe.api.OptionalJIPipeAuthorMetadataList;
 import org.hkijena.jipipe.api.parameters.AbstractJIPipeParameterCollection;
 import org.hkijena.jipipe.api.parameters.JIPipeParameter;
+import org.hkijena.jipipe.api.parameters.JIPipeParameterAccess;
+import org.hkijena.jipipe.api.parameters.JIPipeParameterTree;
+import org.hkijena.jipipe.plugins.parameters.api.collections.JIPipeListParameterItemParameterAccess;
 import org.hkijena.jipipe.utils.json.JsonUtils;
 import org.junit.jupiter.api.Test;
 
@@ -25,6 +31,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SettingsSheetBridgeTest {
     // public, like every real settings sheet: the reflection-based parameter
@@ -235,5 +242,114 @@ class SettingsSheetBridgeTest {
         sheet.setTheme("Light");
         assertEquals("Dark", d.get("sheet:test-sheet", "theme").asText(),
                 "sheet changes must not write to a document the bridge has detached from");
+    }
+
+    /**
+     * Probe sheet with a list parameter of optional authors (issue #1485):
+     * edits of a list item's nested fields must reach the settings document,
+     * otherwise they are lost on restart.
+     */
+    public static class AuthorSheet extends AbstractJIPipeParameterCollection implements JIPipeApplicationSettingsSheet {
+        private final OptionalJIPipeAuthorMetadataList authors = new OptionalJIPipeAuthorMetadataList();
+
+        @JIPipeParameter("authors")
+        public OptionalJIPipeAuthorMetadataList getAuthors() {
+            return authors;
+        }
+
+        @JIPipeParameter("authors")
+        public void setAuthors(OptionalJIPipeAuthorMetadataList authors) {
+            this.authors.clear();
+            this.authors.addAll(authors);
+            emitParameterChangedEvent("authors");
+        }
+
+        @Override
+        public String getId() {
+            return "test-authors-sheet";
+        }
+
+        @Override
+        public Icon getIcon() {
+            return null;
+        }
+
+        @Override
+        public String getName() {
+            return "Authors probe";
+        }
+
+        @Override
+        public String getCategory() {
+            return "Test";
+        }
+
+        @Override
+        public Icon getCategoryIcon() {
+            return null;
+        }
+
+        @Override
+        public String getDescription() {
+            return "A probe sheet with an author list for testing";
+        }
+    }
+
+    /**
+     * Editing an author item in place and committing the item through the
+     * parameter access must flush the change into the document (issue #1485):
+     * the document is what gets saved to disk, and a fresh sheet applying it
+     * (the restart case) must see the edited name.
+     */
+    @Test void listItemEditPropagatesToDocument() {
+        SettingsDocument d = new SettingsDocument(SettingsScope.APPLICATION);
+        AuthorSheet sheet = new AuthorSheet();
+        OptionalJIPipeAuthorMetadata author = new OptionalJIPipeAuthorMetadata();
+        author.getContent().setFirstName("Alice");
+        author.getContent().setLastName("Smith");
+        sheet.getAuthors().add(author);
+        SettingsSheetBridge bridge = new SettingsSheetBridge(d, "test-authors-sheet", sheet);
+        bridge.attach();
+
+        // Simulate the edit dialog: the author object is modified in place,
+        // then the item is committed through the parameter access
+        author.getContent().setFirstName("Bob");
+        JIPipeParameterTree tree = new JIPipeParameterTree(sheet);
+        JIPipeParameterAccess authorsAccess = tree.getParameters().get("authors");
+        JIPipeListParameterItemParameterAccess<OptionalJIPipeAuthorMetadata> itemAccess = new JIPipeListParameterItemParameterAccess<>(authorsAccess, sheet.getAuthors(), OptionalJIPipeAuthorMetadata.class, 0);
+        itemAccess.set(author);
+
+        JsonNode block = d.getBlock("sheet:test-authors-sheet");
+        assertTrue(block.toString().contains("Bob"),
+                "the edited author name must reach the settings document");
+
+        // The restart case: a fresh sheet applying the saved document
+        AuthorSheet reloaded = new AuthorSheet();
+        SettingsSheetBridge reloadedBridge = new SettingsSheetBridge(d, "test-authors-sheet", reloaded);
+        reloadedBridge.attach();
+        reloadedBridge.applyFromDocument();
+        assertEquals("Bob", reloaded.getAuthors().get(0).getContent().getFirstName(),
+                "the author name must survive a document round trip");
+    }
+
+    /**
+     * Writing a list item through the item access must fire a parameter
+     * changed event on the root collection (issue #1485): this is the
+     * notification that settings sheets use to persist the change.
+     */
+    @Test void listItemSetFiresRootCollectionEvent() {
+        AuthorSheet sheet = new AuthorSheet();
+        OptionalJIPipeAuthorMetadata author = new OptionalJIPipeAuthorMetadata();
+        sheet.getAuthors().add(author);
+        JIPipeParameterTree tree = new JIPipeParameterTree(sheet);
+        JIPipeParameterAccess authorsAccess = tree.getParameters().get("authors");
+        JIPipeListParameterItemParameterAccess<OptionalJIPipeAuthorMetadata> itemAccess = new JIPipeListParameterItemParameterAccess<>(authorsAccess, sheet.getAuthors(), OptionalJIPipeAuthorMetadata.class, 0);
+
+        List<String> eventKeys = new ArrayList<>();
+        sheet.getParameterChangedEventEmitter().subscribeLambda((emitter, event) -> eventKeys.add(event.getKey()));
+
+        itemAccess.set(author);
+        assertEquals(List.of("authors/0"), eventKeys,
+                "an item write must notify the root collection");
     }
 }

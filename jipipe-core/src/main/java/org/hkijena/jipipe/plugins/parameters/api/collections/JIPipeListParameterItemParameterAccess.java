@@ -21,6 +21,7 @@ import org.scijava.Priority;
 import java.lang.annotation.Annotation;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Parameter access for one entry in {@link JIPipeListParameter}
@@ -100,7 +101,19 @@ public class JIPipeListParameterItemParameterAccess<T> implements JIPipeParamete
 
     @Override
     public <U> boolean set(U value) {
+        T existing = entryList.get(index);
+        if (existing != value && Objects.equals(existing, value)) {
+            return true;
+        }
         entryList.set(index, (T) value);
+
+        // Notify the root collection that the list was modified.
+        // Without this event, edits of entries do not reach change listeners
+        // (e.g. settings sheets that persist on change), so they are lost on restart.
+        JIPipeParameterCollection source = getSource();
+        if (source != null) {
+            source.getParameterChangedEventEmitter().emit(new JIPipeParameterCollection.ParameterChangedEvent(source, getKey()));
+        }
         return true;
     }
 
