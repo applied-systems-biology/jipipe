@@ -32,6 +32,7 @@ import org.hkijena.jipipe.api.nodes.taxonomy.frameworks.ImageJ1Framework;
 import org.hkijena.jipipe.api.nodes.taxonomy.functions.annotations.AnnotationsEditFunction;
 import org.hkijena.jipipe.api.parameters.JIPipeParameter;
 import org.hkijena.jipipe.plugins.imagejdatatypes.datatypes.ImagePlusData;
+import org.hkijena.jipipe.plugins.imagejdatatypes.util.ImageJUtils;
 import org.hkijena.jipipe.plugins.parameters.library.primitives.optional.OptionalTextAnnotationNameParameter;
 
 import java.util.ArrayList;
@@ -149,7 +150,7 @@ public class AnnotateDataWithImagePropertiesAlgorithm extends JIPipeIteratingAlg
                 value = calibration.getX(1);
                 unit = calibration.getXUnit();
             }
-            physicalDimensionXAnnotation.addAnnotationIfEnabled(annotations, value + (!unit.isEmpty() ? " " + unit : ""));
+            physicalDimensionXAnnotation.addAnnotationIfEnabled(annotations, ImageJUtils.d2s(value) + (!unit.isEmpty() ? " " + unit : ""));
         }
         if (physicalDimensionYAnnotation.isEnabled()) {
             Calibration calibration = image.getImage().getCalibration();
@@ -159,7 +160,7 @@ public class AnnotateDataWithImagePropertiesAlgorithm extends JIPipeIteratingAlg
                 value = calibration.getY(1);
                 unit = calibration.getYUnit();
             }
-            physicalDimensionYAnnotation.addAnnotationIfEnabled(annotations, value + (!unit.isEmpty() ? " " + unit : ""));
+            physicalDimensionYAnnotation.addAnnotationIfEnabled(annotations, ImageJUtils.d2s(value) + (!unit.isEmpty() ? " " + unit : ""));
         }
         if (physicalDimensionZAnnotation.isEnabled()) {
             Calibration calibration = image.getImage().getCalibration();
@@ -169,7 +170,7 @@ public class AnnotateDataWithImagePropertiesAlgorithm extends JIPipeIteratingAlg
                 value = calibration.getZ(1);
                 unit = calibration.getZUnit();
             }
-            physicalDimensionZAnnotation.addAnnotationIfEnabled(annotations, value + (!unit.isEmpty() ? " " + unit : ""));
+            physicalDimensionZAnnotation.addAnnotationIfEnabled(annotations, ImageJUtils.d2s(value) + (!unit.isEmpty() ? " " + unit : ""));
         }
         if (physicalDimensionTAnnotation.isEnabled()) {
             Calibration calibration = image.getImage().getCalibration();
@@ -178,7 +179,7 @@ public class AnnotateDataWithImagePropertiesAlgorithm extends JIPipeIteratingAlg
             if (calibration != null) {
                 unit = calibration.getTimeUnit();
             }
-            physicalDimensionTAnnotation.addAnnotationIfEnabled(annotations, value + (!unit.isEmpty() ? " " + unit : ""));
+            physicalDimensionTAnnotation.addAnnotationIfEnabled(annotations, ImageJUtils.d2s(value) + (!unit.isEmpty() ? " " + unit : ""));
         }
         if (physicalDimensionValueAnnotation.isEnabled()) {
             Calibration calibration = image.getImage().getCalibration();
@@ -187,7 +188,7 @@ public class AnnotateDataWithImagePropertiesAlgorithm extends JIPipeIteratingAlg
             if (calibration != null) {
                 unit = calibration.getValueUnit();
             }
-            physicalDimensionValueAnnotation.addAnnotationIfEnabled(annotations, value + (!unit.isEmpty() ? " " + unit : ""));
+            physicalDimensionValueAnnotation.addAnnotationIfEnabled(annotations, ImageJUtils.d2s(value) + (!unit.isEmpty() ? " " + unit : ""));
         }
         if (getImageTypeAnnotation().isEnabled()) {
             String type;

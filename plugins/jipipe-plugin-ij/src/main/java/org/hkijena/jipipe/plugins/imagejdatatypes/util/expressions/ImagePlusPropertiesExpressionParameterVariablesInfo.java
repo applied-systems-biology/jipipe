@@ -22,6 +22,7 @@ import org.hkijena.jipipe.api.parameters.JIPipeParameterTree;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionParameterVariableInfo;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionVariablesInfo;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionVariablesMap;
+import org.hkijena.jipipe.plugins.imagejdatatypes.util.ImageJUtils;
 
 import java.util.Collection;
 import java.util.HashSet;
@@ -58,9 +59,9 @@ public class ImagePlusPropertiesExpressionParameterVariablesInfo implements JIPi
             variables.set("num_z", imagePlus.getNSlices());
             variables.set("num_t", imagePlus.getNFrames());
             Calibration calibration = imagePlus.getCalibration();
-            variables.set("physical_dimension_x", (calibration.getX(1) + " " + calibration.getXUnit()).trim());
-            variables.set("physical_dimension_y", (calibration.getY(1) + " " + calibration.getYUnit()).trim());
-            variables.set("physical_dimension_z", (calibration.getZ(1) + " " + calibration.getZUnit()).trim());
+            variables.set("physical_dimension_x", (ImageJUtils.d2s(calibration.getX(1)) + " " + calibration.getXUnit()).trim());
+            variables.set("physical_dimension_y", (ImageJUtils.d2s(calibration.getY(1)) + " " + calibration.getYUnit()).trim());
+            variables.set("physical_dimension_z", (ImageJUtils.d2s(calibration.getZ(1)) + " " + calibration.getZUnit()).trim());
         } else {
             variables.set("width", 0);
             variables.set("height", 0);
