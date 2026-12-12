@@ -12,6 +12,7 @@ import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchAccess;
 import org.hkijena.jipipe.plugins.parameters.api.optional.JIPipeOptionalParameter;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeProjectAuthorsApplicationSettings;
+import org.hkijena.jipipe.utils.StringUtils;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
@@ -45,12 +46,12 @@ public class JIPipeDesktopAuthorProfileButton extends JButton implements JIPipeD
             setText("None");
             setIcon(JIPipe.RESOURCES.getIcon16("actions/im-kick-user.png"));
         } else if (activeAuthors.size() == 1) {
-            JIPipeAuthorMetadata authorMetadata = activeAuthors.get(0);
-            setText(authorMetadata.getFirstName() + " " + authorMetadata.getLastName());
+            String displayName = activeAuthors.get(0).getDisplayName();
+            setText(StringUtils.isNullOrEmpty(displayName) ? "Unnamed author" : displayName);
             setIcon(JIPipe.RESOURCES.getIcon16("actions/icon_user.png"));
         } else {
-            JIPipeAuthorMetadata authorMetadata = activeAuthors.get(0);
-            setText("<html>" + authorMetadata.getFirstName() + " " + authorMetadata.getLastName() + " <i>et al.</i></html>");
+            String displayName = activeAuthors.get(0).getDisplayName();
+            setText("<html>" + (StringUtils.isNullOrEmpty(displayName) ? "Unnamed author" : displayName) + " <i>et al.</i></html>");
             setIcon(JIPipe.RESOURCES.getIcon16("actions/user-group.png"));
         }
 
