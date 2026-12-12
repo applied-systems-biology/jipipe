@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Relations panel (MR 3 of the navigator overhaul, #1358).
  * <p>
  * All coordinates are chosen so that node centers land on exact integers and
- * physical distances are unambiguous.
+ * the left-to-right layer ordering is unambiguous.
  */
 class RelationLayerCalculatorTest {
 
@@ -130,12 +130,12 @@ class RelationLayerCalculatorTest {
     }
 
     /**
-     * The center feeds d1 before d2 (adjacency order), but d2 is physically
-     * much nearer: the layer must order by ascending physical distance, not
-     * by BFS order.
+     * The center feeds d1 before d2 (adjacency order), but d2 sits far to the
+     * left of d1: the layer must order left-to-right by horizontal position
+     * (issue #1457), not by BFS order.
      */
     @Test
-    void withinLayerOrderIsAscendingPhysicalDistanceNotBfsOrder() {
+    void withinLayerOrderIsLeftToRightNotBfsOrder() {
         Result result = RelationLayerCalculator.compute(
                 List.of("c"),
                 nodes(new NodePos("c", 0, 0), new NodePos("d1", 900, 0), new NodePos("d2", 10, 0)),
@@ -145,20 +145,50 @@ class RelationLayerCalculatorTest {
     }
 
     /**
-     * n1 and n2 are one step downstream of both centers; n1 sits next to c1
-     * and n2 sits next to c2, so the physical distance must be measured
-     * against each node's nearest center (and must beat the BFS order, which
-     * visits n2 first).
+     * Issue #1457: a node placed to the right of the center in the workflow
+     * must also appear to the right in the panel, even when BFS visits it
+     * first and even when its distance ordering would disagree: right sits at
+     * x 900 (visited first, nearer to nothing relevant), left sits at x 100.
      */
     @Test
-    void physicalDistanceIsMeasuredToTheNearestCenter() {
+    void withinLayerOrderMatchesTheWorkflowSpatialOrder() {
+        Result result = RelationLayerCalculator.compute(
+                List.of("c"),
+                nodes(new NodePos("c", 500, 0), new NodePos("right", 900, 0), new NodePos("left", 100, 0)),
+                Map.of("c", List.of("right", "left")),
+                Map.of());
+        assertEquals(List.of("left", "right"), ids(result.downstream().get(0)));
+    }
+
+    /**
+     * The horizontal position must decide the within-layer order, not the
+     * distance to the nearest center: n1 is much nearer to its nearest center
+     * (c2), but sits further right than n2, so n2 must come first.
+     */
+    @Test
+    void withinLayerOrderIsByHorizontalPositionNotDistanceToNearestCenter() {
         Result result = RelationLayerCalculator.compute(
                 List.of("c1", "c2"),
                 nodes(new NodePos("c1", 0, 0), new NodePos("c2", 1000, 0),
-                        new NodePos("n1", 5, 0), new NodePos("n2", 1200, 0)),
+                        new NodePos("n1", 800, 0), new NodePos("n2", 400, 0)),
                 Map.of("c1", List.of("n2", "n1"), "c2", List.of("n1", "n2")),
                 Map.of());
-        assertEquals(List.of("n1", "n2"), ids(result.downstream().get(0)));
+        assertEquals(List.of("n2", "n1"), ids(result.downstream().get(0)));
+    }
+
+    /**
+     * Nodes at the same horizontal position order by vertical position (then
+     * by id for exact ties, so recomputes are deterministic).
+     */
+    @Test
+    void withinLayerTiesBreakByVerticalPositionThenId() {
+        Result result = RelationLayerCalculator.compute(
+                List.of("c"),
+                nodes(new NodePos("c", 0, 0), new NodePos("n1", 100, 0), new NodePos("n2", 100, -50),
+                        new NodePos("n3", 100, 0)),
+                Map.of("c", List.of("n1", "n2", "n3")),
+                Map.of());
+        assertEquals(List.of("n2", "n1", "n3"), ids(result.downstream().get(0)));
     }
 
     /**
