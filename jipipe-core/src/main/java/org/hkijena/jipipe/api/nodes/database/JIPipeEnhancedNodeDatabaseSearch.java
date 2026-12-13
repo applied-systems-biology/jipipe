@@ -380,8 +380,16 @@ public class JIPipeEnhancedNodeDatabaseSearch implements JIPipeNodeDatabaseSearc
         q = normalize(q);
         q = canonicalize(q);
         if (q.isEmpty()) return new QueryParts("", Collections.emptyList());
-        String[] parts = q.split("\\s+");
-        return new QueryParts(q, Arrays.stream(parts).filter(p -> !p.isEmpty()).collect(Collectors.toList()));
+        // #1466: the query is tokenized with the same word tokenizer as the
+        // candidate text (NodeSearchText.splitWords), so a canonical form
+        // that carries a separator ("8-bit", "c/z/t") becomes the same
+        // tokens on both sides of the comparison. The former whitespace-only
+        // split kept "8-bit" as one token while every candidate splits it
+        // into "8" + "bit", which made the token unmatchable (zero results
+        // except the name-prefix ladder). The raw string stays the
+        // canonicalized text: the name-match ladder, the edit distance, and
+        // the wildcard pattern compare against it verbatim.
+        return new QueryParts(q, NodeSearchText.splitWords(q));
     }
 
     private static Pattern buildWildcardPattern(String q) {
