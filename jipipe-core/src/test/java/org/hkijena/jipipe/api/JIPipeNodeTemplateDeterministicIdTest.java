@@ -18,6 +18,9 @@ import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -53,5 +56,19 @@ class JIPipeNodeTemplateDeterministicIdTest {
                 .isEqualTo(JIPipeNodeTemplate.deterministicPluginTemplateUUID(a2))
                 .isNotEqualTo(JIPipeNodeTemplate.deterministicPluginTemplateUUID(b))
                 .isNotNull();
+    }
+
+    @Test
+    void pluginTemplatesCarryTheDerivedUuidAndAreUnique() {
+        List<JIPipeNodeTemplate> templates = JIPipe.getNodeTemplates().getAllTemplates(null).stream()
+                .filter(t -> JIPipeNodeTemplate.SOURCE_EXTENSION.equals(t.getSource()))
+                .toList();
+        assertThat(templates).as("test profile ships the sidecar patterns").hasSizeGreaterThan(400);
+        Set<UUID> ids = new HashSet<>();
+        for (JIPipeNodeTemplate t : templates) {
+            assertThat(t.getUUID()).isEqualTo(JIPipeNodeTemplate.deterministicPluginTemplateUUID(t));
+            ids.add(t.getUUID());
+        }
+        assertThat(ids).as("no content collisions in the shipped set").hasSize(templates.size());
     }
 }
