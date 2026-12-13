@@ -20,6 +20,8 @@ import org.hkijena.jipipe.api.data.JIPipeData;
 import org.hkijena.jipipe.api.data.JIPipeDataSlotInfo;
 import org.hkijena.jipipe.api.data.JIPipeSlotType;
 import org.hkijena.jipipe.api.nodes.JIPipeNodeClassification;
+import org.hkijena.jipipe.api.nodes.database.entries.CreateNewNodesByTemplateDatabaseEntry;
+import org.hkijena.jipipe.api.nodes.database.entries.TemplateScope;
 import org.hkijena.jipipe.api.nodes.database.embeddings.JIPipeEmbeddingDatabase;
 import org.hkijena.jipipe.api.nodes.database.embeddings.JIPipeGlobalEmbeddingSearch;
 import org.hkijena.jipipe.api.service.components.JIPipeAIServiceComponent;
@@ -143,9 +145,18 @@ public class JIPipeAINodeDatabaseSearch implements JIPipeNodeDatabaseSearch {
     public static boolean isGlobalEntry(JIPipeNodeDatabaseEntry entry) {
         String id = entry.getId();
         if (id == null) return false;
-        return id.startsWith("create-node-by-info:") ||
+        if (id.startsWith("create-node-by-info:") ||
                 id.startsWith("create-node-by-example:") ||
-                id.startsWith("create-node-custom:");
+                id.startsWith("create-node-custom:")) {
+            return true;
+        }
+        // #1469: System-scope templates are plugin-provided, content-stable
+        // (deterministic UUIDs assigned at registration), and pre-embedded in
+        // the shipped embedding bundle under those ids - the global tier
+        // serves them. The transient local tier would re-embed every system
+        // template on the first AI search of every session.
+        return entry instanceof CreateNewNodesByTemplateDatabaseEntry template
+                && template.getScope() == TemplateScope.System;
     }
 
     /**
