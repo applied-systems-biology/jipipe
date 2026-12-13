@@ -43,6 +43,10 @@ import org.hkijena.jipipe.api.automation.placement.PlacementRender;
 import org.hkijena.jipipe.api.automation.placement.PlacementViewAccess;
 import org.hkijena.jipipe.api.automation.placement.PlacementViews;
 import org.hkijena.jipipe.api.compartments.algorithms.JIPipeProjectCompartment;
+import org.hkijena.jipipe.api.progress.JIPipeLogLevel;
+import org.hkijena.jipipe.api.progress.JIPipeProgressLog;
+import org.hkijena.jipipe.api.progress.JIPipeProgressNodeKind;
+import org.hkijena.jipipe.api.progress.JIPipeProgressNodeState;
 import org.hkijena.jipipe.api.service.components.JIPipeAIServiceComponent;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWindow;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
@@ -1173,6 +1177,7 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
         long timestamp = System.currentTimeMillis();
         operationLog.add(new MCPOperationLog.Entry(operationId, projectKey, outcome, durationMs,
                 timestamp));
+        recordAiLogDispatch(operationId, projectKey, outcome, durationMs);
         if (!"unauthorized".equals(outcome)) {
             lastOperationId = operationId;
         }
@@ -1182,6 +1187,47 @@ public final class JIPipeDesktopMCPIntegration implements AutomationEndpointHand
         // line carry the same instant.
         CALL_EVENTS.emit(new MCPCallEvent(this, operationId, projectKey, outcome, durationMs,
                 timestamp, requestSummary));
+    }
+
+    /**
+     * Records one MCP dispatch attempt into the unified AI log (#1492): one child node per
+     * dispatch ("MCP: <operationId>") carrying a single line (project, outcome, duration), so
+     * the monitor's unified Logs page holds the dispatch history alongside the embedding
+     * entries and the forwarded broker entries. Failure-proof: any logging problem is
+     * swallowed and never affects the dispatch path (the same contract as the tool-call
+     * phase recording). Runs on the endpoint's HTTP executor thread; the store's writer is
+     * async, so the submissions are cheap.
+     */
+    private static void recordAiLogDispatch(String operationId, String projectKey, String outcome,
+                                            long durationMs) {
+        try {
+            JIPipeProgressLog aiLog = JIPipe.getInstance().getAiService().getAiLog();
+            int node = aiLog.beginNode(aiLog.getRootNodeId(), "MCP: " + operationId,
+                    JIPipeProgressNodeKind.ITEM);
+            aiLog.log(node, dispatchLogLevel(outcome),
+                    "project " + (projectKey != null ? projectKey : "-")
+                            + " | outcome " + outcome + " | " + durationMs + " ms");
+            aiLog.nodeFinished(node, "failed".equals(outcome)
+                    ? JIPipeProgressNodeState.FAILED : JIPipeProgressNodeState.OK);
+        } catch (Throwable ignored) {
+            // The unified log must never affect the dispatch.
+        }
+    }
+
+    /**
+     * The log level of one dispatch outcome: INFO for ok, ERROR for failed, WARN for the
+     * attention-worthy refusals (denied, afk, unauthorized), INFO otherwise.
+     */
+    private static JIPipeLogLevel dispatchLogLevel(String outcome) {
+        if (outcome == null) {
+            return JIPipeLogLevel.INFO;
+        }
+        return switch (outcome) {
+            case "ok" -> JIPipeLogLevel.INFO;
+            case "failed" -> JIPipeLogLevel.ERROR;
+            case "denied", "afk", "unauthorized" -> JIPipeLogLevel.WARN;
+            default -> JIPipeLogLevel.INFO;
+        };
     }
 
     /**
