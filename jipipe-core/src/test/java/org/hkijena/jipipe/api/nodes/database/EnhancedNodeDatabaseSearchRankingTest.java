@@ -72,6 +72,10 @@ class EnhancedNodeDatabaseSearchRankingTest {
     private static final String NODE_2D_ID = "search-ranking-test:find-particles-2d";
     private static final String NODE_3D_ID = "search-ranking-test:ij3d-find-particles-3d";
     private static final String MATERIAL_NODE_ID = "search-ranking-test:material-node";
+    private static final String NODE_THRESHOLD_8BIT_ID = "search-ranking-test:auto-threshold-2d-8bit";
+    private static final String NODE_THRESHOLD_16BIT_ID = "search-ranking-test:auto-threshold-2d-16bit";
+    private static final String NODE_CONVERT_8BIT_ID = "search-ranking-test:convert-image-to-8bit";
+    private static final String NODE_CONVERT_32BIT_ID = "search-ranking-test:convert-image-to-32bit";
     private static final String IMAGES_FN_ID = "jipipe:function:images";
 
     private static final JIPipeMutableDependency TEST_DEPENDENCY =
@@ -87,11 +91,19 @@ class EnhancedNodeDatabaseSearchRankingTest {
         registerNode(FindParticles2DStub.class, NODE_2D_ID, nodes);
         registerNode(FindParticles3DStub.class, NODE_3D_ID, nodes);
         registerNode(MaterialNode.class, MATERIAL_NODE_ID, nodes);
+        registerNode(AutoThreshold2D8BitStub.class, NODE_THRESHOLD_8BIT_ID, nodes);
+        registerNode(AutoThreshold2D16BitStub.class, NODE_THRESHOLD_16BIT_ID, nodes);
+        registerNode(ConvertImageTo8BitStub.class, NODE_CONVERT_8BIT_ID, nodes);
+        registerNode(ConvertImageTo32BitStub.class, NODE_CONVERT_32BIT_ID, nodes);
 
         database = new TestNodeDatabase();
         List<JIPipeNodeDatabaseEntry> entries = new ArrayList<>();
         entries.add(nodeEntry(NODE_2D_ID));
         entries.add(nodeEntry(NODE_3D_ID));
+        entries.add(nodeEntry(NODE_THRESHOLD_8BIT_ID));
+        entries.add(nodeEntry(NODE_THRESHOLD_16BIT_ID));
+        entries.add(nodeEntry(NODE_CONVERT_8BIT_ID));
+        entries.add(nodeEntry(NODE_CONVERT_32BIT_ID));
         // The system pattern wall of #1404: multi-node (Pattern badge),
         // System scope, names carrying the same query words as the nodes.
         entries.add(patternEntry("Find 3D particles and create an outlined 3D ROI overlay",
@@ -109,6 +121,10 @@ class EnhancedNodeDatabaseSearchRankingTest {
         JIPipe.getNodes().unregister(NODE_2D_ID);
         JIPipe.getNodes().unregister(NODE_3D_ID);
         JIPipe.getNodes().unregister(MATERIAL_NODE_ID);
+        JIPipe.getNodes().unregister(NODE_THRESHOLD_8BIT_ID);
+        JIPipe.getNodes().unregister(NODE_THRESHOLD_16BIT_ID);
+        JIPipe.getNodes().unregister(NODE_CONVERT_8BIT_ID);
+        JIPipe.getNodes().unregister(NODE_CONVERT_32BIT_ID);
     }
 
     private static void registerNode(Class<? extends JIPipeGraphNode> klass, String id, JIPipeNodesServiceComponent nodes) {
@@ -219,6 +235,77 @@ class EnhancedNodeDatabaseSearchRankingTest {
         assertThat(indexOfName(visible, "Find particles 2D")).isNotNegative();
     }
 
+    /**
+     * #1466: hyphenated dimension queries must find the nodes. The query
+     * "8-bit" (and its canon siblings "8 bit" and "8bit") must find the
+     * "Auto threshold 2D (8-bit)" and "Convert image to 8-bit" nodes, and
+     * "32-bit" must find "Convert image to 32-bit". The query is tokenized
+     * with the same word tokenizer as the candidate text, so a hyphenated
+     * canonical form can never become an unmatchable query token (the
+     * pre-fix behavior: zero results, only salvaged by the name-prefix
+     * ladder or the AI fusion).
+     */
+    @Test
+    void hyphenatedDimensionQueriesFindTheNodes() {
+        List<JIPipeNodeDatabaseEntry> results8 = search.query("8-bit",
+                JIPipeNodeDatabasePipelineVisibility.Pipeline, false, true, Set.of());
+        assertThat(indexOfName(results8, "Auto threshold 2D (8-bit)"))
+                .as("results: %s", names(results8))
+                .isNotNegative();
+        assertThat(indexOfName(results8, "Convert image to 8-bit"))
+                .as("results: %s", names(results8))
+                .isNotNegative();
+
+        List<JIPipeNodeDatabaseEntry> results8Joined = search.query("8bit",
+                JIPipeNodeDatabasePipelineVisibility.Pipeline, false, true, Set.of());
+        assertThat(indexOfName(results8Joined, "Auto threshold 2D (8-bit)"))
+                .as("results: %s", names(results8Joined))
+                .isNotNegative();
+
+        List<JIPipeNodeDatabaseEntry> results32 = search.query("32-bit",
+                JIPipeNodeDatabasePipelineVisibility.Pipeline, false, true, Set.of());
+        assertThat(indexOfName(results32, "Convert image to 32-bit"))
+                .as("results: %s", names(results32))
+                .isNotNegative();
+    }
+
+    /**
+     * #1466: a hyphenated dimension word inside a longer query keeps
+     * working: "auto threshold 8-bit" must find the "Auto threshold 2D
+     * (8-bit)" node and rank it first (the 16-bit variant may appear
+     * below it or fall below the recall floor - an explicitly 8-bit query
+     * must never rank the 16-bit variant above the 8-bit node).
+     */
+    @Test
+    void hyphenatedDimensionInsideLongerQueryRanksTheRightVariant() {
+        List<JIPipeNodeDatabaseEntry> results = search.query("auto threshold 8-bit",
+                JIPipeNodeDatabasePipelineVisibility.Pipeline, false, true, Set.of());
+        assertThat(results).as("results: %s", names(results)).isNotEmpty();
+        assertThat(results.get(0).getName()).isEqualTo("Auto threshold 2D (8-bit)");
+        int threshold8 = indexOfName(results, "Auto threshold 2D (8-bit)");
+        int threshold16 = indexOfName(results, "Auto threshold 2D (16-bit)");
+        if (threshold16 >= 0) {
+            assertThat(threshold8).isLessThan(threshold16);
+        }
+    }
+
+    /**
+     * #1466 regression guard for the plain query: "Auto threshold" must
+     * find the threshold nodes (the #1404 name-prefix tier; the fix must
+     * not break it while changing the query tokenization).
+     */
+    @Test
+    void plainThresholdQueryFindsTheNodes() {
+        List<JIPipeNodeDatabaseEntry> results = search.query("auto threshold",
+                JIPipeNodeDatabasePipelineVisibility.Pipeline, false, true, Set.of());
+        assertThat(indexOfName(results, "Auto threshold 2D (8-bit)"))
+                .as("results: %s", names(results))
+                .isNotNegative();
+        assertThat(indexOfName(results, "Auto threshold 2D (16-bit)"))
+                .as("results: %s", names(results))
+                .isNotNegative();
+    }
+
     private static List<String> names(List<JIPipeNodeDatabaseEntry> results) {
         List<String> names = new ArrayList<>();
         for (JIPipeNodeDatabaseEntry entry : results) {
@@ -280,6 +367,103 @@ class EnhancedNodeDatabaseSearchRankingTest {
     @ConfigureJIPipeNode(function = MeasurementsFunction.class, framework = IJ3DFramework.class)
     public static class FindParticles3DStub extends JIPipeGraphNode {
         public FindParticles3DStub(JIPipeNodeInfo info) {
+            super(info);
+        }
+
+        @Override
+        public void run(JIPipeGraphNodeRunContext runContext, JIPipeProgressInfo progressInfo) {
+        }
+
+        @Override
+        public void reportValidity(JIPipeValidationReportContext reportContext,
+                                   JIPipeValidationReportSettings reportSettings,
+                                   JIPipeValidationReport report,
+                                   JIPipeProgressInfo progressInfo) {
+        }
+    }
+
+    /**
+     * Mirror of the real "Auto threshold 2D (8-bit)" node (same name and
+     * description shape): the #1466 fixture for hyphenated dimension
+     * queries.
+     */
+    @SetJIPipeDocumentation(name = "Auto threshold 2D (8-bit)", description = "Applies an auto-thresholding algorithm. If higher-dimensional data is provided, the filter is applied to each 2D slice. " +
+            "This node requires 8-bit images and uses 256 bins (one per pixel value). Use 'Auto threshold 2D (16-bit)' or 'Auto threshold 2D (custom bins)' for images with a higher bit depth.")
+    @ConfigureJIPipeNode(function = MeasurementsFunction.class, framework = ImageJ1Framework.class)
+    public static class AutoThreshold2D8BitStub extends JIPipeGraphNode {
+        public AutoThreshold2D8BitStub(JIPipeNodeInfo info) {
+            super(info);
+        }
+
+        @Override
+        public void run(JIPipeGraphNodeRunContext runContext, JIPipeProgressInfo progressInfo) {
+        }
+
+        @Override
+        public void reportValidity(JIPipeValidationReportContext reportContext,
+                                   JIPipeValidationReportSettings reportSettings,
+                                   JIPipeValidationReport report,
+                                   JIPipeProgressInfo progressInfo) {
+        }
+    }
+
+    /**
+     * Mirror of the real "Auto threshold 2D (16-bit)" node (same name and
+     * description shape): the competitor variant of the 8-bit node.
+     */
+    @SetJIPipeDocumentation(name = "Auto threshold 2D (16-bit)", description = "Applies an auto-thresholding algorithm to 16-bit images. The threshold is calculated from the full-range 65536-bin histogram (one bin per pixel value), so no precision is lost. " +
+            "If higher-dimensional data is provided, the filter is applied to each 2D slice.")
+    @ConfigureJIPipeNode(function = MeasurementsFunction.class, framework = ImageJ1Framework.class)
+    public static class AutoThreshold2D16BitStub extends JIPipeGraphNode {
+        public AutoThreshold2D16BitStub(JIPipeNodeInfo info) {
+            super(info);
+        }
+
+        @Override
+        public void run(JIPipeGraphNodeRunContext runContext, JIPipeProgressInfo progressInfo) {
+        }
+
+        @Override
+        public void reportValidity(JIPipeValidationReportContext reportContext,
+                                   JIPipeValidationReportSettings reportSettings,
+                                   JIPipeValidationReport report,
+                                   JIPipeProgressInfo progressInfo) {
+        }
+    }
+
+    /**
+     * Mirror of the real "Convert image to 8-bit" node (same name and
+     * description shape): a type-conversion node carrying the hyphenated
+     * dimension word in its name.
+     */
+    @SetJIPipeDocumentation(name = "Convert image to 8-bit", description = "Converts the input image to 8-bit color depth. Values are scaled so that the full intensity range is used.")
+    @ConfigureJIPipeNode(function = MeasurementsFunction.class, framework = ImageJ1Framework.class)
+    public static class ConvertImageTo8BitStub extends JIPipeGraphNode {
+        public ConvertImageTo8BitStub(JIPipeNodeInfo info) {
+            super(info);
+        }
+
+        @Override
+        public void run(JIPipeGraphNodeRunContext runContext, JIPipeProgressInfo progressInfo) {
+        }
+
+        @Override
+        public void reportValidity(JIPipeValidationReportContext reportContext,
+                                   JIPipeValidationReportSettings reportSettings,
+                                   JIPipeValidationReport report,
+                                   JIPipeProgressInfo progressInfo) {
+        }
+    }
+
+    /**
+     * Mirror of the real "Convert image to 32-bit" node (same name and
+     * description shape): the variant whose dimension word has no
+     * name-prefix rescuer in the catalog.
+     */
+    @SetJIPipeDocumentation(name = "Convert image to 32-bit", description = "Converts the input image to 32-bit floating point color depth.")
+    @ConfigureJIPipeNode(function = MeasurementsFunction.class, framework = ImageJ1Framework.class)
+    public static class ConvertImageTo32BitStub extends JIPipeGraphNode {
+        public ConvertImageTo32BitStub(JIPipeNodeInfo info) {
             super(info);
         }
 
