@@ -290,7 +290,13 @@ public class JIPipeDesktopCapabilityInstallDialog extends JDialog {
                     JIPipe.getArtifacts().queryPreferredCachedArtifact(artifact.getFullId()) instanceof JIPipeLocalArtifact);
             if (allLocal
                     && JIPipeDesktopAgentTermsDialog.ensureAccepted(this)) {
-                MCPApplicationSettings.getInstance().setEnable(true);
+                // The write goes through the parameter access (not the setter), so the
+                // parameter change event starts the MCP layer via the lifecycle owner's
+                // subscriber: exactly the one start path the settings checkbox and the
+                // AI monitor use (#1490: the direct setter configured MCP but never
+                // started it). The agent terms were ensured right above and acceptance
+                // is persisted, so the subscriber's terms check is a no-op.
+                MCPApplicationSettings.getInstance().setParameter("enable", true);
                 JIPipe.getSettings().saveLater();
             }
         }
