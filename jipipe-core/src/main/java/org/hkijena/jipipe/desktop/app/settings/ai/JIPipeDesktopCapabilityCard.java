@@ -14,20 +14,18 @@
 package org.hkijena.jipipe.desktop.app.settings.ai;
 
 import org.hkijena.jipipe.JIPipe;
-import org.hkijena.jipipe.api.acp.AcpMcpPromptGenerator;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapability;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityQuery;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityStatus;
-import org.hkijena.jipipe.api.servers.SharedServerDiscoveryFile;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
+import org.hkijena.jipipe.desktop.app.automation.McpAttachInstructions;
 import org.hkijena.jipipe.api.settings.SettingsScope;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopCard;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
 import org.hkijena.jipipe.plugins.automation.settings.MCPApplicationSettings;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopAIStoreApplicationSettings;
-import org.hkijena.jipipe.servers.mcp.MCPStdioProxyMain;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 
@@ -47,7 +45,8 @@ import java.awt.*;
  * The MCP card additionally offers one copy button (task 14): "Copy
  * instructions for agent", which copies the COMBINED attach prompt (both
  * transports; the agent picks the one its client supports), built from the
- * current MCP settings so no values are invented. It appears only while the
+ * current MCP settings so no values are invented (the shared
+ * {@link McpAttachInstructions} system, #1492). It appears only while the
  * MCP layer is available, because the prompt names the local endpoint (a dead
  * endpoint would get no instructions copied).
  * <p>
@@ -96,106 +95,19 @@ public class JIPipeDesktopCapabilityCard extends JIPipeDesktopCard {
     }
 
     /**
-     * Copies the combined "add JIPipe's MCP server" prompt for an AI agent:
-     * both transports in one text (the streamable-HTTP endpoint with its
-     * bearer header when require-token is on, and the stdio proxy fallback
-     * with its token file), built from the CURRENT MCP settings so no values
-     * are invented.
+     * Copies the combined "add JIPipe's MCP server" prompt for an AI agent (the shared
+     * attach-instructions system, #1492) and shows the preview dialog. A build failure
+     * (settings or file read) must not crash the card: log it and leave the clipboard
+     * untouched.
      */
     private void copyAgentInstructions() {
         try {
-            String url = mcpEndpointUrl();
-            String prompt = AcpMcpPromptGenerator.combined(url,
-                    MCPStdioProxyMain.buildLaunchCommand(url),
-                    mcpTokenOrNull(), mcpTokenFilePathOrNull());
-            UIUtils.copyToClipboard(prompt);
-            JIPipeDesktopDialogs.builder(SwingUtilities.getWindowAncestor(this), "Copy instructions for agent")
-                    .content(UIUtils.boxVertical(new JLabel("The following instructions have been copied:"),
-                            UIUtils.setMinSize(new JScrollPane(UIUtils.createReadonlyTextArea(prompt)), 128, 256),
-                            new JLabel("Paste them into your agent. It will take care of binding against JIPipe.")))
-                    .size(640,480)
-                    .show();
+            McpAttachInstructions.copyWithPreview(this, McpAttachInstructions.combinedPrompt());
         } catch (RuntimeException e) {
-            // A copy failure (settings or file read) must not crash the card:
-            // log it and leave the clipboard untouched.
             org.slf4j.LoggerFactory.getLogger(JIPipeDesktopCapabilityCard.class)
                     .warn("Copying the MCP instructions failed: {}", e.toString(), e);
             JIPipeDesktopDialogs.error(SwingUtilities.getWindowAncestor(this), "Copy instructions for agent", "Unable to copy the instructions!", e);
         }
-    }
-
-    /**
-     * The local MCP endpoint URL. Prefers the ACTUAL broker port from the
-     * discovery file (the configured port may have fallen back to a free one
-     * when 8781 was occupied); the discovery file carries the real port and is
-     * written when the broker starts and deleted when it stops, so a fresh
-     * file (live PID) is trusted. When the file is absent or stale (broker not
-     * running / PID gone), falls back to the configured port.
-     */
-    private static String mcpEndpointUrl() {
-        int port = liveBrokerPortOrConfigured();
-        return "http://127.0.0.1:" + port + "/mcp";
-    }
-
-    /**
-     * The broker's actual port from a fresh discovery file (live PID), else the
-     * configured port. Reuses {@link SharedServerDiscoveryFile} for the read
-     * (no hand-rolled JSON).
-     */
-    private static int liveBrokerPortOrConfigured() {
-        MCPApplicationSettings settings = MCPApplicationSettings.getInstance();
-        int configured = settings != null ? settings.getPort() : 8781;
-        try {
-            // Same path the broker client uses: <userDir>/mcp/discovery.json.
-            java.nio.file.Path discovery = org.hkijena.jipipe.utils.PathUtils.getJIPipeUserDir()
-                    .resolve("mcp").resolve("discovery.json");
-            SharedServerDiscoveryFile.DiscoveryData data = SharedServerDiscoveryFile.read(discovery);
-            if (data != null && data.getPort() > 0
-                    && SharedServerDiscoveryFile.isPidAlive(data.getPid())) {
-                return data.getPort();
-            }
-        } catch (RuntimeException e) {
-            // A failed discovery read is not fatal: fall back to the configured
-            // port (the common case when the broker is not running at all).
-        }
-        return configured;
-    }
-
-    /** The shared token file path ({@code <JIPipe user dir>/mcp/token}). */
-    private static java.nio.file.Path mcpTokenFile() {
-        return org.hkijena.jipipe.utils.PathUtils.getJIPipeUserDir().resolve("mcp").resolve("token");
-    }
-
-    /**
-     * The bearer token as a string, or null: only when require-token is on AND
-     * the token file exists (never invented).
-     */
-    private static String mcpTokenOrNull() {
-        String path = mcpTokenFilePathOrNull();
-        if (path == null) {
-            return null;
-        }
-        try {
-            String token = java.nio.file.Files.readString(java.nio.file.Path.of(path)).trim();
-            return token.isEmpty() ? null : token;
-        } catch (java.io.IOException e) {
-            return null;
-        }
-    }
-
-    /**
-     * The token file path to offer, or null: only when require-token is on AND
-     * the token file exists.
-     */
-    private static String mcpTokenFilePathOrNull() {
-        MCPApplicationSettings settings = MCPApplicationSettings.getInstance();
-        if (settings != null && settings.isRequireToken()) {
-            java.nio.file.Path file = mcpTokenFile();
-            if (java.nio.file.Files.isRegularFile(file)) {
-                return file.toString();
-            }
-        }
-        return null;
     }
 
     /**

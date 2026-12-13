@@ -14,16 +14,13 @@
 package org.hkijena.jipipe.desktop.commons.components.ai.monitor;
 
 import org.hkijena.jipipe.JIPipe;
-import org.hkijena.jipipe.api.acp.AcpAgentRuntime;
-import org.hkijena.jipipe.api.acp.AcpConnectionManager;
-import org.hkijena.jipipe.api.acp.AcpSessionManager;
 import org.hkijena.jipipe.api.automation.endpoint.MCPBrokerClient;
 import org.hkijena.jipipe.api.automation.permissions.AutomationPermissionService;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWindow;
-import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
 import org.hkijena.jipipe.desktop.app.automation.JIPipeDesktopMCPIntegration;
 import org.hkijena.jipipe.desktop.app.automation.MCPStatusEvent;
 import org.hkijena.jipipe.desktop.app.automation.MCPStatusEventListener;
+import org.hkijena.jipipe.desktop.app.automation.McpAttachInstructions;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
 import org.hkijena.jipipe.desktop.commons.dialogs.Button;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
@@ -33,7 +30,6 @@ import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
 import java.awt.*;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 /**
@@ -41,10 +37,10 @@ import java.util.Optional;
  * (start/stop through the launcher-installed lifecycle hooks), the broker server URL
  * (with copy), the access token row (a password-style field with Show/Hide, Copy and
  * Rotate; a muted note when token authentication is disabled or no broker URL is
- * available), the client configuration copy (the JSON block that is pasted into an
- * agent's MCP client configuration), the "Allow always" grants with per-entry revoke,
- * and the pending Ask requests (answering stays in the ask bubble anchored to the AI
- * status item).
+ * available), the client configuration (the agent attach instructions, the SAME system
+ * as the AI setup page's MCP card, #1492), the "Allow always" grants with per-entry
+ * revoke, and the pending Ask requests (answering stays in the ask bubble anchored to
+ * the AI status item). The ACP agents live on the dedicated ACP page (#1492).
  * <p>
  * Token reads and the rotation happen off the event dispatch thread (SwingWorker):
  * reading or rewriting the token file on the EDT would add disk I/O to every refresh.
@@ -52,10 +48,6 @@ import java.util.Optional;
  * between instances, so a cached value goes stale as soon as another JIPipe instance
  * rotates it. Rotation reconnects the broker connection through the lifecycle hooks (the
  * layer keeps running) so the replaced broker is picked up immediately.
- * <p>
- * Copy actions fail loud: when token authentication is on and the token is unavailable
- * (unreadable or empty token file), an error is shown instead of copying a headerless
- * client configuration or nothing at all.
  */
 public class JIPipeDesktopAIMonitorMCPPage extends JIPipeDesktopAIMonitorPage implements MCPStatusEventListener {
 
@@ -101,15 +93,9 @@ public class JIPipeDesktopAIMonitorMCPPage extends JIPipeDesktopAIMonitorPage im
     private final JButton showTokenButton;
     private final JButton copyTokenButton;
     private final JButton rotateTokenButton;
-    private final JButton copySettingsButton;
+    private final JButton copyInstructionsButton;
     private final JPanel grantsPanel;
     private final JPanel asksPanel;
-    /**
-     * The ACP section (task 15): the active ACP agent connections and the open
-     * ACP sessions of every open project window. A simple list, like the
-     * grants and asks sections above it.
-     */
-    private final JPanel acpPanel;
 
     /**
      * Guards overlapping background token reads.
@@ -135,11 +121,10 @@ public class JIPipeDesktopAIMonitorMCPPage extends JIPipeDesktopAIMonitorPage im
         this.showTokenButton = UIUtils.createButton("Show", JIPipe.RESOURCES.getIcon16("actions/key.png"), this::toggleTokenShown);
         this.copyTokenButton = UIUtils.createButton("Copy", JIPipe.RESOURCES.getIcon16("actions/copy.png"), this::copyToken);
         this.rotateTokenButton = UIUtils.createButton("Rotate", JIPipe.RESOURCES.getIcon16("actions/database-change-key.png"), this::rotateToken);
-        this.copySettingsButton = UIUtils.createButton("Copy MCP settings", JIPipe.RESOURCES.getIcon16("actions/copy.png"), this::copyMcpSettings);
+        this.copyInstructionsButton = UIUtils.createButton("Copy instructions for agent", JIPipe.RESOURCES.getIcon16("actions/copy.png"), this::copyAttachInstructions);
         this.tokenRow = createTokenRow();
         this.grantsPanel = new JPanel();
         this.asksPanel = new JPanel();
-        this.acpPanel = new JPanel();
 
         initialize();
         refresh();
@@ -154,7 +139,7 @@ public class JIPipeDesktopAIMonitorMCPPage extends JIPipeDesktopAIMonitorPage im
         add(formPanel, BorderLayout.CENTER);
 
         // Status
-        formPanel.addGroupHeader("Status", JIPipe.RESOURCES.getIcon16("actions/robot.png"));
+        formPanel.addGroupHeader("Status", JIPipe.RESOURCES.getIcon16("actions/ai-mcp.png"));
         formPanel.addToForm(statusLabel, new JLabel("Layer state"));
         formPanel.addToForm(brokerUrlLabel, new JLabel("Broker URL"));
         formPanel.addToForm(endpointPortLabel, new JLabel("Endpoint port"));
@@ -176,15 +161,16 @@ public class JIPipeDesktopAIMonitorMCPPage extends JIPipeDesktopAIMonitorPage im
 
         formPanel.addToForm(tokenRow, new JLabel("Access token"));
 
-        // Client configuration
+        // Client configuration: the agent attach instructions, the SAME system as the
+        // AI setup page's MCP card (#1492).
         formPanel.addGroupHeader("Client configuration", JIPipe.RESOURCES.getIcon16("actions/code-block.png"));
-        JLabel clientConfigHint = new JLabel("Paste this into your agent's MCP client configuration");
+        JLabel clientConfigHint = new JLabel("Paste this into your agent to attach it to JIPipe's MCP server");
         clientConfigHint.setForeground(UIManager.getColor("Label.disabledForeground"));
         JPanel clientConfigRow = new JPanel(new BorderLayout(8, 0));
         clientConfigRow.setOpaque(false);
         clientConfigRow.add(clientConfigHint, BorderLayout.CENTER);
-        clientConfigRow.add(copySettingsButton, BorderLayout.EAST);
-        formPanel.addToForm(clientConfigRow, new JLabel("MCP settings"));
+        clientConfigRow.add(copyInstructionsButton, BorderLayout.EAST);
+        formPanel.addToForm(clientConfigRow, new JLabel("Agent instructions"));
 
         // Grants
         formPanel.addGroupHeader("Allow-always grants", JIPipe.RESOURCES.getIcon16("actions/check.png"));
@@ -201,13 +187,6 @@ public class JIPipeDesktopAIMonitorMCPPage extends JIPipeDesktopAIMonitorPage im
                 + "(Allow once, Allow always, Deny). Unanswered requests are denied after 300 seconds.");
         askHint.setForeground(UIManager.getColor("Label.disabledForeground"));
         formPanel.addWideToForm(askHint);
-
-        // ACP agent activity (task 15): the live agent connections and the
-        // open sessions across every project window.
-        formPanel.addGroupHeader("ACP agents", JIPipe.RESOURCES.getIcon16("actions/robot.png"));
-        acpPanel.setOpaque(false);
-        acpPanel.setLayout(new GridLayout(0, 1, 0, 4));
-        formPanel.addWideToForm(acpPanel);
     }
 
     /**
@@ -349,38 +328,6 @@ public class JIPipeDesktopAIMonitorMCPPage extends JIPipeDesktopAIMonitorPage im
     }
 
     /**
-     * Copies the MCP client configuration (the JSON block pasted into an agent's MCP
-     * client configuration): the broker URL with the {@code /mcp} path, plus the shared
-     * token as an Authorization header when token authentication is on. The token is
-     * always re-read in the background (the read touches the token file, which other
-     * JIPipe instances share and may have rotated without this instance noticing), so
-     * the copied configuration carries the current token; the cached fast path was
-     * removed for exactly that reason. When token authentication is on and the token is
-     * unavailable, an error is shown instead of copying a headerless configuration.
-     */
-    private void copyMcpSettings() {
-        MCPBrokerClient client = activeClient();
-        if (client == null || client.getBaseUrl() == null) {
-            return;
-        }
-        if (tokenAuthEnabled()) {
-            fetchTokenAsync(() -> {
-                // The connection can drop while the token is being read.
-                if (client.getBaseUrl() == null) {
-                    return;
-                }
-                if (fetchedToken == null || fetchedToken.isEmpty()) {
-                    showTokenUnavailableError("no client configuration can be copied.");
-                    return;
-                }
-                copyMcpSettingsJson(client, fetchedToken);
-            });
-        } else {
-            copyMcpSettingsJson(client, null);
-        }
-    }
-
-    /**
      * The fail-loud notice for a copy action when the token is unavailable (unreadable
      * or empty token file): nothing is copied, because a headerless client configuration
      * would fail the token-authenticated broker.
@@ -393,11 +340,20 @@ public class JIPipeDesktopAIMonitorMCPPage extends JIPipeDesktopAIMonitorPage im
     }
 
     /**
-     * Renders and copies the client configuration with the given token (null when token
-     * authentication is off or the token is unavailable).
+     * Copies the agent attach instructions (the shared system, #1492) and shows the
+     * preview dialog. The prompt is built from the CURRENT MCP settings
+     * ({@link McpAttachInstructions}: the endpoint URL from the discovery file, the
+     * bearer token only when require-token is on and the token file exists), the same
+     * system the AI setup page's MCP card uses. A build failure (settings or file read)
+     * fails loud: an error is shown instead of copying an incomplete prompt.
      */
-    private void copyMcpSettingsJson(MCPBrokerClient client, String token) {
-        UIUtils.copyToClipboard(MCPBrokerClient.clientConfigurationJson(client.getBaseUrl(), token));
+    private void copyAttachInstructions() {
+        try {
+            McpAttachInstructions.copyWithPreview(this, McpAttachInstructions.combinedPrompt());
+        } catch (RuntimeException e) {
+            JIPipeDesktopDialogs.error(this, "Copy instructions for agent",
+                    "Unable to copy the instructions!", e);
+        }
     }
 
     /**
@@ -568,9 +524,9 @@ public class JIPipeDesktopAIMonitorMCPPage extends JIPipeDesktopAIMonitorPage im
         stopButton.setToolTipText(hasHooks ? "Unregisters this instance and stops the endpoint (the broker stays alive)"
                 : "The MCP lifecycle is owned by the GUI launcher");
         copyUrlButton.setEnabled(baseUrl != null);
-        copySettingsButton.setEnabled(baseUrl != null);
-        copySettingsButton.setToolTipText(baseUrl != null
-                ? "Copies the MCP client configuration (JSON) to the clipboard"
+        copyInstructionsButton.setEnabled(baseUrl != null);
+        copyInstructionsButton.setToolTipText(baseUrl != null
+                ? "Copies the agent attach instructions (the same system as the AI setup page) to the clipboard"
                 : "MCP is not running");
 
         // Token row: the password-style field when token authentication is on and a broker
@@ -604,7 +560,6 @@ public class JIPipeDesktopAIMonitorMCPPage extends JIPipeDesktopAIMonitorPage im
 
         rebuildGrants();
         rebuildAsks(integration);
-        rebuildAcp();
     }
 
     private static final String TOKEN_UNAVAILABLE = "Unavailable";
@@ -673,53 +628,6 @@ public class JIPipeDesktopAIMonitorMCPPage extends JIPipeDesktopAIMonitorPage im
         }
         asksPanel.revalidate();
         asksPanel.repaint();
-    }
-
-    /**
-     * Rebuilds the ACP section (task 15): one row per live agent connection
-     * (config id + state) and one row per open session (title + id), across
-     * every open project window. The snapshots are concurrent-map copies taken
-     * on the EDT, so the reads are safe; a window whose AI panel has not been
-     * opened yet (no runtime) contributes nothing.
-     */
-    private void rebuildAcp() {
-        acpPanel.removeAll();
-        List<String> rows = new ArrayList<>();
-        for (JIPipeDesktopProjectWindow window : JIPipeDesktopProjectWindow.getOpenWindows()) {
-            JIPipeDesktopProjectWorkbench workbench = window.getProjectWorkbench();
-            if (workbench == null) {
-                continue;
-            }
-            AcpAgentRuntime runtime = workbench.peekAcpAgentRuntime();
-            if (runtime == null) {
-                // The AI panel has not been opened in this window yet: no
-                // runtime, no connections or sessions to list.
-                continue;
-            }
-            String project = window.getProject() != null && window.getProject().getMetadata() != null
-                    && window.getProject().getMetadata().getName() != null
-                    ? window.getProject().getMetadata().getName() : "Untitled";
-            for (AcpConnectionManager.LiveConnection connection : runtime.getConnections().liveConnections()) {
-                rows.add("Connection " + connection.configId() + " (" + connection.state()
-                        + ") - " + project);
-            }
-            for (AcpSessionManager.OpenSession session : runtime.getSessions().openSessions()) {
-                String title = session.title() != null && !session.title().isBlank()
-                        ? session.title() : session.recordId();
-                rows.add("Session " + title + " (" + session.recordId() + ") - " + project);
-            }
-        }
-        if (rows.isEmpty()) {
-            JLabel empty = new JLabel("No ACP agents or sessions are running in any open project");
-            empty.setForeground(UIManager.getColor("Label.disabledForeground"));
-            acpPanel.add(empty);
-        } else {
-            for (String row : rows) {
-                acpPanel.add(new JLabel(row));
-            }
-        }
-        acpPanel.revalidate();
-        acpPanel.repaint();
     }
 
     /**
