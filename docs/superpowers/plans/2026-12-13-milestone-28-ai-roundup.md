@@ -29,20 +29,20 @@
 
 **Root cause (investigated):** `afterInstallSteps` writes `MCPApplicationSettings.getInstance().setEnable(true)` - a direct setter that fires no parameter change event. The live start of the MCP layer is driven solely by the GUI launcher's subscriber to the sheet's parameter change events for key `enable` (`GuiCommand.WindowWatcher` -> `onEnableSettingChanged` -> `startMcpFromHooks`). The AI monitor's own confirm flow documents and uses the correct path: `settings.setParameter("enable", true)`.
 
-- [ ] Replace the direct setter write in `afterInstallSteps` with `setParameter("enable", true)` (keep the `saveLater()`); update the comment: the write goes through the parameter access so the change event starts the layer through the lifecycle owner, exactly the settings-checkbox path; the terms check right before already persisted acceptance, so the subscriber's `ensureAccepted` is a no-op.
-- [ ] `mvn -q -pl jipipe-core compile` passes.
-- [ ] Commit, push branch `1490-ai-setup-start-mcp`, open MR (semver::nobump, milestone, `Closes #1490`).
+- [x] Replace the direct setter write in `afterInstallSteps` with `setParameter("enable", true)` (keep the `saveLater()`); update the comment: the write goes through the parameter access so the change event starts the layer through the lifecycle owner, exactly the settings-checkbox path; the terms check right before already persisted acceptance, so the subscriber's `ensureAccepted` is a no-op.
+- [x] `mvn -q -pl jipipe-core compile` passes.
+- [x] Commit, push branch `1490-ai-setup-start-mcp`, open MR (semver::nobump, milestone, `Closes #1490`). -> **!325**
 
 ### Task B: #1491 - AI statusbar menu cleanup
 
 **Files:**
 - Modify: `jipipe-core/src/main/java/org/hkijena/jipipe/desktop/commons/components/ai/statusbar/JIPipeDesktopAIManager.java`
 
-- [ ] `rebuildOptionsMenu()`: remove the embedding model entries (Load/Unload, Show error details) and the now-redundant leading separator. Menu contents: `AI monitor`, separator, `Configure AI features ...` (opens the AI store section), `Configure AI permissions ...` (opens the MCP section).
-- [ ] Delete the now-unused private methods (`startEmbeddingModel`, `stopEmbeddingModel`, `showErrorDetails`, the aliasing `openAISettingsSection`); keep the microservice-state listener (it repaints the status graph).
-- [ ] Update the class javadoc (the popup no longer merges embedding entries).
-- [ ] `mvn -q -pl jipipe-core compile` passes.
-- [ ] Commit, push branch `1491-ai-statusbar-menu-cleanup`, open MR (semver::nobump, milestone, `Closes #1491`).
+- [x] `rebuildOptionsMenu()`: remove the embedding model entries (Load/Unload, Show error details) and the now-redundant leading separator. Menu contents: `AI monitor`, separator, `Configure AI features ...` (opens the AI store section), `Configure AI permissions ...` (opens the MCP section).
+- [x] Delete the now-unused private methods (`startEmbeddingModel`, `stopEmbeddingModel`, `showErrorDetails`, the aliasing `openAISettingsSection`); keep the microservice-state listener (it repaints the status graph).
+- [x] Update the class javadoc (the popup no longer merges embedding entries).
+- [x] `mvn -q -pl jipipe-core compile` passes.
+- [x] Commit, push branch `1491-ai-statusbar-menu-cleanup`, open MR (semver::nobump, milestone, `Closes #1491`). -> **!326**
 
 ### Task C: #1492 - AI monitor rework (implemented for review; merge only after the user's go)
 
@@ -71,15 +71,15 @@
 - **Embedding page:** the former Overview `ModelSection` (status, model type, model ID, last error, start/stop with the setup-page fallback).
 - **Logs page:** `JIPipeDesktopProgressTreePanel` over `getAiLog()` + store batch subscription (closed in `dispose()`); broker fetch on refresh and on MCP status events.
 
-- [ ] Implement the unified store change; `mvn -q -pl jipipe-core compile`
-- [ ] Implement MCP dispatch entries; compile
-- [ ] Extract `McpAttachInstructions`; rewire the card; compile
-- [ ] Rework the window tabs; rewrite Overview; rework MCP page; compile
-- [ ] Create ACP, Embedding, Logs pages; delete the four old pages; compile
-- [ ] Run `mvn -pl jipipe-core test -Dtest='JIPipeDesktopCapabilityInstallDialogTest,AcpMcpPromptGeneratorTest'`
-- [ ] Commit, push branch `1492-ai-monitor-rework`, open DRAFT MR (semver::minor, milestone, `Closes #1492`); merge only after the user's review
+- [x] Implement the unified store change; `mvn -q -pl jipipe-core compile`
+- [x] Implement MCP dispatch entries; compile
+- [x] Extract `McpAttachInstructions`; rewire the card; compile
+- [x] Rework the window tabs; rewrite Overview; rework MCP page; compile
+- [x] Create ACP, Embedding, Logs pages; delete the four old pages; compile
+- [x] Run `mvn -pl jipipe-core test -Dtest='JIPipeDesktopMCPCallEventTest,JIPipeDesktopCapabilityInstallDialogTest,AcpMcpPromptGeneratorTest'` (11 tests, 0 failures)
+- [x] Commit, push branch `1492-ai-monitor-rework`, open DRAFT MR (semver::minor, milestone, `Closes #1492`); merge only after the user's review -> **!327 (Draft)**
 
 ### Task D: Monitoring
 
-- [ ] Watch MRs !A and !B: pipeline results, `mr_gate` outcome, review comments; fix failures; report when they are merged (the user merges).
-- [ ] Deferred minors: none open at merge time.
+- [x] Watch MRs !325, !326, !327: automation `aut_26d4d261b001VlysoGlFbdLnPf` checks pipeline status, merge state, conflicts, and new comments every 10 minutes, stays quiet while nothing changes, reports failures (for fixing), merges, and comments.
+- [ ] Deferred minors: none open.
