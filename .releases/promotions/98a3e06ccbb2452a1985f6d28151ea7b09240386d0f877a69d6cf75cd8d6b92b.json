@@ -1,0 +1,90 @@
+{
+  "baseline_sha": "f235addf9621ca73b5bfb0d3528913b6b46376bd",
+  "changes": [
+    {
+      "kind": "merge-delta",
+      "mainline": 1,
+      "milestone_ids": [
+        40
+      ],
+      "mr_iid": 325,
+      "mr_iids": [
+        325
+      ],
+      "promotion_commit_sha": "57c14f22e525f0bae51dcacddf96cc1521cf1ada",
+      "source_sha": "858309c60ba5a85e3547c3edefc25098cbc29676"
+    },
+    {
+      "kind": "merge-delta",
+      "mainline": 1,
+      "milestone_ids": [
+        40
+      ],
+      "mr_iid": 326,
+      "mr_iids": [
+        326
+      ],
+      "promotion_commit_sha": "9b0f6b95da8867ef8bf887e0b2b5c6c6c1ad3a62",
+      "source_sha": "d14a14440c37ebb15f9117d5c17dd5ab6fa3fb34"
+    },
+    {
+      "kind": "merge-delta",
+      "mainline": 1,
+      "milestone_ids": [
+        40
+      ],
+      "mr_iid": 327,
+      "mr_iids": [
+        327
+      ],
+      "promotion_commit_sha": "7a173d8a6c5d5bedc8d4beffae7731964c56211c",
+      "source_sha": "f78c60bd5fe030b1f5e07d6883022331932a5d6c"
+    },
+    {
+      "kind": "merge-delta",
+      "mainline": 1,
+      "milestone_ids": [
+        40
+      ],
+      "mr_iid": 328,
+      "mr_iids": [
+        328
+      ],
+      "promotion_commit_sha": "cea3c7e9db2387ff6eb23900188e76c56e008e0d",
+      "source_sha": "9af6a17f363713fb319c551fe5b238b76df85853"
+    },
+    {
+      "kind": "merge-delta",
+      "mainline": 1,
+      "milestone_ids": [
+        40
+      ],
+      "mr_iid": 329,
+      "mr_iids": [
+        329
+      ],
+      "promotion_commit_sha": "34c91e27d350e0939dc03a65b9855816bf983db3",
+      "source_sha": "3031e7d552b5ce85a2deaac31e65ba8b5c1f7893"
+    },
+    {
+      "kind": "merge-delta",
+      "mainline": 1,
+      "milestone_ids": [
+        40
+      ],
+      "mr_iid": 330,
+      "mr_iids": [
+        330
+      ],
+      "promotion_commit_sha": "2c5838254e9598d31ad731f3e2b14980d2e37c56",
+      "source_sha": "1fcdbeb4134555c1102d5c7b8406913ce12e855b"
+    }
+  ],
+  "master_sha": "master",
+  "milestone_ids": [
+    40
+  ],
+  "plan_id": "98a3e06ccbb2452a1985f6d28151ea7b09240386d0f877a69d6cf75cd8d6b92b",
+  "schema_version": 1,
+  "stable_base_sha": "e1a9d872bb184f28f5215d54cf45e0c05efa2221"
+}

@@ -103,10 +103,17 @@ public final class JIPipeNodeTemplatesServiceComponent extends JIPipeServiceComp
     }
 
     public void addFromPlugin(JIPipeNodeTemplate nodeTemplate) {
+        // #1469: plugin templates are re-read from bundled resources on every
+        // start; pin a deterministic content-derived UUID so the search entry
+        // id "node-template:<uuid>" is stable across launches and matches the
+        // keys the prebuilt embedding bundle is generated with. Every
+        // plugin-provided template must funnel through this method: a
+        // registration path that bypasses it would put an unstable
+        // random-UUID key into the persistent global embedding tier.
+        nodeTemplate.setUUID(JIPipeNodeTemplate.deterministicPluginTemplateUUID(nodeTemplate));
         pluginTemplates.add(nodeTemplate);
         nodeTemplate.setSource(JIPipeNodeTemplate.SOURCE_EXTENSION);
         globalTemplates.add(nodeTemplate);
-        pluginTemplates.add(nodeTemplate);
     }
 
     public List<JIPipeNodeTemplate> getGlobalTemplates() {

@@ -38,6 +38,10 @@ import org.hkijena.jipipe.utils.json.JsonUtils;
 
 import javax.swing.*;
 import java.net.URL;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 
 /**
@@ -173,6 +177,67 @@ public class JIPipeNodeTemplate extends AbstractJIPipeParameterCollection {
     @JsonSetter("uuid")
     public void setUUID(UUID uuid) {
         this.uuid = uuid;
+    }
+
+    /**
+     * The deterministic UUID of a plugin-provided template (#1469): a
+     * canonical UUID derived from the SHA-256 of the template's stable
+     * content (name, description HTML, graph data).
+     * <p>
+     * Plugin templates are re-read from bundled resources on every start; a
+     * random per-load UUID (the field default) makes the search entry id
+     * {@code node-template:<uuid>} unstable, which orphans the prebuilt
+     * template vectors in the embedding database and forces a full re-embed
+     * of every system template on the first AI search of every session. The
+     * content derivation keeps the id stable exactly as long as the embedded
+     * content is stable: a content change re-embeds that template once
+     * (self-healing), and the embedding's own text-hash verification
+     * backstops any content field this hash does not cover.
+     * <p>
+     * This is a cache-key derivation, not a registered ID: the UUID is not
+     * persisted in saved projects (only in the template's own storage, which
+     * is not the source for plugin templates).
+     *
+     * @param template the plugin-provided template
+     * @return the deterministic UUID, never null
+     */
+    /**
+     * Derives the deterministic UUID of a plugin-provided template from its
+     * stable content: {@code name}, description HTML, and the RAW graph JSON
+     * as it was deserialized from the plugin resource.
+     * <p>
+     * The raw data field is hashed instead of {@link #getData()}: at
+     * registration time the graph was already parsed (the registerTemplate
+     * guard), and getData() would return the re-serialized graph, which is
+     * not byte-stable across launches (pattern graphs carry fresh node UUIDs
+     * and other per-boot state). Hashing the re-serialized form made the
+     * derived id random per launch and orphaned the prebuilt embedding
+     * bundle (work item #1469).
+     *
+     * @param template the plugin-provided template, never null
+     * @return the deterministic UUID, never null
+     */
+    public static UUID deterministicPluginTemplateUUID(JIPipeNodeTemplate template) {
+        Objects.requireNonNull(template, "template must not be null");
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            String data = template.data;
+            if (data == null && template.graph != null) {
+                // Programmatically built template without raw JSON: fall back
+                // to the serialized graph (no stable raw form exists).
+                data = template.getData();
+            }
+            String content = Objects.requireNonNullElse(template.getName(), "")
+                    + '\u0000'
+                    + Objects.requireNonNullElse(template.getDescription() == null ? null : template.getDescription().getHtml(), "")
+                    + '\u0000'
+                    + Objects.requireNonNullElse(data, "");
+            byte[] hash = digest.digest(content.getBytes(StandardCharsets.UTF_8));
+            ByteBuffer buffer = ByteBuffer.wrap(hash, 0, 16);
+            return new UUID(buffer.getLong(), buffer.getLong());
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 MessageDigest is unavailable", e);
+        }
     }
 
     @SetJIPipeDocumentation(name = "Name", description = "Name of the template")
