@@ -33,19 +33,24 @@ import java.util.List;
  * Monitor window for the AI service, following a page-based design pattern
  * inspired by the cache monitor.
  * <p>
- * Provides six pages:
+ * Provides five pages (#1492), in order:
  * <ul>
- *     <li><b>Overview</b> - shows embedding model status, model type, model ID, start/stop controls, and AI config button</li>
- *     <li><b>Log</b> - displays the AI service task queue log via {@link org.hkijena.jipipe.desktop.app.running.queue.JIPipeDesktopRunQueueLoggerPanel}</li>
- *     <li><b>Embedding log</b> - displays the embedding model operation log via {@link org.hkijena.jipipe.desktop.commons.components.JIPipeDesktopProgressTreePanel}</li>
- *     <li><b>MCP</b> - MCP layer status, lifecycle controls, server URL and access token, grants, and pending asks</li>
- *     <li><b>MCP operations</b> - the instance-side operation ring</li>
- *     <li><b>MCP broker log</b> - the shared broker's log entries</li>
+ *     <li><b>Overview</b> - the AI activity graph and the link to the AI setup page</li>
+ *     <li><b>MCP</b> - MCP layer status, lifecycle controls, server URL and access token,
+ *     the agent attach instructions (the same system as the AI setup page), grants, and
+ *     pending asks</li>
+ *     <li><b>ACP</b> - the ACP agent connections and the open ACP sessions of every open
+ *     project window</li>
+ *     <li><b>Embedding</b> - the embedding model status and the start/stop controls</li>
+ *     <li><b>Logs</b> - the unified AI log (one interface and one log, #1492): the
+ *     embedding operations' records, the MCP dispatches, and the forwarded MCP broker
+ *     entries, rendered by the progress tree panel over the AI service's unified
+ *     store</li>
  * </ul>
  * <p>
  * Subscribes to {@link org.hkijena.jipipe.api.microservice.MicroserviceStateChangeEventEmitter} on the
  * {@link JIPipeAIServiceComponent.EmbeddingModelService} for event-driven status updates and auto-refreshes on a timer.
- * The MCP pages subscribe to the MCP status events themselves (and release those subscriptions in
+ * The MCP and Logs pages subscribe to the MCP status events themselves (and release those subscriptions in
  * {@link JIPipeDesktopAIMonitorPage#dispose()}, which this window's dispose chain calls for every page).
  */
 public class JIPipeDesktopAIMonitorWindow extends JFrame implements MicroserviceStateChangeListener, JIPipeDesktopWorkbenchAccess {
@@ -66,11 +71,10 @@ public class JIPipeDesktopAIMonitorWindow extends JFrame implements Microservice
         });
         initialize();
         addPage(new JIPipeDesktopAIMonitorOverviewPage(this), "Overview", JIPipe.RESOURCES.getIcon16("actions/document-preview.png"));
-        addPage(new JIPipeDesktopAIMonitorLogPage(this), "Log", JIPipe.RESOURCES.getIcon16("actions/document-preview.png"));
-        addPage(new JIPipeDesktopAIMonitorEmbeddingLogPage(this), "Embedding log", JIPipe.RESOURCES.getIcon16("actions/document-preview.png"));
-        addPage(new JIPipeDesktopAIMonitorMCPPage(this), "MCP", JIPipe.RESOURCES.getIcon16("actions/robot.png"));
-        addPage(new JIPipeDesktopAIMonitorMCPOperationsPage(this), "MCP operations", JIPipe.RESOURCES.getIcon16("actions/history.png"));
-        addPage(new JIPipeDesktopAIMonitorBrokerLogPage(this), "MCP broker log", JIPipe.RESOURCES.getIcon16("actions/history.png"));
+        addPage(new JIPipeDesktopAIMonitorMCPPage(this), "MCP", JIPipe.RESOURCES.getIcon16("actions/ai-mcp.png"));
+        addPage(new JIPipeDesktopAIMonitorAcpPage(this), "ACP", JIPipe.RESOURCES.getIcon16("actions/ai-chat.png"));
+        addPage(new JIPipeDesktopAIMonitorEmbeddingPage(this), "Embedding", JIPipe.RESOURCES.getIcon16("actions/ai-embedding.png"));
+        addPage(new JIPipeDesktopAIMonitorLogsPage(this), "Logs", JIPipe.RESOURCES.getIcon16("actions/history.png"));
         refresh();
         refreshTimer.start();
 

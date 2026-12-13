@@ -19,9 +19,12 @@ import org.hkijena.jipipe.api.microservice.ServiceAwareEphemeralExecutor;
 import org.hkijena.jipipe.api.microservice.ServiceAwareQueuedExecutor;
 import org.hkijena.jipipe.api.capabilities.JIPipeCapabilityStatus;
 import org.hkijena.jipipe.api.nodes.database.embeddings.JIPipeGlobalEmbeddingSearch;
+import org.hkijena.jipipe.api.progress.JIPipeLogLevel;
 import org.hkijena.jipipe.api.progress.JIPipeProgressLog;
+import org.hkijena.jipipe.api.progress.JIPipeProgressNodeKind;
 import org.hkijena.jipipe.api.run.JIPipeRunnableExecutor;
 import org.hkijena.jipipe.api.servers.JIPipeServerLease;
+import org.hkijena.jipipe.api.servers.ServerLogEntry;
 import org.hkijena.jipipe.api.service.JIPipeService;
 import org.hkijena.jipipe.api.service.JIPipeServiceComponent;
 import org.hkijena.jipipe.plugins.ai.AIApplicationSettings;
@@ -33,6 +36,9 @@ import org.hkijena.jipipe.plugins.ai.environments.EmbeddingModelEnvironment;
 import org.hkijena.jipipe.plugins.embeddingserver.EmbeddingServerInstance;
 
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -56,23 +62,54 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 public class JIPipeAIServiceComponent extends JIPipeServiceComponent {
 
+    /**
+     * Renders a forwarded broker entry's timestamp in the unified AI log (#1492).
+     */
+    private static final DateTimeFormatter TIME_FORMAT =
+            DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault());
+
     private final EmbeddingModelService embeddingModelService;
     private final ServiceAwareQueuedExecutor embedQueue;
     private final ServiceAwareEphemeralExecutor searchQueue;
 
     /**
+     * The unified AI progress log (#1492): ONE file-backed store in the global temporary
+     * base that captures all AI-related entries on one log. Producers: the embedding
+     * operations (the {@link #embeddingProgressInfo} handle below writes into it), the
+     * MCP dispatches (written by the desktop integration through
+     * {@link #getAiLog()}), and the MCP broker entries (forwarded through
+     * {@link #forwardBrokerLogEntries}). The AI monitor's Logs page renders this store.
+     */
+    private final JIPipeProgressLog aiLog = createAiLog();
+
+    /**
      * Progress info for embedding-related operations (model loading, embedding computation, cache I/O).
      * The AI monitor window can subscribe to this to display logs in the UI.
      * <p>
-     * Built on a file-backed store in the global temporary base
+     * A root handle over the unified AI log ({@link #aiLog}, #1492): every embedding-related
+     * record lands in the one unified AI log alongside the MCP dispatches and the forwarded
+     * broker entries. The store is file-backed in the global temporary base
      * ({@link JIPipeProgressLog#resolveStorageBase()}; the store's NDJSON file is created lazily by
      * the writer thread on the first flushed record - no disk cost until records flow), so the
-     * monitor's embedding log page receives coalesced batch events and can re-read the record tail
-     * on every open. A silent store would be dead UI: it never emits batches. The handle is created
-     * directly on the store (not via {@code setStorageBase}), which is for adopting into an
-     * existing handle; this handle owns its store for the service's lifetime.
+     * monitor's Logs page receives coalesced batch events and can re-read the record tail
+     * on every open. The handle is created directly on the store (not via
+     * {@code setStorageBase}), which is for adopting into an
+     * existing handle; this handle owns no store of its own for the service's lifetime.
      */
-    private final JIPipeProgressInfo embeddingProgressInfo = createEmbeddingProgressInfo();
+    private final JIPipeProgressInfo embeddingProgressInfo = new JIPipeProgressInfo(aiLog);
+
+    /**
+     * The lazily created child node the forwarded MCP broker entries attach to.
+     * Created once; guarded by the forwarding method's monitor.
+     */
+    private int brokerLogNode = -1;
+
+    /**
+     * The timestamp of the last forwarded MCP broker log entry (the dedupe marker:
+     * the broker's log endpoint returns a bounded recent window, so a re-fetch
+     * would otherwise append duplicates).
+     */
+    private long lastBrokerLogTimestamp;
 
     /**
      * How long the embedding activity phase stays open after the last progress batch
@@ -112,12 +149,12 @@ public class JIPipeAIServiceComponent extends JIPipeServiceComponent {
             });
 
     /**
-     * Creates the embedding progress handle on its file-backed store.
+     * Creates the unified AI log store (#1492).
      */
-    private static JIPipeProgressInfo createEmbeddingProgressInfo() {
+    private static JIPipeProgressLog createAiLog() {
         String runUuid = UUID.randomUUID().toString();
         Path file = JIPipeProgressLog.resolveStorageBase().resolve(runUuid + ".ndjson");
-        return new JIPipeProgressInfo(JIPipeProgressLog.create(file, runUuid, "AI embedding operations"));
+        return JIPipeProgressLog.create(file, runUuid, "AI");
     }
 
     public JIPipeAIServiceComponent(JIPipeService service) {
@@ -333,6 +370,68 @@ public class JIPipeAIServiceComponent extends JIPipeServiceComponent {
      */
     public JIPipeProgressInfo getEmbeddingProgressInfo() {
         return embeddingProgressInfo;
+    }
+
+    /**
+     * Gets the unified AI progress log (#1492): the one file-backed store that captures
+     * all AI-related entries (embedding operations, MCP dispatches, forwarded MCP broker
+     * entries). The AI monitor's Logs page renders it; the desktop MCP integration writes
+     * its dispatch entries into it. Producers must be failure-proof: a logging problem
+     * must never break the operation that logs.
+     *
+     * @return the unified AI log store
+     */
+    public JIPipeProgressLog getAiLog() {
+        return aiLog;
+    }
+
+    /**
+     * Forwards MCP broker log entries into the unified AI log (#1492): entries newer than
+     * the last forwarded timestamp are appended to a lazily created "MCP broker" child node,
+     * so the unified log carries the broker's entries alongside the local AI entries.
+     * Deduplicated by timestamp: the broker's log endpoint returns a bounded recent window,
+     * so re-fetching would otherwise append duplicates. Synchronized (called from the EDT,
+     * guarded against other callers anyway); never throws: a forwarding problem must not
+     * break the caller.
+     *
+     * @param entries the broker's log entries, oldest first
+     */
+    public synchronized void forwardBrokerLogEntries(List<ServerLogEntry> entries) {
+        if (entries == null || entries.isEmpty()) {
+            return;
+        }
+        try {
+            if (brokerLogNode < 0) {
+                brokerLogNode = aiLog.beginNode(aiLog.getRootNodeId(), "MCP broker",
+                        JIPipeProgressNodeKind.ITEM);
+            }
+            for (ServerLogEntry entry : entries) {
+                if (entry.getTimestamp() <= lastBrokerLogTimestamp) {
+                    continue;
+                }
+                lastBrokerLogTimestamp = entry.getTimestamp();
+                String message = TIME_FORMAT.format(Instant.ofEpochMilli(entry.getTimestamp()))
+                        + " " + entry.getMessage();
+                aiLog.log(brokerLogNode, mapServerLogLevel(entry.getLevel()), message);
+            }
+        } catch (Exception e) {
+            System.err.println("Forwarding MCP broker log entries failed: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Maps a broker log level string ("info", "warn", "error") to a progress log level;
+     * unknown levels are INFO.
+     */
+    private static JIPipeLogLevel mapServerLogLevel(String level) {
+        if (level == null) {
+            return JIPipeLogLevel.INFO;
+        }
+        return switch (level.toLowerCase()) {
+            case "warn", "warning" -> JIPipeLogLevel.WARN;
+            case "error" -> JIPipeLogLevel.ERROR;
+            default -> JIPipeLogLevel.INFO;
+        };
     }
 
     // ===== Queue Access =====
