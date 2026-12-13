@@ -613,6 +613,18 @@ Users see this system as [Releases](README.md#releases-stable-packages-vs-snapsh
   MR's milestone field; the semver comes from the MR's `semver::*` label. The
   promotion ledger lives at `.releases/promotions/` on `stable`. A milestone is
   a feature line or rollup bundle; it is closed automatically at publish time.
+  Never attribute a merge to a milestone that is already closed, and never
+  close a milestone that still has un-promoted units: a closed milestone is not
+  a valid attribution source, so the planner silently excludes its units from
+  every later promotion and the work never reaches stable (incident
+  2026-12-13: two #1488 CI fixes sat on the closed "OpenCV retirement"
+  milestone while stable kept failing `publish_docker_image` with the
+  missing-blob fetch). Before closing a milestone, run
+  `python3 -m release status --baseline <sha>` (baseline: the master commit of
+  the last promotion, usually `git merge-base master origin/stable`) and check
+  that no listed unit still carries that milestone (the `m=` column). To rescue
+  units, move the source MRs to an open milestone and re-plan; see the
+  "Units attributed to a closed milestone" section in `release/runbook.md`.
 - **Semver labels, when to use which.** New compatible functionality is minor;
   ordinary fixes are none; incompatible changes are major. `semver::minor` =
   feature work, `semver::major` = breaking, `semver::nobump` (alias

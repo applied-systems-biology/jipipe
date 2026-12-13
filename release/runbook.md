@@ -52,6 +52,29 @@ reasons.
   in-flight promotion MR must not be merged - close it without merging
   and re-plan when ready (approvals are invalidated by regeneration).
 
+## Units attributed to a closed milestone
+
+Symptom: `release plan` excludes pending units with `excluded <sha>:
+milestones [N] not part of this release`, and milestone N is closed.
+Selecting the closed milestone does not help (`milestone absent from the
+milestone record source`). The unit can never be promoted while its
+attribution points at a closed milestone.
+
+1. Re-attribute at the source: set the source MR's milestone to an open
+   milestone (or fix the `Milestone-ID:` trailer for trailer-attributed
+   units). Never fix attribution in the controller.
+2. Re-plan; the units appear under the new milestone.
+3. Prevention: before closing a milestone, check
+   `python3 -m release status --baseline <sha>` (baseline: the master commit
+   of the last promotion, usually `git merge-base master origin/stable`) for
+   units still carrying that milestone (the `m=` column).
+
+Incident 2026-12-13: the two #1488 pristine-workspace CI fixes (!323, !324)
+were attributed to the closed "OpenCV retirement" milestone, were excluded
+from every promotion, and stable kept failing `publish_docker_image` with the
+missing-blob fetch error until they were re-attributed to an open milestone
+and promoted (!332).
+
 ## Stale stable base
 
 Symptom: `release merge` refuses with `stable moved`.
