@@ -33,16 +33,15 @@ import org.hkijena.jipipe.plugins.parameters.library.primitives.list.StringList;
 import org.hkijena.jipipe.plugins.parameters.library.references.IconRef;
 import org.hkijena.jipipe.plugins.parameters.library.taxonomy.JIPipeTaxonomyFunctionRef;
 import org.hkijena.jipipe.plugins.parameters.ui.library.JIPipeDesktopIconRefParameterEditorUI;
-
-import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import org.hkijena.jipipe.utils.StringUtils;
 import org.hkijena.jipipe.utils.json.JsonUtils;
 
 import javax.swing.*;
 import java.net.URL;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 
 /**
@@ -203,6 +202,7 @@ public class JIPipeNodeTemplate extends AbstractJIPipeParameterCollection {
      * @return the deterministic UUID, never null
      */
     public static UUID deterministicPluginTemplateUUID(JIPipeNodeTemplate template) {
+        Objects.requireNonNull(template, "template must not be null");
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             String content = Objects.requireNonNullElse(template.getName(), "")

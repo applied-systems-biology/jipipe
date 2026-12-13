@@ -114,7 +114,6 @@ public final class JIPipeNodeTemplatesServiceComponent extends JIPipeServiceComp
         pluginTemplates.add(nodeTemplate);
         nodeTemplate.setSource(JIPipeNodeTemplate.SOURCE_EXTENSION);
         globalTemplates.add(nodeTemplate);
-        pluginTemplates.add(nodeTemplate);
     }
 
     public List<JIPipeNodeTemplate> getGlobalTemplates() {

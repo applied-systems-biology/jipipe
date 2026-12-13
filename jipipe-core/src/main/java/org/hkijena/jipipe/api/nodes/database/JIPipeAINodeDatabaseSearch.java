@@ -155,8 +155,8 @@ public class JIPipeAINodeDatabaseSearch implements JIPipeNodeDatabaseSearch {
         // the shipped embedding bundle under those ids - the global tier
         // serves them. The transient local tier would re-embed every system
         // template on the first AI search of every session.
-        return entry instanceof CreateNewNodesByTemplateDatabaseEntry
-                && ((CreateNewNodesByTemplateDatabaseEntry) entry).getScope() == TemplateScope.System;
+        return entry instanceof CreateNewNodesByTemplateDatabaseEntry template
+                && template.getScope() == TemplateScope.System;
     }
 
     /**
