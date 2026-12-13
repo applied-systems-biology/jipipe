@@ -201,15 +201,37 @@ public class JIPipeNodeTemplate extends AbstractJIPipeParameterCollection {
      * @param template the plugin-provided template
      * @return the deterministic UUID, never null
      */
+    /**
+     * Derives the deterministic UUID of a plugin-provided template from its
+     * stable content: {@code name}, description HTML, and the RAW graph JSON
+     * as it was deserialized from the plugin resource.
+     * <p>
+     * The raw data field is hashed instead of {@link #getData()}: at
+     * registration time the graph was already parsed (the registerTemplate
+     * guard), and getData() would return the re-serialized graph, which is
+     * not byte-stable across launches (pattern graphs carry fresh node UUIDs
+     * and other per-boot state). Hashing the re-serialized form made the
+     * derived id random per launch and orphaned the prebuilt embedding
+     * bundle (work item #1469).
+     *
+     * @param template the plugin-provided template, never null
+     * @return the deterministic UUID, never null
+     */
     public static UUID deterministicPluginTemplateUUID(JIPipeNodeTemplate template) {
         Objects.requireNonNull(template, "template must not be null");
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            String data = template.data;
+            if (data == null && template.graph != null) {
+                // Programmatically built template without raw JSON: fall back
+                // to the serialized graph (no stable raw form exists).
+                data = template.getData();
+            }
             String content = Objects.requireNonNullElse(template.getName(), "")
                     + '\u0000'
                     + Objects.requireNonNullElse(template.getDescription() == null ? null : template.getDescription().getHtml(), "")
                     + '\u0000'
-                    + Objects.requireNonNullElse(template.getData(), "");
+                    + Objects.requireNonNullElse(data, "");
             byte[] hash = digest.digest(content.getBytes(StandardCharsets.UTF_8));
             ByteBuffer buffer = ByteBuffer.wrap(hash, 0, 16);
             return new UUID(buffer.getLong(), buffer.getLong());

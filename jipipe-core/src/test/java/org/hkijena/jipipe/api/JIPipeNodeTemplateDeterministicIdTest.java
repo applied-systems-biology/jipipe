@@ -13,14 +13,22 @@
 
 package org.hkijena.jipipe.api;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.plugins.parameters.library.markup.HTMLText;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -56,6 +64,72 @@ class JIPipeNodeTemplateDeterministicIdTest {
                 .isEqualTo(JIPipeNodeTemplate.deterministicPluginTemplateUUID(a2))
                 .isNotEqualTo(JIPipeNodeTemplate.deterministicPluginTemplateUUID(b))
                 .isNotNull();
+    }
+
+    /**
+     * Loads one real bundled system-template pattern (the exact content that
+     * ships in the app and is registered through the production funnel).
+     */
+    private static String loadFirstBundledPatternData() throws Exception {
+        String sidecarPath = "org/hkijena/jipipe/plugins/nodetemplate/patterns/system-templates.json";
+        String sidecar;
+        try (InputStream in = JIPipeNodeTemplateDeterministicIdTest.class.getClassLoader().getResourceAsStream(sidecarPath)) {
+            Objects.requireNonNull(in, "sidecar resource missing");
+            sidecar = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        TreeMap<String, JsonNode> entries = new TreeMap<>();
+        new ObjectMapper().readTree(sidecar).fields().forEachRemaining(e -> entries.put(e.getKey(), e.getValue()));
+        String file = entries.firstEntry().getValue().path("file").asText();
+        String patternPath = "org/hkijena/jipipe/plugins/nodetemplate/patterns/" + file;
+        try (InputStream in = JIPipeNodeTemplateDeterministicIdTest.class.getClassLoader().getResourceAsStream(patternPath)) {
+            Objects.requireNonNull(in, "pattern resource missing: " + patternPath);
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    @Test
+    void derivedUuidIsStableAfterTheGraphIsParsed() throws Exception {
+        // #1469 regression: registerTemplate checks getGraph() BEFORE addFromPlugin
+        // stamps the id, so in the real registration order the graph is already
+        // parsed when the id is derived. getData() then re-serializes the graph,
+        // and pattern graphs mint fresh node UUIDs on every parse - so hashing
+        // getData() produced a different id on every launch.
+        String rawData = loadFirstBundledPatternData();
+        UUID fromRawData = JIPipeNodeTemplate.deterministicPluginTemplateUUID(template("Name A", "Desc", rawData));
+
+        JIPipeNodeTemplate parsedFirst = template("Name A", "Desc", rawData);
+        assertThat(parsedFirst.getGraph()).as("the bundled pattern must parse").isNotNull();
+        UUID fromFirstParse = JIPipeNodeTemplate.deterministicPluginTemplateUUID(parsedFirst);
+
+        JIPipeNodeTemplate parsedAgain = template("Name A", "Desc", rawData);
+        parsedAgain.getGraph(); // a later launch: a different set of node UUIDs
+        UUID fromSecondParse = JIPipeNodeTemplate.deterministicPluginTemplateUUID(parsedAgain);
+
+        assertThat(fromFirstParse).as("independent parses must derive the same id").isEqualTo(fromSecondParse);
+        assertThat(fromFirstParse).as("parsing must not change the derived id").isEqualTo(fromRawData);
+    }
+
+    @Test
+    void derivedUuidReflectsGraphContentChangesAfterParsing() throws Exception {
+        String rawData = loadFirstBundledPatternData();
+        JsonNode pattern = new ObjectMapper().readTree(rawData);
+        // Content change that keeps the graph parseable: bump a location x
+        ObjectNode metadata = (ObjectNode) pattern.get("nodes").fields().next().getValue().get("jipipe:metadata-v1");
+        Iterator<String> names = metadata.fieldNames();
+        String xKey = names.next();
+        while (!xKey.endsWith("/x")) {
+            xKey = names.next();
+        }
+        metadata.put(xKey, metadata.get(xKey).intValue() + 7);
+        String modifiedData = new ObjectMapper().writeValueAsString(pattern);
+
+        JIPipeNodeTemplate a = template("Name A", "Desc", rawData);
+        JIPipeNodeTemplate b = template("Name A", "Desc", modifiedData);
+        assertThat(a.getGraph()).isNotNull();
+        assertThat(b.getGraph()).isNotNull();
+        assertThat(JIPipeNodeTemplate.deterministicPluginTemplateUUID(a))
+                .as("content changes still change the id")
+                .isNotEqualTo(JIPipeNodeTemplate.deterministicPluginTemplateUUID(b));
     }
 
     @Test
