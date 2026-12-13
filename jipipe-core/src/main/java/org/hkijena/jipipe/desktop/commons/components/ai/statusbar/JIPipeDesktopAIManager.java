@@ -18,10 +18,8 @@ import net.java.balloontip.styles.EdgedBalloonStyle;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.automation.AutomationOperation;
-import org.hkijena.jipipe.api.microservice.MicroserviceState;
 import org.hkijena.jipipe.api.microservice.MicroserviceStateChangeEvent;
 import org.hkijena.jipipe.api.microservice.MicroserviceStateChangeListener;
-import org.hkijena.jipipe.api.service.components.JIPipeAIServiceComponent;
 import org.hkijena.jipipe.api.settings.SettingsScope;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWindow;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopProjectWorkbench;
@@ -51,7 +49,7 @@ import java.util.Optional;
  * It replaces the former AI status control and MCP status control: the graph shows the
  * AI phase timeline, the latest status line, and the feature badge row
  * (see {@link JIPipeDesktopAIStatusGraph}),
- * and the popup merges the embedding model entries with the AI and MCP settings entries.
+ * and the popup offers the AI monitor entry plus the AI and MCP settings entries (#1491).
  * The MCP layer controls (start/stop, server URL and token, grants, pending asks) and
  * the operation and broker logs live in the AI monitor window.
  * <p>
@@ -131,54 +129,19 @@ public class JIPipeDesktopAIManager extends JIPipeDesktopProjectWorkbenchPanel
     }
 
     /**
-     * The unified popup: the embedding model entries (ported from the former AI status
-     * control) plus the AI and MCP settings entries. The MCP layer controls and logs
-     * live in the AI monitor window ("Open AI monitor").
+     * The popup: the AI monitor entry plus the AI and MCP settings entries (#1491).
+     * The embedding model is managed in the AI monitor and the AI setup page; the
+     * MCP layer controls and logs live in the AI monitor window.
      */
     private void rebuildOptionsMenu() {
         optionsMenu.removeAll();
 
-        JIPipeAIServiceComponent aiService = JIPipe.getInstance().getAiService();
-        if (aiService != null) {
-            MicroserviceState status = aiService.getEmbeddingModelStatus();
-            String detail = aiService.getEmbeddingModelService().getStateDetail();
-            boolean isBusy = status == MicroserviceState.Ready && "Busy".equals(detail);
-
-            // Load embedding model (available when stopped or failed)
-            if (status == MicroserviceState.Stopped || status == MicroserviceState.Failed) {
-                optionsMenu.add(UIUtils.createMenuItem("Load embedding model", "Loads the embedding model",
-                        JIPipe.RESOURCES.getIcon16("actions/circle-play.png"), this::startEmbeddingModel));
-            }
-
-            // Unload embedding model (available when ready; busy defers unload until task completes)
-            if (status == MicroserviceState.Ready) {
-                String text = isBusy
-                        ? "Unload embedding model (after current task)"
-                        : "Unload embedding model";
-                String tooltip = isBusy
-                        ? "Unloads the embedding model after the current task completes"
-                        : "Unloads the current embedding model";
-                optionsMenu.add(UIUtils.createMenuItem(text, tooltip,
-                        JIPipe.RESOURCES.getIcon16("actions/circle-stop.png"), this::stopEmbeddingModel));
-            }
-
-            // Show error details if failed
-            if (status == MicroserviceState.Failed) {
-                String error = aiService.getEmbeddingModelError();
-                if (error != null && !error.isEmpty()) {
-                    optionsMenu.add(UIUtils.createMenuItem("Show error details", "Shows the error that occurred",
-                            JIPipe.RESOURCES.getIcon16("actions/help.png"), this::showErrorDetails));
-                }
-            }
-        }
-
-        optionsMenu.addSeparator();
-        optionsMenu.add(UIUtils.createMenuItem("Open AI monitor", "Opens the AI monitor window",
+        optionsMenu.add(UIUtils.createMenuItem("AI monitor", "Opens the AI monitor window",
                 JIPipe.RESOURCES.getIcon16("actions/ai.png"), this::openAIMonitor));
         optionsMenu.addSeparator();
-        optionsMenu.add(UIUtils.createMenuItem("Configure AI ...", "Opens the settings page for AI",
-                JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openAISettingsSection));
-        optionsMenu.add(UIUtils.createMenuItem("Configure MCP ...", "Opens the settings page for the MCP server",
+        optionsMenu.add(UIUtils.createMenuItem("Configure AI features ...", "Opens the settings page for AI",
+                JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openAIStoreSettingsSection));
+        optionsMenu.add(UIUtils.createMenuItem("Configure AI permissions ...", "Opens the settings page for the MCP server",
                 JIPipe.RESOURCES.getIcon16("actions/configure.png"), this::openMCPSettingsSection));
     }
 
@@ -188,10 +151,6 @@ public class JIPipeDesktopAIManager extends JIPipeDesktopProjectWorkbenchPanel
         window.setVisible(true);
     }
 
-    private void openAISettingsSection() {
-        openAIStoreSettingsSection();
-    }
-
     private void openAIStoreSettingsSection() {
         getDesktopProjectWorkbench().openSettingsSection(SettingsScope.APPLICATION,
                 JIPipeDesktopAIStoreApplicationSettings.ID);
@@ -199,27 +158,6 @@ public class JIPipeDesktopAIManager extends JIPipeDesktopProjectWorkbenchPanel
 
     private void openMCPSettingsSection() {
         getDesktopProjectWorkbench().openSettingsSection(SettingsScope.APPLICATION, MCPApplicationSettings.ID);
-    }
-
-    private void startEmbeddingModel() {
-        JIPipeAIServiceComponent aiService = JIPipe.getInstance().getAiService();
-        if (!aiService.hasConfiguredAndReadyEmbeddingModel()) {
-            openAIStoreSettingsSection();
-            return;
-        }
-        aiService.tryStartEmbeddingModel();
-    }
-
-    private void stopEmbeddingModel() {
-        JIPipeAIServiceComponent aiService = JIPipe.getInstance().getAiService();
-        aiService.tryStopEmbeddingModel();
-    }
-
-    private void showErrorDetails() {
-        JIPipeAIServiceComponent aiService = JIPipe.getInstance().getAiService();
-        String error = aiService.getEmbeddingModelError();
-        org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs.message(this, "AI Error",
-                "AI model error:\n" + (error != null ? error : "Unknown error"));
     }
 
     @Override
