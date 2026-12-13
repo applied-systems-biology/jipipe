@@ -16,11 +16,15 @@ package org.hkijena.jipipe.api.nodes.database;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.api.JIPipeNodeTemplate;
 import org.hkijena.jipipe.api.nodes.JIPipeNodeInfo;
+import org.hkijena.jipipe.api.nodes.database.embeddings.JIPipeEmbeddingDatabase;
 import org.hkijena.jipipe.api.nodes.database.entries.CreateNewNodeByInfoDatabaseEntry;
 import org.hkijena.jipipe.api.nodes.database.entries.CreateNewNodesByTemplateDatabaseEntry;
 import org.hkijena.jipipe.api.nodes.database.entries.TemplateScope;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -54,5 +58,20 @@ class AINodeDatabaseSearchTieringTest {
     void nodeInfoEntriesRemainGlobal() {
         JIPipeNodeInfo info = JIPipe.getNodes().getRegisteredNodeInfos().values().iterator().next();
         assertThat(JIPipeAINodeDatabaseSearch.isGlobalEntry(new CreateNewNodeByInfoDatabaseEntry("create-node-by-info:" + info.getId(), info))).isTrue();
+    }
+
+    @Test
+    void nodeDatabaseTemplateEntryIdsMatchTheDerivedUuids() {
+        JIPipeNodeDatabase database = JIPipeNodeDatabase.getInstance();
+        new JIPipeNodeDatabaseBuilderRun(database).run();
+        Set<String> entryIds = database.getEntries().stream()
+                .map(JIPipeEmbeddingDatabase::entryToId)
+                .filter(id -> id.startsWith("node-template:"))
+                .collect(Collectors.toSet());
+        Set<String> expected = JIPipe.getNodeTemplates().getAllTemplates(null).stream()
+                .filter(t -> JIPipeNodeTemplate.SOURCE_EXTENSION.equals(t.getSource()))
+                .map(t -> "node-template:" + JIPipeNodeTemplate.deterministicPluginTemplateUUID(t))
+                .collect(Collectors.toSet());
+        assertThat(entryIds).isEqualTo(expected);
     }
 }
