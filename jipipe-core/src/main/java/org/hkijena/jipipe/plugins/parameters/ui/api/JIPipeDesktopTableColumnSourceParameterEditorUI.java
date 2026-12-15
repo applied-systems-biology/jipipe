@@ -128,11 +128,12 @@ public class JIPipeDesktopTableColumnSourceParameterEditorUI extends JIPipeDeskt
     private static Icon modeIcon(TableColumnSourceExpressionParameter.TableSourceType mode) {
         switch (mode) {
             case ColumnName:
-                return JIPipe.RESOURCES.getIcon16("actions/text-field.png");
+                return JIPipe.RESOURCES.getIcon16("actions/eye-dropper.png");
             case ExistingColumn:
+                return JIPipe.RESOURCES.getIcon16("actions/insert-math-expression.png");
             case Generate:
             default:
-                return JIPipe.RESOURCES.getIcon16("actions/code-function.png");
+                return JIPipe.RESOURCES.getIcon16("actions/gnumeric-column-add.png");
         }
     }
 
