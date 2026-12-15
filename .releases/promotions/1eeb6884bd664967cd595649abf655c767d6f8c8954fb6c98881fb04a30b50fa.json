@@ -1,0 +1,25 @@
+{
+  "baseline_sha": "f235addf9621ca73b5bfb0d3528913b6b46376bd",
+  "changes": [
+    {
+      "kind": "merge-delta",
+      "mainline": 1,
+      "milestone_ids": [
+        44
+      ],
+      "mr_iid": 336,
+      "mr_iids": [
+        336
+      ],
+      "promotion_commit_sha": "5277fb1c827b5e2f7e970ed4be37463834549f8a",
+      "source_sha": "9cde9418b8b77c3589e4cb3d83d6d63d94a5c901"
+    }
+  ],
+  "master_sha": "9cde9418b8b77c3589e4cb3d83d6d63d94a5c901",
+  "milestone_ids": [
+    44
+  ],
+  "plan_id": "1eeb6884bd664967cd595649abf655c767d6f8c8954fb6c98881fb04a30b50fa",
+  "schema_version": 1,
+  "stable_base_sha": "7bed7cbe00d1054633a39e3521d315719d408419"
+}
