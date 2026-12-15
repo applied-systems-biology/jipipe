@@ -83,6 +83,7 @@ public class ExpressionPlugin extends JIPipePrepackagedDefaultJavaPlugin {
                 "A mathematical or conditional logic expression",
                 JIPipeExpressionDesktopParameterEditorUI.class);
         registerParameterEditor(JIPipeExpressionParameter.class, JIPipeExpressionDesktopParameterEditorUI.class);
+        registerParameterEditor(TableColumnSourceExpressionParameter.class, org.hkijena.jipipe.plugins.parameters.ui.api.JIPipeDesktopTableColumnSourceParameterEditorUI.class);
         registerParameterType("optional-expression",
                 OptionalJIPipeExpressionParameter.class,
                 JIPipeParameterArchetype.OptionalValue, "Optional expression",
