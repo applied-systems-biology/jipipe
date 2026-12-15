@@ -76,7 +76,7 @@ class AutomationUtilityHelpersTest {
         Object parsed = AutomationOperationUtils.parseCompositeValue("Area", TableColumnSourceExpressionParameter.class);
         assertInstanceOf(TableColumnSourceExpressionParameter.class, parsed);
         TableColumnSourceExpressionParameter pair = (TableColumnSourceExpressionParameter) parsed;
-        assertEquals(TableColumnSourceExpressionParameter.TableSourceType.ExistingColumn, pair.getKey());
+        assertEquals(TableColumnSourceExpressionParameter.TableSourceType.ColumnName, pair.getKey());
         assertEquals("Area", pair.getValue().getExpression());
     }
 
