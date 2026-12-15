@@ -545,49 +545,70 @@ public class GuiCommand {
     }
 
     public static class WindowWatcher implements WindowOpenedEventListener, WindowClosedEventListener, JIPipeDesktopProjectWindow.ProjectLoadedEventListener {
+
+        /** Whether the "Enable MCP" settings toggle subscription is installed. */
+        private boolean mcpToggleSubscribed;
+
+        /** Whether the "Enable AI functionality" settings toggle subscription is installed. */
+        private boolean aiToggleSubscribed;
+
         public WindowWatcher() {
             JIPipeDesktopProjectWindow.WINDOW_OPENED_EVENT_EMITTER.subscribe(this);
             JIPipeDesktopProjectWindow.WINDOW_CLOSED_EVENT_EMITTER.subscribe(this);
             JIPipeDesktopProjectWindow.PROJECT_LOADED_EVENT_EMITTER.subscribe(this);
-            // The "Enable MCP" settings toggle starts/stops the layer live while the app
-            // runs. The lifecycle owner subscribes (this watcher outlives the GUI run: the
-            // static window emitters hold it). A settings read failure leaves the toggle
-            // inert; the launch-time requests (--mcp, enable) still apply.
-            try {
-                MCPApplicationSettings settings = MCPApplicationSettings.getInstance();
-                if (settings != null) {
-                    settings.getParameterChangedEventEmitter().subscribeLambda((emitter, event) -> {
-                        if ("enable".equals(event.getKey())) {
-                            try {
-                                onEnableSettingChanged(MCPApplicationSettings.getInstance().isEnable());
-                            } catch (Exception e) {
-                                System.err.println("MCP enable toggle failed: " + e.getMessage());
+            // Best effort: at launcher start the JIPipe service does not exist yet
+            // (the GUI command creates it later), so the settings reads fail and
+            // the subscriptions are deferred to the first window-opened event.
+            installSettingsSubscriptions();
+        }
+
+        /**
+         * Subscribes the live "Enable MCP" and "Enable AI functionality" settings
+         * toggles. Idempotent and retry-safe: each subscription is installed at
+         * most once, and a failed attempt (the JIPipe service not yet initialized,
+         * so the settings reads fail) is retried on the next call. The lifecycle
+         * owner subscribes (this watcher outlives the GUI run: the static window
+         * emitters hold it). A settings read failure leaves the toggle inert until
+         * a retry succeeds; the launch-time requests (--mcp, enable) still apply.
+         */
+        private void installSettingsSubscriptions() {
+            if (!mcpToggleSubscribed) {
+                try {
+                    MCPApplicationSettings settings = MCPApplicationSettings.getInstance();
+                    if (settings != null) {
+                        settings.getParameterChangedEventEmitter().subscribeLambda((emitter, event) -> {
+                            if ("enable".equals(event.getKey())) {
+                                try {
+                                    onEnableSettingChanged(MCPApplicationSettings.getInstance().isEnable());
+                                } catch (Exception e) {
+                                    System.err.println("MCP enable toggle failed: " + e.getMessage());
+                                }
                             }
-                        }
-                    });
+                        });
+                        mcpToggleSubscribed = true;
+                    }
+                } catch (Exception e) {
+                    System.err.println("MCP enable toggle unavailable: " + e.getMessage());
                 }
-            } catch (Exception e) {
-                System.err.println("MCP enable toggle unavailable: " + e.getMessage());
             }
-            // The "Enable AI functionality" toggle gates the whole MCP layer (the AI
-            // feature is the absolute opt-out: AI off means no MCP at all): off stops the
-            // layer, on restarts it when MCP is requested. Same inert-on-failure contract
-            // as the enable toggle above.
-            try {
-                AIApplicationSettings aiSettings = AIApplicationSettings.getInstance();
-                if (aiSettings != null) {
-                    aiSettings.getParameterChangedEventEmitter().subscribeLambda((emitter, event) -> {
-                        if ("enable-ai".equals(event.getKey())) {
-                            try {
-                                onAiSettingChanged(AIApplicationSettings.getInstance().isEnableAI());
-                            } catch (Exception e) {
-                                System.err.println("AI toggle handling failed: " + e.getMessage());
+            if (!aiToggleSubscribed) {
+                try {
+                    AIApplicationSettings aiSettings = AIApplicationSettings.getInstance();
+                    if (aiSettings != null) {
+                        aiSettings.getParameterChangedEventEmitter().subscribeLambda((emitter, event) -> {
+                            if ("enable-ai".equals(event.getKey())) {
+                                try {
+                                    onAiSettingChanged(AIApplicationSettings.getInstance().isEnableAI());
+                                } catch (Exception e) {
+                                    System.err.println("AI toggle handling failed: " + e.getMessage());
+                                }
                             }
-                        }
-                    });
+                        });
+                        aiToggleSubscribed = true;
+                    }
+                } catch (Exception e) {
+                    System.err.println("AI toggle unavailable: " + e.getMessage());
                 }
-            } catch (Exception e) {
-                System.err.println("AI toggle unavailable: " + e.getMessage());
             }
         }
 
@@ -602,6 +623,9 @@ public class GuiCommand {
 
         @Override
         public void onWindowOpened(WindowOpenedEvent event) {
+            // The JIPipe service is initialized before the first window opens:
+            // retry the settings subscriptions that failed at launcher start.
+            installSettingsSubscriptions();
             startMcpIfNeededAsync();
             submitMcpProjectPush();
         }

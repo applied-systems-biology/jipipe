@@ -29,6 +29,7 @@ import org.hkijena.jipipe.api.run.JIPipeQueuedRunnableExecutor;
 import org.hkijena.jipipe.api.run.JIPipeRunnable;
 import org.hkijena.jipipe.api.service.components.JIPipeArtifactsServiceComponent;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
+import org.hkijena.jipipe.desktop.app.automation.JIPipeDesktopMCPIntegration;
 import org.hkijena.jipipe.desktop.app.running.JIPipeDesktopRunExecuteUI;
 import org.hkijena.jipipe.desktop.commons.components.ai.JIPipeDesktopAgentTermsDialog;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
@@ -290,14 +291,22 @@ public class JIPipeDesktopCapabilityInstallDialog extends JDialog {
                     JIPipe.getArtifacts().queryPreferredCachedArtifact(artifact.getFullId()) instanceof JIPipeLocalArtifact);
             if (allLocal
                     && JIPipeDesktopAgentTermsDialog.ensureAccepted(this)) {
-                // The write goes through the parameter access (not the setter), so the
-                // parameter change event starts the MCP layer via the lifecycle owner's
-                // subscriber: exactly the one start path the settings checkbox and the
-                // AI monitor use (#1490: the direct setter configured MCP but never
-                // started it). The agent terms were ensured right above and acceptance
-                // is persisted, so the subscriber's terms check is a no-op.
+                // The write goes through the parameter access (not the setter), so
+                // the setting is persisted and the parameter change events fire
+                // (#1490: the direct setter configured MCP but never started it).
                 MCPApplicationSettings.getInstance().setParameter("enable", true);
                 JIPipe.getSettings().saveLater();
+                // The start is triggered directly through the lifecycle hooks, not
+                // through the parameter change event: the GUI launcher's subscriber
+                // is installed at launcher start, before the JIPipe service exists,
+                // so the event could reach nobody and the layer would stay off
+                // after a successful setup. The hooks are installed before the GUI
+                // starts and route through the same lifecycle owner as the AI
+                // monitor (AI feature gate, pause/resume semantics, idempotent).
+                JIPipeDesktopMCPIntegration.LifecycleHooks hooks = JIPipeDesktopMCPIntegration.getLifecycleHooks();
+                if (hooks != null) {
+                    hooks.startMcpAsync();
+                }
             }
         }
         closeDialog();
