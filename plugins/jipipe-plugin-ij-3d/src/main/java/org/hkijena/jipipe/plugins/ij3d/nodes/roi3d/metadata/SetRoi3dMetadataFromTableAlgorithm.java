@@ -75,7 +75,7 @@ public class SetRoi3dMetadataFromTableAlgorithm extends JIPipeIteratingAlgorithm
             Ij3dSuiteRoi roi = rois.get(i);
             Map<String, String> properties = clearBeforeWrite ? new HashMap<>() : roi.getMetadata();
             for (String columnName : metadata.getColumnNames()) {
-                if (roiIndexColumn.getKey() == TableColumnSourceExpressionParameter.TableSourceType.ExistingColumn && columnName.equals(indexColumn.getLabel()))
+                if (roiIndexColumn.getKey() != TableColumnSourceExpressionParameter.TableSourceType.Generate && columnName.equals(indexColumn.getLabel()))
                     continue;
                 properties.put(columnName, metadata.getValueAsString(i, columnName));
             }

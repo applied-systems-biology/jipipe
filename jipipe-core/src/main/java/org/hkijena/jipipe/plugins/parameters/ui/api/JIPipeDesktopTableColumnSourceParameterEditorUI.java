@@ -14,6 +14,7 @@
 package org.hkijena.jipipe.plugins.parameters.ui.api;
 
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.api.parameters.JIPipeParameterAccess;
 import org.hkijena.jipipe.desktop.api.JIPipeDesktopParameterEditorUI;
 import org.hkijena.jipipe.desktop.commons.components.textfield.JIPipeDesktopDocumentChangeListener;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionParameter;
@@ -41,18 +42,18 @@ import java.util.Objects;
 public class JIPipeDesktopTableColumnSourceParameterEditorUI extends JIPipeDesktopParameterEditorUI<TableColumnSourceExpressionParameter> {
 
     private static final String PLACEHOLDER = "Column name";
-    private static final int MAX_SUMMARY_CHARS = 24;
 
     private final JButton summaryButton;
     private final JPopupMenu popup = new JPopupMenu();
     private final JPanel popupContent = new JPanel();
-    private final JCheckBoxMenuItem[] modeItems = new JCheckBoxMenuItem[TableColumnSourceExpressionParameter.TableSourceType.values().length];
+    private final JRadioButton[] modeItems = new JRadioButton[TableColumnSourceExpressionParameter.TableSourceType.values().length];
     private final JPanel editorHost = new JPanel(new BorderLayout());
     private final JTextField plainNameField = new JTextField();
     /**
      * The embedded expression editor for the value; null in plain mode.
      */
     private JIPipeExpressionDesktopParameterEditorUI expressionEditor;
+    private TableColumnSourceExpressionParameter.TableSourceType expressionEditorMode;
     private boolean suppressReload = false;
 
     public JIPipeDesktopTableColumnSourceParameterEditorUI(InitializationParameters parameters) {
@@ -82,7 +83,10 @@ public class JIPipeDesktopTableColumnSourceParameterEditorUI extends JIPipeDeskt
         ButtonGroup modeGroup = new ButtonGroup();
         TableColumnSourceExpressionParameter.TableSourceType[] modes = TableColumnSourceExpressionParameter.TableSourceType.values();
         for (TableColumnSourceExpressionParameter.TableSourceType mode : modes) {
-            JCheckBoxMenuItem item = new JCheckBoxMenuItem(mode.toString(), modeIcon(mode));
+            // Plain JRadioButton rows (not nested menu items): regular
+            // components inside the popup panel, per review finding F3.
+            JRadioButton item = new JRadioButton(mode.toString(), modeIcon(mode));
+            item.setOpaque(false);
             item.addActionListener(e -> setMode(mode));
             modeItems[mode.ordinal()] = item;
             modeGroup.add(item);
@@ -171,27 +175,58 @@ public class JIPipeDesktopTableColumnSourceParameterEditorUI extends JIPipeDeskt
     /**
      * Rebuilds the editor area for the current mode: a plain text field for
      * ColumnName, or the embedded expression editor for the other modes.
+     * The embedded editor is created once per mode (not per popup open);
+     * an explicit rebuild disposes the previous instance.
      */
     private void rebuildEditorHost() {
         TableColumnSourceExpressionParameter.TableSourceType mode = currentMode();
+        if (expressionEditor != null && expressionEditorMode == mode) {
+            return;
+        }
         suppressReload = true;
         try {
+            if (expressionEditor != null) {
+                expressionEditor.dispose();
+                expressionEditor = null;
+            }
             editorHost.removeAll();
             if (mode == TableColumnSourceExpressionParameter.TableSourceType.ColumnName) {
                 plainNameField.setText(getParameter().getValue().getExpression());
                 editorHost.add(plainNameField, BorderLayout.CENTER);
-                expressionEditor = null;
+                expressionEditorMode = null;
             } else {
                 JIPipePairParameterValueAccess<TableColumnSourceExpressionParameter.TableSourceType, JIPipeExpressionParameter> valueAccess =
-                        new JIPipePairParameterValueAccess<>(getParameterAccess(), getParameter());
+                        new SummaryRefreshingValueAccess(getParameterAccess(), getParameter());
                 expressionEditor = (JIPipeExpressionDesktopParameterEditorUI) JIPipe.getParameterTypes().createEditorInstance(
                         valueAccess, getDesktopWorkbench(), getParameterTree(), null);
+                expressionEditorMode = mode;
                 editorHost.add(expressionEditor, BorderLayout.CENTER);
             }
             editorHost.revalidate();
             editorHost.repaint();
         } finally {
             suppressReload = false;
+        }
+        refreshSummaryButton();
+    }
+
+    /**
+     * Pair value access that refreshes the summary button after every write,
+     * so the collapsed display tracks expression edits live (the pair access
+     * fires no parameter event, per review finding F4).
+     */
+    private class SummaryRefreshingValueAccess extends JIPipePairParameterValueAccess<TableColumnSourceExpressionParameter.TableSourceType, JIPipeExpressionParameter> {
+        public SummaryRefreshingValueAccess(JIPipeParameterAccess parent, TableColumnSourceExpressionParameter pair) {
+            super(parent, pair);
+        }
+
+        @Override
+        public <T> boolean set(T value) {
+            boolean result = super.set(value);
+            if (!suppressReload) {
+                refreshSummaryButton();
+            }
+            return result;
         }
     }
 
@@ -210,11 +245,26 @@ public class JIPipeDesktopTableColumnSourceParameterEditorUI extends JIPipeDeskt
         summaryButton.setToolTipText(mode.toString() + ": " + (raw == null ? "" : raw));
     }
 
-    private static String truncate(String text) {
-        if (text.length() <= MAX_SUMMARY_CHARS) {
+    /**
+     * Truncates the summary to the button's available width, measured with
+     * the button's actual font metrics (AGENTS.md: never assume text sizes).
+     */
+    private String truncate(String text) {
+        FontMetrics metrics = summaryButton.getFontMetrics(summaryButton.getFont());
+        int available = summaryButton.getWidth() - 24;
+        if (available <= 0) {
+            available = metrics.stringWidth(PLACEHOLDER) * 2;
+        }
+        if (metrics.stringWidth(text) <= available) {
             return text;
         }
-        return text.substring(0, MAX_SUMMARY_CHARS - 1) + "…";
+        String ellipsis = "…";
+        int ellipsisWidth = metrics.stringWidth(ellipsis);
+        String candidate = text;
+        while (candidate.length() > 0 && metrics.stringWidth(candidate) + ellipsisWidth > available) {
+            candidate = candidate.substring(0, candidate.length() - 1);
+        }
+        return candidate + ellipsis;
     }
 
     @Override

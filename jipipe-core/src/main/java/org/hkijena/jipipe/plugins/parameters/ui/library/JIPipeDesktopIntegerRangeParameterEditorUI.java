@@ -61,8 +61,10 @@ public class JIPipeDesktopIntegerRangeParameterEditorUI extends JIPipeDesktopPar
     }
 
     private void showPopup() {
+        refreshSummaryButton();
         popupContent.setBorder(new EmptyBorder(8, 8, 8, 8));
-        popupContent.setPreferredSize(new Dimension(360, 44));
+        Dimension preferred = popupContent.getPreferredSize();
+        popupContent.setPreferredSize(new Dimension(360, Math.max(44, preferred.height)));
         popup.removeAll();
         popup.add(popupContent);
         popup.pack();
@@ -86,6 +88,7 @@ public class JIPipeDesktopIntegerRangeParameterEditorUI extends JIPipeDesktopPar
             IntegerRange rangeString = getParameter();
             rangeString.setUseExpression(expressionModeToggle.isSelected());
             setParameter(rangeString, true);
+            refreshSummaryButton();
         });
 //        UIUtils.makeFlat25x25(expressionModeToggle);
 //        expressionModeToggle.setBorder(BorderFactory.createMatteBorder(1, 1, 1, 0, UIManager.getColor("Button.borderColor")));
@@ -101,6 +104,7 @@ public class JIPipeDesktopIntegerRangeParameterEditorUI extends JIPipeDesktopPar
                         rangeString.setValue(rangeStringEditor.getText());
                         checkParameter();
                         setParameter(rangeString, false);
+                        refreshSummaryButton();
                     }
                 }
             }
@@ -126,6 +130,7 @@ public class JIPipeDesktopIntegerRangeParameterEditorUI extends JIPipeDesktopPar
                             rangeString.setExpression((JIPipeExpressionParameter) expression);
                             setParameter(rangeString, false);
                             checkParameter();
+                            refreshSummaryButton();
                         });
                 // Forward variable declarations (e.g. annotations) from the surrounding parameter
                 for (AddJIPipeExpressionParameterVariable variable : getParameterAccess().getAnnotationsOfType(AddJIPipeExpressionParameterVariable.class)) {

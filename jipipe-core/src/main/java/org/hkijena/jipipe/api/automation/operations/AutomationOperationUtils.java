@@ -364,7 +364,8 @@ public final class AutomationOperationUtils {
      * "value": ...}} that the pair's own serializer writes (so the value echoed by
      * {@code set_parameter} / {@code query_node} can be written back verbatim), or a
      * bare value, which is stored as the pair's value without touching its key (for a
-     * column source: the column name, when the current source is "existing column").
+     * column source: the column name, when the current source is the pair's default
+     * mode, the plain "Column name" mode).
      * <p>
      * A pair must never be stored as a raw String: {@code JIPipeMutableParameterAccess}
      * duplicates its value through the parameter type info (copy construction) when the

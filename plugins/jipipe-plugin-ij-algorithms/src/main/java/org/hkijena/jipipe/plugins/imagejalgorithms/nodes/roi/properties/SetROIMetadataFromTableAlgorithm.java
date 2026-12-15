@@ -75,7 +75,7 @@ public class SetROIMetadataFromTableAlgorithm extends JIPipeIteratingAlgorithm {
             Roi roi = rois.get(i);
             Map<String, String> properties = clearBeforeWrite ? new HashMap<>() : ImageJROIUtils.getRoiProperties(roi);
             for (String columnName : metadata.getColumnNames()) {
-                if (roiIndexColumn.getKey() == TableColumnSourceExpressionParameter.TableSourceType.ExistingColumn && columnName.equals(indexColumn.getLabel()))
+                if (roiIndexColumn.getKey() != TableColumnSourceExpressionParameter.TableSourceType.Generate && columnName.equals(indexColumn.getLabel()))
                     continue;
                 properties.put(columnName, metadata.getValueAsString(i, columnName));
             }

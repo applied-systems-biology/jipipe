@@ -92,6 +92,26 @@ class PlotNodeDocsTest {
     }
 
     /**
+     * #1455: the column source type docs must name all three modes (plain
+     * column name, expression, generate), so the agent-facing docs describe
+     * the same contract the editor offers.
+     */
+    @Test
+    void plotColumnTypeDocsNameAllThreeModes() {
+        JsonNode docs = docsFor("plot-table:plot-category-bar");
+        assertFalse(docs.has("error"), "the plot node must be registered in this environment: " + docs);
+        JsonNode valueColumn = findEntry(docs, "input-columns/Value");
+        assertNotNull(valueColumn, "input-columns/Value must be documented: " + docs.get("parameters"));
+        String description = valueColumn.get("description").asText();
+        assertTrue(description.contains("Column name"),
+                "the plain column name mode must be documented: " + description);
+        assertTrue(description.contains("via expression") || description.contains("existing column"),
+                "the expression mode must be documented: " + description);
+        assertTrue(description.contains("Generating columns"),
+                "the generate mode must be documented: " + description);
+    }
+
+    /**
      * Every declared column of the category bar plot (Value, Category, Group)
      * must be documented under its storage path: the Group column is not
      * optional and an empty expression fails the run.

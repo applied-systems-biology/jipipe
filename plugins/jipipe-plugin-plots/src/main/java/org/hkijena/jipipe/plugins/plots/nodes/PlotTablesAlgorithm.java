@@ -130,8 +130,8 @@ public class PlotTablesAlgorithm extends JIPipeMergingAlgorithm {
                             "The plot node '" + getDisplayName() + "' could not resolve its input column '"
                                     + entry.getKey() + "'.",
                             "Open the node's input columns and set every column, including optional ones like 'Group'. "
-                                    + "Select an existing column by entering its name in double quotes, or generate one "
-                                    + "with an expression evaluated per row.");
+                                    + "Select an existing column by entering its name (plain, no quotes) or in the expression "
+                                    + "mode in double quotes, or generate it with an expression evaluated per row.");
                 }
             }
 
@@ -233,7 +233,8 @@ public class PlotTablesAlgorithm extends JIPipeMergingAlgorithm {
     @SetJIPipeDocumentation(name = "Input columns", description = "Please define which input table columns are copied into the plot. " +
             "To find out which columns are available, run the quick run on input data. You can also generate missing columns. " +
             "Every listed column must be set: a column with an empty expression cannot be resolved and fails the run. " +
-            "If you want to select existing columns, put the names into double quotes, e.g., <code>\"Sepal.Length\"</code>; " +
+            "In the plain column mode, enter the column name without quotes, e.g., <code>Sepal.Length</code>; " +
+            "in the expression mode, put the name into double quotes, e.g., <code>\"Sepal.Length\"</code>; " +
             "to generate a column, write an expression that is evaluated for each row (the other column values are available as variables).")
     @JIPipeParameter(value = "input-columns", persistence = JIPipeParameterSerializationMode.Object)
     public JIPipeDynamicParameterCollection getInputColumns() {
