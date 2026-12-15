@@ -19,7 +19,16 @@ workflow:
 
 variables:
   GIT_STRATEGY: fetch
-  GIT_DEPTH: "1"
+  # Full history everywhere: shallow (depth 1) fetches make Gitaly thin-pack
+  # against historical objects the shallow client never receives, and
+  # index-pack dies with "missing blob object ..., remote did not send all
+  # necessary objects" (incident 2026-12-15, #1505: the failures rippled from
+  # release_controller_test to distribution_package across master pipelines
+  # 6418/6432 and stable 6422; which job loses the lottery is Gitaly's delta
+  # choice). A full fetch sends self-contained packs, so every delta base
+  # resolves. The fetch strategy reuses the runner workspace, so the larger
+  # first fetch is paid once per workspace, not per job.
+  GIT_DEPTH: "0"
   # .dist-inputs/ holds the extracted distribution build inputs (templates,
   # Maven repository, JDK, plugin dependencies, embedding model bundle; work
   # item #1374). It is fetched once per runner workspace and survives git
@@ -141,15 +150,6 @@ release_controller_test:
   image: python:3.12-slim
   interruptible: true
   retry: 1
-  # Full fetch: the global shallow default (GIT_DEPTH 1) makes Gitaly thin-pack
-  # the fetch against historical objects the shallow client never receives
-  # ("missing blob object ..., remote did not send all necessary objects",
-  # incident 2026-12-15 on the post-merge master pipeline of !336, #1504). A
-  # full fetch sends a self-contained pack, so every delta base resolves.
-  # Read-only test job: the fetch strategy stays (unlike the #1488 mirror-push
-  # jobs, it never pushes, so a reused .git is harmless).
-  variables:
-    GIT_DEPTH: "0"
   # Explicit rules: run in MR pipelines (the branch pipeline is skipped when
   # an MR covers the branch) as well as branch, master and tag pipelines.
   rules:
@@ -199,9 +199,13 @@ changelog_pending:
       test -n "${LLM_BASE_URL:-}" || { echo "LLM_BASE_URL is not set."; exit 1; }
       test -n "${LLM_API_KEY:-}" || { echo "LLM_API_KEY is not set."; exit 1; }
       test -n "${LLM_MODEL:-}" || { echo "LLM_MODEL is not set."; exit 1; }
-    # GIT_DEPTH 1 would break the first-parent walk over a release cycle;
-    # blob:none keeps the unshallow fetch cheap (commits and trees only)
-    - git fetch --unshallow --filter=blob:none origin
+    # The first-parent walk needs the full commit history over a release
+    # cycle. The global GIT_DEPTH 0 (incident 2026-12-15, #1505) makes the
+    # runner unshallow the workspace, and --unshallow is fatal on an already
+    # complete repository ("--unshallow on a complete repository does not
+    # make sense"), so deepen only when the workspace is still shallow; the
+    # blob:none filter keeps that deepening cheap (commits and trees only).
+    - if [ -f .git/shallow ]; then git fetch --filter=blob:none origin; fi
     - |
       BASELINE="$(python3 -m release.changelog pending-baseline --repo "$CI_PROJECT_DIR")"
       if [ -z "$BASELINE" ]; then
