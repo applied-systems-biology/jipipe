@@ -5,7 +5,7 @@
  * https://www.leibniz-hki.de/en/applied-systems-biology.html
  * HKI-Center for Systems Biology of Infection
  * Leibniz Institute for Natural Product Research and Infection Biology - Hans Knöll Institute (HKI)
- * Adolf-Reichwein-Straße 23, 07745 Jena, Germany
+ * Adolf-Reichweite-Straße 23, 07745 Jena, Germany
  *
  * The project code is licensed under MIT.
  * See the LICENSE file provided with the code for the full license.
@@ -14,24 +14,36 @@
 package org.hkijena.jipipe.plugins.parameters.ui.library;
 
 import org.apache.commons.lang3.math.NumberUtils;
+import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.desktop.api.JIPipeDesktopParameterEditorUI;
 import org.hkijena.jipipe.desktop.commons.components.textfield.JIPipeDesktopDocumentChangeListener;
 import org.hkijena.jipipe.plugins.parameters.library.ranges.*;
 import org.hkijena.jipipe.utils.ReflectionUtils;
 import org.hkijena.jipipe.utils.StringUtils;
 import org.hkijena.jipipe.utils.ThemeUtils;
+import org.hkijena.jipipe.utils.UIUtils;
 import org.jdesktop.swingx.JXMultiThumbSlider;
 import org.jdesktop.swingx.multislider.DefaultMultiThumbModel;
 import org.jdesktop.swingx.multislider.Thumb;
 import org.jdesktop.swingx.multislider.ThumbListener;
 
 import javax.swing.*;
+import javax.swing.border.EmptyBorder;
 import javax.swing.event.DocumentEvent;
 import java.awt.*;
 import java.awt.event.MouseEvent;
 
+/**
+ * Editor for {@link NumberRangeParameter} (#1455): a compact summary button
+ * showing the current min-max range; clicking it opens a popup holding the
+ * slider and the min/max editors (the controls of the previous
+ * always-visible layout, unchanged).
+ */
 public class JIPipeDesktopNumberRangeParameterEditorUI extends JIPipeDesktopParameterEditorUI<NumberRangeParameter> implements ThumbListener {
 
+    private final JButton summaryButton;
+    private final JPopupMenu popup = new JPopupMenu();
+    private final JPanel popupContent = new JPanel(new BorderLayout(8, 0));
     private final JTextField minEditor = new JTextField();
     private final JTextField maxEditor = new JTextField();
     private JXMultiThumbSlider<DisplayRangeStop> slider;
@@ -41,12 +53,25 @@ public class JIPipeDesktopNumberRangeParameterEditorUI extends JIPipeDesktopPara
 
     public JIPipeDesktopNumberRangeParameterEditorUI(InitializationParameters parameters) {
         super(NumberRangeParameter.class, parameters);
-        initialize();
+        setLayout(new BorderLayout());
+        summaryButton = UIUtils.createParameterButton("", null, e -> showPopup());
+        summaryButton.setHorizontalAlignment(SwingConstants.LEFT);
+        add(summaryButton, BorderLayout.CENTER);
+        initializeControls();
         reload();
     }
 
-    private void initialize() {
-        setLayout(new BorderLayout());
+    @Override
+    public boolean isUILabelEnabled() {
+        return true;
+    }
+
+    /**
+     * Creates the slider and the min/max editors (the controls of the
+     * previous layout, with their original wiring). Built once; reused on
+     * every popup open.
+     */
+    private void initializeControls() {
         trackRenderer = new TrackRenderer();
 
         slider = new JXMultiThumbSlider<>();
@@ -59,10 +84,15 @@ public class JIPipeDesktopNumberRangeParameterEditorUI extends JIPipeDesktopPara
         slider.setModel(model);
         model.addThumb(0, DisplayRangeStop.Start);
         model.addThumb(1, DisplayRangeStop.End);
-        add(slider, BorderLayout.CENTER);
 
-        add(minEditor, BorderLayout.WEST);
-        add(maxEditor, BorderLayout.EAST);
+        JPanel editors = new JPanel();
+        editors.setLayout(new BoxLayout(editors, BoxLayout.Y_AXIS));
+        editors.add(minEditor);
+        editors.add(Box.createVerticalStrut(4));
+        editors.add(maxEditor);
+
+        popupContent.add(slider, BorderLayout.CENTER);
+        popupContent.add(editors, BorderLayout.EAST);
 
         minEditor.getDocument().addDocumentListener(new JIPipeDesktopDocumentChangeListener() {
             @Override
@@ -77,6 +107,7 @@ public class JIPipeDesktopNumberRangeParameterEditorUI extends JIPipeDesktopPara
                             parameter.setMinNumber(value);
                             setParameter(parameter, false);
                             updateThumbs();
+                            refreshSummaryButton();
                         }
                     }
                 }
@@ -95,6 +126,7 @@ public class JIPipeDesktopNumberRangeParameterEditorUI extends JIPipeDesktopPara
                             parameter.setMaxNumber(value);
                             setParameter(parameter, false);
                             updateThumbs();
+                            refreshSummaryButton();
                         }
                     }
                 }
@@ -102,6 +134,22 @@ public class JIPipeDesktopNumberRangeParameterEditorUI extends JIPipeDesktopPara
         });
 
         slider.addMultiThumbListener(this);
+    }
+
+    private void showPopup() {
+        popupContent.setBorder(new EmptyBorder(8, 8, 8, 8));
+        popupContent.setPreferredSize(new Dimension(420, 64));
+        popup.removeAll();
+        popup.add(popupContent);
+        popup.pack();
+        popup.show(summaryButton, 0, summaryButton.getHeight());
+    }
+
+    private void refreshSummaryButton() {
+        NumberRangeParameter parameter = getParameter();
+        summaryButton.setText("" + parameter.getMinNumber() + " - " + parameter.getMaxNumber());
+        summaryButton.setIcon(JIPipe.RESOURCES.getIcon16("actions/adjustlevels.png"));
+        summaryButton.setToolTipText("Range: " + parameter.getMinNumber() + " to " + parameter.getMaxNumber());
     }
 
     private void updateThumbs() {
@@ -116,8 +164,29 @@ public class JIPipeDesktopNumberRangeParameterEditorUI extends JIPipeDesktopPara
     }
 
     @Override
-    public boolean isUILabelEnabled() {
-        return true;
+    public void thumbMoved(int thumb, float pos) {
+        if (!isUpdatingThumbs) {
+            NumberRangeParameter parameter = getParameter();
+            if (thumb == 0) {
+                parameter.setMinNumber(pos);
+            } else if (thumb == 1) {
+                parameter.setMaxNumber(pos);
+            }
+            setParameter(parameter, false);
+            updateTextFields();
+            refreshSummaryButton();
+        }
+    }
+
+    private void updateTextFields() {
+        try {
+            isUpdatingTextBoxes = true;
+            NumberRangeParameter parameter = getParameter();
+            minEditor.setText(parameter.getMinNumber() + "");
+            maxEditor.setText(parameter.getMaxNumber() + "");
+        } finally {
+            isUpdatingTextBoxes = false;
+        }
     }
 
     @Override
@@ -141,32 +210,8 @@ public class JIPipeDesktopNumberRangeParameterEditorUI extends JIPipeDesktopPara
         maxEditor.setPreferredSize(new Dimension(minWidth, 21));
         updateThumbs();
         updateTextFields();
+        refreshSummaryButton();
         revalidate();
-    }
-
-    @Override
-    public void thumbMoved(int thumb, float pos) {
-        if (!isUpdatingThumbs) {
-            NumberRangeParameter parameter = getParameter();
-            if (thumb == 0) {
-                parameter.setMinNumber(pos);
-            } else if (thumb == 1) {
-                parameter.setMaxNumber(pos);
-            }
-            setParameter(parameter, false);
-            updateTextFields();
-        }
-    }
-
-    private void updateTextFields() {
-        try {
-            isUpdatingTextBoxes = true;
-            NumberRangeParameter parameter = getParameter();
-            minEditor.setText(parameter.getMinNumber() + "");
-            maxEditor.setText(parameter.getMaxNumber() + "");
-        } finally {
-            isUpdatingTextBoxes = false;
-        }
     }
 
     @Override
