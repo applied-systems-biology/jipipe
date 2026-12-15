@@ -141,9 +141,17 @@ release_controller_test:
   image: python:3.12-slim
   interruptible: true
   retry: 1
+  # Full fetch: the global shallow default (GIT_DEPTH 1) makes Gitaly thin-pack
+  # the fetch against historical objects the shallow client never receives
+  # ("missing blob object ..., remote did not send all necessary objects",
+  # incident 2026-12-15 on the post-merge master pipeline of !336, #1504). A
+  # full fetch sends a self-contained pack, so every delta base resolves.
+  # Read-only test job: the fetch strategy stays (unlike the #1488 mirror-push
+  # jobs, it never pushes, so a reused .git is harmless).
+  variables:
+    GIT_DEPTH: "0"
   # Explicit rules: run in MR pipelines (the branch pipeline is skipped when
   # an MR covers the branch) as well as branch, master and tag pipelines.
-  rules:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
       when: never
