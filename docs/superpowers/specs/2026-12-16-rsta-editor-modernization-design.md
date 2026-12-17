@@ -197,3 +197,45 @@ forking or waiting for the open upstream bugs.
   parser adapter behavior (squiggle decisions), pair-set data, and factory
   configuration are unit-testable; editor visuals via temporary harnesses
   only.
+
+## Implementation notes (as built, 2026-12-17)
+
+- **Settings sheet is a plain registered sheet.** The planned
+  composition-based integration (composition model +
+  `registerCompositions`) did not match the shipped settings tab
+  (sections render from registered application sheets); the code editor
+  section is a classic `JIPipeDefaultApplicationsSettingsSheet` with the ID
+  `org.hkijena.jipipe:code-editor`, category "Appearance & accessibility".
+  Documented as a ruling in the ledger.
+- **Completion construction.** RSTA's `DefaultCompletionProvider` rejects
+  completions whose provider differs from the one they are added to, so the
+  providers build their own completions; `JIPipeCompletionData` takes the
+  owning provider as an argument. Function completions pass the bare
+  function name and override `getDefinitionString()` (the base
+  implementation derives the name from the replacement text, which carries
+  the inserted parens, and would render `NAME()(params)`).
+- **Variables.** The expression identifier is
+  `JIPipeExpressionParameterVariableInfo.getKey()`; `getName()` is the
+  display name. Variable completions insert the key; the display name goes
+  into the tooltip. The completion catalog is re-installable
+  (`installExpressionCompletion`): the variable set changes at runtime
+  (global parameters, annotations), so the factory stores the variables on
+  the editor and re-applies them when the completion setting toggles.
+- **Plugin registration is lazy.** `JIPipe.ensureInstance()` creates the
+  service, but the plugin registration runs on the first component access
+  (`ensureInitialized()`). Tests that read registries (token maker
+  mappings, expression functions) must trigger it explicitly.
+- **Typing feel.** Pair sets are per-language data (expression, Python, R,
+  ImageJ macro, OpenCL; unknown languages get a brackets-only fallback).
+  Decision logic is pure and unit-tested: next-character rule,
+  quote-not-after-word-char, skip-over, selection wrapping,
+  enter-between-pair. Pair-aware backspace intentionally not added.
+- **Theme lifecycle.** `ThemeUtils.reapplyCurrentTheme` refreshes the live
+  editors via the factory (reflection hook: utils stays decoupled from the
+  editor package; a missing editor classpath degrades to no refresh).
+- **Screenshot verification.** Verified with a temporary
+  `UITestScreenshotDriver` mode on the agent desktop
+  (`/data/src/jipipe-documentation` rig, openbox present): expression
+  editor with squiggle, completion popup with description window, script
+  editor chrome, settings sheet. The temporary mode was removed before
+  commit.

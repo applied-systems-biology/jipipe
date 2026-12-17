@@ -92,16 +92,31 @@ doc comment).
 
 ## Modernization roadmap (from the investigation)
 
-- **A: completion** - for expressions (functions/variables already exist
-  Java-side) and scripts.
-- **B: live validation squiggles** via the RSTA parser framework
-  (`checkSyntax` exists; currently only a status label in the builder
+Delivered in this change (issue #1124, milestone 13):
+
+- **A: completion** - DELIVERED for expressions (functions from the
+  expression function registry, parameter-context variables, signature-help
+  parameter lists; explicit Ctrl+Space, auto-activation opt-in) and for
+  scripts (per-language keyword lists).
+- **B: live validation squiggles** - DELIVERED for expressions via the RSTA
+  parser framework on top of the position-aware `checkSyntaxDetailed`
+  (offset-anchored ERROR notices; the inline editors show squiggles, no
   dialog).
-- **C: one-call features** - folding, mark occurrences, bookmarks,
-  ErrorStrip, whitespace display.
-- **D: shared editor factory**, popup menu actions ("Insert variable",
-  "Test expression"), code editor settings section, theme lifecycle fix.
-- **E: hygiene** - fife 3.6.3 bump, OpenCL highlighting mapping.
+- **C: one-call features** - DELIVERED per role: folding, mark occurrences,
+  whitespace display and ErrorStrip for the script/code-editor roles.
+- **D: shared editor factory** - DELIVERED (`JIPipeDesktopCodeEditorFactory`
+  with live theme/settings refresh, role model), the "Insert variable" popup
+  action, the code editor settings section (`org.hkijena.jipipe:code-editor`)
+  and the theme lifecycle fix (`ThemeUtils.reapplyCurrentTheme` refreshes the
+  live editors). "Test expression" was not implemented (dropped in the
+  design conversation).
+- **E: hygiene** - DELIVERED: fife rsyntaxtextarea 3.6.3 + autocomplete
+  3.3.3 pins, OpenCL highlighting mapping (C token maker), the scijava
+  `EditorPane` replaced with factory-built plain RSTA.
+
+Not delivered (out of scope for this wave, per the design conversation):
+external formatters (black/styler), bookmarks UI, pair-aware backspace,
+multi-caret.
 
 **Ceiling (documented honestly)**: near-modern for expressions (own language,
 own AST - intentions/reformatting tractable); for Python/R a very good
