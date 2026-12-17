@@ -242,13 +242,41 @@ public class JIPipeExpressionEvaluator extends ExpressionEvaluator {
     }
 
     public List<String> tokenize(String expression, boolean includeQuotesAsToken, boolean includeQuotesIntoToken) {
+        List<TokenSpan> spans = tokenizeWithPositions(expression, includeQuotesAsToken, includeQuotesIntoToken);
+        List<String> tokens = new ArrayList<>(spans.size());
+        for (TokenSpan span : spans) {
+            tokens.add(span.text());
+        }
+        return tokens;
+    }
+
+    /**
+     * A token with its position in the source expression (#1124: squiggle
+     * positions for the editor parser adapter).
+     */
+    public record TokenSpan(String text, int startOffset, int endOffset) {
+        public int length() {
+            return endOffset - startOffset;
+        }
+    }
+
+    /**
+     * Tokenizes the expression like {@link #tokenize(String, boolean, boolean)}
+     * and records each token's start and end offset in the source string.
+     * The token texts and order are identical to the plain tokenizer.
+     */
+    public List<TokenSpan> tokenizeWithPositions(String expression, boolean includeQuotesAsToken, boolean includeQuotesIntoToken) {
         StringBuilder buffer = new StringBuilder();
         boolean isQuoted = false;
         boolean escape = false;
         int expressionEscape = 0;
         int arrayAccessBracketDepth = 0;
         AtomicBoolean resolveVariable = new AtomicBoolean(false);
-        List<String> tokens = new ArrayList<>();
+        List<TokenSpan> tokens = new ArrayList<>();
+        List<Integer> tokenStarts = new ArrayList<>();
+        int bufferStart = -1;
+        int quoteStart = -1;
+        int escapeStart = -1;
 
         for (int i = 0; i < expression.length(); i++) {
             char c = expression.charAt(i);
@@ -256,10 +284,11 @@ public class JIPipeExpressionEvaluator extends ExpressionEvaluator {
             // Expression escape behavior
             if (!isQuoted && !escape && c == '$' && i < expression.length() - 1 && expression.charAt(i + 1) == '{') {
                 ++expressionEscape;
-                i += 1; // Yes, this is ugly - we need to skip two steps
                 if (expressionEscape == 1) {
                     buffer.setLength(0);
+                    escapeStart = i;
                 }
+                i += 1; // Yes, this is ugly - we need to skip two steps
                 continue;
             }
             if (expressionEscape > 0 && c == '{') {
@@ -270,7 +299,7 @@ public class JIPipeExpressionEvaluator extends ExpressionEvaluator {
                 if (expressionEscape <= 0) {
                     // Convert to string and flush
                     String escaped = "\"" + escapeString(buffer.toString()) + "\"";
-                    tokens.add(escaped);
+                    tokens.add(new TokenSpan(escaped, escapeStart, i + 1));
                     buffer.setLength(0);
                 } else {
                     buffer.append(c);
@@ -286,45 +315,63 @@ public class JIPipeExpressionEvaluator extends ExpressionEvaluator {
             if (c == '"' && !escape) {
                 if (!isQuoted) {
                     // Process buffer up until now
-                    flushBufferToToken(buffer, tokens, resolveVariable);
+                    flushBufferToToken(buffer, tokens, resolveVariable, tokenStarts, bufferStart, i);
+                    bufferStart = -1;
                     isQuoted = true;
+                    quoteStart = i;
                 } else {
                     // Add buffer as whole token
                     if (includeQuotesIntoToken) {
                         buffer.insert(0, '"');
                         buffer.append("\"");
                     }
-                    flushBufferToToken(buffer, tokens, resolveVariable);
+                    int start = includeQuotesIntoToken ? quoteStart : (bufferStart >= 0 ? bufferStart : quoteStart);
+                    flushBufferToToken(buffer, tokens, resolveVariable, tokenStarts, start, i + 1);
                     isQuoted = false;
+                    quoteStart = -1;
+                    bufferStart = -1;
                 }
                 if (includeQuotesAsToken) {
-                    tokens.add("\"");
+                    tokens.add(new TokenSpan("\"", i, i + 1));
                 }
             } else if (!isQuoted && (c == ')' || c == '(' || c == ',')) {
-                flushBufferToToken(buffer, tokens, resolveVariable);
-                tokens.add("" + c);
+                flushBufferToToken(buffer, tokens, resolveVariable, tokenStarts, bufferStart, i);
+                bufferStart = -1;
+                tokens.add(new TokenSpan("" + c, i, i + 1));
             } else if (!isQuoted && (c == ' ' || c == '\t' || c == '\n' || c == '\r')) {
-                flushBufferToToken(buffer, tokens, resolveVariable);
+                flushBufferToToken(buffer, tokens, resolveVariable, tokenStarts, bufferStart, i);
+                bufferStart = -1;
             } else if (c == '\\') {
                 if (escape)
                     buffer.append(c);
                 escape = !escape;
+                if (bufferStart < 0) {
+                    bufferStart = i;
+                }
             } else if (c == '"') {
                 buffer.append(c);
+                if (bufferStart < 0) {
+                    bufferStart = i;
+                }
                 escape = false;
             } else if (!isQuoted && c == '$') {
-                flushBufferToToken(buffer, tokens, resolveVariable);
+                flushBufferToToken(buffer, tokens, resolveVariable, tokenStarts, bufferStart, i);
+                bufferStart = -1;
                 resolveVariable.set(true);
-                tokens.add("" + c);
+                tokens.add(new TokenSpan("" + c, i, i + 1));
             } else if (!isQuoted && c == '[') {
-                flushBufferToToken(buffer, tokens, resolveVariable);
-                tokens.add("@"); // Resolve as @ operator
+                flushBufferToToken(buffer, tokens, resolveVariable, tokenStarts, bufferStart, i);
+                bufferStart = -1;
+                tokens.add(new TokenSpan("@", i, i + 1)); // Resolve as @ operator
                 ++arrayAccessBracketDepth;
             } else if (!isQuoted && c == ']' && arrayAccessBracketDepth > 0) {
                 --arrayAccessBracketDepth;
                 continue; // Ignore token
             } else {
                 buffer.append(c);
+                if (bufferStart < 0) {
+                    bufferStart = i;
+                }
             }
             if (!isQuoted && buffer.length() > 0) {
                 String s1 = buffer.toString();
@@ -345,21 +392,24 @@ public class JIPipeExpressionEvaluator extends ExpressionEvaluator {
                 for (String s : knownNonAlphanumericOperatorTokens) {
                     int i1 = s1.indexOf(s);
                     if (i1 != -1) {
-                        if (i1 > 0)
-                            tokens.add(s1.substring(0, i1));
-                        tokens.add(s);
+                        if (i1 > 0) {
+                            tokens.add(new TokenSpan(s1.substring(0, i1), bufferStart, bufferStart + i1));
+                        }
+                        tokens.add(new TokenSpan(s, bufferStart + i1, bufferStart + i1 + s.length()));
                         buffer.setLength(0);
+                        bufferStart = -1;
                         break;
                     }
                 }
             }
         }
 
-        flushBufferToToken(buffer, tokens, resolveVariable);
+        flushBufferToToken(buffer, tokens, resolveVariable, tokenStarts, bufferStart, expression.length());
         return tokens;
     }
 
-    private void flushBufferToToken(StringBuilder buffer, List<String> tokens, AtomicBoolean resolveVariable) {
+    private void flushBufferToToken(StringBuilder buffer, List<TokenSpan> tokens, AtomicBoolean resolveVariable,
+                                    List<Integer> tokenStarts, int startOffset, int endOffset) {
         if (buffer.length() > 0) {
             if (resolveVariable.get()) {
                 // Escape on resolving a variable
@@ -368,7 +418,7 @@ public class JIPipeExpressionEvaluator extends ExpressionEvaluator {
                     buffer.append('"');
                 }
             }
-            tokens.add(buffer.toString());
+            tokens.add(new TokenSpan(buffer.toString(), startOffset, endOffset));
             buffer.setLength(0);
         }
         resolveVariable.set(false);
@@ -428,53 +478,102 @@ public class JIPipeExpressionEvaluator extends ExpressionEvaluator {
     }
 
     /**
+     * Result of a position-aware syntax check (#1124).
+     */
+    public static final class SyntaxCheckResult {
+        private final String message;
+        private final int startOffset;
+        private final int length;
+
+        public SyntaxCheckResult(String message, int startOffset, int length) {
+            this.message = message;
+            this.startOffset = startOffset;
+            this.length = length;
+        }
+
+        public String getMessage() {
+            return message;
+        }
+
+        public int getStartOffset() {
+            return startOffset;
+        }
+
+        public int getLength() {
+            return length;
+        }
+    }
+
+    /**
      * Checks the syntax of an expression.
      *
      * @return the exception that was thrown if some error was returned. Null if syntax is correct.
      */
     public Exception checkSyntax(String expression) {
+        SyntaxCheckResult result = checkSyntaxDetailed(expression);
+        if (result == null)
+            return null;
+        return new IllegalArgumentException(result.getMessage());
+    }
+
+    /**
+     * Checks the syntax of an expression and reports the offending token's
+     * position, for editor squiggles (#1124).
+     *
+     * @return null if the syntax is correct, otherwise the error with the
+     * token offset and length in the source expression
+     */
+    public SyntaxCheckResult checkSyntaxDetailed(String expression) {
         int quoteStack = 0;
         int paraStack = 0;
         int bracketsStack = 0;
         boolean canLiteral = true;
-        List<String> tokens = tokenize(expression, true, true);
-//        System.out.println(String.join(" | ", tokens));
-        for (String token : tokens) {
+        List<TokenSpan> tokens = tokenizeWithPositions(expression, true, true);
+        int firstOpenParen = -1;
+        int firstOpenBracket = -1;
+        int firstOpenQuote = -1;
+        for (TokenSpan span : tokens) {
+            String token = span.text();
             switch (token) {
                 case "(":
+                    if (paraStack == 0)
+                        firstOpenParen = span.startOffset();
                     ++paraStack;
                     canLiteral = true;
                     break;
                 case ")":
                     if (paraStack <= 0)
-                        return new IllegalArgumentException("Unmatched parentheses!");
+                        return new SyntaxCheckResult("Unmatched parentheses!", span.startOffset(), span.length());
                     --paraStack;
                     break;
                 case "[":
+                    if (bracketsStack == 0)
+                        firstOpenBracket = span.startOffset();
                     ++bracketsStack;
                     canLiteral = true;
                     break;
                 case "]":
                     if (bracketsStack <= 0)
-                        return new IllegalArgumentException("Unmatched brackets!");
+                        return new SyntaxCheckResult("Unmatched brackets!", span.startOffset(), span.length());
                     --bracketsStack;
                     break;
                 case ",":
                     canLiteral = true;
                     break;
                 case "\"":
-                    if (quoteStack == 0)
+                    if (quoteStack == 0) {
                         ++quoteStack;
-                    else if (quoteStack == 1)
+                        firstOpenQuote = span.startOffset();
+                    } else if (quoteStack == 1)
                         --quoteStack;
                     else
-                        return new IllegalArgumentException("Unmatched double quotes!");
+                        return new SyntaxCheckResult("Unmatched double quotes!", span.startOffset(), span.length());
                     break;
                 default: {
                     if (knownOperatorTokens.contains(token))
                         canLiteral = true;
                     else if (!canLiteral) {
-                        return new IllegalArgumentException("Literal follows another literal!");
+                        return new SyntaxCheckResult("Literal follows another literal!", span.startOffset(), span.length());
                     } else {
                         canLiteral = false;
                     }
@@ -482,11 +581,11 @@ public class JIPipeExpressionEvaluator extends ExpressionEvaluator {
             }
         }
         if (quoteStack != 0)
-            return new IllegalArgumentException("Unmatched double quotes!");
+            return new SyntaxCheckResult("Unmatched double quotes!", firstOpenQuote, Math.max(1, expression.length() - firstOpenQuote));
         if (paraStack != 0)
-            return new IllegalArgumentException("Unmatched parentheses!");
+            return new SyntaxCheckResult("Unmatched parentheses!", firstOpenParen, Math.max(1, expression.length() - firstOpenParen));
         if (bracketsStack != 0)
-            return new IllegalArgumentException("Unmatched brackets!");
+            return new SyntaxCheckResult("Unmatched brackets!", firstOpenBracket, Math.max(1, expression.length() - firstOpenBracket));
         return null;
     }
 
