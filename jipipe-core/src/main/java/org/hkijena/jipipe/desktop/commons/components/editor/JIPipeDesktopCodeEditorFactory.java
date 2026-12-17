@@ -58,9 +58,36 @@ public final class JIPipeDesktopCodeEditorFactory {
      *                  (ignored otherwise)
      * @return the configured editor
      */
-    public static RSyntaxTextArea create(JIPipeDesktopCodeEditorRole role, String mimeType,
-                                         Set<JIPipeExpressionParameterVariableInfo> variables) {
+    public static JIPipeDesktopRSyntaxTextArea create(JIPipeDesktopCodeEditorRole role, String mimeType,
+                                                      Set<JIPipeExpressionParameterVariableInfo> variables) {
         JIPipeDesktopRSyntaxTextArea area = new JIPipeDesktopRSyntaxTextArea(role, mimeType);
+        configure(role, mimeType, variables, area);
+        return area;
+    }
+
+    /**
+     * Creates and configures an editor for the role around a pre-built
+     * document (for surfaces whose syntax style needs a custom token maker,
+     * e.g. the expression editors' per-parameter token maker).
+     *
+     * @param role      the surface role
+     * @param mimeType  the syntax style
+     * @param variables the parameter-context variables for expression roles
+     *                  (ignored otherwise)
+     * @param document  the pre-built document (its syntax style must match mimeType)
+     * @return the configured editor
+     */
+    public static JIPipeDesktopRSyntaxTextArea create(JIPipeDesktopCodeEditorRole role, String mimeType,
+                                                      Set<JIPipeExpressionParameterVariableInfo> variables,
+                                                      org.fife.ui.rsyntaxtextarea.RSyntaxDocument document) {
+        JIPipeDesktopRSyntaxTextArea area = new JIPipeDesktopRSyntaxTextArea(role, mimeType, document);
+        configure(role, mimeType, variables, area);
+        return area;
+    }
+
+    private static void configure(JIPipeDesktopCodeEditorRole role, String mimeType,
+                                  Set<JIPipeExpressionParameterVariableInfo> variables,
+                                  JIPipeDesktopRSyntaxTextArea area) {
         area.setSyntaxEditingStyle(mimeType);
         area.setCodeFoldingEnabled(role.hasLargeEditorChrome() && settings().isCodeFolding());
         area.setMarkOccurrences(role.hasLargeEditorChrome() && settings().isMarkOccurrences());
@@ -85,7 +112,6 @@ public final class JIPipeDesktopCodeEditorFactory {
         applyFont(area);
         registerLive(area);
         installSettingsListener();
-        return area;
     }
 
     /**
@@ -104,20 +130,49 @@ public final class JIPipeDesktopCodeEditorFactory {
         return panel;
     }
 
+    private static final String COMPLETION_KEY = "jipipe.code-editor.completion";
+    private static final String VARIABLES_KEY = "jipipe.code-editor.expression-variables";
+
     private static void installCompletion(RSyntaxTextArea area, JIPipeDesktopCodeEditorRole role,
                                           String mimeType, Set<JIPipeExpressionParameterVariableInfo> variables) {
-        CompletionProvider provider;
         if (role.isExpression()) {
-            provider = new JIPipeExpressionCompletionProvider(variables == null ? Set.of() : variables);
-        } else {
-            provider = new JIPipeKeywordCompletionProvider(mimeType, keywordsFor(mimeType));
+            installExpressionCompletion(area, variables == null ? Set.of() : variables);
+            return;
         }
+        AutoCompletion autoCompletion = buildAutoCompletion(
+                new JIPipeKeywordCompletionProvider(mimeType, keywordsFor(mimeType)));
+        autoCompletion.install(area);
+        area.putClientProperty(COMPLETION_KEY, autoCompletion);
+    }
+
+    /**
+     * (Re)installs the expression completion onto the editor with the given
+     * variables: the variable set can change after the editor was created
+     * (global parameters, annotations), so callers refresh it. No-op when
+     * completion is switched off in the settings.
+     */
+    public static void installExpressionCompletion(RSyntaxTextArea area,
+                                                   Set<JIPipeExpressionParameterVariableInfo> variables) {
+        Set<JIPipeExpressionParameterVariableInfo> stored = variables == null ? Set.of() : Set.copyOf(variables);
+        area.putClientProperty(VARIABLES_KEY, stored);
+        if (area.getClientProperty(COMPLETION_KEY) instanceof AutoCompletion installed) {
+            installed.uninstall();
+            area.putClientProperty(COMPLETION_KEY, null);
+        }
+        if (!settings().isCompletionEnabled()) {
+            return;
+        }
+        AutoCompletion autoCompletion = buildAutoCompletion(new JIPipeExpressionCompletionProvider(stored));
+        autoCompletion.install(area);
+        area.putClientProperty(COMPLETION_KEY, autoCompletion);
+    }
+
+    private static AutoCompletion buildAutoCompletion(CompletionProvider provider) {
         AutoCompletion autoCompletion = new AutoCompletion(provider);
-        // Mitigation policy: explicit Ctrl+Space only; no auto-activation, no
-        // parameter assistance popups
+        // Mitigation policy: explicit Ctrl+Space only; no auto-activation
         autoCompletion.setAutoActivationEnabled(false);
         autoCompletion.setShowDescWindow(true);
-        autoCompletion.install(area);
+        return autoCompletion;
     }
 
     /**
@@ -195,6 +250,7 @@ public final class JIPipeDesktopCodeEditorFactory {
             applyFont(area);
             if (area instanceof JIPipeDesktopRSyntaxTextArea typedArea) {
                 applyFeatureToggles(typedArea);
+                applyCompletionSetting(typedArea);
             }
         }
         LIVE_EDITORS.removeAll(stale);
@@ -207,6 +263,37 @@ public final class JIPipeDesktopCodeEditorFactory {
         area.setMarkOccurrences(chrome && settings.isMarkOccurrences());
         area.setPaintTabLines(chrome && settings.isWhitespaceVisible());
         area.setWhitespaceVisible(chrome && settings.isWhitespaceVisible());
+    }
+
+    /**
+     * Applies the completion setting to a live editor: installs or uninstalls
+     * the popup on the fly. Expression editors keep their stored variables.
+     */
+    private static void applyCompletionSetting(JIPipeDesktopRSyntaxTextArea area) {
+        boolean enabled = settings().isCompletionEnabled();
+        boolean installed = area.getClientProperty(COMPLETION_KEY) instanceof AutoCompletion;
+        if (enabled == installed) {
+            return;
+        }
+        if (!enabled) {
+            ((AutoCompletion) area.getClientProperty(COMPLETION_KEY)).uninstall();
+            area.putClientProperty(COMPLETION_KEY, null);
+            return;
+        }
+        if (area.getRole().isExpression()) {
+            installExpressionCompletion(area, expressionVariablesOf(area));
+        } else {
+            AutoCompletion autoCompletion = buildAutoCompletion(
+                    new JIPipeKeywordCompletionProvider(area.getMimeType(), keywordsFor(area.getMimeType())));
+            autoCompletion.install(area);
+            area.putClientProperty(COMPLETION_KEY, autoCompletion);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Set<JIPipeExpressionParameterVariableInfo> expressionVariablesOf(RSyntaxTextArea area) {
+        Object stored = area.getClientProperty(VARIABLES_KEY);
+        return stored instanceof Set ? (Set<JIPipeExpressionParameterVariableInfo>) stored : Set.of();
     }
 
     /**
@@ -228,6 +315,13 @@ public final class JIPipeDesktopCodeEditorFactory {
         private final String mimeType;
 
         public JIPipeDesktopRSyntaxTextArea(JIPipeDesktopCodeEditorRole role, String mimeType) {
+            this.role = Objects.requireNonNull(role);
+            this.mimeType = Objects.requireNonNull(mimeType);
+        }
+
+        public JIPipeDesktopRSyntaxTextArea(JIPipeDesktopCodeEditorRole role, String mimeType,
+                                            org.fife.ui.rsyntaxtextarea.RSyntaxDocument document) {
+            super(document);
             this.role = Objects.requireNonNull(role);
             this.mimeType = Objects.requireNonNull(mimeType);
         }

@@ -44,16 +44,20 @@ class CompletionProviderTest {
     }
 
     @Test
-    void variableCompletionsCarryNameAndDescription() {
+    void variableCompletionsUseTheKeyNotTheDisplayName() {
         JIPipeExpressionParameterVariableInfo info =
-                new JIPipeExpressionParameterVariableInfo("value", "value", "current column");
+                new JIPipeExpressionParameterVariableInfo("absolute_path", "Absolute path", "The full absolute path.");
         JIPipeExpressionCompletionProvider provider = new JIPipeExpressionCompletionProvider(Set.of(info));
         var completions = provider.getCompletions(new JTextField("")).stream()
                 .filter(x -> x instanceof JIPipeCompletionData.VariableCompletionWithReplacement)
                 .map(x -> (JIPipeCompletionData.VariableCompletionWithReplacement) x)
                 .toList();
         assertEquals(1, completions.size(), "exactly one variable completion alongside the functions");
-        assertEquals("value", completions.get(0).getReplacementText());
+        assertEquals("absolute_path", completions.get(0).getReplacementText(),
+                "the expression key is inserted, not the display name");
+        assertEquals("absolute_path", completions.get(0).getInputText());
+        assertTrue(completions.get(0).getShortDescription().contains("Absolute path"),
+                "the display name is part of the description");
     }
 
     @Test

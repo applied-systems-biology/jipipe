@@ -53,34 +53,49 @@ public final class JIPipeCompletionData {
     }
 
     /**
-     * Builds one variable completion per variable info: the replacement text
-     * is the variable's expression name, the description the tooltip.
+     * Builds one variable completion per variable info: the completion text
+     * and replacement is the variable's expression key (the identifier that
+     * is valid in the expression), the display name and description form the
+     * tooltip.
      */
     public static List<Completion> variableCompletions(CompletionProvider provider, Set<JIPipeExpressionParameterVariableInfo> variables) {
         List<Completion> result = new ArrayList<>();
         for (JIPipeExpressionParameterVariableInfo info : variables) {
-            String name = info.getName();
-            if (name == null || name.isEmpty() || name.startsWith("<")) {
+            String key = info.getKey();
+            if (key == null || key.isEmpty()) {
                 continue;
             }
-            result.add(new VariableCompletionWithReplacement(provider, name, info.getDescription()));
+            result.add(new VariableCompletionWithReplacement(provider, key, info.getName(), info.getDescription()));
         }
         return result;
     }
 
     /**
-     * A variable completion whose replacement text is the variable name (the
-     * {@code VariableCompletion} stores the name as the definition string,
-     * which is what we want to insert). The name is kept in a field because
-     * {@code VariableCompletion.getName()} derives from the replacement text.
+     * A variable completion whose input and replacement text is the
+     * expression key (the {@code VariableCompletion} constructor stores the
+     * passed name as the definition string, which is what we want to
+     * insert); the display name goes into the description.
      */
     public static class VariableCompletionWithReplacement extends org.fife.ui.autocomplete.VariableCompletion {
 
         private final String variableName;
 
-        public VariableCompletionWithReplacement(CompletionProvider provider, String name, String description) {
-            super(provider, name, description);
-            this.variableName = name;
+        public VariableCompletionWithReplacement(CompletionProvider provider, String key, String displayName, String description) {
+            super(provider, key, null);
+            String text = joinDescription(displayName, description);
+            setShortDescription(text);
+            setSummary(text);
+            this.variableName = key;
+        }
+
+        private static String joinDescription(String displayName, String description) {
+            if (displayName == null || displayName.isEmpty()) {
+                return description == null ? "" : description;
+            }
+            if (description == null || description.isEmpty()) {
+                return displayName;
+            }
+            return displayName + ": " + description;
         }
 
         public String getVariableName() {

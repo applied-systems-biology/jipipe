@@ -23,8 +23,9 @@ import org.hkijena.jipipe.api.parameters.JIPipeParameterCollection;
 import org.hkijena.jipipe.api.parameters.JIPipeParameterTree;
 import org.hkijena.jipipe.api.project.JIPipeProject;
 import org.hkijena.jipipe.desktop.api.JIPipeDesktopParameterEditorUI;
+import org.hkijena.jipipe.desktop.commons.components.editor.JIPipeDesktopCodeEditorFactory;
+import org.hkijena.jipipe.desktop.commons.components.editor.JIPipeDesktopCodeEditorRole;
 import org.hkijena.jipipe.desktop.commons.components.textfield.JIPipeDesktopDocumentChangeListener;
-import org.hkijena.jipipe.desktop.commons.components.textfield.JIPipeDesktopRSyntaxTextField;
 import org.hkijena.jipipe.plugins.expressions.*;
 import org.hkijena.jipipe.plugins.expressions.custom.JIPipeCustomExpressionVariablesParameterVariablesInfo;
 import org.hkijena.jipipe.plugins.expressions.variables.UndefinedExpressionParameterVariablesInfo;
@@ -92,12 +93,16 @@ public class JIPipeExpressionDesktopParameterEditorUI extends JIPipeDesktopParam
             }
         };
         RSyntaxDocument document = new RSyntaxDocument(tokenMakerFactory, "text/expression");
-        expressionEditor = new JIPipeDesktopRSyntaxTextField(document);
+        // #1124: the shared factory builds the editor (theme, font, squiggles
+        // via the expression parser, completion, typing feel); the custom
+        // document keeps the per-parameter token maker
+        reloadVariables();
+        expressionEditor = JIPipeDesktopCodeEditorFactory.create(
+                JIPipeDesktopCodeEditorRole.INLINE_EXPRESSION, "text/expression", variables, document);
         expressionEditor.setFocusTraversalKeysEnabled(true);
-        ThemeUtils.applyThemeToCodeEditor(expressionEditor);
-        expressionEditor.setBackground(UIManager.getColor("TextArea.background"));
         expressionEditor.setLineWrap(true);
         expressionEditor.setHighlightCurrentLine(false);
+        installInsertVariableMenu();
         expressionEditor.getDocument().addDocumentListener(new JIPipeDesktopDocumentChangeListener() {
             @Override
             public void changed(DocumentEvent documentEvent) {
@@ -136,9 +141,48 @@ public class JIPipeExpressionDesktopParameterEditorUI extends JIPipeDesktopParam
 
     private void editInFunctionBuilder() {
         reloadVariables();
+        // The completion catalog follows the (possibly changed) variable set
+        JIPipeDesktopCodeEditorFactory.installExpressionCompletion(expressionEditor, variables);
         String expression = ExpressionBuilderUI.showDialog(getDesktopWorkbench().getWindow(), getDesktopWorkbench(), expressionEditor.getText(), variables);
         if (expression != null)
             expressionEditor.setText(expression);
+    }
+
+    /**
+     * The "Insert variable" action (#1124): a submenu of the editor's popup
+     * menu that inserts the clicked variable's expression key at the caret.
+     * Rebuilt whenever the popup opens so it follows reloadVariables().
+     */
+    private void installInsertVariableMenu() {
+        JPopupMenu popupMenu = expressionEditor.getPopupMenu();
+        JMenu insertMenu = new JMenu("Insert variable");
+        popupMenu.add(insertMenu);
+        popupMenu.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+            @Override
+            public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) {
+                insertMenu.removeAll();
+                for (JIPipeExpressionParameterVariableInfo variable : variables) {
+                    String key = variable.getKey();
+                    if (StringUtils.isNullOrEmpty(key)) {
+                        continue;
+                    }
+                    String label = StringUtils.isNullOrEmpty(variable.getName()) ? key : key + " (" + variable.getName() + ")";
+                    JMenuItem item = new JMenuItem(label);
+                    item.setToolTipText(variable.getDescription());
+                    item.addActionListener(action -> expressionEditor.replaceSelection(key));
+                    insertMenu.add(item);
+                }
+                insertMenu.setEnabled(insertMenu.getItemCount() > 0);
+            }
+
+            @Override
+            public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) {
+            }
+
+            @Override
+            public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) {
+            }
+        });
     }
 
     @Override
@@ -241,7 +285,7 @@ public class JIPipeExpressionDesktopParameterEditorUI extends JIPipeDesktopParam
             }
 
             // Add custom global variables
-            JIPipeProject project = getWorkbench().getProject();
+            JIPipeProject project = getWorkbench() != null ? getWorkbench().getProject() : null;
             if (project != null) {
                 for (Map.Entry<String, JIPipeParameterAccess> entry : project.getMetadata().getGlobalParameters().getParameters().entrySet()) {
                     variables.add(new JIPipeExpressionParameterVariableInfo("_global." + entry.getKey(), StringUtils.orElse(entry.getValue().getName(), entry.getKey()), entry.getValue().getDescription()));

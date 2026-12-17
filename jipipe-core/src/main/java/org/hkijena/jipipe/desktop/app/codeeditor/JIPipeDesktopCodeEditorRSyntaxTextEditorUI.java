@@ -4,7 +4,8 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchPanel;
 import org.hkijena.jipipe.desktop.commons.components.textfield.JIPipeDesktopDocumentChangeListener;
 import org.hkijena.jipipe.plugins.parameters.api.scripts.JIPipeScriptParameter;
-import org.hkijena.jipipe.utils.CustomEditorPane;
+import org.hkijena.jipipe.desktop.commons.components.editor.JIPipeDesktopCodeEditorFactory;
+import org.hkijena.jipipe.desktop.commons.components.editor.JIPipeDesktopCodeEditorRole;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.utils.debounce.StaticDebouncer;
@@ -17,7 +18,7 @@ public class JIPipeDesktopCodeEditorRSyntaxTextEditorUI extends JIPipeDesktopWor
 
     private final JIPipeDesktopCodeEditorUI editorUI;
     private final StaticDebouncer pushDebouncer;
-    private CustomEditorPane textArea;
+    private JIPipeDesktopCodeEditorFactory.JIPipeDesktopRSyntaxTextArea textArea;
     private boolean isReloading;
 
     public JIPipeDesktopCodeEditorRSyntaxTextEditorUI(JIPipeDesktopCodeEditorUI editorUI) {
@@ -30,14 +31,10 @@ public class JIPipeDesktopCodeEditorRSyntaxTextEditorUI extends JIPipeDesktopWor
     private void initialize() {
         setLayout(new BorderLayout());
 
-        // Initialize text area
-        textArea = new CustomEditorPane();
-        ThemeUtils.applyThemeToCodeEditor(textArea);
-        textArea.setBackground(UIManager.getColor("TextArea.background"));
+        // Initialize text area (#1124: factory-built plain RSTA; the scijava
+        // EditorPane is replaced). The syntax style follows the document.
+        textArea = JIPipeDesktopCodeEditorFactory.create(JIPipeDesktopCodeEditorRole.CODE_EDITOR, "text/plain", null);
         textArea.setHighlightCurrentLine(false);
-
-        textArea.setTabSize(4);
-        editorUI.getWorkbench().getContext().inject(textArea);
         textArea.getDocument().addDocumentListener(new JIPipeDesktopDocumentChangeListener() {
             @Override
             public void changed(DocumentEvent documentEvent) {
@@ -81,9 +78,6 @@ public class JIPipeDesktopCodeEditorRSyntaxTextEditorUI extends JIPipeDesktopWor
 
             if (document != null) {
                 JIPipeScriptParameter script = document.pull();
-                if (script.getLanguage() != null) {
-                    textArea.setLanguage(script.getLanguage());
-                }
                 textArea.setText(script.getCode());
                 textArea.setSyntaxEditingStyle(script.getMimeType());
             }

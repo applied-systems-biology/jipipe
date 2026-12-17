@@ -13,11 +13,21 @@
 
 package org.hkijena.jipipe.plugins.expressions;
 
+import org.hkijena.jipipe.JIPipe;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class PositionAwareSyntaxCheckTest {
+
+    @BeforeAll
+    static void initialize() {
+        // Initialize the registry first: a bare getEvaluatorInstance() would
+        // cache a function-less evaluator without the rebuild hook (the static
+        // singleton lives until a later extension-registered event)
+        JIPipe.ensureInstance();
+    }
 
     @Test
     void validExpressionHasNoResult() {
