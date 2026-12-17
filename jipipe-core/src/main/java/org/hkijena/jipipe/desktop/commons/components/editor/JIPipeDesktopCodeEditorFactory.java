@@ -20,6 +20,7 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rtextarea.RTextScrollPane;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionParameterVariableInfo;
+import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopCodeEditorApplicationSettings;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
@@ -174,13 +175,13 @@ public final class JIPipeDesktopCodeEditorFactory {
     private static void gotoLine(RSyntaxTextArea area) {
         Window window = SwingUtilities.windowForComponent(area);
         int lineCount = area.getLineCount();
-        String value = JOptionPane.showInputDialog(window, "Go to line (1-" + lineCount + "):",
-                (textAreaToLine(area) + 1));
-        if (value == null || value.isBlank()) {
+        java.util.Optional<String> value = JIPipeDesktopDialogs.inputText(window, "Go to line",
+                "Line number (1-" + lineCount + "):", String.valueOf(textAreaToLine(area) + 1));
+        if (value.isEmpty()) {
             return;
         }
         try {
-            int line = Integer.parseInt(value.trim());
+            int line = Integer.parseInt(value.get().trim());
             if (line >= 1 && line <= lineCount) {
                 area.setCaretPosition(area.getLineStartOffset(line - 1));
                 area.requestFocusInWindow();
