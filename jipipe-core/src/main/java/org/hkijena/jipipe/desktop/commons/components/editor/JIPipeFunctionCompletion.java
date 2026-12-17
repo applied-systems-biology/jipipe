@@ -1,0 +1,69 @@
+/*
+ * Copyright by Zoltán Cseresnyés, Ruman Gerst
+ *
+ * Research Group Applied Systems Biology - Head: Prof. Dr. Marc Thilo Figge
+ * https://www.leibniz-hki.de/en/applied-systems-biology.html
+ * HKI-Center for Systems Biology of Infection
+ * Leibniz Institute for Natural Product Research and Infection Biology - Hans Knöll Institute (HKI)
+ * Adolf-Reichweite-Straße 23, 07745 Jena, Germany
+ *
+ * The project code is licensed under MIT.
+ * See the LICENSE file provided with the code for the full license.
+ */
+
+package org.hkijena.jipipe.desktop.commons.components.editor;
+
+import org.fife.ui.autocomplete.Completion;
+import org.fife.ui.autocomplete.CompletionProvider;
+import org.fife.ui.autocomplete.FunctionCompletion;
+import org.hkijena.jipipe.plugins.expressions.ExpressionFunction;
+import org.hkijena.jipipe.plugins.expressions.ParameterInfo;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * A function completion whose input text is the bare function name (#1124):
+ * the RSTA FunctionCompletion matches and displays by its definition string,
+ * which would force typing the whole signature before the popup filters.
+ * Carries the signature parameters for the parameterized-completion insertion
+ * and the signature-help tooltip.
+ */
+public class JIPipeFunctionCompletion extends FunctionCompletion {
+
+    private final String functionName;
+
+    public JIPipeFunctionCompletion(CompletionProvider provider, ExpressionFunction function, String description) {
+        super(provider, function.getSignature(), description);
+        this.functionName = function.getName();
+        setShortDescription(description);
+        int maximum = function.getMaximumArgumentCount();
+        int count = maximum == Integer.MAX_VALUE
+                ? Math.min(Math.max(function.getMinimumArgumentCount(), 1), 8)
+                : maximum;
+        List<org.fife.ui.autocomplete.ParameterizedCompletion.Parameter> parameters = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            ParameterInfo parameterInfo = function.getParameterInfo(i);
+            String name = parameterInfo != null ? parameterInfo.getName() : "x" + (i + 1);
+            org.fife.ui.autocomplete.ParameterizedCompletion.Parameter parameter =
+                    new org.fife.ui.autocomplete.ParameterizedCompletion.Parameter(provider, name);
+            parameter.setDescription(parameterInfo != null ? parameterInfo.getDescription() : "");
+            parameters.add(parameter);
+        }
+        setParams(parameters);
+    }
+
+    public String getFunctionName() {
+        return functionName;
+    }
+
+    @Override
+    public String getInputText() {
+        return functionName;
+    }
+
+    @Override
+    public String getReplacementText() {
+        return functionName + "()";
+    }
+}
