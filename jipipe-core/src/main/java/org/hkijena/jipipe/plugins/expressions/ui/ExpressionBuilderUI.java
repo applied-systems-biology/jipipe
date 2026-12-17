@@ -34,6 +34,8 @@ import org.hkijena.jipipe.plugins.parameters.library.markup.MarkdownText;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeFileChooserApplicationSettings;
 import org.hkijena.jipipe.utils.JIPipeDesktopSplitPane;
 import org.hkijena.jipipe.utils.StringUtils;
+import org.hkijena.jipipe.desktop.commons.components.editor.JIPipeDesktopCodeEditorFactory;
+import org.hkijena.jipipe.desktop.commons.components.editor.JIPipeDesktopCodeEditorRole;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.utils.search.RankedData;
@@ -79,6 +81,13 @@ public class ExpressionBuilderUI extends JIPipeDesktopWorkbenchPanel {
         initialize();
         expressionEditor.setText(expression);
         rebuildPalette();
+    }
+
+    /**
+     * @return the expression editor field (the completion target)
+     */
+    public RSyntaxTextArea getExpressionEditor() {
+        return expressionEditor;
     }
 
     public static String showDialog(Component parent, JIPipeDesktopWorkbench workbench, String expression, Set<JIPipeExpressionParameterVariableInfo> variables) {
@@ -171,8 +180,11 @@ public class ExpressionBuilderUI extends JIPipeDesktopWorkbenchPanel {
             }
         };
         RSyntaxDocument document = new RSyntaxDocument(tokenMakerFactory, "text/expression");
-        expressionEditor = new RSyntaxTextArea(document);
-        ThemeUtils.applyThemeToCodeEditor(expressionEditor);
+        // #1124: the builder editor is factory-built (the expression role
+        // brings the completion, squiggles and typing feel; user report
+        // 2026-12-17: the builder field did not react to autocomplete)
+        expressionEditor = JIPipeDesktopCodeEditorFactory.create(
+                JIPipeDesktopCodeEditorRole.EXPRESSION, "text/expression", variables, document);
         expressionEditor.addFocusListener(new FocusListener() {
             @Override
             public void focusGained(FocusEvent e) {
@@ -189,7 +201,6 @@ public class ExpressionBuilderUI extends JIPipeDesktopWorkbenchPanel {
         expressionEditor.getCaret().setVisible(true);
         expressionEditor.setBackground(UIManager.getColor("TextArea.background"));
         expressionEditor.setLineWrap(true);
-        expressionEditor.setHighlightCurrentLine(false);
         JPanel expressionEditorPanel = new JPanel(new BorderLayout());
         expressionEditorPanel.setPreferredSize(new Dimension(256, 128));
         expressionEditorPanel.setMinimumSize(new Dimension(256, 128));

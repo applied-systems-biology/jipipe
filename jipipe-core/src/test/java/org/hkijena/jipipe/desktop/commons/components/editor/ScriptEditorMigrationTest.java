@@ -55,6 +55,22 @@ class ScriptEditorMigrationTest {
     }
 
     @Test
+    void expressionBuilderEditorReactsToAutocomplete() {
+        // User report (2026-12-17): the expression builder's editor field was
+        // not covered by the completion. It is factory-built with the
+        // expression role, so the completion is installed.
+        var builder = new org.hkijena.jipipe.plugins.expressions.ui.ExpressionBuilderUI(null, "TEST",
+                java.util.Set.of());
+        var area = builder.getExpressionEditor();
+        assertInstanceOf(JIPipeDesktopCodeEditorFactory.JIPipeDesktopRSyntaxTextArea.class, area,
+                "the builder editor is factory-built");
+        assertEquals(JIPipeDesktopCodeEditorRole.EXPRESSION,
+                ((JIPipeDesktopCodeEditorFactory.JIPipeDesktopRSyntaxTextArea) area).getRole());
+        assertNotNull(area.getClientProperty("jipipe.code-editor.completion"),
+                "the builder editor has the completion installed");
+    }
+
+    @Test
     void scriptEditorSurfacesDoNotUseTheScijavaEditorPane() throws Exception {
         // The migration replaced CustomEditorPane with factory-built areas:
         // pin that the surfaces no longer reference it

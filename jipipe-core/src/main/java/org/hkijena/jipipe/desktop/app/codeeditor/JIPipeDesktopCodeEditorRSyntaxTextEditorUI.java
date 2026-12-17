@@ -43,19 +43,6 @@ public class JIPipeDesktopCodeEditorRSyntaxTextEditorUI extends JIPipeDesktopWor
 
         JComponent editorContainer = JIPipeDesktopCodeEditorFactory.wrapInScroll(textArea, false);
         add(editorContainer, BorderLayout.CENTER);
-
-        // Initialize toolbar
-        JToolBar toolBar = new JToolBar();
-        toolBar.setFloatable(false);
-
-        toolBar.add(UIUtils.makeButtonFlat25x25(UIUtils.createIconOnlyButton("Cut", JIPipe.RESOURCES.getIcon16("actions/edit-cut.png"), textArea::cut)));
-        toolBar.add(UIUtils.makeButtonFlat25x25(UIUtils.createIconOnlyButton("Copy", JIPipe.RESOURCES.getIcon16("actions/edit-copy.png"), textArea::copy)));
-        toolBar.add(UIUtils.makeButtonFlat25x25(UIUtils.createIconOnlyButton("Paste", JIPipe.RESOURCES.getIcon16("actions/edit-paste.png"), textArea::paste)));
-        toolBar.addSeparator();
-        toolBar.add(UIUtils.makeButtonFlat25x25(UIUtils.createIconOnlyButton("Undo", JIPipe.RESOURCES.getIcon16("actions/edit-undo.png"), textArea::undoLastAction)));
-        toolBar.add(UIUtils.makeButtonFlat25x25(UIUtils.createIconOnlyButton("Redo", JIPipe.RESOURCES.getIcon16("actions/edit-redo.png"), textArea::redoLastAction)));
-
-        add(toolBar, BorderLayout.NORTH);
     }
 
     private void pushDocument() {

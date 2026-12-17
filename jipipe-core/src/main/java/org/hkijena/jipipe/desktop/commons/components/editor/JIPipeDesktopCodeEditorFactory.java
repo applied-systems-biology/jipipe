@@ -20,6 +20,9 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rtextarea.RTextScrollPane;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionParameterVariableInfo;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopCodeEditorApplicationSettings;
 import org.hkijena.jipipe.utils.ThemeUtils;
@@ -200,31 +203,151 @@ public final class JIPipeDesktopCodeEditorFactory {
     }
 
     /**
-     * Wraps the editor into a scroll pane with line numbers, the fold
-     * indicator, the find bar (Ctrl+F) and, optionally, the error strip.
-     * The large-editor surfaces host the wrapped component instead of the
-     * bare editor.
+     * Wraps the editor into the large-editor surface: line numbers, the fold
+     * indicator, the adaptive toolbar (clipboard and history, the simple
+     * search with its navigation controls, the search-and-replace dialog, the
+     * external editor round trip) and, optionally, the error strip. The
+     * large-editor surfaces host the wrapped component instead of the bare
+     * editor.
      */
     public static JComponent wrapInScroll(RSyntaxTextArea area, boolean withErrorStrip) {
         RTextScrollPane scrollPane = new RTextScrollPane(area);
         scrollPane.setLineNumbersEnabled(true);
         scrollPane.setFoldIndicatorEnabled(area.isCodeFoldingEnabled());
         scrollPane.getVerticalScrollBar().setUnitIncrement(25);
-        JPanel panel = new JPanel(new BorderLayout());
-        JIPipeDesktopCodeEditorFindBar findBar = new JIPipeDesktopCodeEditorFindBar(area);
-        findBar.setVisible(false);
-        panel.add(findBar, BorderLayout.NORTH);
+
+        JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar();
+        JIPipeDesktopToolBar.Group editGroup = toolBar.getOrCreateGroup("code-editor.edit", "Edit",
+                JIPipeDesktopToolBarSolver.Tier.ANCHOR, 0);
+        editGroup.addAction(JIPipeDesktopToolBarAction.button("Undo", "Undoes the last change",
+                JIPipe.RESOURCES.getIcon16("actions/edit-undo.png"), area::undoLastAction));
+        editGroup.addAction(JIPipeDesktopToolBarAction.button("Redo", "Redoes the last change",
+                JIPipe.RESOURCES.getIcon16("actions/edit-redo.png"), area::redoLastAction));
+        editGroup.addAction(JIPipeDesktopToolBarAction.button("Cut", "Cuts the selection",
+                JIPipe.RESOURCES.getIcon16("actions/edit-cut.png"), area::cut));
+        editGroup.addAction(JIPipeDesktopToolBarAction.button("Copy", "Copies the selection",
+                JIPipe.RESOURCES.getIcon16("actions/edit-copy.png"), area::copy));
+        editGroup.addAction(JIPipeDesktopToolBarAction.button("Paste", "Pastes the clipboard content",
+                JIPipe.RESOURCES.getIcon16("actions/edit-paste.png"), area::paste));
+
+        JIPipeDesktopToolBar.Group searchGroup = toolBar.getOrCreateGroup("code-editor.search", "Search",
+                JIPipeDesktopToolBarSolver.Tier.ANCHOR, 1);
+        JTextField searchField = new JTextField(16);
+        searchField.setToolTipText("Search in the document (Enter: next match)");
+        searchGroup.addAction(JIPipeDesktopToolBarAction.textField(searchField));
+        searchGroup.addAction(JIPipeDesktopToolBarAction.button("Find previous", "Jumps to the previous match",
+                JIPipe.RESOURCES.getIcon16("actions/chevron-up.png"),
+                () -> JIPipeDesktopCodeEditorFindReplaceDialog.findSimple(area, searchField.getText(), false)));
+        searchGroup.addAction(JIPipeDesktopToolBarAction.button("Find next", "Jumps to the next match",
+                JIPipe.RESOURCES.getIcon16("actions/chevron-down.png"),
+                () -> JIPipeDesktopCodeEditorFindReplaceDialog.findSimple(area, searchField.getText(), true)));
+        searchGroup.addAction(JIPipeDesktopToolBarAction.button("Search and replace",
+                "Opens the search-and-replace dialog",
+                JIPipe.RESOURCES.getIcon16("actions/edit-find-replace.png"),
+                () -> JIPipeDesktopCodeEditorFindReplaceDialog.showDialog(area)));
+        searchField.addActionListener(actionEvent ->
+                JIPipeDesktopCodeEditorFindReplaceDialog.findSimple(area, searchField.getText(), true));
+
+        // The external editor round trip: the toolbar button starts it (the
+        // system's external editor opens a monitored temp file; the in-app
+        // editor is disabled) and takes the editing back
+        JIPipeDesktopCodeEditorExternalEditorSession[] session = new JIPipeDesktopCodeEditorExternalEditorSession[1];
+        Icon externalIcon = JIPipe.RESOURCES.getIcon16("actions/arrow-up-right-from-square.png");
+        Icon takeBackIcon = JIPipe.RESOURCES.getIcon16("actions/lock-open.png");
+        String externalTooltip = "Edits the content in an external application (for example VS Code) via a monitored temp file. "
+                + "The editor stays disabled until you take the editing back.";
+        String takeBackTooltip = "Takes the editing back into the editor and ends the external editing session";
+        JButton[] externalButtonHolder = new JButton[1];
+        // The banner makes the external-editing state visible: the disabled
+        // RSTA text keeps its syntax colors, so the editor itself does not
+        // look different
+        JLabel externalBanner = new JLabel("The content is being edited in an external application");
+        externalBanner.setIcon(externalIcon);
+        externalBanner.setFont(externalBanner.getFont().deriveFont(Font.ITALIC));
+        externalBanner.setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
+        externalBanner.setVisible(false);
+        JIPipeDesktopToolBarAction externalAction = JIPipeDesktopToolBarAction.button("Open in external editor",
+                externalTooltip, externalIcon, () -> {
+                    JButton externalButton = externalButtonHolder[0];
+                    if (session[0] == null) {
+                        String mimeType = area instanceof JIPipeDesktopRSyntaxTextArea typedArea
+                                ? typedArea.getMimeType() : "text/plain";
+                        session[0] = JIPipeDesktopCodeEditorExternalEditorSession.start(area, mimeType);
+                        externalButton.setIcon(takeBackIcon);
+                        externalButton.setToolTipText(takeBackTooltip);
+                        externalBanner.setVisible(true);
+                    } else {
+                        session[0].takeBack();
+                        session[0] = null;
+                        externalButton.setIcon(externalIcon);
+                        externalButton.setToolTipText(externalTooltip);
+                        externalBanner.setVisible(false);
+                    }
+                });
+        externalButtonHolder[0] = (JButton) externalAction.getFirstComponent();
+        JIPipeDesktopToolBar.Group externalGroup = toolBar.getOrCreateGroup("code-editor.external", "External",
+                JIPipeDesktopToolBarSolver.Tier.PRIMARY, 2);
+        externalGroup.addAction(externalAction);
+        toolBar.rebuild();
+
+        JPanel panel = new EditorPanel(() -> {
+            // The editor surface is torn down: end an ongoing external session
+            if (session[0] != null) {
+                session[0].takeBack();
+                session[0] = null;
+            }
+        });
+        panel.setLayout(new BorderLayout());
+        JPanel top = new JPanel(new BorderLayout());
+        top.add(toolBar, BorderLayout.CENTER);
+        top.add(externalBanner, BorderLayout.SOUTH);
+        panel.add(top, BorderLayout.NORTH);
         panel.add(scrollPane, BorderLayout.CENTER);
         if (withErrorStrip) {
             panel.add(new ErrorStrip(area), BorderLayout.LINE_END);
         }
-        findBar.installToggle(area);
+
+        // Ctrl+F focuses the search field
+        area.getInputMap().put(KeyStroke.getKeyStroke("control pressed F"), "jipipe.find");
+        area.getActionMap().put("jipipe.find", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent actionEvent) {
+                searchField.selectAll();
+                searchField.requestFocusInWindow();
+            }
+        });
         JPopupMenu popupMenu = area.getPopupMenu();
         if (popupMenu != null) {
-            popupMenu.add(UIUtils.createMenuItem("Find...", "Searches in the document (Ctrl+F)",
-                    null, findBar::open));
+            popupMenu.add(UIUtils.createMenuItem("Find", "Searches in the document (Ctrl+F)",
+                    null, () -> {
+                        searchField.selectAll();
+                        searchField.requestFocusInWindow();
+                    }));
+            popupMenu.add(UIUtils.createMenuItem("Search and replace...", "Opens the search-and-replace dialog",
+                    JIPipe.RESOURCES.getIcon16("actions/edit-find-replace.png"),
+                    () -> JIPipeDesktopCodeEditorFindReplaceDialog.showDialog(area)));
         }
         return panel;
+    }
+
+    /**
+     * The large-editor surface panel: ends an ongoing external editor session
+     * when the surface is removed from its hierarchy (no orphaned timers or
+     * temp files).
+     */
+    private static final class EditorPanel extends JPanel {
+
+        private final Runnable disposeHook;
+
+        private EditorPanel(Runnable disposeHook) {
+            this.disposeHook = disposeHook;
+        }
+
+        @Override
+        public void removeNotify() {
+            disposeHook.run();
+            super.removeNotify();
+        }
     }
 
     /**

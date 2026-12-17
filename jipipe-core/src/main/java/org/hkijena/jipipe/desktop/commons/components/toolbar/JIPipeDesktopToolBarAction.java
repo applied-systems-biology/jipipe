@@ -453,6 +453,18 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     }
 
     /**
+     * Wraps a live single-line text field as a managed item (for example a
+     * search field). The field keeps its own tooltip and preferred width; the
+     * label for the popup surfaces is read from the tooltip.
+     *
+     * @param existing the live text field
+     * @return the action item
+     */
+    public static JIPipeDesktopToolBarAction textField(JTextField existing) {
+        return existingControl(existing);
+    }
+
+    /**
      * Creates a flat indicator: a non-interactive status control (for example Row N/M) that
      * carries text and tooltip but no action. Consumers may attach their own popup to the
      * live button. Indicators are status controls, not actions: if a group containing one is
