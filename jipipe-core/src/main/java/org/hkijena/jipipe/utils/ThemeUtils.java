@@ -583,6 +583,21 @@ public class ThemeUtils {
         }
         IS_UPDATING_THEME = false;
 
+        // #1124 theme lifecycle fix: the RSTA editors created before the
+        // switch keep stale colors (the theme is applied at construction);
+        // restyle the live ones via the factory (deferred: the theme change
+        // settles first, and the deferred run breaks the class-init cycle)
+        SwingUtilities.invokeLater(() -> {
+            try {
+                Class.forName("org.hkijena.jipipe.desktop.commons.components.editor.JIPipeDesktopCodeEditorFactory")
+                        .getMethod("refreshAll").invoke(null);
+            } catch (ClassNotFoundException ignored) {
+                // Editor classes not on this classpath: nothing to refresh
+            } catch (Exception e) {
+                LoggerFactory.getLogger(ThemeUtils.class).warn("Could not refresh the live code editors", e);
+            }
+        });
+
         // Prevent external theme changes
         preventExternalThemeChanges();
     }
