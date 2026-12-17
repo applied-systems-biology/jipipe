@@ -133,6 +133,10 @@ public class StandardSettingsPlugin extends JIPipePrepackagedDefaultJavaPlugin {
         registerApplicationSettingsSheet(new JIPipeDesktopAppearanceApplicationSettings());
         registerApplicationSettingsSheet(new JIPipeDesktopAccessibilityApplicationSettings());
         registerApplicationSettingsSheet(new JIPipeDesktopKeyboardApplicationSettings());
+        // The code editor settings (#1124): a plain registered sheet in the
+        // Appearance & accessibility category (single knob set, standard form;
+        // the merged-page composition is for combining multiple sheets).
+        registerApplicationSettingsSheet(new org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopCodeEditorApplicationSettings());
         // The core catalog of keyboard shortcut actions (graph editor tools,
         // editor-level actions, context actions, project menu accelerators)
         JIPipeShortcutActions.registerCore();
