@@ -223,6 +223,9 @@ public class StandardParametersPlugin extends JIPipePrepackagedDefaultJavaPlugin
         AbstractTokenMakerFactory atmf = (AbstractTokenMakerFactory) TokenMakerFactory.getDefaultInstance();
         atmf.putMapping("text/ijm", "org.scijava.ui.swing.script.highliters.ImageJMacroTokenMaker");
         atmf.putMapping("text/x-python", "org.fife.ui.rsyntaxtextarea.modes.PythonTokenMaker");
+        // OpenCL kernels (CLIJ) are C99-based: the C token maker covers the
+        // common syntax (#1124)
+        atmf.putMapping("text/x-opencl-src", "org.fife.ui.rsyntaxtextarea.modes.CTokenMaker");
 
         registerParameterEditor(JIPipeScriptParameter.class, JIPipeDesktopScriptParameterEditorUI.class);
         registerParameterType("ij-macro-code",

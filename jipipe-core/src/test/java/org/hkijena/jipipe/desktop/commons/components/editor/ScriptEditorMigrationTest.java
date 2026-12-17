@@ -13,20 +13,45 @@
 
 package org.hkijena.jipipe.desktop.commons.components.editor;
 
+import org.fife.ui.rsyntaxtextarea.AbstractTokenMakerFactory;
 import org.fife.ui.rsyntaxtextarea.TokenMakerFactory;
 import org.hkijena.jipipe.JIPipe;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class ScriptEditorMigrationTest {
 
+    @BeforeAll
+    static void initialize() {
+        JIPipe.ensureInstance();
+        // ensureInstance() creates the service, but the plugin registration
+        // is lazy (ensureInitialized on first component access): force it,
+        // otherwise the token maker mappings are not registered yet
+        JIPipe.getInstance().ensureInitialized();
+    }
+
     @Test
     void ijmTokenMakerResolves() {
-        JIPipe.ensureInstance();
-        assertNotNull(TokenMakerFactory.getDefaultInstance().getTokenMaker("text/ijm"),
-                "the ImageJ macro token maker must resolve after the scijava editor pane is replaced");
-        assertNotNull(TokenMakerFactory.getDefaultInstance().getTokenMaker("text/x-python"));
+        // A missing mapping yields the plain-text fallback (never null): pin
+        // the mapped classes, not non-nullness
+        TokenMakerFactory factory = TokenMakerFactory.getDefaultInstance();
+        assertEquals("org.scijava.ui.swing.script.highliters.ImageJMacroTokenMaker",
+                factory.getTokenMaker("text/ijm").getClass().getName(),
+                "the ImageJ macro token maker must resolve (not the plain-text fallback)");
+        assertEquals("org.fife.ui.rsyntaxtextarea.modes.PythonTokenMaker",
+                factory.getTokenMaker("text/x-python").getClass().getName());
+    }
+
+    @Test
+    void openclTokenMakerResolves() {
+        // Unknown mime types fall back to the plain text token maker; the
+        // pin is the C-like mapping (OpenCL is C99-based), not "not null"
+        TokenMakerFactory factory = TokenMakerFactory.getDefaultInstance();
+        assertEquals("org.fife.ui.rsyntaxtextarea.modes.CTokenMaker",
+                factory.getTokenMaker("text/x-opencl-src").getClass().getName(),
+                "OpenCL kernels highlight with the C-like token maker (not the plain-text fallback)");
     }
 
     @Test
