@@ -15,6 +15,7 @@
     <file url="file://$PROJECT_DIR$/jipipe-cli/src/main/resources" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/jipipe-clij/src/main/java" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/jipipe-clij/src/main/resources" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/jipipe-core/src/main/filtered-resources" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/jipipe-core/src/main/java" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/jipipe-core/src/main/resources" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/jipipe-deep-learning/src/main/java" charset="UTF-8" />

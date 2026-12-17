@@ -19,6 +19,13 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import java.awt.event.KeyEvent;
 
 public class JIPipeDesktopRSyntaxTextField extends RSyntaxTextArea {
+
+    /**
+     * Whether Tab transfers the focus (the inline-field behavior). Multi-row
+     * editors turn this off: Tab edits the indentation there.
+     */
+    private boolean tabTransfersFocus = true;
+
     public JIPipeDesktopRSyntaxTextField() {
     }
 
@@ -46,9 +53,17 @@ public class JIPipeDesktopRSyntaxTextField extends RSyntaxTextArea {
         super(textMode);
     }
 
+    public boolean isTabTransfersFocus() {
+        return tabTransfersFocus;
+    }
+
+    public void setTabTransfersFocus(boolean tabTransfersFocus) {
+        this.tabTransfersFocus = tabTransfersFocus;
+    }
+
     @Override
     protected void processComponentKeyEvent(KeyEvent e) {
-        if (e.getKeyCode() == KeyEvent.VK_TAB) {
+        if (e.getKeyCode() == KeyEvent.VK_TAB && tabTransfersFocus) {
             transferFocus();
             e.consume();
         } else {

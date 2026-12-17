@@ -22,9 +22,11 @@ import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionParameterVariableInfo;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopCodeEditorApplicationSettings;
 import org.hkijena.jipipe.utils.ThemeUtils;
+import org.hkijena.jipipe.utils.UIUtils;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.ActionEvent;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
@@ -88,13 +90,23 @@ public final class JIPipeDesktopCodeEditorFactory {
     private static void configure(JIPipeDesktopCodeEditorRole role, String mimeType,
                                   Set<JIPipeExpressionParameterVariableInfo> variables,
                                   JIPipeDesktopRSyntaxTextArea area) {
+        boolean large = role.hasLargeEditorChrome();
         area.setSyntaxEditingStyle(mimeType);
-        area.setCodeFoldingEnabled(role.hasLargeEditorChrome() && settings().isCodeFolding());
-        area.setMarkOccurrences(role.hasLargeEditorChrome() && settings().isMarkOccurrences());
-        area.setPaintTabLines(role.hasLargeEditorChrome() && settings().isWhitespaceVisible());
-        area.setWhitespaceVisible(role.hasLargeEditorChrome() && settings().isWhitespaceVisible());
-        area.setTabsEmulated(false);
+        area.setCodeFoldingEnabled(large && settings().isCodeFolding());
+        area.setMarkOccurrences(large && settings().isMarkOccurrences());
+        area.setPaintTabLines(large && settings().isWhitespaceVisible());
+        area.setWhitespaceVisible(large && settings().isWhitespaceVisible());
+        // Large editors: highlight the current line, Tab inserts the
+        // indentation (emulated spaces, tab size 4); the inline fields keep
+        // the Tab-to-focus behavior of the shared text field
+        area.setHighlightCurrentLine(large);
+        area.setTabsEmulated(large);
         area.setTabSize(4);
+        area.setTabTransfersFocus(!large);
+        area.setFocusTraversalKeysEnabled(!large);
+        if (large) {
+            installLargeEditorActions(area);
+        }
 
         if (role.isExpression()) {
             area.addParser(new JIPipeExpressionParser());
@@ -115,19 +127,101 @@ public final class JIPipeDesktopCodeEditorFactory {
     }
 
     /**
+     * The large-editor keymap: Shift+Tab outdents (the focus traversal is
+     * disabled, so it cannot steal the focus), Ctrl+G goes to a line, and
+     * the popup gains the navigation entries.
+     */
+    private static void installLargeEditorActions(JIPipeDesktopRSyntaxTextArea area) {
+        Action decreaseIndent = null;
+        for (Action action : new org.fife.ui.rsyntaxtextarea.RSyntaxTextAreaEditorKit().getActions()) {
+            if (org.fife.ui.rsyntaxtextarea.RSyntaxTextAreaEditorKit.rstaDecreaseIndentAction.equals(action.getValue(Action.NAME))) {
+                decreaseIndent = action;
+                break;
+            }
+        }
+        if (decreaseIndent != null) {
+            area.getInputMap().put(KeyStroke.getKeyStroke("shift pressed TAB"), "jipipe.decreaseIndent");
+            area.getActionMap().put("jipipe.decreaseIndent", decreaseIndent);
+        }
+        area.getInputMap().put(KeyStroke.getKeyStroke("control pressed G"), "jipipe.gotoLine");
+        area.getActionMap().put("jipipe.gotoLine", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent actionEvent) {
+                gotoLine(area);
+            }
+        });
+        JPopupMenu popupMenu = area.getPopupMenu();
+        if (popupMenu != null) {
+            popupMenu.add(UIUtils.createMenuItem("Go to line...", "Jumps to a line of the document",
+                    null, () -> gotoLine(area)));
+        }
+    }
+
+    /**
+     * Asks for a line number and moves the caret to its start.
+     */
+    private static void gotoLine(RSyntaxTextArea area) {
+        Window window = SwingUtilities.windowForComponent(area);
+        int lineCount = area.getLineCount();
+        String value = JOptionPane.showInputDialog(window, "Go to line (1-" + lineCount + "):",
+                (textAreaToLine(area) + 1));
+        if (value == null || value.isBlank()) {
+            return;
+        }
+        try {
+            int line = Integer.parseInt(value.trim());
+            if (line >= 1 && line <= lineCount) {
+                area.setCaretPosition(area.getLineStartOffset(line - 1));
+                area.requestFocusInWindow();
+            }
+        } catch (NumberFormatException | javax.swing.text.BadLocationException ignored) {
+            // Not a line number: leave the caret where it is
+        }
+    }
+
+    private static int textAreaToLine(RSyntaxTextArea area) {
+        try {
+            return area.getLineOfOffset(area.getCaretPosition());
+        } catch (javax.swing.text.BadLocationException e) {
+            return 0;
+        }
+    }
+
+    /**
+     * Wraps the editor into a scroll pane with line numbers, the fold
+     * indicator, the find bar (Ctrl+F) and, optionally, the error strip.
+     * The large-editor surfaces host the wrapped component instead of the
+     * bare editor.
+     */
+    public static JComponent wrapInScroll(RSyntaxTextArea area, boolean withErrorStrip) {
+        RTextScrollPane scrollPane = new RTextScrollPane(area);
+        scrollPane.setLineNumbersEnabled(true);
+        scrollPane.setFoldIndicatorEnabled(area.isCodeFoldingEnabled());
+        scrollPane.getVerticalScrollBar().setUnitIncrement(25);
+        JPanel panel = new JPanel(new BorderLayout());
+        JIPipeDesktopCodeEditorFindBar findBar = new JIPipeDesktopCodeEditorFindBar(area);
+        findBar.setVisible(false);
+        panel.add(findBar, BorderLayout.NORTH);
+        panel.add(scrollPane, BorderLayout.CENTER);
+        if (withErrorStrip) {
+            panel.add(new ErrorStrip(area), BorderLayout.LINE_END);
+        }
+        findBar.installToggle(area);
+        JPopupMenu popupMenu = area.getPopupMenu();
+        if (popupMenu != null) {
+            popupMenu.add(UIUtils.createMenuItem("Find...", "Searches in the document (Ctrl+F)",
+                    null, findBar::open));
+        }
+        return panel;
+    }
+
+    /**
      * Wraps the editor into a scroll pane with the error strip (for the roles
      * and settings where the strip applies). The strip reads the parser
      * notices of the editor.
      */
     public static JComponent wrapWithErrorStrip(RSyntaxTextArea area) {
-        RTextScrollPane scrollPane = new RTextScrollPane(area);
-        scrollPane.setLineNumbersEnabled(true);
-        scrollPane.setFoldIndicatorEnabled(area.isCodeFoldingEnabled());
-        ErrorStrip errorStrip = new ErrorStrip(area);
-        JPanel panel = new JPanel(new BorderLayout());
-        panel.add(scrollPane, BorderLayout.CENTER);
-        panel.add(errorStrip, BorderLayout.LINE_END);
-        return panel;
+        return wrapInScroll(area, true);
     }
 
     private static final String COMPLETION_KEY = "jipipe.code-editor.completion";
@@ -318,6 +412,7 @@ public final class JIPipeDesktopCodeEditorFactory {
         public JIPipeDesktopRSyntaxTextArea(JIPipeDesktopCodeEditorRole role, String mimeType) {
             this.role = Objects.requireNonNull(role);
             this.mimeType = Objects.requireNonNull(mimeType);
+            setTabTransfersFocus(!role.hasLargeEditorChrome());
         }
 
         public JIPipeDesktopRSyntaxTextArea(JIPipeDesktopCodeEditorRole role, String mimeType,
@@ -325,6 +420,7 @@ public final class JIPipeDesktopCodeEditorFactory {
             super(document);
             this.role = Objects.requireNonNull(role);
             this.mimeType = Objects.requireNonNull(mimeType);
+            setTabTransfersFocus(!role.hasLargeEditorChrome());
         }
 
         public JIPipeDesktopCodeEditorRole getRole() {

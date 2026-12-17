@@ -34,7 +34,6 @@ public class JIPipeDesktopCodeEditorRSyntaxTextEditorUI extends JIPipeDesktopWor
         // Initialize text area (#1124: factory-built plain RSTA; the scijava
         // EditorPane is replaced). The syntax style follows the document.
         textArea = JIPipeDesktopCodeEditorFactory.create(JIPipeDesktopCodeEditorRole.CODE_EDITOR, "text/plain", null);
-        textArea.setHighlightCurrentLine(false);
         textArea.getDocument().addDocumentListener(new JIPipeDesktopDocumentChangeListener() {
             @Override
             public void changed(DocumentEvent documentEvent) {
@@ -42,9 +41,8 @@ public class JIPipeDesktopCodeEditorRSyntaxTextEditorUI extends JIPipeDesktopWor
             }
         });
 
-        JScrollPane scrollPane = new JScrollPane(textArea);
-        scrollPane.getVerticalScrollBar().setUnitIncrement(25);
-        add(scrollPane, BorderLayout.CENTER);
+        JComponent editorContainer = JIPipeDesktopCodeEditorFactory.wrapInScroll(textArea, false);
+        add(editorContainer, BorderLayout.CENTER);
 
         // Initialize toolbar
         JToolBar toolBar = new JToolBar();

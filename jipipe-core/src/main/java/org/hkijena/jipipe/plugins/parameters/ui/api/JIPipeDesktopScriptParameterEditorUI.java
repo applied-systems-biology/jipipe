@@ -51,6 +51,7 @@ public class JIPipeDesktopScriptParameterEditorUI extends JIPipeDesktopParameter
 
     public static final List<JIPipeDesktopScriptParameterEditorUIExternalEditor> OPENED_EXTERNAL_EDITORS = new ArrayList<>();
     private JIPipeDesktopCodeEditorFactory.JIPipeDesktopRSyntaxTextArea textArea;
+    private JComponent editorContainer;
     private JLabel collapseInfoLabel;
     private boolean isCollapsed;
     private JButton closeExternalEditorsButton;
@@ -113,7 +114,7 @@ public class JIPipeDesktopScriptParameterEditorUI extends JIPipeDesktopParameter
         // its dormant completion path went with it). Language highlighting via
         // the mime type; the scijava context injection is not needed.
         textArea = JIPipeDesktopCodeEditorFactory.create(JIPipeDesktopCodeEditorRole.SCRIPT, code.getMimeType(), null);
-        textArea.setHighlightCurrentLine(false);
+        editorContainer = JIPipeDesktopCodeEditorFactory.wrapInScroll(textArea, false);
         textArea.setText(code.getCode());
         textArea.getDocument().addDocumentListener(new JIPipeDesktopDocumentChangeListener() {
             @Override
@@ -251,7 +252,7 @@ public class JIPipeDesktopScriptParameterEditorUI extends JIPipeDesktopParameter
     public void reload() {
         JIPipeScriptParameter code = getParameter();
 
-        remove(textArea);
+        remove(editorContainer);
         remove(collapseInfoLabel);
         remove(closeExternalEditorsButton);
         remove(openCodePanelButton);
@@ -266,7 +267,7 @@ public class JIPipeDesktopScriptParameterEditorUI extends JIPipeDesktopParameter
                 add(collapseInfoLabel, BorderLayout.CENTER);
             } else {
                 if (getExternalEditors().isEmpty()) {
-                    add(textArea, BorderLayout.CENTER);
+                    add(editorContainer, BorderLayout.CENTER);
                 } else {
                     add(closeExternalEditorsButton, BorderLayout.CENTER);
                 }
