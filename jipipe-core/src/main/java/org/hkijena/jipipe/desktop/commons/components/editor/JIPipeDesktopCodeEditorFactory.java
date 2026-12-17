@@ -169,8 +169,9 @@ public final class JIPipeDesktopCodeEditorFactory {
 
     private static AutoCompletion buildAutoCompletion(CompletionProvider provider) {
         AutoCompletion autoCompletion = new AutoCompletion(provider);
-        // Mitigation policy: explicit Ctrl+Space only; no auto-activation
-        autoCompletion.setAutoActivationEnabled(false);
+        // Mitigation policy: explicit Ctrl+Space only; auto-activation is the
+        // settings opt-in ("Automatic popup while typing")
+        autoCompletion.setAutoActivationEnabled(settings().isCompletionAutoActivation());
         autoCompletion.setShowDescWindow(true);
         return autoCompletion;
     }

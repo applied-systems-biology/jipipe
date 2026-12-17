@@ -130,7 +130,7 @@ public class JIPipeDesktopCodeEditorApplicationSettings extends JIPipeDefaultApp
         this.completionEnabled = completionEnabled;
     }
 
-    @SetJIPipeDocumentation(name = "Automatic completion", description = "If enabled, the completion popup opens automatically while typing (off by default)")
+    @SetJIPipeDocumentation(name = "Automatic popup while typing", description = "If enabled, the completion popup opens automatically while typing (off by default: the popup opens on Ctrl+Space)")
     @JIPipeParameter("completion-auto-activation")
     public boolean isCompletionAutoActivation() {
         return completionAutoActivation;

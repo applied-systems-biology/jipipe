@@ -34,7 +34,9 @@ public class JIPipeFunctionCompletion extends FunctionCompletion {
     private final String functionName;
 
     public JIPipeFunctionCompletion(CompletionProvider provider, ExpressionFunction function, String description) {
-        super(provider, function.getSignature(), description);
+        // The bare name: RSTA builds the definition string (name + parameter
+        // list) itself; passing the full signature would double the parens
+        super(provider, function.getName(), description);
         this.functionName = function.getName();
         setShortDescription(description);
         int maximum = function.getMaximumArgumentCount();
@@ -46,7 +48,7 @@ public class JIPipeFunctionCompletion extends FunctionCompletion {
             ParameterInfo parameterInfo = function.getParameterInfo(i);
             String name = parameterInfo != null ? parameterInfo.getName() : "x" + (i + 1);
             org.fife.ui.autocomplete.ParameterizedCompletion.Parameter parameter =
-                    new org.fife.ui.autocomplete.ParameterizedCompletion.Parameter(provider, name);
+                    new org.fife.ui.autocomplete.ParameterizedCompletion.Parameter(null, name);
             parameter.setDescription(parameterInfo != null ? parameterInfo.getDescription() : "");
             parameters.add(parameter);
         }
@@ -65,5 +67,22 @@ public class JIPipeFunctionCompletion extends FunctionCompletion {
     @Override
     public String getReplacementText() {
         return functionName + "()";
+    }
+
+    @Override
+    public String getDefinitionString() {
+        // The base implementation derives the name from the replacement text
+        // (which carries the inserted parens) and would render
+        // "NAME()(params)"; build it from the bare name and the parameters
+        StringBuilder builder = new StringBuilder(functionName);
+        builder.append('(');
+        for (int i = 0; i < getParamCount(); i++) {
+            if (i > 0) {
+                builder.append(", ");
+            }
+            builder.append(getParam(i).getName());
+        }
+        builder.append(')');
+        return builder.toString();
     }
 }

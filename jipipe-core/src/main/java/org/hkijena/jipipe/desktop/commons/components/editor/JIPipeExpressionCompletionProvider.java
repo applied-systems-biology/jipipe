@@ -16,6 +16,7 @@ package org.hkijena.jipipe.desktop.commons.components.editor;
 import org.fife.ui.autocomplete.DefaultCompletionProvider;
 import org.fife.ui.autocomplete.ParameterizedCompletion;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionParameterVariableInfo;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopCodeEditorApplicationSettings;
 
 import javax.swing.text.JTextComponent;
 import java.util.ArrayList;
@@ -27,8 +28,8 @@ import java.util.Set;
  * registered expression functions plus the parameter-context variables
  * (standard case-insensitive prefix matching from the default provider).
  * <p>
- * Mitigation policy: no auto-activation ({@link #isAutoActivateOkay} is
- * always false; the popup opens on explicit Ctrl+Space), no template
+ * Mitigation policy: no auto-activation by default (the popup opens on
+ * explicit Ctrl+Space; auto-activation is the settings opt-in), no template
  * completions, parameter assistance stays off.
  */
 public class JIPipeExpressionCompletionProvider extends DefaultCompletionProvider {
@@ -68,11 +69,13 @@ public class JIPipeExpressionCompletionProvider extends DefaultCompletionProvide
     }
 
     /**
-     * Always false: the completion popup opens on the explicit Ctrl+Space
-     * trigger only (mitigation policy for the historic freezes).
+     * Auto-activation is the settings opt-in (default off: the popup opens
+     * on the explicit Ctrl+Space trigger only).
      */
     @Override
     public boolean isAutoActivateOkay(JTextComponent component) {
-        return false;
+        JIPipeDesktopCodeEditorApplicationSettings settings =
+                JIPipeDesktopCodeEditorApplicationSettings.getInstance();
+        return settings != null && settings.isCompletionAutoActivation();
     }
 }

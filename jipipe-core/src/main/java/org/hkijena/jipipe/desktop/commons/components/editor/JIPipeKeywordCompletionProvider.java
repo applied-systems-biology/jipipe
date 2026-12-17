@@ -15,6 +15,7 @@ package org.hkijena.jipipe.desktop.commons.components.editor;
 
 import org.fife.ui.autocomplete.BasicCompletion;
 import org.fife.ui.autocomplete.DefaultCompletionProvider;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopCodeEditorApplicationSettings;
 
 import javax.swing.text.JTextComponent;
 import java.util.ArrayList;
@@ -49,11 +50,13 @@ public class JIPipeKeywordCompletionProvider extends DefaultCompletionProvider {
     }
 
     /**
-     * Always false: the completion popup opens on the explicit Ctrl+Space
-     * trigger only.
+     * Auto-activation is the settings opt-in (default off: the popup opens
+     * on the explicit Ctrl+Space trigger only).
      */
     @Override
     public boolean isAutoActivateOkay(JTextComponent component) {
-        return false;
+        JIPipeDesktopCodeEditorApplicationSettings settings =
+                JIPipeDesktopCodeEditorApplicationSettings.getInstance();
+        return settings != null && settings.isCompletionAutoActivation();
     }
 }

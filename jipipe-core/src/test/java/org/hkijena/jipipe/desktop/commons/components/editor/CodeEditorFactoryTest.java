@@ -73,4 +73,31 @@ class CodeEditorFactoryTest {
         assertEquals(before + 1, JIPipeDesktopCodeEditorFactory.liveEditorCount(),
                 "created editors join the live registry (theme/settings refresh)");
     }
+
+    @Test
+    void autoActivationFollowsTheOptInSetting() {
+        JIPipe.ensureInstance();
+        JIPipeDesktopCodeEditorApplicationSettings settings = JIPipeDesktopCodeEditorApplicationSettings.getInstance();
+        boolean original = settings.isCompletionAutoActivation();
+        try {
+            settings.setCompletionAutoActivation(true);
+            var area = JIPipeDesktopCodeEditorFactory.create(
+                    JIPipeDesktopCodeEditorRole.EXPRESSION, "text/expression", java.util.Set.of());
+            var autoCompletion = (org.fife.ui.autocomplete.AutoCompletion)
+                    area.getClientProperty("jipipe.code-editor.completion");
+            assertNotNull(autoCompletion);
+            assertTrue(autoCompletion.isAutoActivationEnabled(),
+                    "the opt-in enables the auto-activation timer");
+            assertTrue(autoCompletion.getCompletionProvider().isAutoActivateOkay(area),
+                    "the opt-in enables the provider's activation gate");
+        } finally {
+            settings.setCompletionAutoActivation(original);
+        }
+        var defaultArea = JIPipeDesktopCodeEditorFactory.create(
+                JIPipeDesktopCodeEditorRole.EXPRESSION, "text/expression", java.util.Set.of());
+        var defaultCompletion = (org.fife.ui.autocomplete.AutoCompletion)
+                defaultArea.getClientProperty("jipipe.code-editor.completion");
+        assertFalse(defaultCompletion.isAutoActivationEnabled(),
+                "default: explicit Ctrl+Space only (mitigation policy)");
+    }
 }
