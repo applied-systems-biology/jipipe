@@ -154,6 +154,17 @@ public final class JIPipeDesktopCodeEditorFactory {
         if (popupMenu != null) {
             popupMenu.add(UIUtils.createMenuItem("Go to line...", "Jumps to a line of the document",
                     null, () -> gotoLine(area)));
+            if (JIPipeDesktopCodeEditorOutline.hasOutline(area.getMimeType())) {
+                area.getInputMap().put(KeyStroke.getKeyStroke("control pressed O"), "jipipe.outline");
+                area.getActionMap().put("jipipe.outline", new AbstractAction() {
+                    @Override
+                    public void actionPerformed(ActionEvent actionEvent) {
+                        JIPipeDesktopCodeEditorOutline.showPopup(area, area.getMimeType());
+                    }
+                });
+                popupMenu.add(UIUtils.createMenuItem("Go to function...", "Jumps to a declaration of the document (Ctrl+O)",
+                        null, () -> JIPipeDesktopCodeEditorOutline.showPopup(area, area.getMimeType())));
+            }
         }
     }
 
