@@ -153,4 +153,35 @@ class CompletionProviderTest {
             settings.setCompletionEnabled(original);
         }
     }
+
+    @Test
+    void functionSummariesUseFlatHtml() {
+        JIPipe.ensureInstance();
+        JIPipeExpressionCompletionProvider provider = new JIPipeExpressionCompletionProvider();
+        var function = provider.getCompletions(new JTextField("")).stream()
+                .filter(x -> x instanceof JIPipeFunctionCompletion)
+                .map(x -> (JIPipeFunctionCompletion) x)
+                .filter(x -> x.getFunctionName().equals("MAKE_SEQUENCE"))
+                .findFirst().orElseThrow();
+        String summary = function.getSummary();
+        assertTrue(summary.startsWith("<html><b>MAKE_SEQUENCE("), "the summary titles the signature: " + summary);
+        assertTrue(summary.contains("<hr noshade"), "the separator is flat: " + summary);
+        assertFalse(summary.contains("<hr>"), "no shaded separator: " + summary);
+        assertTrue(summary.contains("Parameters:"), "the summary lists the parameters: " + summary);
+    }
+
+    @Test
+    void variableSummariesUseFlatHtml() {
+        JIPipeExpressionParameterVariableInfo info =
+                new JIPipeExpressionParameterVariableInfo("absolute_path", "Absolute path", "The full absolute path.");
+        JIPipeExpressionCompletionProvider provider = new JIPipeExpressionCompletionProvider(java.util.Set.of(info));
+        var variable = provider.getCompletions(new JTextField("")).stream()
+                .filter(x -> x instanceof JIPipeCompletionData.VariableCompletionWithReplacement)
+                .map(x -> (JIPipeCompletionData.VariableCompletionWithReplacement) x).findFirst().orElseThrow();
+        String summary = variable.getSummary();
+        assertTrue(summary.startsWith("<html><b>absolute_path</b>"), "the summary titles the key: " + summary);
+        assertTrue(summary.contains("<hr noshade"), "the separator is flat: " + summary);
+        assertFalse(summary.contains("<hr>"), "no shaded separator: " + summary);
+        assertTrue(summary.contains("Absolute path"), "the summary carries the description: " + summary);
+    }
 }

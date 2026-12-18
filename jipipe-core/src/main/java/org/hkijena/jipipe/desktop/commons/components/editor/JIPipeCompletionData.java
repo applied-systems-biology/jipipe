@@ -150,5 +150,25 @@ public final class JIPipeCompletionData {
         public String getReplacementText() {
             return variableName;
         }
+
+        /**
+         * The flat description window HTML (#1124): bold key, flat separator,
+         * description (the default summary's shaded separator is replaced).
+         */
+        @Override
+        public String getSummary() {
+            StringBuilder builder = new StringBuilder();
+            builder.append("<html><b>").append(escapeHtml(variableName)).append("</b>");
+            builder.append("<hr noshade size='1'>");
+            String text = getShortDescription();
+            if (text != null && !text.isEmpty()) {
+                builder.append(escapeHtml(text));
+            }
+            return builder.toString();
+        }
+
+        private static String escapeHtml(String value) {
+            return com.google.common.html.HtmlEscapers.htmlEscaper().escape(value == null ? "" : value);
+        }
     }
 }

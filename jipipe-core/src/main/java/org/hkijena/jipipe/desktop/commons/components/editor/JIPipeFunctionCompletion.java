@@ -105,4 +105,36 @@ public class JIPipeFunctionCompletion extends FunctionCompletion {
         builder.append(')');
         return builder.toString();
     }
+
+    /**
+     * The flat description window HTML (#1124): bold signature, a flat
+     * separator, the description, and the parameters as a plain list (the
+     * default summary's shaded separator and centered table are replaced).
+     */
+    @Override
+    public String getSummary() {
+        StringBuilder builder = new StringBuilder();
+        builder.append("<html><b>").append(escapeHtml(getDefinitionString())).append("</b>");
+        builder.append("<hr noshade size='1'>");
+        String description = getShortDescription();
+        if (description != null && !description.isEmpty()) {
+            builder.append(escapeHtml(description));
+        }
+        if (getParamCount() > 0) {
+            builder.append("<br><br><b>Parameters:</b><br>");
+            for (int i = 0; i < getParamCount(); i++) {
+                org.fife.ui.autocomplete.ParameterizedCompletion.Parameter parameter = getParam(i);
+                builder.append("&nbsp;&nbsp;<b>").append(escapeHtml(parameter.getName())).append("</b>");
+                if (parameter.getDescription() != null && !parameter.getDescription().isEmpty()) {
+                    builder.append(' ').append(escapeHtml(parameter.getDescription()));
+                }
+                builder.append("<br>");
+            }
+        }
+        return builder.toString();
+    }
+
+    private static String escapeHtml(String text) {
+        return com.google.common.html.HtmlEscapers.htmlEscaper().escape(text == null ? "" : text);
+    }
 }

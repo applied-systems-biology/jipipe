@@ -71,6 +71,20 @@ class ScriptEditorMigrationTest {
     }
 
     @Test
+    void expressionCalculatorEditorReactsToAutocomplete() {
+        // User report (2026-12-18): the calculator panel's expression input
+        // was not covered by the completion either
+        var calculator = new org.hkijena.jipipe.desktop.commons.components.tools.JIPipeDesktopExpressionCalculatorUI(null);
+        var area = calculator.getExpressionEditor();
+        assertInstanceOf(JIPipeDesktopCodeEditorFactory.JIPipeDesktopRSyntaxTextArea.class, area,
+                "the calculator editor is factory-built");
+        assertEquals(JIPipeDesktopCodeEditorRole.EXPRESSION,
+                ((JIPipeDesktopCodeEditorFactory.JIPipeDesktopRSyntaxTextArea) area).getRole());
+        assertNotNull(area.getClientProperty("jipipe.code-editor.completion"),
+                "the calculator editor has the completion installed");
+    }
+
+    @Test
     void scriptEditorSurfacesDoNotUseTheScijavaEditorPane() throws Exception {
         // The migration replaced CustomEditorPane with factory-built areas:
         // pin that the surfaces no longer reference it

@@ -403,18 +403,21 @@ public final class JIPipeDesktopCodeEditorFactory {
         autoCompletion.setAutoActivationEnabled(settings().isCompletionAutoActivation());
         autoCompletion.setShowDescWindow(true);
         // The modern popup: two-line rows with glyphs and the app's flat
-        // selection; the description window follows the theme
+        // selection; the window chrome is flattened by the decorator; the
+        // description window follows the theme
         autoCompletion.setListCellRenderer(new JIPipeCompletionCellRenderer());
         autoCompletion.setDescriptionWindowColor(themeDescriptionColor());
+        JIPipeCompletionPopupDecorator.install();
         return autoCompletion;
     }
 
     /**
      * @return the description window background for the active theme (a
-     * subtle blue tint, IntelliJ style)
+     * neutral flat surface)
      */
     static Color themeDescriptionColor() {
-        return ThemeUtils.isUsingDarkTheme() ? new Color(0x1E2836) : new Color(0xEAF2FB);
+        Color background = UIManager.getColor("Panel.background");
+        return background != null ? background : new Color(0xF5F5F5);
     }
 
     /**

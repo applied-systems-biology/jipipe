@@ -7,6 +7,8 @@ import org.fife.ui.rsyntaxtextarea.TokenMakerFactory;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbench;
 import org.hkijena.jipipe.desktop.app.JIPipeDesktopWorkbenchPanel;
+import org.hkijena.jipipe.desktop.commons.components.editor.JIPipeDesktopCodeEditorFactory;
+import org.hkijena.jipipe.desktop.commons.components.editor.JIPipeDesktopCodeEditorRole;
 import org.hkijena.jipipe.desktop.commons.components.panels.JIPipeDesktopFormPanel;
 import org.hkijena.jipipe.desktop.commons.dialogs.Button;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
@@ -64,8 +66,11 @@ public class JIPipeDesktopExpressionCalculatorUI extends JIPipeDesktopWorkbenchP
             }
         };
         RSyntaxDocument document = new RSyntaxDocument(tokenMakerFactory, "text/expression");
-        expressionEditor = new RSyntaxTextArea(document);
-        ThemeUtils.applyThemeToCodeEditor(expressionEditor);
+        // #1124: the calculator input is factory-built (the expression role
+        // brings the completion and squiggles; user report 2026-12-18: the
+        // calculator field did not react to autocomplete)
+        expressionEditor = JIPipeDesktopCodeEditorFactory.create(
+                JIPipeDesktopCodeEditorRole.EXPRESSION, "text/expression", java.util.Set.of(), document);
         expressionEditor.addFocusListener(new FocusListener() {
             @Override
             public void focusGained(FocusEvent e) {
@@ -118,6 +123,29 @@ public class JIPipeDesktopExpressionCalculatorUI extends JIPipeDesktopWorkbenchP
         contentPanel.add(resultPanel, BorderLayout.CENTER);
 
         add(contentPanel, BorderLayout.CENTER);
+        refreshCompletion();
+    }
+
+    /**
+     * @return the expression input field (the completion target)
+     */
+    public RSyntaxTextArea getExpressionEditor() {
+        return expressionEditor;
+    }
+
+    /**
+     * Reinstalls the completion with the variables the user has set so far
+     * (the calculator's variables are dynamic: they are created with the
+     * SET_VARIABLE function).
+     */
+    private void refreshCompletion() {
+        Set<JIPipeExpressionParameterVariableInfo> variableInfos = new HashSet<>();
+        for (Map.Entry<String, Object> entry : variablesMap.entrySet()) {
+            variableInfos.add(new JIPipeExpressionParameterVariableInfo(entry.getKey(),
+                    entry.getKey(),
+                    ""));
+        }
+        JIPipeDesktopCodeEditorFactory.installExpressionCompletion(expressionEditor, variableInfos);
     }
 
     private void setVariableAssistant() {
@@ -182,6 +210,8 @@ public class JIPipeDesktopExpressionCalculatorUI extends JIPipeDesktopWorkbenchP
             resultItems.add(new ResultItem(expression, e));
         }
         rebuildResultItems();
+        // The expression may have set variables: the completion follows
+        refreshCompletion();
     }
 
     private void rebuildResultItems() {
