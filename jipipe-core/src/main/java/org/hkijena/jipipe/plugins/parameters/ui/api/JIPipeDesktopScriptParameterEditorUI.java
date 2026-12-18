@@ -24,7 +24,8 @@ import org.hkijena.jipipe.plugins.parameters.ui.api.script.JIPipeDesktopScriptPa
 import org.hkijena.jipipe.plugins.parameters.ui.api.script.JIPipeDesktopScriptParameterEditorUIExternalFileExternalEditor;
 import org.hkijena.jipipe.plugins.parameters.ui.api.script.JIPipeDesktopScriptParameterEditorUITabExternalEditor;
 import org.hkijena.jipipe.plugins.parameters.ui.api.script.JIPipeDesktopScriptParameterEditorUIWindowExternalEditor;
-import org.hkijena.jipipe.utils.CustomEditorPane;
+import org.hkijena.jipipe.desktop.commons.components.editor.JIPipeDesktopCodeEditorFactory;
+import org.hkijena.jipipe.desktop.commons.components.editor.JIPipeDesktopCodeEditorRole;
 import org.hkijena.jipipe.utils.ThemeUtils;
 import org.hkijena.jipipe.utils.UIUtils;
 import org.hkijena.jipipe.utils.ui.JIPipeDesktopDockPanel;
@@ -49,7 +50,8 @@ public class JIPipeDesktopScriptParameterEditorUI extends JIPipeDesktopParameter
     public static final String DOCK_CODE = "CODE_EDITOR";
 
     public static final List<JIPipeDesktopScriptParameterEditorUIExternalEditor> OPENED_EXTERNAL_EDITORS = new ArrayList<>();
-    private CustomEditorPane textArea;
+    private JIPipeDesktopCodeEditorFactory.JIPipeDesktopRSyntaxTextArea textArea;
+    private JComponent editorContainer;
     private JLabel collapseInfoLabel;
     private boolean isCollapsed;
     private JButton closeExternalEditorsButton;
@@ -108,19 +110,12 @@ public class JIPipeDesktopScriptParameterEditorUI extends JIPipeDesktopParameter
     }
 
     private void initializeTextEditor(JIPipeScriptParameter code) {
-        textArea = new CustomEditorPane();
-        ThemeUtils.applyThemeToCodeEditor(textArea);
-        textArea.setBackground(UIManager.getColor("TextArea.background"));
-        textArea.setHighlightCurrentLine(false);
-        if (code.getLanguage() != null) {
-            textArea.setLanguage(code.getLanguage());
-            // Temporarily removed for backwards compatibility
-//            textArea.setAutoCompletionEnabled(true);
-        }
-        textArea.setTabSize(4);
-        getContext().inject(textArea);
+        // #1124: factory-built plain RSTA (the scijava EditorPane is replaced;
+        // its dormant completion path went with it). Language highlighting via
+        // the mime type; the scijava context injection is not needed.
+        textArea = JIPipeDesktopCodeEditorFactory.create(JIPipeDesktopCodeEditorRole.SCRIPT, code.getMimeType(), null);
+        editorContainer = JIPipeDesktopCodeEditorFactory.wrapInScroll(textArea, false);
         textArea.setText(code.getCode());
-        textArea.setSyntaxEditingStyle(code.getMimeType());
         textArea.getDocument().addDocumentListener(new JIPipeDesktopDocumentChangeListener() {
             @Override
             public void changed(DocumentEvent documentEvent) {
@@ -257,7 +252,7 @@ public class JIPipeDesktopScriptParameterEditorUI extends JIPipeDesktopParameter
     public void reload() {
         JIPipeScriptParameter code = getParameter();
 
-        remove(textArea);
+        remove(editorContainer);
         remove(collapseInfoLabel);
         remove(closeExternalEditorsButton);
         remove(openCodePanelButton);
@@ -272,7 +267,7 @@ public class JIPipeDesktopScriptParameterEditorUI extends JIPipeDesktopParameter
                 add(collapseInfoLabel, BorderLayout.CENTER);
             } else {
                 if (getExternalEditors().isEmpty()) {
-                    add(textArea, BorderLayout.CENTER);
+                    add(editorContainer, BorderLayout.CENTER);
                 } else {
                     add(closeExternalEditorsButton, BorderLayout.CENTER);
                 }

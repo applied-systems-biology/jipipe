@@ -51,15 +51,18 @@ public class JIPipeDesktopDnDTabbedPane extends JTabbedPane {
 
     /**
      * Installs the AWT drag and drop support: a drop target on the ghost
-     * glass pane and a drag gesture recognizer on this pane.
-     * <p>
-     * Extension hook: the AWT DnD classes throw HeadlessException in a
-     * headless environment (CI has no X11), so tests that exercise the
-     * display-independent logic of this class (target index computation,
-     * drop handling, glass pane lifecycle) override this method with a
-     * no-op. The AWT DnD wiring itself cannot be tested headless.
+     * glass pane and a drag gesture recognizer on this pane. No-op in a
+     * headless environment (CI has no X11): the AWT DnD classes throw
+     * {@link java.awt.HeadlessException} there, and drag and drop cannot
+     * exist without a display. Tests that exercise the display-independent
+     * logic of this class (target index computation, drop handling, glass
+     * pane lifecycle) may still override this method with a no-op; the AWT
+     * DnD wiring itself cannot be tested headless.
      */
     protected void installDragAndDrop() {
+        if (GraphicsEnvironment.isHeadless()) {
+            return;
+        }
         new DropTarget(glassPane, DnDConstants.ACTION_COPY_OR_MOVE, new JIPipeDesktopDnDTabbedPaneTabDropTargetListener(), true);
         DragSource.getDefaultDragSource().createDefaultDragGestureRecognizer(
                 this, DnDConstants.ACTION_COPY_OR_MOVE, new JIPipeDesktopDnDTabbedPaneTabDragGestureListener());

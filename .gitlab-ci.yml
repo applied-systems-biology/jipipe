@@ -988,7 +988,9 @@ version_reconcile:
       when: never
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "master"'
   script:
-    - apt-get update -qq && apt-get install -y -qq git > /dev/null
+    # git-lfs: the repo's clone carries LFS pre-push hooks; without the
+    # binary the reconciler's bot push fails (MR !341, 2026-12-18)
+    - apt-get update -qq && apt-get install -y -qq git git-lfs > /dev/null
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
     - git fetch -q origin master
     - |
