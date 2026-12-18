@@ -253,6 +253,33 @@ temporary development tool.
   environment-dependent assertions with assumptions so they skip instead
   of failing on a different environment.
 
+### CI Runs Headless (IMPORTANT; incident 2026-12-18, MR !341)
+
+The CI runner has no display (root docker, no X11): every surefire fork runs
+headless. Code that creates AWT peers fails there even when it passes on a
+desktop: `Window`/`JFrame`/`JDialog` construction, `DropTarget`/`DragSource`,
+`Robot`. Two real failures: a tooltip test that showed a window, and
+`JIPipeDesktopDnDTabbedPane.installDragAndDrop` creating a `DropTarget`
+unconditionally (fixed by an isHeadless guard).
+
+1. **Before pushing, re-run affected tests headless.** Do NOT use
+   `-DargLine` for this: the `org.scijava:pom-scijava` parent pins the
+   surefire `argLine` (`@{argLine} -Xms512m ... --add-opens=...`) and the
+   JaCoCo agent overwrites the `argLine` property, so a CLI `-DargLine`
+   never reaches the forked JVM and the run silently stays headful. Use:
+   ```bash
+   JAVA_TOOL_OPTIONS='-Djava.awt.headless=true' mvn -pl jipipe-core test -Dtest=<Class>
+   ```
+   Both JVMs log `Picked up JAVA_TOOL_OPTIONS`; if that line is missing,
+   the run was headful and proved nothing about CI.
+2. **Guard display-dependent tests** with
+   `assumeFalse(GraphicsEnvironment.isHeadless())` so they skip in CI
+   instead of failing.
+3. **Components reachable from tests must not create peers
+   unconditionally**: guard AWT DnD/window setup with
+   `GraphicsEnvironment.isHeadless()` (see
+   `JIPipeDesktopDnDTabbedPane.installDragAndDrop`).
+
 ### Plugin-Aware Registry Tests: Presence, Not Exact Counts (IMPORTANT)
 
 **Tests that assert on a LIVE service-component registry must be designed
