@@ -453,6 +453,18 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     }
 
     /**
+     * Wraps a live flat button as a managed item (for hosts that create the
+     * button themselves, for example to customize its behavior). The button
+     * keeps its own icon, tooltip and listeners.
+     *
+     * @param existing the live button
+     * @return the action item
+     */
+    public static JIPipeDesktopToolBarAction button(JButton existing) {
+        return existingControl(existing);
+    }
+
+    /**
      * Wraps a live single-line text field as a managed item (for example a
      * search field). The field keeps its own tooltip and preferred width; the
      * label for the popup surfaces is read from the tooltip.

@@ -16,11 +16,13 @@ package org.hkijena.jipipe.desktop.commons.components.editor;
 import org.fife.ui.autocomplete.Completion;
 import org.fife.ui.autocomplete.VariableCompletion;
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopCodeEditorApplicationSettings;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionParameterVariableInfo;
 import org.junit.jupiter.api.Test;
 
 import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
 import java.util.List;
 import java.util.Set;
 
@@ -183,5 +185,72 @@ class CompletionProviderTest {
         assertTrue(summary.contains("<hr noshade"), "the separator is flat: " + summary);
         assertFalse(summary.contains("<hr>"), "no shaded separator: " + summary);
         assertTrue(summary.contains("Absolute path"), "the summary carries the description: " + summary);
+    }
+
+    @Test
+    void toolbarTooltipsAnchorBelowTheControl() throws Exception {
+        // User report (2026-12-18): toolbar tooltips appeared far away from
+        // the hovered button (misdelivered mouse coordinates). The toolbar
+        // controls anchor their tooltip component-relative, so the JDK
+        // ignores the event coordinates for the placement.
+        JIPipe.ensureInstance();
+        var area = JIPipeDesktopCodeEditorFactory.create(
+                JIPipeDesktopCodeEditorRole.SCRIPT, "text/x-python", java.util.Set.of());
+        javax.swing.JButton[] holder = new javax.swing.JButton[1];
+        SwingUtilities.invokeAndWait(() -> {
+            javax.swing.JComponent surface = JIPipeDesktopCodeEditorFactory.wrapInScroll(area, false);
+            // The toolbar groups hold the items regardless of the row state
+            // (at zero width the solver routes groups into the drawer)
+            javax.swing.JComponent root = surface;
+            for (java.awt.Component component : findAllOfType(root, JIPipeDesktopToolBar.class)) {
+                JIPipeDesktopToolBar.Group searchGroup = ((JIPipeDesktopToolBar) component).getGroup("code-editor.search");
+                if (searchGroup == null) {
+                    continue;
+                }
+                for (JIPipeDesktopToolBar.Item item : searchGroup.getItems()) {
+                    for (java.awt.Component itemComponent : item.getComponents()) {
+                        if (itemComponent instanceof javax.swing.JButton jButton
+                                && "Jumps to the next match".equals(jButton.getToolTipText())) {
+                            holder[0] = jButton;
+                        }
+                    }
+                }
+            }
+        });
+        javax.swing.JButton next = holder[0];
+        assertNotNull(next, "the find-next button exists");
+        java.awt.Point location = next.getToolTipLocation(
+                new java.awt.event.MouseEvent(next, java.awt.event.MouseEvent.MOUSE_MOVED,
+                        System.currentTimeMillis(), 0, 12, 12, 0, false));
+        assertEquals(new java.awt.Point(0, next.getHeight() + 6), location,
+                "the tooltip anchors below the button, independent of the mouse event");
+    }
+
+    private static java.util.List<java.awt.Component> findAllOfType(java.awt.Container root, Class<?> type) {
+        java.util.List<java.awt.Component> result = new java.util.ArrayList<>();
+        if (type.isInstance(root)) {
+            result.add(root);
+        }
+        for (java.awt.Component child : root.getComponents()) {
+            if (child instanceof java.awt.Container nested) {
+                result.addAll(findAllOfType(nested, type));
+            }
+        }
+        return result;
+    }
+
+    private static javax.swing.JButton findButtonWithTooltip(java.awt.Container container, String tooltip) {
+        for (java.awt.Component component : container.getComponents()) {
+            if (component instanceof javax.swing.JButton button && tooltip.equals(button.getToolTipText())) {
+                return button;
+            }
+            if (component instanceof java.awt.Container nested) {
+                javax.swing.JButton found = findButtonWithTooltip(nested, tooltip);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
     }
 }

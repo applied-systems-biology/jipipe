@@ -219,32 +219,44 @@ public final class JIPipeDesktopCodeEditorFactory {
         JIPipeDesktopToolBar toolBar = new JIPipeDesktopToolBar();
         JIPipeDesktopToolBar.Group editGroup = toolBar.getOrCreateGroup("code-editor.edit", "Edit",
                 JIPipeDesktopToolBarSolver.Tier.ANCHOR, 0);
-        editGroup.addAction(JIPipeDesktopToolBarAction.button("Undo", "Undoes the last change",
-                JIPipe.RESOURCES.getIcon16("actions/edit-undo.png"), area::undoLastAction));
-        editGroup.addAction(JIPipeDesktopToolBarAction.button("Redo", "Redoes the last change",
-                JIPipe.RESOURCES.getIcon16("actions/edit-redo.png"), area::redoLastAction));
-        editGroup.addAction(JIPipeDesktopToolBarAction.button("Cut", "Cuts the selection",
-                JIPipe.RESOURCES.getIcon16("actions/edit-cut.png"), area::cut));
-        editGroup.addAction(JIPipeDesktopToolBarAction.button("Copy", "Copies the selection",
-                JIPipe.RESOURCES.getIcon16("actions/edit-copy.png"), area::copy));
-        editGroup.addAction(JIPipeDesktopToolBarAction.button("Paste", "Pastes the clipboard content",
-                JIPipe.RESOURCES.getIcon16("actions/edit-paste.png"), area::paste));
+        editGroup.addAction(JIPipeDesktopToolBarAction.button(
+                toolbarButton("Undoes the last change",
+                        JIPipe.RESOURCES.getIcon16("actions/edit-undo.png"), area::undoLastAction)));
+        editGroup.addAction(JIPipeDesktopToolBarAction.button(
+                toolbarButton("Redoes the last change",
+                        JIPipe.RESOURCES.getIcon16("actions/edit-redo.png"), area::redoLastAction)));
+        editGroup.addAction(JIPipeDesktopToolBarAction.button(
+                toolbarButton("Cuts the selection",
+                        JIPipe.RESOURCES.getIcon16("actions/edit-cut.png"), area::cut)));
+        editGroup.addAction(JIPipeDesktopToolBarAction.button(
+                toolbarButton("Copies the selection",
+                        JIPipe.RESOURCES.getIcon16("actions/edit-copy.png"), area::copy)));
+        editGroup.addAction(JIPipeDesktopToolBarAction.button(
+                toolbarButton("Pastes the clipboard content",
+                        JIPipe.RESOURCES.getIcon16("actions/edit-paste.png"), area::paste)));
 
         JIPipeDesktopToolBar.Group searchGroup = toolBar.getOrCreateGroup("code-editor.search", "Search",
                 JIPipeDesktopToolBarSolver.Tier.ANCHOR, 1);
-        JTextField searchField = new JTextField(16);
+        JTextField searchField = new JTextField(16) {
+            @Override
+            public Point getToolTipLocation(java.awt.event.MouseEvent event) {
+                return anchoredTooltipLocation(this);
+            }
+        };
         searchField.setToolTipText("Search in the document (Enter: next match)");
         searchGroup.addAction(JIPipeDesktopToolBarAction.textField(searchField));
-        searchGroup.addAction(JIPipeDesktopToolBarAction.button("Find previous", "Jumps to the previous match",
-                JIPipe.RESOURCES.getIcon16("actions/chevron-up.png"),
-                () -> JIPipeDesktopCodeEditorFindReplaceDialog.findSimple(area, searchField.getText(), false)));
-        searchGroup.addAction(JIPipeDesktopToolBarAction.button("Find next", "Jumps to the next match",
-                JIPipe.RESOURCES.getIcon16("actions/chevron-down.png"),
-                () -> JIPipeDesktopCodeEditorFindReplaceDialog.findSimple(area, searchField.getText(), true)));
-        searchGroup.addAction(JIPipeDesktopToolBarAction.button("Search and replace",
-                "Opens the search-and-replace dialog",
-                JIPipe.RESOURCES.getIcon16("actions/edit-find-replace.png"),
-                () -> JIPipeDesktopCodeEditorFindReplaceDialog.showDialog(area)));
+        searchGroup.addAction(JIPipeDesktopToolBarAction.button(
+                toolbarButton("Jumps to the previous match",
+                        JIPipe.RESOURCES.getIcon16("actions/chevron-up.png"),
+                        () -> JIPipeDesktopCodeEditorFindReplaceDialog.findSimple(area, searchField.getText(), false))));
+        searchGroup.addAction(JIPipeDesktopToolBarAction.button(
+                toolbarButton("Jumps to the next match",
+                        JIPipe.RESOURCES.getIcon16("actions/chevron-down.png"),
+                        () -> JIPipeDesktopCodeEditorFindReplaceDialog.findSimple(area, searchField.getText(), true))));
+        searchGroup.addAction(JIPipeDesktopToolBarAction.button(
+                toolbarButton("Opens the search-and-replace dialog",
+                        JIPipe.RESOURCES.getIcon16("actions/edit-find-replace.png"),
+                        () -> JIPipeDesktopCodeEditorFindReplaceDialog.showDialog(area))));
         searchField.addActionListener(actionEvent ->
                 JIPipeDesktopCodeEditorFindReplaceDialog.findSimple(area, searchField.getText(), true));
 
@@ -266,25 +278,25 @@ public final class JIPipeDesktopCodeEditorFactory {
         externalBanner.setFont(externalBanner.getFont().deriveFont(Font.ITALIC));
         externalBanner.setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
         externalBanner.setVisible(false);
-        JIPipeDesktopToolBarAction externalAction = JIPipeDesktopToolBarAction.button("Open in external editor",
-                externalTooltip, externalIcon, () -> {
-                    JButton externalButton = externalButtonHolder[0];
-                    if (session[0] == null) {
-                        String mimeType = area instanceof JIPipeDesktopRSyntaxTextArea typedArea
-                                ? typedArea.getMimeType() : "text/plain";
-                        session[0] = JIPipeDesktopCodeEditorExternalEditorSession.start(area, mimeType);
-                        externalButton.setIcon(takeBackIcon);
-                        externalButton.setToolTipText(takeBackTooltip);
-                        externalBanner.setVisible(true);
-                    } else {
-                        session[0].takeBack();
-                        session[0] = null;
-                        externalButton.setIcon(externalIcon);
-                        externalButton.setToolTipText(externalTooltip);
-                        externalBanner.setVisible(false);
-                    }
-                });
-        externalButtonHolder[0] = (JButton) externalAction.getFirstComponent();
+        JButton externalButton = toolbarButton(externalTooltip, externalIcon, () -> {
+            JButton self = externalButtonHolder[0];
+            if (session[0] == null) {
+                String mimeType = area instanceof JIPipeDesktopRSyntaxTextArea typedArea
+                        ? typedArea.getMimeType() : "text/plain";
+                session[0] = JIPipeDesktopCodeEditorExternalEditorSession.start(area, mimeType);
+                self.setIcon(takeBackIcon);
+                self.setToolTipText(takeBackTooltip);
+                externalBanner.setVisible(true);
+            } else {
+                session[0].takeBack();
+                session[0] = null;
+                self.setIcon(externalIcon);
+                self.setToolTipText(externalTooltip);
+                externalBanner.setVisible(false);
+            }
+        });
+        externalButtonHolder[0] = externalButton;
+        JIPipeDesktopToolBarAction externalAction = JIPipeDesktopToolBarAction.button(externalButton);
         JIPipeDesktopToolBar.Group externalGroup = toolBar.getOrCreateGroup("code-editor.external", "External",
                 JIPipeDesktopToolBarSolver.Tier.PRIMARY, 2);
         externalGroup.addAction(externalAction);
@@ -328,6 +340,36 @@ public final class JIPipeDesktopCodeEditorFactory {
                     () -> JIPipeDesktopCodeEditorFindReplaceDialog.showDialog(area)));
         }
         return panel;
+    }
+
+    /**
+     * The toolbar buttons of the editor surface: flat 25x25 icon buttons
+     * whose tooltip is anchored component-relative (below the control). The
+     * anchoring makes the placement independent of the mouse event's
+     * coordinate translation: misdelivered events (for example while the
+     * toolbar relayouts under the mouse) placed tooltips far away from the
+     * hovered control (user report 2026-12-18).
+     */
+    private static JButton toolbarButton(String tooltip, Icon icon, Runnable action) {
+        JButton button = new JButton() {
+            @Override
+            public Point getToolTipLocation(java.awt.event.MouseEvent event) {
+                return anchoredTooltipLocation(this);
+            }
+        };
+        button.setToolTipText(tooltip);
+        button.setIcon(icon);
+        UIUtils.makeButtonFlatWithSize(button, 25, 3);
+        button.addActionListener(e -> action.run());
+        return button;
+    }
+
+    /**
+     * @param component the control
+     * @return the tooltip location relative to the control: below it
+     */
+    private static Point anchoredTooltipLocation(JComponent component) {
+        return new Point(0, component.getHeight() + 6);
     }
 
     /**
