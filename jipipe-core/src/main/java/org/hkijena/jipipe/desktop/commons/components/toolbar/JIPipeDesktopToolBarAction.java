@@ -14,6 +14,7 @@
 package org.hkijena.jipipe.desktop.commons.components.toolbar;
 
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.desktop.commons.components.tools.JIPipeDesktopAnchoredTooltip;
 import org.hkijena.jipipe.desktop.commons.components.zoom.JIPipeDesktopZoomControlUI;
 import org.hkijena.jipipe.utils.UIUtils;
 
@@ -435,6 +436,7 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     public static JIPipeDesktopToolBarAction iconToggle(String tooltip, Icon icon, boolean selected, Consumer<JToggleButton> action) {
         JToggleButton button = UIUtils.makeButtonFlat25x25(new JToggleButton());
         button.setToolTipText(tooltip);
+        JIPipeDesktopAnchoredTooltip.install(button);
         button.setSelected(selected);
         button.setIcon(icon);
         button.addActionListener(e -> action.accept(button));
@@ -556,6 +558,7 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
      * @return the action item
      */
     public static JIPipeDesktopToolBarAction labeledControl(String label, JComponent control) {
+        JIPipeDesktopAnchoredTooltip.install(control);
         return managed(label, UIUtils.boxHorizontal(new JLabel(label), control));
     }
 
@@ -586,6 +589,7 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     private static <T extends AbstractButton> T styleFlatButton(T button, String label, String tooltip, Icon icon, int horizontalAlignment) {
         button.setOpaque(false);
         button.setToolTipText(tooltip);
+        JIPipeDesktopAnchoredTooltip.install(button);
         button.setText(icon != null ? null : label);
         button.setIcon(icon);
         button.setHorizontalAlignment(icon != null ? SwingConstants.CENTER : horizontalAlignment);
@@ -614,6 +618,7 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
     private static <T extends AbstractButton> T styleMenuButton(T button, String label, String tooltip, Icon icon, int horizontalAlignment) {
         button.setOpaque(false);
         button.setToolTipText(tooltip);
+        JIPipeDesktopAnchoredTooltip.install(button);
         button.setText(icon != null ? null : label);
         button.setIcon(icon);
         button.setHorizontalAlignment(horizontalAlignment);
@@ -705,6 +710,7 @@ public class JIPipeDesktopToolBarAction extends JIPipeDesktopToolBar.Item {
         } else {
             normalizeHeight(control);
         }
+        JIPipeDesktopAnchoredTooltip.install(control);
         return action;
     }
 

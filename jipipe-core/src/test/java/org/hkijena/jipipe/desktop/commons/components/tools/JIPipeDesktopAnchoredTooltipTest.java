@@ -16,41 +16,82 @@ package org.hkijena.jipipe.desktop.commons.components.tools;
 import org.junit.jupiter.api.Test;
 
 import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.SwingUtilities;
+import javax.swing.ToolTipManager;
 import java.awt.Dimension;
 import java.awt.Point;
 import java.awt.Rectangle;
+import java.awt.event.MouseListener;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The anchored tooltip takes the tooltip of a control over from the tool tip
  * manager and shows it below the control, clamped against the screen bounds
  * only (the screen insets are wrong on the affected multi-monitor Linux
- * setups; #1124 user report 2026-12-18).
+ * setups; #1124 user report 2026-12-18). The tooltip text stays on the
+ * control (the menu-mode surfaces read it for their mirrored rows).
  */
 class JIPipeDesktopAnchoredTooltipTest {
 
-    @Test
-    void installTakesOverTheNativeTooltip() {
-        JButton button = new JButton();
-        button.setToolTipText("hello");
-        JIPipeDesktopAnchoredTooltip.install(button);
-        assertNull(button.getToolTipText(), "the native tooltip management is disabled");
-        assertEquals("hello", JIPipeDesktopAnchoredTooltip.tooltipTextOf(button),
-                "the anchored tooltip shows the text");
+    /**
+     * The tool tip manager registers itself as a mouse listener on the
+     * control: its presence is the observable registration state.
+     */
+    private static boolean nativelyRegistered(JComponent component) {
+        for (MouseListener listener : component.getMouseListeners()) {
+            if (listener instanceof ToolTipManager) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Test
-    void installIsIdempotentAndPicksUpNewText() {
+    void installDisablesTheNativeTooltipAndKeepsTheText() {
+        JButton button = new JButton();
+        button.setToolTipText("hello");
+        assertTrue(nativelyRegistered(button),
+                "precondition: setToolTipText registers with the tool tip manager");
+        JIPipeDesktopAnchoredTooltip.install(button);
+        assertFalse(nativelyRegistered(button),
+                "the native tooltip management is disabled");
+        assertEquals("hello", button.getToolTipText(), "the tooltip text stays on the control");
+        assertTrue(JIPipeDesktopAnchoredTooltip.isInstalled(button), "the control is marked as installed");
+    }
+
+    @Test
+    void installIsIdempotent() {
+        JButton button = new JButton();
+        button.setToolTipText("hello");
+        JIPipeDesktopAnchoredTooltip.install(button);
+        JIPipeDesktopAnchoredTooltip.install(button);
+        assertFalse(nativelyRegistered(button), "still unregistered");
+        assertEquals("hello", button.getToolTipText(), "still keeps the text");
+        assertTrue(JIPipeDesktopAnchoredTooltip.isInstalled(button));
+    }
+
+    @Test
+    void laterTooltipChangesAreHealedAndShownLive() throws Exception {
         JButton button = new JButton();
         button.setToolTipText("first");
         JIPipeDesktopAnchoredTooltip.install(button);
+        assertFalse(nativelyRegistered(button));
+        // The re-set re-registers the control natively; the property change
+        // listener schedules the re-unregister on the EDT. It is queued
+        // before the flush runnable below (FIFO), so the flushed end state
+        // is deterministic
         button.setToolTipText("second");
-        JIPipeDesktopAnchoredTooltip.install(button);
-        assertNull(button.getToolTipText(), "the native tooltip management stays disabled");
-        assertEquals("second", JIPipeDesktopAnchoredTooltip.tooltipTextOf(button),
-                "installing again picks up the new text");
+        SwingUtilities.invokeAndWait(() -> {
+        });
+        assertFalse(nativelyRegistered(button),
+                "the deferred listener unregisters the control again");
+        assertEquals("second", button.getToolTipText(),
+                "the anchored tooltip reads the tooltip live, so the new text is shown");
+        assertTrue(JIPipeDesktopAnchoredTooltip.isInstalled(button));
     }
 
     @Test

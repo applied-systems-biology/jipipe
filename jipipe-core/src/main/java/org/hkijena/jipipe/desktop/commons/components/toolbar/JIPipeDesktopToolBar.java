@@ -15,6 +15,7 @@ package org.hkijena.jipipe.desktop.commons.components.toolbar;
 
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.desktop.commons.components.layouts.JIPipeDesktopWrapLayout;
+import org.hkijena.jipipe.desktop.commons.components.tools.JIPipeDesktopAnchoredTooltip;
 import org.hkijena.jipipe.desktop.commons.components.zoom.JIPipeDesktopZoomControlUI;
 import org.hkijena.jipipe.utils.UIUtils;
 
@@ -964,7 +965,9 @@ public class JIPipeDesktopToolBar extends JPanel {
      * @param count the number of groups in the drawer
      */
     private void setChevronCount(int count) {
-        getChevronButton().setToolTipText(String.format("%d more group(s)", count));
+        JButton chevron = getChevronButton();
+        chevron.setToolTipText(String.format("%d more group(s)", count));
+        JIPipeDesktopAnchoredTooltip.install(chevron);
     }
 
     /**
@@ -1249,6 +1252,7 @@ public class JIPipeDesktopToolBar extends JPanel {
             JButton button = new JButton();
             button.setOpaque(false);
             button.setToolTipText(label);
+            JIPipeDesktopAnchoredTooltip.install(button);
             // The unified menu presentation: the group's first action icon plus the dropdown
             // caret, no label text inline. The group label survives as the tooltip and in the
             // popup rows.

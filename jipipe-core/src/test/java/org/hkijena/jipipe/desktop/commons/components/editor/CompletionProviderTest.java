@@ -196,8 +196,9 @@ class CompletionProviderTest {
         // desktop-global work area that AWT applies to each monitor) that
         // area is wrong by hundreds of pixels and tooltips in the lower
         // part of the screen were pulled far up. The toolbar controls are
-        // managed by the anchored tooltip instead: the native tooltip is
-        // disabled and the anchored tooltip keeps the text.
+        // managed by the anchored tooltip instead: the native tool tip
+        // manager is bypassed and the tooltip text stays on the control
+        // (the menu-mode mirrors read it).
         JIPipe.ensureInstance();
         var area = JIPipeDesktopCodeEditorFactory.create(
                 JIPipeDesktopCodeEditorRole.SCRIPT, "text/x-python", java.util.Set.of());
@@ -216,8 +217,7 @@ class CompletionProviderTest {
                 for (JIPipeDesktopToolBar.Item item : searchGroup.getItems()) {
                     for (java.awt.Component itemComponent : item.getComponents()) {
                         if (itemComponent instanceof javax.swing.JButton jButton
-                                && "Jumps to the next match".equals(
-                                JIPipeDesktopAnchoredTooltip.tooltipTextOf(jButton))) {
+                                && "Jumps to the next match".equals(jButton.getToolTipText())) {
                             holder[0] = jButton;
                         }
                         if (itemComponent instanceof javax.swing.JTextField jTextField) {
@@ -229,12 +229,16 @@ class CompletionProviderTest {
         });
         javax.swing.JButton next = holder[0];
         assertNotNull(next, "the find-next button exists");
-        assertNull(next.getToolTipText(), "the native tooltip management is disabled");
+        assertTrue(JIPipeDesktopAnchoredTooltip.isInstalled(next),
+                "the button's tooltip is anchored-managed (the native tool tip manager is bypassed)");
+        assertEquals("Jumps to the next match", next.getToolTipText(),
+                "the tooltip text stays on the control");
         javax.swing.JTextField searchField = fieldHolder[0];
         assertNotNull(searchField, "the search field exists");
-        assertNull(searchField.getToolTipText(), "the native tooltip management of the search field is disabled");
-        assertTrue(JIPipeDesktopAnchoredTooltip.tooltipTextOf(searchField).startsWith("Search in the document"),
-                "the anchored tooltip of the search field keeps the text");
+        assertTrue(JIPipeDesktopAnchoredTooltip.isInstalled(searchField),
+                "the search field's tooltip is anchored-managed");
+        assertTrue(searchField.getToolTipText().startsWith("Search in the document"),
+                "the tooltip text of the search field stays on the control");
     }
 
     private static java.util.List<java.awt.Component> findAllOfType(java.awt.Container root, Class<?> type) {

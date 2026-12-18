@@ -45,10 +45,16 @@ import java.awt.event.MouseEvent;
  * is shown in a plain window whose position is clamped against the screen
  * bounds only (never against the screen insets).
  * <p>
- * Install with {@link #install(JComponent)} after the tooltip text is set
- * (and again after changing it): the install takes over the text and
- * disables the native tooltip management for the control. Installing again
- * is safe and picks up the current text. Must be used on the EDT.
+ * The tooltip text stays on the control (it is read live at show time): the
+ * menu-mode surfaces read the tooltip text for their mirrored rows, so it
+ * must remain the single source of truth. The install only unregisters the
+ * control from the tool tip manager (which is safe on registered and
+ * unregistered controls alike) and heals later changes: when a host sets a
+ * new tooltip text, the deferred listener unregisters the control again. A
+ * re-set of an unchanged text re-registers without firing the listener, so
+ * hosts that change tooltips should call {@link #install(JComponent)} again
+ * (as the code editor factory does). Installing is idempotent. Must be used
+ * on the EDT.
  */
 public class JIPipeDesktopAnchoredTooltip {
 
@@ -57,18 +63,18 @@ public class JIPipeDesktopAnchoredTooltip {
 
     private final JComponent control;
     private final Timer showTimer;
-    private String text;
     private Window tipWindow;
 
     /**
-     * Takes over the tooltip of the control: the tooltip is shown below the
-     * control and the native tool tip manager no longer manages the control.
+     * Anchors the tooltip of the control below the control: the tooltip is
+     * shown by this class and the native tool tip manager no longer manages
+     * the control. The tooltip text is kept on the control.
      *
      * @param control the control whose tooltip is anchored below it
      */
     public static void install(JComponent control) {
         if (control.getClientProperty(INSTALL_KEY) instanceof JIPipeDesktopAnchoredTooltip anchoredTooltip) {
-            anchoredTooltip.takeOverText();
+            anchoredTooltip.takeOver();
             return;
         }
         new JIPipeDesktopAnchoredTooltip(control);
@@ -76,14 +82,10 @@ public class JIPipeDesktopAnchoredTooltip {
 
     /**
      * @param control the control
-     * @return the text the anchored tooltip shows for the control, or null
-     * if the control is not installed
+     * @return whether the tooltip of the control is anchored-managed
      */
-    public static String tooltipTextOf(JComponent control) {
-        if (control.getClientProperty(INSTALL_KEY) instanceof JIPipeDesktopAnchoredTooltip anchoredTooltip) {
-            return anchoredTooltip.text;
-        }
-        return null;
+    public static boolean isInstalled(JComponent control) {
+        return control.getClientProperty(INSTALL_KEY) instanceof JIPipeDesktopAnchoredTooltip;
     }
 
     private JIPipeDesktopAnchoredTooltip(JComponent control) {
@@ -91,11 +93,11 @@ public class JIPipeDesktopAnchoredTooltip {
         this.showTimer = new Timer(ToolTipManager.sharedInstance().getInitialDelay(), e -> showTip());
         this.showTimer.setRepeats(false);
         control.putClientProperty(INSTALL_KEY, this);
-        takeOverText();
+        takeOver();
         control.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseEntered(MouseEvent event) {
-                if (text != null) {
+                if (control.getToolTipText() != null) {
                     showTimer.restart();
                 }
             }
@@ -112,17 +114,19 @@ public class JIPipeDesktopAnchoredTooltip {
                 hideTip();
             }
         });
+        control.addPropertyChangeListener(JComponent.TOOL_TIP_TEXT_KEY, event ->
+                SwingUtilities.invokeLater(() ->
+                        ToolTipManager.sharedInstance().unregisterComponent(control)));
     }
 
-    private void takeOverText() {
-        text = control.getToolTipText();
-        if (text != null) {
-            // Also unregisters the control from the tool tip manager
-            control.setToolTipText(null);
-        }
+    private void takeOver() {
+        // Safe on registered and unregistered controls alike: it only removes
+        // the listeners that registerComponent added
+        ToolTipManager.sharedInstance().unregisterComponent(control);
     }
 
     private void showTip() {
+        String text = control.getToolTipText();
         if (text == null || !control.isShowing()) {
             return;
         }
