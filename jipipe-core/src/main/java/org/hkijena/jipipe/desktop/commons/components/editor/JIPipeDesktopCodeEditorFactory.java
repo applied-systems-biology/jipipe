@@ -404,8 +404,52 @@ public final class JIPipeDesktopCodeEditorFactory {
                         eventScreen, treeConverted, truePointer, button.getLocationOnScreen(),
                         window != null ? window.getLocation() : null,
                         window != null ? window.getBounds() : null);
+                dumpActualTooltip(button);
             }
         });
+    }
+
+    /**
+     * Finds the visible tooltip window/component after the manager showed it
+     * and prints where it actually is: window location, its parent (light/
+     * medium/heavy), and its layered-pane location.
+     */
+    private static void dumpActualTooltip(JButton button) {
+        if (!TOOLTIP_DEBUG) {
+            return;
+        }
+        SwingUtilities.invokeLater(() -> {
+            for (Window window : Window.getWindows()) {
+                if (!window.isShowing()) {
+                    continue;
+                }
+                JComponent tip = findToolTipComponent(window);
+                if (tip != null && tip.isShowing()) {
+                    Point actual = tip.getLocationOnScreen();
+                    System.out.printf("[tooltip-debug] actual-tooltip window=%s loc=%s size=%s"
+                                    + " parent-is-layered=%s root=%s%n",
+                            window.getClass().getName(), actual,
+                            new Dimension(tip.getWidth(), tip.getHeight()),
+                            tip.getParent() instanceof JLayeredPane,
+                            SwingUtilities.getRoot(tip).getClass().getSimpleName());
+                }
+            }
+        });
+    }
+
+    private static JComponent findToolTipComponent(Container container) {
+        for (Component child : container.getComponents()) {
+            if (child instanceof JToolTip toolTip) {
+                return toolTip;
+            }
+            if (child instanceof Container nested) {
+                JComponent found = findToolTipComponent(nested);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
     }
 
     private static void dumpTooltipEnvironmentOnce() {
