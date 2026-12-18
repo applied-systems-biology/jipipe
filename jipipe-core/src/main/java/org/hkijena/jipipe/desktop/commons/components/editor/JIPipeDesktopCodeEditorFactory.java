@@ -354,14 +354,76 @@ public final class JIPipeDesktopCodeEditorFactory {
         JButton button = new JButton() {
             @Override
             public Point getToolTipLocation(java.awt.event.MouseEvent event) {
-                return anchoredTooltipLocation(this);
+                Point anchor = anchoredTooltipLocation(this);
+                if (TOOLTIP_DEBUG) {
+                    System.out.println("[tooltip-debug] getToolTipLocation -> " + anchor
+                            + " button-loc-on-screen=" + this.getLocationOnScreen());
+                }
+                return anchor;
             }
         };
         button.setToolTipText(tooltip);
         button.setIcon(icon);
         UIUtils.makeButtonFlatWithSize(button, 25, 3);
         button.addActionListener(e -> action.run());
+        installTooltipDebug(button);
         return button;
+    }
+
+    // ==================================================================
+    // TEMPORARY tooltip diagnostics (#1124 round 6, user report: the
+    // tooltip appears far away from the hovered button). Enabled with
+    // -Djipipe.debug.tooltips=true. DELETE BEFORE MERGE.
+    // ==================================================================
+
+    private static final boolean TOOLTIP_DEBUG = Boolean.getBoolean("jipipe.debug.tooltips");
+    private static final java.util.concurrent.atomic.AtomicInteger TOOLTIP_DEBUG_LINES =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicBoolean TOOLTIP_DEBUG_DUMPED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    private static void installTooltipDebug(JButton button) {
+        if (!TOOLTIP_DEBUG) {
+            return;
+        }
+        dumpTooltipEnvironmentOnce();
+        button.addMouseMotionListener(new java.awt.event.MouseMotionAdapter() {
+            @Override
+            public void mouseMoved(java.awt.event.MouseEvent event) {
+                if (TOOLTIP_DEBUG_LINES.incrementAndGet() > 40) {
+                    return;
+                }
+                Point eventScreen = event.getLocationOnScreen();
+                Point treeConverted = event.getPoint();
+                SwingUtilities.convertPointToScreen(treeConverted, button);
+                PointerInfo pointerInfo = MouseInfo.getPointerInfo();
+                Point truePointer = pointerInfo != null ? pointerInfo.getLocation() : null;
+                Window window = SwingUtilities.getWindowAncestor(button);
+                System.out.printf("[tooltip-debug] event-screen=%s tree-converted=%s true-pointer=%s"
+                                + " button-loc-on-screen=%s window-loc=%s window-bounds=%s%n",
+                        eventScreen, treeConverted, truePointer, button.getLocationOnScreen(),
+                        window != null ? window.getLocation() : null,
+                        window != null ? window.getBounds() : null);
+            }
+        });
+    }
+
+    private static void dumpTooltipEnvironmentOnce() {
+        if (!TOOLTIP_DEBUG_DUMPED.compareAndSet(false, true)) {
+            return;
+        }
+        System.out.println("[tooltip-debug] java=" + System.getProperty("java.version")
+                + " vendor=" + System.getProperty("java.vendor")
+                + " os=" + System.getProperty("os.name") + " " + System.getProperty("os.version")
+                + " session=" + System.getenv("XDG_SESSION_TYPE")
+                + " uiScale-property=" + System.getProperty("sun.java2d.uiScale"));
+        for (GraphicsDevice device : GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices()) {
+            GraphicsConfiguration configuration = device.getDefaultConfiguration();
+            System.out.println("[tooltip-debug] screen " + device.getIDstring()
+                    + " bounds=" + configuration.getBounds()
+                    + " transform=" + configuration.getDefaultTransform()
+                    + " insets=" + Toolkit.getDefaultToolkit().getScreenInsets(configuration));
+        }
     }
 
     /**
