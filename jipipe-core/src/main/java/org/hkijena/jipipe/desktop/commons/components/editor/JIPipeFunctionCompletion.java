@@ -38,6 +38,7 @@ public class JIPipeFunctionCompletion extends FunctionCompletion {
         // list) itself; passing the full signature would double the parens
         super(provider, function.getName(), description);
         this.functionName = function.getName();
+        setIcon(JIPipeCompletionData.icon(JIPipeCompletionData.Kind.FUNCTION));
         setShortDescription(description);
         int maximum = function.getMaximumArgumentCount();
         int count = maximum == Integer.MAX_VALUE
@@ -57,6 +58,25 @@ public class JIPipeFunctionCompletion extends FunctionCompletion {
 
     public String getFunctionName() {
         return functionName;
+    }
+
+    /**
+     * @return the row name: the signature (IntelliJ style), built from the
+     * bare name so no RSTA junk leaks in
+     */
+    public String getTypeText() {
+        return getDefinitionString();
+    }
+
+    /**
+     * @return the second row line: the signature and the description
+     */
+    public String getDescriptionText() {
+        String description = getShortDescription();
+        if (description == null || description.isEmpty()) {
+            return getDefinitionString();
+        }
+        return getDefinitionString() + " - " + description;
     }
 
     @Override

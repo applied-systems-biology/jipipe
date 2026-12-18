@@ -38,7 +38,9 @@ public class JIPipeKeywordCompletionProvider extends DefaultCompletionProvider {
     public JIPipeKeywordCompletionProvider(String mimeType, List<String> keywords) {
         this.keywords.addAll(keywords);
         for (String keyword : keywords) {
-            addCompletion(new BasicCompletion(this, keyword));
+            BasicCompletion completion = new BasicCompletion(this, keyword);
+            completion.setIcon(JIPipeCompletionData.icon(JIPipeCompletionData.Kind.KEYWORD));
+            addCompletion(completion);
         }
     }
 

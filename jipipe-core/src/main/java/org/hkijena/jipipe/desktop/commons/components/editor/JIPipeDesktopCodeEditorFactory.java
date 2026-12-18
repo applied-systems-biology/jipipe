@@ -402,7 +402,19 @@ public final class JIPipeDesktopCodeEditorFactory {
         // settings opt-in ("Automatic popup while typing")
         autoCompletion.setAutoActivationEnabled(settings().isCompletionAutoActivation());
         autoCompletion.setShowDescWindow(true);
+        // The modern popup: two-line rows with glyphs and the app's flat
+        // selection; the description window follows the theme
+        autoCompletion.setListCellRenderer(new JIPipeCompletionCellRenderer());
+        autoCompletion.setDescriptionWindowColor(themeDescriptionColor());
         return autoCompletion;
+    }
+
+    /**
+     * @return the description window background for the active theme (a
+     * subtle blue tint, IntelliJ style)
+     */
+    static Color themeDescriptionColor() {
+        return ThemeUtils.isUsingDarkTheme() ? new Color(0x1E2836) : new Color(0xEAF2FB);
     }
 
     /**

@@ -16,6 +16,7 @@ package org.hkijena.jipipe.desktop.commons.components.editor;
 import org.fife.ui.autocomplete.Completion;
 import org.fife.ui.autocomplete.VariableCompletion;
 import org.hkijena.jipipe.JIPipe;
+import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopCodeEditorApplicationSettings;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionParameterVariableInfo;
 import org.junit.jupiter.api.Test;
 
@@ -89,5 +90,67 @@ class CompletionProviderTest {
                 new JIPipeKeywordCompletionProvider("text/x-python", java.util.List.of("def", "for", "if"));
         assertTrue(provider.getKeywordList().contains("def"));
         assertFalse(provider.isAutoActivateOkay(new JTextField("d")));
+    }
+
+    @Test
+    void completionKindsCarryDistinctIcons() {
+        JIPipe.ensureInstance();
+        JIPipeExpressionCompletionProvider provider = new JIPipeExpressionCompletionProvider();
+        var completions = provider.getCompletions(new JTextField(""));
+        var function = completions.stream().filter(x -> x instanceof JIPipeFunctionCompletion).findFirst().orElseThrow();
+        assertNotNull(function.getIcon(), "functions carry an icon");
+        var variable = new JIPipeCompletionData.VariableCompletionWithReplacement(provider, "var_x", "Var X", "");
+        assertNotNull(variable.getIcon(), "variables carry an icon");
+        assertNotSame(function.getIcon(), variable.getIcon(), "the kinds are distinguishable by glyph");
+    }
+
+    @Test
+    void functionRowsShowTheSignatureNotJunk() {
+        JIPipe.ensureInstance();
+        JIPipeExpressionCompletionProvider provider = new JIPipeExpressionCompletionProvider();
+        var completions = provider.getCompletions(new JTextField(""));
+        var function = completions.stream().filter(x -> x instanceof JIPipeFunctionCompletion)
+                .map(x -> (JIPipeFunctionCompletion) x)
+                .filter(x -> x.getFunctionName().equals("MAKE_SEQUENCE"))
+                .findFirst().orElseThrow();
+        String display = function.getTypeText();
+        assertTrue(display.startsWith("MAKE_SEQUENCE"), "the row names the function: " + display);
+        assertTrue(display.endsWith(")"), "the row shows the signature: " + display);
+        assertFalse(display.contains("()("), "no doubled parens junk in the row: " + display);
+        assertTrue(function.getDescriptionText().startsWith(function.getDefinitionString()),
+                "the row description leads with the signature: " + function.getDescriptionText());
+    }
+
+    @Test
+    void variableRowsShowTheirDescription() {
+        JIPipeExpressionParameterVariableInfo info =
+                new JIPipeExpressionParameterVariableInfo("absolute_path", "Absolute path", "The full absolute path.");
+        JIPipeExpressionCompletionProvider provider = new JIPipeExpressionCompletionProvider(java.util.Set.of(info));
+        var completions = provider.getCompletions(new JTextField("")).stream()
+                .filter(x -> x instanceof JIPipeCompletionData.VariableCompletionWithReplacement)
+                .map(x -> (JIPipeCompletionData.VariableCompletionWithReplacement) x).toList();
+        assertEquals(1, completions.size());
+        assertEquals("absolute_path", completions.get(0).getTypeText());
+        assertTrue(completions.get(0).getDescriptionText().contains("Absolute path"),
+                "the row shows the display name: " + completions.get(0).getDescriptionText());
+    }
+
+    @Test
+    void thePopupUsesTheModernRenderer() {
+        JIPipe.ensureInstance();
+        JIPipeDesktopCodeEditorApplicationSettings settings = JIPipeDesktopCodeEditorApplicationSettings.getInstance();
+        boolean original = settings.isCompletionEnabled();
+        try {
+            settings.setCompletionEnabled(true);
+            var area = JIPipeDesktopCodeEditorFactory.create(
+                    JIPipeDesktopCodeEditorRole.EXPRESSION, "text/expression", java.util.Set.of());
+            var autoCompletion = (org.fife.ui.autocomplete.AutoCompletion)
+                    area.getClientProperty("jipipe.code-editor.completion");
+            assertInstanceOf(JIPipeCompletionCellRenderer.class, autoCompletion.getListCellRenderer(),
+                    "the popup rows render with the modern renderer");
+            assertNotNull(autoCompletion.getDescWindowColor(), "the description window follows the theme");
+        } finally {
+            settings.setCompletionEnabled(original);
+        }
     }
 }

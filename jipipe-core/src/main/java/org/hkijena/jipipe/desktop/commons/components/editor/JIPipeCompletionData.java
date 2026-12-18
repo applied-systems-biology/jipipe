@@ -19,6 +19,7 @@ import org.fife.ui.autocomplete.DefaultCompletionProvider;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionParameterVariableInfo;
 
+import javax.swing.Icon;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -35,7 +36,30 @@ import java.util.Set;
  */
 public final class JIPipeCompletionData {
 
+    private static final Icon FUNCTION_ICON = JIPipe.RESOURCES.getIcon16("actions/code-function.png");
+    private static final Icon VARIABLE_ICON = JIPipe.RESOURCES.getIcon16("actions/code-variable.png");
+    private static final Icon KEYWORD_ICON = JIPipe.RESOURCES.getIcon16("actions/code-block.png");
+
     private JIPipeCompletionData() {
+    }
+
+    /**
+     * @param kind the completion kind
+     * @return the row icon of the kind (the muted monochrome glyph set)
+     */
+    public static Icon icon(Kind kind) {
+        return switch (kind) {
+            case FUNCTION -> FUNCTION_ICON;
+            case VARIABLE -> VARIABLE_ICON;
+            case KEYWORD -> KEYWORD_ICON;
+        };
+    }
+
+    /**
+     * The kinds of the completion rows (the modern renderer groups by them).
+     */
+    public enum Kind {
+        FUNCTION, VARIABLE, KEYWORD
     }
 
     /**
@@ -82,10 +106,25 @@ public final class JIPipeCompletionData {
 
         public VariableCompletionWithReplacement(CompletionProvider provider, String key, String displayName, String description) {
             super(provider, key, null);
+            setIcon(JIPipeCompletionData.icon(Kind.VARIABLE));
             String text = joinDescription(displayName, description);
             setShortDescription(text);
             setSummary(text);
             this.variableName = key;
+        }
+
+        /**
+         * @return the row name (the expression key, no RSTA junk)
+         */
+        public String getTypeText() {
+            return variableName;
+        }
+
+        /**
+         * @return the second row line (the display name and description)
+         */
+        public String getDescriptionText() {
+            return getShortDescription();
         }
 
         private static String joinDescription(String displayName, String description) {
