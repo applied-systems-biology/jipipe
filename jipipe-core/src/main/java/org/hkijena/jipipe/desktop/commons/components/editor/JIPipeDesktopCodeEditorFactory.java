@@ -5,7 +5,7 @@
  * https://www.leibniz-hki.de/en/applied-systems-biology.html
  * HKI-Center for Systems Biology of Infection
  * Leibniz Institute for Natural Product Research and Infection Biology - Hans Knöll Institute (HKI)
- * Adolf-Reichweite-Straße 23, 07745 Jena, Germany
+ * Adolf-Reichwein-Straße 23, 07745 Jena, Germany
  *
  * The project code is licensed under MIT.
  * See the LICENSE file provided with the code for the full license.
@@ -23,6 +23,7 @@ import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionParameterVariableI
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarAction;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBarSolver;
+import org.hkijena.jipipe.desktop.commons.components.tools.JIPipeDesktopAnchoredTooltip;
 import org.hkijena.jipipe.desktop.commons.dialogs.JIPipeDesktopDialogs;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopCodeEditorApplicationSettings;
 import org.hkijena.jipipe.utils.ThemeUtils;
@@ -237,13 +238,9 @@ public final class JIPipeDesktopCodeEditorFactory {
 
         JIPipeDesktopToolBar.Group searchGroup = toolBar.getOrCreateGroup("code-editor.search", "Search",
                 JIPipeDesktopToolBarSolver.Tier.ANCHOR, 1);
-        JTextField searchField = new JTextField(16) {
-            @Override
-            public Point getToolTipLocation(java.awt.event.MouseEvent event) {
-                return anchoredTooltipLocation(this);
-            }
-        };
+        JTextField searchField = new JTextField(16);
         searchField.setToolTipText("Search in the document (Enter: next match)");
+        JIPipeDesktopAnchoredTooltip.install(searchField);
         searchGroup.addAction(JIPipeDesktopToolBarAction.textField(searchField));
         searchGroup.addAction(JIPipeDesktopToolBarAction.button(
                 toolbarButton("Jumps to the previous match",
@@ -286,12 +283,14 @@ public final class JIPipeDesktopCodeEditorFactory {
                 session[0] = JIPipeDesktopCodeEditorExternalEditorSession.start(area, mimeType);
                 self.setIcon(takeBackIcon);
                 self.setToolTipText(takeBackTooltip);
+                JIPipeDesktopAnchoredTooltip.install(self);
                 externalBanner.setVisible(true);
             } else {
                 session[0].takeBack();
                 session[0] = null;
                 self.setIcon(externalIcon);
                 self.setToolTipText(externalTooltip);
+                JIPipeDesktopAnchoredTooltip.install(self);
                 externalBanner.setVisible(false);
             }
         });
@@ -344,138 +343,21 @@ public final class JIPipeDesktopCodeEditorFactory {
 
     /**
      * The toolbar buttons of the editor surface: flat 25x25 icon buttons
-     * whose tooltip is anchored component-relative (below the control). The
-     * anchoring makes the placement independent of the mouse event's
-     * coordinate translation: misdelivered events (for example while the
-     * toolbar relayouts under the mouse) placed tooltips far away from the
-     * hovered control (user report 2026-12-18).
+     * whose tooltip is shown by the anchored tooltip below the control. The
+     * standard tool tip manager is bypassed: it clamps tooltips into the
+     * "usable" screen area computed from the screen insets, and that area is
+     * wrong on multi-monitor Linux setups (XWayland reports a desktop-global
+     * work area that AWT applies to each monitor), which pulled the tooltips
+     * far away from the hovered control (user report 2026-12-18).
      */
     private static JButton toolbarButton(String tooltip, Icon icon, Runnable action) {
-        JButton button = new JButton() {
-            @Override
-            public Point getToolTipLocation(java.awt.event.MouseEvent event) {
-                Point anchor = anchoredTooltipLocation(this);
-                if (TOOLTIP_DEBUG) {
-                    System.out.println("[tooltip-debug] getToolTipLocation -> " + anchor
-                            + " button-loc-on-screen=" + this.getLocationOnScreen());
-                }
-                return anchor;
-            }
-        };
+        JButton button = new JButton();
         button.setToolTipText(tooltip);
+        JIPipeDesktopAnchoredTooltip.install(button);
         button.setIcon(icon);
         UIUtils.makeButtonFlatWithSize(button, 25, 3);
         button.addActionListener(e -> action.run());
-        installTooltipDebug(button);
         return button;
-    }
-
-    // ==================================================================
-    // TEMPORARY tooltip diagnostics (#1124 round 6, user report: the
-    // tooltip appears far away from the hovered button). Enabled with
-    // -Djipipe.debug.tooltips=true. DELETE BEFORE MERGE.
-    // ==================================================================
-
-    private static final boolean TOOLTIP_DEBUG = Boolean.getBoolean("jipipe.debug.tooltips");
-    private static final java.util.concurrent.atomic.AtomicInteger TOOLTIP_DEBUG_LINES =
-            new java.util.concurrent.atomic.AtomicInteger();
-    private static final java.util.concurrent.atomic.AtomicBoolean TOOLTIP_DEBUG_DUMPED =
-            new java.util.concurrent.atomic.AtomicBoolean();
-
-    private static void installTooltipDebug(JButton button) {
-        if (!TOOLTIP_DEBUG) {
-            return;
-        }
-        dumpTooltipEnvironmentOnce();
-        button.addMouseMotionListener(new java.awt.event.MouseMotionAdapter() {
-            @Override
-            public void mouseMoved(java.awt.event.MouseEvent event) {
-                if (TOOLTIP_DEBUG_LINES.incrementAndGet() > 40) {
-                    return;
-                }
-                Point eventScreen = event.getLocationOnScreen();
-                Point treeConverted = event.getPoint();
-                SwingUtilities.convertPointToScreen(treeConverted, button);
-                PointerInfo pointerInfo = MouseInfo.getPointerInfo();
-                Point truePointer = pointerInfo != null ? pointerInfo.getLocation() : null;
-                Window window = SwingUtilities.getWindowAncestor(button);
-                System.out.printf("[tooltip-debug] event-screen=%s tree-converted=%s true-pointer=%s"
-                                + " button-loc-on-screen=%s window-loc=%s window-bounds=%s%n",
-                        eventScreen, treeConverted, truePointer, button.getLocationOnScreen(),
-                        window != null ? window.getLocation() : null,
-                        window != null ? window.getBounds() : null);
-                dumpActualTooltip(button);
-            }
-        });
-    }
-
-    /**
-     * Finds the visible tooltip window/component after the manager showed it
-     * and prints where it actually is: window location, its parent (light/
-     * medium/heavy), and its layered-pane location.
-     */
-    private static void dumpActualTooltip(JButton button) {
-        if (!TOOLTIP_DEBUG) {
-            return;
-        }
-        SwingUtilities.invokeLater(() -> {
-            for (Window window : Window.getWindows()) {
-                if (!window.isShowing()) {
-                    continue;
-                }
-                JComponent tip = findToolTipComponent(window);
-                if (tip != null && tip.isShowing()) {
-                    Point actual = tip.getLocationOnScreen();
-                    System.out.printf("[tooltip-debug] actual-tooltip window=%s loc=%s size=%s"
-                                    + " parent-is-layered=%s root=%s%n",
-                            window.getClass().getName(), actual,
-                            new Dimension(tip.getWidth(), tip.getHeight()),
-                            tip.getParent() instanceof JLayeredPane,
-                            SwingUtilities.getRoot(tip).getClass().getSimpleName());
-                }
-            }
-        });
-    }
-
-    private static JComponent findToolTipComponent(Container container) {
-        for (Component child : container.getComponents()) {
-            if (child instanceof JToolTip toolTip) {
-                return toolTip;
-            }
-            if (child instanceof Container nested) {
-                JComponent found = findToolTipComponent(nested);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static void dumpTooltipEnvironmentOnce() {
-        if (!TOOLTIP_DEBUG_DUMPED.compareAndSet(false, true)) {
-            return;
-        }
-        System.out.println("[tooltip-debug] java=" + System.getProperty("java.version")
-                + " vendor=" + System.getProperty("java.vendor")
-                + " os=" + System.getProperty("os.name") + " " + System.getProperty("os.version")
-                + " session=" + System.getenv("XDG_SESSION_TYPE")
-                + " uiScale-property=" + System.getProperty("sun.java2d.uiScale"));
-        for (GraphicsDevice device : GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices()) {
-            GraphicsConfiguration configuration = device.getDefaultConfiguration();
-            System.out.println("[tooltip-debug] screen " + device.getIDstring()
-                    + " bounds=" + configuration.getBounds()
-                    + " transform=" + configuration.getDefaultTransform()
-                    + " insets=" + Toolkit.getDefaultToolkit().getScreenInsets(configuration));
-        }
-    }
-
-    /**
-     * @param component the control
-     * @return the tooltip location relative to the control: below it
-     */
-    private static Point anchoredTooltipLocation(JComponent component) {
-        return new Point(0, component.getHeight() + 6);
     }
 
     /**

@@ -5,7 +5,7 @@
  * https://www.leibniz-hki.de/en/applied-systems-biology.html
  * HKI-Center for Systems Biology of Infection
  * Leibniz Institute for Natural Product Research and Infection Biology - Hans Knöll Institute (HKI)
- * Adolf-Reichweite-Straße 23, 07745 Jena, Germany
+ * Adolf-Reichwein-Straße 23, 07745 Jena, Germany
  *
  * The project code is licensed under MIT.
  * See the LICENSE file provided with the code for the full license.
@@ -17,6 +17,7 @@ import org.fife.ui.autocomplete.Completion;
 import org.fife.ui.autocomplete.VariableCompletion;
 import org.hkijena.jipipe.JIPipe;
 import org.hkijena.jipipe.desktop.commons.components.toolbar.JIPipeDesktopToolBar;
+import org.hkijena.jipipe.desktop.commons.components.tools.JIPipeDesktopAnchoredTooltip;
 import org.hkijena.jipipe.plugins.settings.application.JIPipeDesktopCodeEditorApplicationSettings;
 import org.hkijena.jipipe.plugins.expressions.JIPipeExpressionParameterVariableInfo;
 import org.junit.jupiter.api.Test;
@@ -188,15 +189,20 @@ class CompletionProviderTest {
     }
 
     @Test
-    void toolbarTooltipsAnchorBelowTheControl() throws Exception {
-        // User report (2026-12-18): toolbar tooltips appeared far away from
-        // the hovered button (misdelivered mouse coordinates). The toolbar
-        // controls anchor their tooltip component-relative, so the JDK
-        // ignores the event coordinates for the placement.
+    void toolbarTooltipsBypassTheToolTipManager() throws Exception {
+        // User report (2026-12-18, round 6): the tool tip manager clamps
+        // every tooltip into the "usable" screen area computed from the
+        // screen insets. On multi-monitor Linux (XWayland reports a
+        // desktop-global work area that AWT applies to each monitor) that
+        // area is wrong by hundreds of pixels and tooltips in the lower
+        // part of the screen were pulled far up. The toolbar controls are
+        // managed by the anchored tooltip instead: the native tooltip is
+        // disabled and the anchored tooltip keeps the text.
         JIPipe.ensureInstance();
         var area = JIPipeDesktopCodeEditorFactory.create(
                 JIPipeDesktopCodeEditorRole.SCRIPT, "text/x-python", java.util.Set.of());
         javax.swing.JButton[] holder = new javax.swing.JButton[1];
+        javax.swing.JTextField[] fieldHolder = new javax.swing.JTextField[1];
         SwingUtilities.invokeAndWait(() -> {
             javax.swing.JComponent surface = JIPipeDesktopCodeEditorFactory.wrapInScroll(area, false);
             // The toolbar groups hold the items regardless of the row state
@@ -210,8 +216,12 @@ class CompletionProviderTest {
                 for (JIPipeDesktopToolBar.Item item : searchGroup.getItems()) {
                     for (java.awt.Component itemComponent : item.getComponents()) {
                         if (itemComponent instanceof javax.swing.JButton jButton
-                                && "Jumps to the next match".equals(jButton.getToolTipText())) {
+                                && "Jumps to the next match".equals(
+                                JIPipeDesktopAnchoredTooltip.tooltipTextOf(jButton))) {
                             holder[0] = jButton;
+                        }
+                        if (itemComponent instanceof javax.swing.JTextField jTextField) {
+                            fieldHolder[0] = jTextField;
                         }
                     }
                 }
@@ -219,11 +229,12 @@ class CompletionProviderTest {
         });
         javax.swing.JButton next = holder[0];
         assertNotNull(next, "the find-next button exists");
-        java.awt.Point location = next.getToolTipLocation(
-                new java.awt.event.MouseEvent(next, java.awt.event.MouseEvent.MOUSE_MOVED,
-                        System.currentTimeMillis(), 0, 12, 12, 0, false));
-        assertEquals(new java.awt.Point(0, next.getHeight() + 6), location,
-                "the tooltip anchors below the button, independent of the mouse event");
+        assertNull(next.getToolTipText(), "the native tooltip management is disabled");
+        javax.swing.JTextField searchField = fieldHolder[0];
+        assertNotNull(searchField, "the search field exists");
+        assertNull(searchField.getToolTipText(), "the native tooltip management of the search field is disabled");
+        assertTrue(JIPipeDesktopAnchoredTooltip.tooltipTextOf(searchField).startsWith("Search in the document"),
+                "the anchored tooltip of the search field keeps the text");
     }
 
     private static java.util.List<java.awt.Component> findAllOfType(java.awt.Container root, Class<?> type) {
